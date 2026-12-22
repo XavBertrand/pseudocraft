@@ -68,31 +68,34 @@ pub(super) fn inspect(
         let c11_review_evidence = Cell::new(None);
         let last_progress = Cell::new(None);
         let diagnostic = Cell::new(None);
-        let draft = inspect(&mut Engine {
-            #[cfg(not(test))]
-            state,
-            models,
-            profile,
-            #[cfg(feature = "s2-portable")]
-            use_c11: preferences.uses_c11(),
-            #[cfg(feature = "s2-portable")]
-            c11_review_evidence: &c11_review_evidence,
-            #[cfg(feature = "s2-portable")]
-            c11_functional_nominal: Default::default(),
-            llm,
-            detection_device: state.nemo_detection_device(),
-            cancel: job.cancellation(),
-            progress: |p| {
-                last_progress.set(Some(p));
-                job.nemo_progress(window, p);
+        let draft = inspect(
+            &mut Engine {
+                #[cfg(not(test))]
+                state,
+                models,
+                profile,
+                #[cfg(feature = "s2-portable")]
+                use_c11: preferences.uses_c11(),
+                #[cfg(feature = "s2-portable")]
+                c11_review_evidence: &c11_review_evidence,
+                #[cfg(feature = "s2-portable")]
+                c11_functional_nominal: Default::default(),
+                llm,
+                detection_device: state.nemo_detection_device(),
+                cancel: job.cancellation(),
+                progress: |p| {
+                    last_progress.set(Some(p));
+                    job.nemo_progress(window, p);
+                },
+                last_progress: &last_progress,
+                diagnostic: &diagnostic,
             },
-            last_progress: &last_progress,
-            diagnostic: &diagnostic,
-        }, if preferences.uses_names() {
-            InspectRoute::Names
-        } else {
-            InspectRoute::Standard
-        })
+            if preferences.uses_names() {
+                InspectRoute::Names
+            } else {
+                InspectRoute::Standard
+            },
+        )
         .map_err(|error| {
             if matches!(
                 error,

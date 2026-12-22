@@ -127,7 +127,9 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
         operation
             .legacy_basis
             .as_ref()
-            .map_or(Unavailable, |basis| basis.persisted_functional_availability())
+            .map_or(Unavailable, |basis| {
+                basis.persisted_functional_availability()
+            })
     } else {
         Complete
     };
@@ -135,7 +137,9 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
         operation
             .legacy_basis
             .as_ref()
-            .map_or(Unavailable, |basis| basis.persisted_functional_nominal_availability())
+            .map_or(Unavailable, |basis| {
+                basis.persisted_functional_nominal_availability()
+            })
     } else if report.c11_functional_nominal().is_available() {
         Complete
     } else {
@@ -144,7 +148,9 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
     let c11 = operation
         .legacy_basis
         .as_ref()
-        .map_or(Unavailable, |basis| basis.persisted_c11_diagnostic_availability());
+        .map_or(Unavailable, |basis| {
+            basis.persisted_c11_diagnostic_availability()
+        });
     #[cfg(feature = "s2-portable")]
     let c11 = c11_diagnostic_availability(
         operation
@@ -234,10 +240,11 @@ fn summary<'a>(
         engine_package_version: env!("CARGO_PKG_VERSION"),
         identity_engine_revision: "c11_documentary_v4_experimental",
         nominal_workload: report.nominal_summary(source),
-        initial_no_group_reasons: anonym_core::txt::nemo_exact_group_research::exact_group_entry_census(
-            source, report, plan, &members,
-        )
-        .ok(),
+        initial_no_group_reasons:
+            anonym_core::txt::nemo_exact_group_research::exact_group_entry_census(
+                source, report, plan, &members,
+            )
+            .ok(),
         review_counts: aggregate::counts(report, plan, queries, groups),
         preview_guard_additions_count,
         product_semantic_meanings: (evidence_status.product_and_automatic_family_proofs
@@ -288,10 +295,7 @@ impl Workspace {
             serde_json::from_str::<Vec<String>>(QUERY_LABELS).map_err(|_| Error::Integrity)?;
         if advanced {
             return serde_json::to_vec_pretty(&detail::detail(
-                operation,
-                report,
-                &queries,
-                &groups,
+                operation, report, &queries, &groups,
             ))
             .map_err(|_| Error::Integrity);
         }
@@ -314,13 +318,10 @@ impl Workspace {
         };
         let mut value = serde_json::to_value(&result).map_err(|_| Error::Integrity)?;
         if let Some(refused) = &operation.last_refused_preparation {
-            value
-                .as_object_mut()
-                .ok_or(Error::Integrity)?
-                .insert(
-                    "lastRefusedPreparation".to_owned(),
-                    serde_json::to_value(refused).map_err(|_| Error::Integrity)?,
-                );
+            value.as_object_mut().ok_or(Error::Integrity)?.insert(
+                "lastRefusedPreparation".to_owned(),
+                serde_json::to_value(refused).map_err(|_| Error::Integrity)?,
+            );
         }
         #[cfg(feature = "s2-portable")]
         let c11_timings = operation

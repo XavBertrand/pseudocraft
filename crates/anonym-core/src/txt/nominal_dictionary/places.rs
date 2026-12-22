@@ -48,8 +48,7 @@ static PLACES: LazyLock<HashMap<String, Known>> = LazyLock::new(|| {
     }
     places
 });
-static COUNTRY: LazyLock<HashSet<String>> =
-    LazyLock::new(|| COUNTRIES.lines().map(key).collect());
+static COUNTRY: LazyLock<HashSet<String>> = LazyLock::new(|| COUNTRIES.lines().map(key).collect());
 
 pub(super) fn known(key: &str) -> Option<Known> {
     PLACES.get(key).copied()
@@ -78,7 +77,8 @@ pub(super) fn together(text: &str, previous: ByteSpan, next: usize) -> bool {
 pub(super) fn joined(inner: &str) -> bool {
     !inner.is_empty()
         && inner.chars().all(|c| {
-            matches!(c, ' ' | '\u{a0}' | '\u{202f}' | '\'' | '’') || crate::txt::surface::name_hyphen(c)
+            matches!(c, ' ' | '\u{a0}' | '\u{202f}' | '\'' | '’')
+                || crate::txt::surface::name_hyphen(c)
         })
 }
 

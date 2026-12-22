@@ -36,7 +36,8 @@ pub(in crate::txt) fn seal(report: &DetectionReport) -> Result<[u8; 32], TxtErro
         serde_json::to_writer(&mut sha, &item.identity).map_err(|_| TxtError::Integrity)?;
     }
     if !report.keepable_remainders.is_empty() {
-        serde_json::to_writer(&mut sha, &report.keepable_remainders).map_err(|_| TxtError::Integrity)?;
+        serde_json::to_writer(&mut sha, &report.keepable_remainders)
+            .map_err(|_| TxtError::Integrity)?;
     }
     for (span, choice) in &report.review_choices {
         let (owner, form) = choice.owner_and_form();

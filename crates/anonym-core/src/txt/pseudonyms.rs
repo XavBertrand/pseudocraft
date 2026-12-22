@@ -29,9 +29,9 @@ mod snapshot;
 pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
 #[cfg(feature = "nominal-dictionary")]
-mod pools;
-#[cfg(feature = "nominal-dictionary")]
 mod nominal_assignments;
+#[cfg(feature = "nominal-dictionary")]
+mod pools;
 #[cfg(feature = "nominal-dictionary")]
 mod value_assignments;
 pub use snapshot::DictionarySnapshot;
@@ -311,11 +311,17 @@ impl TxtSession {
         hybrid_temporal: bool,
     ) -> Result<DetectionReport, TxtError> {
         let mut report = super::detection::detect_with_policy(
-            input, model, Some(&self.revision.dictionary), fields, true, hybrid_temporal,
+            input,
+            model,
+            Some(&self.revision.dictionary),
+            fields,
+            true,
+            hybrid_temporal,
         )?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
         report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
-            super::staging::seal(&report)?));
+            super::staging::seal(&report)?,
+        ));
         Ok(report)
     }
 
@@ -383,7 +389,10 @@ impl TxtSession {
             self.check_inspection(&report)?;
         }
         #[cfg(feature = "nominal-dictionary")]
-        if matches!(report.lexical_staging.as_ref(), Some(super::staging::ExportStaging::Unprepared(_))) {
+        if matches!(
+            report.lexical_staging.as_ref(),
+            Some(super::staging::ExportStaging::Unprepared(_))
+        ) {
             return Err(TxtError::ReviewRequired);
         }
         if !report.identifier_reviews().is_empty() {
@@ -562,9 +571,8 @@ impl TxtSession {
                     }
                     output.push_str(&text[start..]);
                     #[cfg(feature = "nominal-dictionary")]
-                    if let Some(super::staging::ExportStaging::Nominal {
-                        plan, ..
-                    }) = &report.lexical_staging
+                    if let Some(super::staging::ExportStaging::Nominal { plan, .. }) =
+                        &report.lexical_staging
                     {
                         let spans: Vec<_> = replacement_spans
                             .iter()
@@ -612,7 +620,10 @@ impl TxtSession {
                         return Err(TxtError::Integrity);
                     }
                     if !revision.dictionary.lexical_bases.is_empty() {
-                        let check = Self { seed: self.seed, revision: revision.clone() };
+                        let check = Self {
+                            seed: self.seed,
+                            revision: revision.clone(),
+                        };
                         let reopened = Self::from_snapshot(check.snapshot())?;
                         if reopened.restore(&output).plain_text != text {
                             return Err(TxtError::Integrity);
@@ -746,8 +757,9 @@ fn assign_report(
     let automatic: Vec<_> = report
         .entities
         .iter()
-        .filter(|item| !report.review_choices.contains_key(&item.span)
-                && !nominal_spans.contains(&item.span))
+        .filter(|item| {
+            !report.review_choices.contains_key(&item.span) && !nominal_spans.contains(&item.span)
+        })
         .cloned()
         .collect();
     let replacements = assign(seed, dictionary, text, original, &automatic, conflicts)?;
@@ -827,7 +839,7 @@ fn assign_report(
                     return Ok(emitted.clone());
                 }
                 Ok(automatic.next().expect("assigned automatic occurrence"))
-            },
+            }
         })
         .collect()
 }

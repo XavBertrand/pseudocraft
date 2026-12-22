@@ -104,12 +104,40 @@ fn evidence_by_word(source: &str) -> std::collections::BTreeMap<String, Evidence
     };
     let text = |t: &(usize, usize)| &source[t.0..t.1];
     let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
-    let upper = |w: &str| w.chars().filter(|c| c.is_alphabetic()).count() >= 2 && w.chars().all(|c| !c.is_lowercase());
+    let upper = |w: &str| {
+        w.chars().filter(|c| c.is_alphabetic()).count() >= 2 && w.chars().all(|c| !c.is_lowercase())
+    };
     let title = |w: &str| {
         let f = metric::fold(w);
         lexicon::is_civil_title(&f) || lexicon::is_civil_title(&format!("{f}."))
     };
-    let particle = |w: &str| matches!(metric::fold(w).as_str(), "de" | "du" | "des" | "d" | "le" | "la" | "les" | "van" | "von" | "der" | "den" | "di" | "da" | "del" | "della" | "dos" | "das" | "ben" | "ibn" | "mac" | "mc" | "saint" | "sainte");
+    let particle = |w: &str| {
+        matches!(
+            metric::fold(w).as_str(),
+            "de" | "du"
+                | "des"
+                | "d"
+                | "le"
+                | "la"
+                | "les"
+                | "van"
+                | "von"
+                | "der"
+                | "den"
+                | "di"
+                | "da"
+                | "del"
+                | "della"
+                | "dos"
+                | "das"
+                | "ben"
+                | "ibn"
+                | "mac"
+                | "mc"
+                | "saint"
+                | "sainte"
+        )
+    };
     let mut found = std::collections::BTreeMap::<String, Evidence>::new();
     let mut i = 0;
     while i < tokens.len() {
@@ -130,14 +158,21 @@ fn evidence_by_word(source: &str) -> std::collections::BTreeMap<String, Evidence
             run.push(j);
             j += 1;
         }
-        let words: Vec<&str> = run.iter().map(|&k| text(&tokens[k])).filter(|w| !particle(w)).collect();
+        let words: Vec<&str> = run
+            .iter()
+            .map(|&k| text(&tokens[k]))
+            .filter(|w| !particle(w))
+            .collect();
         let before = i.checked_sub(1).map(|k| text(&tokens[k]));
         let titled = before.is_some_and(title);
         let flags: Vec<bool> = if words.len() < 2 {
             vec![titled]
         } else {
             let up: Vec<bool> = words.iter().map(|w| upper(w)).collect();
-            let lis: Vec<bool> = words.iter().map(|w| lexicon::female_share(&metric::fold(w)).is_some()).collect();
+            let lis: Vec<bool> = words
+                .iter()
+                .map(|w| lexicon::female_share(&metric::fold(w)).is_some())
+                .collect();
             if up.iter().any(|&u| u) && up.iter().any(|&u| !u) {
                 up
             } else if lis.iter().any(|&l| l) && lis.iter().any(|&l| !l) {
@@ -151,9 +186,23 @@ fn evidence_by_word(source: &str) -> std::collections::BTreeMap<String, Evidence
             e.occurrences += 1;
             e.upper += usize::from(upper(w));
             if words.len() < 2 {
-                if titled { e.alone_after_title += 1 } else { e.alone_other += 1 }
-            } else if n == 0 { e.run_first += 1 } else if n + 1 == words.len() { e.run_last += 1 } else { e.run_middle += 1 }
-            if flags.get(n).copied().unwrap_or(false) { e.votes_surname += 1 } else if words.len() >= 2 || titled { e.votes_given += 1 }
+                if titled {
+                    e.alone_after_title += 1
+                } else {
+                    e.alone_other += 1
+                }
+            } else if n == 0 {
+                e.run_first += 1
+            } else if n + 1 == words.len() {
+                e.run_last += 1
+            } else {
+                e.run_middle += 1
+            }
+            if flags.get(n).copied().unwrap_or(false) {
+                e.votes_surname += 1
+            } else if words.len() >= 2 || titled {
+                e.votes_given += 1
+            }
         }
         if let Some(b) = before
             && capital(b)
@@ -180,7 +229,9 @@ fn role_accuracy(
     };
     let (mut p_total, mut p_ok, mut n_total, mut n_ok) = (0usize, 0usize, 0usize, 0usize);
     for line in table.lines().skip(1) {
-        let Some((component, expected)) = line.split_once('\t') else { continue };
+        let Some((component, expected)) = line.split_once('\t') else {
+            continue;
+        };
         let expected = expected.trim();
         if expected != "P" && expected != "N" {
             continue;
@@ -191,18 +242,38 @@ fn role_accuracy(
             .split('-')
             .map(|part| keys.iter().find(|k| k.key == part))
             .collect();
-        if component.contains('-') && !keys.iter().any(|k| k.key == component) && parts.iter().all(Option::is_some) {
+        if component.contains('-')
+            && !keys.iter().any(|k| k.key == component)
+            && parts.iter().all(Option::is_some)
+        {
             let want = if expected == "P" { "given" } else { "surname" };
             let agree = parts.iter().flatten().all(|k| k.role == want);
             out.compounds_judged_by_parts += 1;
-            *out.confusion.entry(format!("{expected}->compound_parts_{}", if agree { "agree" } else { "differ" })).or_default() += 1;
-            if expected == "P" { p_total += 1; p_ok += usize::from(agree) } else { n_total += 1; n_ok += usize::from(agree) }
-            if agree { out.correct += 1 } else { out.ambivalent += 1 }
+            *out.confusion
+                .entry(format!(
+                    "{expected}->compound_parts_{}",
+                    if agree { "agree" } else { "differ" }
+                ))
+                .or_default() += 1;
+            if expected == "P" {
+                p_total += 1;
+                p_ok += usize::from(agree)
+            } else {
+                n_total += 1;
+                n_ok += usize::from(agree)
+            }
+            if agree {
+                out.correct += 1
+            } else {
+                out.ambivalent += 1
+            }
             continue;
         }
         let Some(found) = keys.iter().find(|k| k.key == component) else {
             out.not_planned += 1;
-            *out.confusion.entry(format!("{expected}->not_planned")).or_default() += 1;
+            *out.confusion
+                .entry(format!("{expected}->not_planned"))
+                .or_default() += 1;
             continue;
         };
         let seen = evidence.get(component);
@@ -210,9 +281,17 @@ fn role_accuracy(
         let bound = seen.is_some_and(|e| e.after_particle * 2 > e.occurrences && e.occurrences > 0)
             && found.role == "surname";
         let label = if bound { "bound" } else { found.role };
-        *out.confusion.entry(format!("{expected}->{label}")).or_default() += 1;
+        *out.confusion
+            .entry(format!("{expected}->{label}"))
+            .or_default() += 1;
         let ok = matches!((expected, found.role), ("P", "given") | ("N", "surname"));
-        if expected == "P" { p_total += 1; p_ok += usize::from(ok) } else { n_total += 1; n_ok += usize::from(ok) }
+        if expected == "P" {
+            p_total += 1;
+            p_ok += usize::from(ok)
+        } else {
+            n_total += 1;
+            n_ok += usize::from(ok)
+        }
         if ok {
             out.correct += 1;
             continue;
@@ -226,16 +305,38 @@ fn role_accuracy(
         let cause = match seen {
             None => "no_written_position_found_by_bench".to_owned(),
             Some(e) if found.role == "ambivalent" => {
-                if e.votes_given == e.votes_surname { "d_real_tie".to_owned() } else { "ambivalent_without_tie_bench_disagrees".to_owned() }
+                if e.votes_given == e.votes_surname {
+                    "d_real_tie".to_owned()
+                } else {
+                    "ambivalent_without_tie_bench_disagrees".to_owned()
+                }
             }
             Some(_) if expected == "P" && !listed => "b_absent_from_given_names".to_owned(),
-            Some(e) if expected == "P" && e.upper > 0 && e.run_first + e.run_last + e.run_middle > 0 => "a_capitals_rule".to_owned(),
-            Some(e) if expected == "P" && e.votes_surname > e.votes_given => "c_position_votes_surname".to_owned(),
-            Some(e) if expected == "N" && e.run_first + e.run_last + e.run_middle == 0 && e.alone_after_title == 0 => "no_position_default_given".to_owned(),
-            Some(e) if expected == "N" && e.votes_given >= e.votes_surname => "c_position_votes_given".to_owned(),
+            Some(e)
+                if expected == "P"
+                    && e.upper > 0
+                    && e.run_first + e.run_last + e.run_middle > 0 =>
+            {
+                "a_capitals_rule".to_owned()
+            }
+            Some(e) if expected == "P" && e.votes_surname > e.votes_given => {
+                "c_position_votes_surname".to_owned()
+            }
+            Some(e)
+                if expected == "N"
+                    && e.run_first + e.run_last + e.run_middle == 0
+                    && e.alone_after_title == 0 =>
+            {
+                "no_position_default_given".to_owned()
+            }
+            Some(e) if expected == "N" && e.votes_given >= e.votes_surname => {
+                "c_position_votes_given".to_owned()
+            }
             Some(_) => "other".to_owned(),
         };
-        *out.causes.entry(format!("{expected}->{}: {cause}", found.role)).or_default() += 1;
+        *out.causes
+            .entry(format!("{expected}->{}: {cause}", found.role))
+            .or_default() += 1;
     }
     out.exactness = (out.filled > 0).then(|| out.correct as f64 / out.filled as f64);
     out.exactness_p = (p_total > 0).then(|| p_ok as f64 / p_total as f64);
@@ -341,8 +442,8 @@ pub fn names(
         .copied()
         .chain(plan.standard.identifier_reviews().iter().map(|d| d.span()))
         .collect();
-    let (reference, _) = reference_review(&session, input, &report)
-        .map_err(|e| refusal("standard_review", e))?;
+    let (reference, _) =
+        reference_review(&session, input, &report).map_err(|e| refusal("standard_review", e))?;
     let protections = compare_protections(&reference, &plan.standard, &plan.split);
     let others = plan
         .standard
@@ -371,7 +472,10 @@ pub fn names(
         |session| prepare_export(session, input, &report, &answers, &other),
     )?;
     let (attached, unattached) = metric::variants(gold, &keys, &mut detail.false_positive_keys);
-    row.metrics.fp_keys = row.metrics.fp_keys.map(|_| detail.false_positive_keys.len());
+    row.metrics.fp_keys = row
+        .metrics
+        .fp_keys
+        .map(|_| detail.false_positive_keys.len());
     row.gold_variants_attached = Some(attached);
     row.gold_variants_unattached = Some(unattached);
     row.roles = roles_reference.map(|table| role_accuracy(table, &keys, source));
@@ -386,8 +490,7 @@ pub fn names(
     row.admitted_keys_that_are_civil_titles = Some(
         keys.iter()
             .filter(|k| {
-                lexicon::is_civil_title(&k.key)
-                    || lexicon::is_civil_title(&format!("{}.", k.key))
+                lexicon::is_civil_title(&k.key) || lexicon::is_civil_title(&format!("{}.", k.key))
             })
             .count(),
     );
@@ -493,7 +596,8 @@ fn measured(
         .collect();
     let text = match &output {
         Some(result) => Some(
-            std::str::from_utf8(&result.bytes[offset..]).map_err(|_| "invalid output".to_owned())?,
+            std::str::from_utf8(&result.bytes[offset..])
+                .map_err(|_| "invalid output".to_owned())?,
         ),
         None => None,
     };

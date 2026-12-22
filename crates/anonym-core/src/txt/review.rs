@@ -174,11 +174,18 @@ impl DetectionReport {
     /// selection; this step cannot introduce a link or release a protection.
     /// Earlier saved ordinary mappings retain their original rendering.
     pub fn apply_c11_declared_name_forms(
-        &mut self, text: &str, original: &DetectionReport, links: &[MappingEdit],
+        &mut self,
+        text: &str,
+        original: &DetectionReport,
+        links: &[MappingEdit],
     ) -> Result<(), TxtError> {
-        if links.is_empty() { return Ok(()); }
-        if self.source_digest != original.source_digest || self.dictionary_digest != original.dictionary_digest
-            || !original.c11_functional_nominal().checked_for_source(text) {
+        if links.is_empty() {
+            return Ok(());
+        }
+        if self.source_digest != original.source_digest
+            || self.dictionary_digest != original.dictionary_digest
+            || !original.c11_functional_nominal().checked_for_source(text)
+        {
             return Err(TxtError::StaleReport);
         }
         let evidence = super::nemo_identity::DocumentNominalEvidence::from_report(text, original);
@@ -188,16 +195,31 @@ impl DetectionReport {
                 MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => anchor,
                 MappingTarget::Existing { .. } => continue,
             };
-            let declared = match (evidence.declared_name_for_review(text, anchor),
-                                  evidence.declared_name_for_review(text, edit.span)) {
-                (Some((a, anchor_form)), Some((b, member_form))) if a == b => Some((anchor_form, member_form)),
+            let declared = match (
+                evidence.declared_name_for_review(text, anchor),
+                evidence.declared_name_for_review(text, edit.span),
+            ) {
+                (Some((a, anchor_form)), Some((b, member_form))) if a == b => {
+                    Some((anchor_form, member_form))
+                }
                 _ => None,
             };
-            let Some((anchor_form, member_form)) = declared.or_else(||
-                evidence.draft_full_component(text, anchor, edit.span).map(|form| (Form::Full, form))
-            ) else { continue };
-            let owner = |span| self.review_choices.get(&span).map(IdentityChoice::owner_and_form).map(|(owner, _)| owner);
-            let Some(anchor_owner) = owner(anchor) else { return Err(TxtError::StaleReport) };
+            let Some((anchor_form, member_form)) = declared.or_else(|| {
+                evidence
+                    .draft_full_component(text, anchor, edit.span)
+                    .map(|form| (Form::Full, form))
+            }) else {
+                continue;
+            };
+            let owner = |span| {
+                self.review_choices
+                    .get(&span)
+                    .map(IdentityChoice::owner_and_form)
+                    .map(|(owner, _)| owner)
+            };
+            let Some(anchor_owner) = owner(anchor) else {
+                return Err(TxtError::StaleReport);
+            };
             if owner(edit.span) != Some(anchor_owner) || masked_owner_id(anchor_owner).is_some() {
                 return Err(TxtError::StaleReport);
             }
@@ -206,7 +228,9 @@ impl DetectionReport {
         }
         for (span, form) in forms {
             match self.review_choices.get_mut(&span) {
-                Some(IdentityChoice::Link(identity) | IdentityChoice::Custom { identity, .. }) => identity.form = form,
+                Some(IdentityChoice::Link(identity) | IdentityChoice::Custom { identity, .. }) => {
+                    identity.form = form
+                }
                 _ => return Err(TxtError::StaleReport),
             }
         }

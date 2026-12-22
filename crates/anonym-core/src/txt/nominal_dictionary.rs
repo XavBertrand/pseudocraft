@@ -11,11 +11,7 @@ mod report;
 mod roles;
 mod seeds;
 mod standard_policy;
-#[cfg(all(
-    test,
-    feature = "nemo-replay",
-    feature = "identity-diagnostics"
-))]
+#[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]
 mod standard_policy_tests;
 mod tokens;
 mod variants;
@@ -23,17 +19,17 @@ mod variants;
 pub(in crate::txt) use admission::Status;
 pub use admission::addable_occurrence;
 pub use clear::ClearReason;
-pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};
-pub use standard_policy::{ValueKind, ValueSlot};
 pub use decisions::{Decision, KeyId, NameDecision};
 pub(in crate::txt) use occurrences::find;
-pub(in crate::txt) use report::{NominalStaging, staging_seal};
 #[cfg(feature = "identity-diagnostics")]
 pub use report::reference_review;
 pub use report::{
     Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
     inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,
 };
+pub(in crate::txt) use report::{NominalStaging, staging_seal};
+pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};
+pub use standard_policy::{ValueKind, ValueSlot};
 
 /// Whether an official place already bears this name.
 pub(in crate::txt) fn listed_place(name: &str) -> bool {

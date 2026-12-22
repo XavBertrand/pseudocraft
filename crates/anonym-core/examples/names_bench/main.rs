@@ -114,7 +114,8 @@ fn run() -> Result<(), String> {
             .map_err(|_| "information list is not UTF-8".to_owned())?;
         let (report, detail) = infos::run(&input, &archive, &gold, &values)?;
         if let Some(path) = detail_path {
-            let bytes = serde_json::to_vec_pretty(&detail).map_err(|_| "detail encoding".to_owned())?;
+            let bytes =
+                serde_json::to_vec_pretty(&detail).map_err(|_| "detail encoding".to_owned())?;
             private_file(&path)?
                 .write_all(&bytes)
                 .map_err(|_| "detail cannot be written".to_owned())?;
@@ -128,10 +129,13 @@ fn run() -> Result<(), String> {
     let (report, detail) = match selected.as_deref() {
         Some("names") => {
             let roles = roles_path
-                .map(|p| std::fs::read_to_string(p).map_err(|_| "roles reference cannot be read".to_owned()))
+                .map(|p| {
+                    std::fs::read_to_string(p)
+                        .map_err(|_| "roles reference cannot be read".to_owned())
+                })
                 .transpose()?;
             arm::names(&input, &archive, &gold, roles.as_deref())?
-        },
+        }
         _ => return Err(usage.to_owned()),
     };
     if let Some(path) = detail_path {
@@ -147,7 +151,9 @@ fn run() -> Result<(), String> {
 fn main() {
     // Slicing panics quote the text being sliced: only report the location.
     std::panic::set_hook(Box::new(|info| {
-        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line()));
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()));
         eprintln!("panic at {}", at.unwrap_or_default());
     }));
     if let Err(message) = run() {

@@ -441,36 +441,62 @@ fn c11_finish_titles(
     // name observation and an independently admitted exact surname agree on
     // the boundary. An initial such as "M." or a separately tagged surname
     // at the title position remains protected.
-    let wrapped: Vec<_> = output.values().filter_map(|row| {
-        if row.label != "person_name" { return None; }
-        let outer = row.utf8;
-        let surface = source.get(outer[0]..outer[1])?;
-        let title = super::nominal_context::title_prefix(surface)?;
-        if !title.wrapped || !matches!(&surface[..title.span[1]], "Madame" | "Monsieur" | "Mme" | "Mme." | "Mlle" | "Mlle." | "Mademoiselle" | "Mr" | "Mr.") {
-            return None;
-        }
-        let title_span = [outer[0], outer[0] + title.span[1]];
-        let name_span = [outer[0] + title.name_start, outer[1]];
-        let surname = admitted.get(&(name_span, "last_name".into()))?;
-        if !c11_surname(source.get(name_span[0]..name_span[1])?)
-            || !restoration_boundary(source, outer[0], outer[1])
-            || !restoration_boundary(source, name_span[0], name_span[1])
-            || !["person", "full_name"].iter().any(|label| admitted.contains_key(&(outer, (*label).into())))
-            || index.overlapping(outer).any(|other| {
-                !match other.utf8 {
+    let wrapped: Vec<_> = output
+        .values()
+        .filter_map(|row| {
+            if row.label != "person_name" {
+                return None;
+            }
+            let outer = row.utf8;
+            let surface = source.get(outer[0]..outer[1])?;
+            let title = super::nominal_context::title_prefix(surface)?;
+            if !title.wrapped
+                || !matches!(
+                    &surface[..title.span[1]],
+                    "Madame"
+                        | "Monsieur"
+                        | "Mme"
+                        | "Mme."
+                        | "Mlle"
+                        | "Mlle."
+                        | "Mademoiselle"
+                        | "Mr"
+                        | "Mr."
+                )
+            {
+                return None;
+            }
+            let title_span = [outer[0], outer[0] + title.span[1]];
+            let name_span = [outer[0] + title.name_start, outer[1]];
+            let surname = admitted.get(&(name_span, "last_name".into()))?;
+            if !c11_surname(source.get(name_span[0]..name_span[1])?)
+                || !restoration_boundary(source, outer[0], outer[1])
+                || !restoration_boundary(source, name_span[0], name_span[1])
+                || !["person", "full_name"]
+                    .iter()
+                    .any(|label| admitted.contains_key(&(outer, (*label).into())))
+                || index.overlapping(outer).any(|other| !match other.utf8 {
                     span if span == outer => matches!(other.label.as_str(), "person" | "full_name"),
-                    span if span == title_span => matches!(other.label.as_str(), "person" | "full_name" | "first_name"),
-                    span if span == name_span => matches!(other.label.as_str(), "person" | "full_name" | "last_name"),
+                    span if span == title_span => {
+                        matches!(other.label.as_str(), "person" | "full_name" | "first_name")
+                    }
+                    span if span == name_span => {
+                        matches!(other.label.as_str(), "person" | "full_name" | "last_name")
+                    }
                     _ => false,
-                }
-            })
-            || output.values().any(|other| other.utf8 != outer && other.utf8 != name_span
-                && other.utf8[0] < outer[1] && outer[0] < other.utf8[1])
-        {
-            return None;
-        }
-        Some((outer, surname.clone()))
-    }).collect();
+                })
+                || output.values().any(|other| {
+                    other.utf8 != outer
+                        && other.utf8 != name_span
+                        && other.utf8[0] < outer[1]
+                        && outer[0] < other.utf8[1]
+                })
+            {
+                return None;
+            }
+            Some((outer, surname.clone()))
+        })
+        .collect();
     for (outer, surname) in wrapped {
         output.remove(&(outer, "person_name".into()));
         output.remove(&(surname.utf8, "person_name".into()));
@@ -865,23 +891,25 @@ fn c11_name_partition(
     // Do not reinterpret a competing admitted observation in material that
     // would be removed. Independent, wholly preserved inner components stay.
     // Each overlap must be one of the harmless cases.
-    index.overlapping(outer.utf8).all(|row| {
-        let [left, right] = row.utf8;
-        let person = matches!(row.label.as_str(), "person" | "full_name");
-        (row.utf8 == outer.utf8 && person)
-            || spans.iter().any(|span| includes(*span, row.utf8))
-            || (includes(outer.utf8, row.utf8)
-                && person
-                && spans.iter().any(|span| {
-                    let [a, b] = *span;
-                    b == right && left < a && source.get(left..a).is_some_and(title_only)
-                }))
-            || ((person || row.label == "first_name")
-                && spans.iter().any(|span| {
-                    c11_title_before(source, span[0]).is_some_and(|t| t == (left, right))
-                }))
-    })
-    .then_some(spans)
+    index
+        .overlapping(outer.utf8)
+        .all(|row| {
+            let [left, right] = row.utf8;
+            let person = matches!(row.label.as_str(), "person" | "full_name");
+            (row.utf8 == outer.utf8 && person)
+                || spans.iter().any(|span| includes(*span, row.utf8))
+                || (includes(outer.utf8, row.utf8)
+                    && person
+                    && spans.iter().any(|span| {
+                        let [a, b] = *span;
+                        b == right && left < a && source.get(left..a).is_some_and(title_only)
+                    }))
+                || ((person || row.label == "first_name")
+                    && spans.iter().any(|span| {
+                        c11_title_before(source, span[0]).is_some_and(|t| t == (left, right))
+                    }))
+        })
+        .then_some(spans)
 }
 
 /// A second route exclusively for named spans that the product already sends
@@ -1111,18 +1139,47 @@ mod tests {
     #[test]
     fn c11_wrapped_title_requires_enclosing_name_and_exact_unopposed_surname() {
         for (source, outer, title, extra, refined) in [
-            ("Madame\r\nMéral répond.", "Madame\r\nMéral", "Madame", None, true),
-            ("Monsieur\nMéral répond.", "Monsieur\nMéral", "Monsieur", None, true),
+            (
+                "Madame\r\nMéral répond.",
+                "Madame\r\nMéral",
+                "Madame",
+                None,
+                true,
+            ),
+            (
+                "Monsieur\nMéral répond.",
+                "Monsieur\nMéral",
+                "Monsieur",
+                None,
+                true,
+            ),
             ("M.\r\nMéral répond.", "M.\r\nMéral", "M.", None, false),
-            ("Madame\r\nMéral répond.", "Madame\r\nMéral", "Madame", Some("last_name"), false),
+            (
+                "Madame\r\nMéral répond.",
+                "Madame\r\nMéral",
+                "Madame",
+                Some("last_name"),
+                false,
+            ),
         ] {
             let mut rows = vec![(outer, "person", 0.9), ("Méral", "last_name", 0.9)];
-            if let Some(label) = extra { rows.push((title, label, 0.9)); }
+            if let Some(label) = extra {
+                rows.push((title, label, 0.9));
+            }
             let native = c11_native(source, &rows);
             let actual = project_c11_native_evidence(source, &native).unwrap();
-            assert_eq!(actual.values().any(|row| row.utf8 == [0, outer.len()]), !refined, "{source}");
+            assert_eq!(
+                actual.values().any(|row| row.utf8 == [0, outer.len()]),
+                !refined,
+                "{source}"
+            );
             if refined {
-                assert!(actual.values().any(|row| &source[row.utf8[0]..row.utf8[1]] == "Méral" && row.label == "last_name"));
+                assert!(
+                    actual
+                        .values()
+                        .any(|row| &source[row.utf8[0]..row.utf8[1]] == "Méral"
+                            && row.label == "last_name")
+                );
             }
         }
     }
@@ -1457,11 +1514,18 @@ mod tests {
                 rows.push(("Morval", "account_id", 0.98));
             }
             let mut events = Vec::new();
-            let projected = project_c11_native_evidence_traced(text, &c11_native(text, &rows), &mut |event| {
-                events.push(event);
-            })
-            .unwrap();
-            assert_eq!(events.iter().any(|e| e.reason == C11ProjectionReason::JoinedTypedRoles), joins, "{text}");
+            let projected =
+                project_c11_native_evidence_traced(text, &c11_native(text, &rows), &mut |event| {
+                    events.push(event);
+                })
+                .unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|e| e.reason == C11ProjectionReason::JoinedTypedRoles),
+                joins,
+                "{text}"
+            );
             if !joins {
                 continue;
             }
@@ -1480,12 +1544,14 @@ mod tests {
             };
             assert_eq!(report.entities.len() + review.pending.len(), 1);
             let original = (*report).clone();
-            report.resolve_export_review(
-                text.as_bytes(),
-                &review,
-                &vec![ReviewDecision::Automatic; review.pending.len()],
-                &original,
-            ).unwrap();
+            report
+                .resolve_export_review(
+                    text.as_bytes(),
+                    &review,
+                    &vec![ReviewDecision::Automatic; review.pending.len()],
+                    &original,
+                )
+                .unwrap();
             let output = session.rewrite(text.as_bytes(), *report).unwrap();
             let rendered = std::str::from_utf8(&output.bytes).unwrap();
             let start = text.find("Éloane").unwrap();
@@ -1494,7 +1560,10 @@ mod tests {
             assert!(rendered.ends_with(&text[end..]), "{text}");
             assert_eq!(output.replacement_spans().len(), 1);
             assert!(!rendered.contains("Éloane") && !rendered.contains("Morval"));
-            assert_eq!(output.restore(rendered).plain_text.as_bytes(), text.as_bytes());
+            assert_eq!(
+                output.restore(rendered).plain_text.as_bytes(),
+                text.as_bytes()
+            );
         }
     }
 

@@ -155,7 +155,10 @@ fn tie(text: &str, key_: &str, written: &[ByteSpan], multiword: &[ByteSpan]) -> 
         .is_some_and(|share| share >= GENDER_SHARE || share <= 1.0 - GENDER_SHARE);
     let (mut bare, mut alone) = (0usize, 0usize);
     for span in written {
-        if multiword.iter().any(|w| w.start <= span.start && span.end <= w.end) {
+        if multiword
+            .iter()
+            .any(|w| w.start <= span.start && span.end <= w.end)
+        {
             continue;
         }
         alone += 1;
@@ -299,8 +302,7 @@ pub(in crate::txt) fn bases(
                 for k in &members {
                     values.push(derive(base, root, k)?);
                 }
-                let distinct: BTreeSet<_> =
-                    values.iter().map(|v| lexical_canonical(v)).collect();
+                let distinct: BTreeSet<_> = values.iter().map(|v| lexical_canonical(v)).collect();
                 (distinct.len() == values.len() && values.iter().all(|v| open(v, &taken)))
                     .then_some(values)
             });
@@ -336,11 +338,7 @@ pub(super) fn strip_accents(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        super::admission::admit,
-        super::seeds::tests::evidence,
-        *,
-    };
+    use super::{super::admission::admit, super::seeds::tests::evidence, *};
 
     fn role(text: &str, seen: &[(&str, f32)], name: &str) -> Role {
         let admission = admit(text, &evidence(text, seen), &[]).unwrap();
@@ -349,7 +347,10 @@ mod tests {
         assert_eq!(lower.len(), text.len());
         let spans: Vec<ByteSpan> = lower
             .match_indices(&word)
-            .map(|(start, found)| ByteSpan { start, end: start + found.len() })
+            .map(|(start, found)| ByteSpan {
+                start,
+                end: start + found.len(),
+            })
             .collect();
         let written = BTreeMap::from([(key(name), spans)]);
         roles(text, &admission, &written)[&key(name)]
@@ -374,8 +375,14 @@ mod tests {
         assert_eq!(map[&key("Pauline")], Role::Given(Gender::Feminine));
         // Capitals everywhere say nothing: positions decide.
         let text = "PAULINE XYZOR signe.";
-        assert_eq!(role(text, &[("PAULINE XYZOR", 0.9)], "Pauline"), Role::Given(Gender::Feminine));
-        assert_eq!(role(text, &[("PAULINE XYZOR", 0.9)], "Xyzor"), Role::Surname);
+        assert_eq!(
+            role(text, &[("PAULINE XYZOR", 0.9)], "Pauline"),
+            Role::Given(Gender::Feminine)
+        );
+        assert_eq!(
+            role(text, &[("PAULINE XYZOR", 0.9)], "Xyzor"),
+            Role::Surname
+        );
     }
 
     #[test]
@@ -394,35 +401,62 @@ mod tests {
             assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
         }
         // After a capitalized particle it is still a surname, drawn from a bound pool.
-        assert_eq!(role("Mme Le Xxxx signe.", &[], "Xxxx"), Role::Bound(Particle::Le));
+        assert_eq!(
+            role("Mme Le Xxxx signe.", &[], "Xxxx"),
+            Role::Bound(Particle::Le)
+        );
     }
 
     #[test]
     fn a_surname_mostly_written_after_a_capitalized_particle_is_bound_to_it() {
-        for text in ["Mme Le Xxxx signe.", "Mme LE XXXX signe.", "Mme Le Xxxx signe. Mme Le Xxxx répond. M. Xxxx."] {
+        for text in [
+            "Mme Le Xxxx signe.",
+            "Mme LE XXXX signe.",
+            "Mme Le Xxxx signe. Mme Le Xxxx répond. M. Xxxx.",
+        ] {
             assert_eq!(role(text, &[], "Xxxx"), Role::Bound(Particle::Le), "{text}");
         }
-        assert_eq!(role("Mme La Xxxx signe.", &[], "Xxxx"), Role::Bound(Particle::La));
+        assert_eq!(
+            role("Mme La Xxxx signe.", &[], "Xxxx"),
+            Role::Bound(Particle::La)
+        );
         // Half is not a majority.
-        assert_eq!(role("Mme Le Xxxx signe. M. Xxxx répond.", &[], "Xxxx"), Role::Surname);
+        assert_eq!(
+            role("Mme Le Xxxx signe. M. Xxxx répond.", &[], "Xxxx"),
+            Role::Surname
+        );
         // Not a majority: the plain reservoir.
-        assert_eq!(role("Mme Le Xxxx signe. M. Xxxx et Mme Xxxx.", &[], "Xxxx"), Role::Surname);
+        assert_eq!(
+            role("Mme Le Xxxx signe. M. Xxxx et Mme Xxxx.", &[], "Xxxx"),
+            Role::Surname
+        );
         // An article is never a particle: lowercase, or not right before the name.
-        for text in ["M. le Xxxx signe.", "Mme Xxxx signe. Le juge Xxxx statue.", "Le\nXxxx a signé. M. Xxxx."] {
+        for text in [
+            "M. le Xxxx signe.",
+            "Mme Xxxx signe. Le juge Xxxx statue.",
+            "Le\nXxxx a signé. M. Xxxx.",
+        ] {
             assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
         }
-        assert_eq!(role("Le juge Xxxx statue.", &[("Xxxx", 0.9)], "Xxxx"), Role::Surname);
+        assert_eq!(
+            role("Le juge Xxxx statue.", &[("Xxxx", 0.9)], "Xxxx"),
+            Role::Surname
+        );
     }
 
     #[test]
     fn a_tie_goes_to_the_given_name_of_a_known_gender_written_mostly_alone() {
         // One position each way, then two bare occurrences alone.
-        let text = "Mme Rose Pauline et Pauline Gaillard signent. Pauline répond. Pauline conteste.";
+        let text =
+            "Mme Rose Pauline et Pauline Gaillard signent. Pauline répond. Pauline conteste.";
         let (admission, written) = {
             let admission = admit(text, &evidence(text, &[]), &[]).unwrap();
             let spans: Vec<ByteSpan> = text
                 .match_indices("Pauline")
-                .map(|(start, found)| ByteSpan { start, end: start + found.len() })
+                .map(|(start, found)| ByteSpan {
+                    start,
+                    end: start + found.len(),
+                })
                 .collect();
             (admission, BTreeMap::from([(key("Pauline"), spans)]))
         };
@@ -430,13 +464,21 @@ mod tests {
         assert_eq!(map[&key("Pauline")], Role::Given(Gender::Feminine));
         // The same tie, with the lone occurrences written right after "Madame".
         let text = "Mme Rose Pauline et Pauline Zentil et Pauline Qorvex et Pauline Xyzor signent. Madame Pauline répond. Madame Pauline conteste.";
-        assert_eq!(role(text, &[], "Pauline"), Role::Ambivalent(Gender::Feminine));
+        assert_eq!(
+            role(text, &[], "Pauline"),
+            Role::Ambivalent(Gender::Feminine)
+        );
         // No tie: nothing changes, however many bare occurrences stand alone.
-        let text = "Mme Rose Pauline et Mme Jeanne Pauline signent. Pauline répond. Pauline conteste.";
+        let text =
+            "Mme Rose Pauline et Mme Jeanne Pauline signent. Pauline répond. Pauline conteste.";
         assert_eq!(role(text, &[], "Pauline"), Role::Surname);
         // A name of unknown gender never takes this path.
-        let text = "Mme Rose Camille et Camille Gaillard signent. Camille répond. Camille conteste.";
-        assert!(matches!(role(text, &[], "Camille"), Role::Ambivalent(_) | Role::Given(_)));
+        let text =
+            "Mme Rose Camille et Camille Gaillard signent. Camille répond. Camille conteste.";
+        assert!(matches!(
+            role(text, &[], "Camille"),
+            Role::Ambivalent(_) | Role::Given(_)
+        ));
     }
 
     #[test]
@@ -456,9 +498,12 @@ mod tests {
     #[test]
     fn a_family_takes_a_base_able_to_render_every_spelling() {
         const POOL: &[&str] = &["Martin", "Gérard", "Benoît"];
-        let roles: BTreeMap<_, _> = [("hervé", Role::Ambivalent(Gender::Masculine)), ("herve", Role::Ambivalent(Gender::Masculine))]
-            .map(|(k, r)| (k.to_owned(), r))
-            .into();
+        let roles: BTreeMap<_, _> = [
+            ("hervé", Role::Ambivalent(Gender::Masculine)),
+            ("herve", Role::Ambivalent(Gender::Masculine)),
+        ]
+        .map(|(k, r)| (k.to_owned(), r))
+        .into();
         let attached: BTreeMap<_, _> = [("herve".to_owned(), "hervé".to_owned())].into();
         let choose = |free: fn(&str) -> bool| {
             let none = BTreeMap::new();

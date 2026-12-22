@@ -12,8 +12,7 @@ use super::{
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
-    tokens,
-    variants,
+    tokens, variants,
 };
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
@@ -133,10 +132,7 @@ fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
 }
 
 /// Ranges found by rules that do not depend on the model.
-fn independent_spans(
-    text: &str,
-    standard: &DetectionReport,
-) -> Result<Vec<ByteSpan>, TxtError> {
+fn independent_spans(text: &str, standard: &DetectionReport) -> Result<Vec<ByteSpan>, TxtError> {
     let iban = rules::iban_amount_boundaries(text)?;
     let (verified, suspicious) = rules::account_identifiers(text, &iban);
     Ok(rules::detections_observed(text, None)
@@ -159,13 +155,9 @@ fn independent_spans(
 fn identifier_shaped(surface: &str) -> bool {
     let domain = || {
         !surface.contains(char::is_whitespace)
-            && surface
-                .split('.')
-                .collect::<Vec<_>>()
-                .windows(2)
-                .any(|w| {
-                    w[0].ends_with(char::is_alphanumeric) && w[1].starts_with(char::is_lowercase)
-                })
+            && surface.split('.').collect::<Vec<_>>().windows(2).any(|w| {
+                w[0].ends_with(char::is_alphanumeric) && w[1].starts_with(char::is_lowercase)
+            })
     };
     surface.chars().any(|c| c.is_numeric() || c == '@')
         || surface.contains("://")
@@ -253,8 +245,13 @@ fn list_dates_left_in_clear(
         let dated = born
             || matches!(
                 row.raw.label.as_str(),
-                "sensitive_date" | "document_date" | "expiration_date" | "transaction_date"
-                    | "date" | "date_time" | "time"
+                "sensitive_date"
+                    | "document_date"
+                    | "expiration_date"
+                    | "transaction_date"
+                    | "date"
+                    | "date_time"
+                    | "time"
             );
         let left = row.disposition == NemoDisposition::PreservedHybridTemporal
             || dated && row.disposition == NemoDisposition::PreservedByProfile;
@@ -348,7 +345,9 @@ fn replace_kept(
                         .any(|other| overlaps(other, *s))
             })
             .collect();
-        policy.kept.retain(|k| !chosen.iter().any(|&s| overlaps(s, k.0)));
+        policy
+            .kept
+            .retain(|k| !chosen.iter().any(|&s| overlaps(s, k.0)));
         for span in chosen {
             policy.uncertified.push(span);
             policy.masked.push(span);
@@ -364,7 +363,11 @@ fn replace_kept(
     standard.entities.sort_by_key(Detection::span);
 }
 
-fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<Computed, TxtError> {
+fn compute(
+    input: &[u8],
+    report: &DetectionReport,
+    applied: &Applied,
+) -> Result<Computed, TxtError> {
     let (text, _) = decode(input)?;
     let evidence = report.c11_functional_nominal();
     if !evidence.is_available() {
@@ -413,15 +416,14 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         .retain(|span, _| !split.contains(span));
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
-    let mut policy =
-        standard_policy::apply(
-            text,
-            &mut standard,
-            &independent,
-            &occurrences,
-            &split_rows,
-            &applied.values,
-        );
+    let mut policy = standard_policy::apply(
+        text,
+        &mut standard,
+        &independent,
+        &occurrences,
+        &split_rows,
+        &applied.values,
+    );
     // What a temporal certificate leaves in clear is listed too.
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
@@ -442,7 +444,9 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
                 *forms.entry(&text[span.start..span.end]).or_default() += 1;
             }
             // The smallest of the most frequent forms, for a stable display.
-            let best = forms.iter().max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
+            let best = forms
+                .iter()
+                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
             best.map(|(form, _)| (key.clone(), (*form).to_owned()))
         })
         .collect();
@@ -631,14 +635,13 @@ impl Computed {
                             .iter()
                             .filter(holds)
                             .any(|o| !o.proven_compound),
-                    occurrences: self.occurrences.iter().filter(holds).map(|o| o.span).collect(),
-                    origins: self
-                        .origins
-                        .get(k)
-                        .into_iter()
-                        .flatten()
-                        .copied()
+                    occurrences: self
+                        .occurrences
+                        .iter()
+                        .filter(holds)
+                        .map(|o| o.span)
                         .collect(),
+                    origins: self.origins.get(k).into_iter().flatten().copied().collect(),
                     common_word: super::lexicon::is_common_word(k),
                     listed_given_name: super::lexicon::female_share(k).is_some(),
                     attached_to: self.attached.get(k).and_then(|root| self.id(root)),
@@ -902,9 +905,11 @@ pub fn prepare_export(
     source.entities.sort_by_key(Detection::span);
     staged.resolve_export_review(input, &normal_plan, other, &source)?;
     // A temporal certificate is not an export-guard exemption.
-    for proof in report.nemo_product_observations().iter().filter(|row| {
-        row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
-    }) {
+    for proof in report
+        .nemo_product_observations()
+        .iter()
+        .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
+    {
         let span = ByteSpan {
             start: proof.raw.start,
             end: proof.raw.end,
@@ -916,7 +921,11 @@ pub fn prepare_export(
             .slots
             .iter()
             .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
-            || computed.policy.uncertified.iter().any(|&s| overlaps(s, span))
+            || computed
+                .policy
+                .uncertified
+                .iter()
+                .any(|&s| overlaps(s, span))
         {
             continue;
         }
@@ -935,11 +944,7 @@ pub fn prepare_export(
     Ok(staged)
 }
 
-#[cfg(all(
-    test,
-    feature = "nemo-replay",
-    feature = "identity-diagnostics"
-))]
+#[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]
 mod tests {
     use super::*;
     use crate::nemo_replay::c11_archive::replay_c11_hybrid_before_s2;
@@ -958,8 +963,7 @@ mod tests {
         }))
         .unwrap();
         let session = TxtSession::with_seed([7; 32]);
-        let report =
-            replay_c11_hybrid_before_s2(text.as_bytes(), &archive, &session, &[]).unwrap();
+        let report = replay_c11_hybrid_before_s2(text.as_bytes(), &archive, &session, &[]).unwrap();
         let report = prepare_export(&session, text.as_bytes(), &report, &[], &[]).unwrap();
         (session, report)
     }
@@ -983,18 +987,24 @@ mod tests {
             let output = String::from_utf8(result.bytes.clone()).unwrap();
             assert!(!output.to_lowercase().contains("xzarvec"), "{text}");
             assert!(output.contains("Le juge statue."), "{text}");
-            let bound = text.matches("Le Xzarvec").count() + text.matches("LE XZARVEC").count() > text.matches("Xzarvec").count() / 2;
+            let bound = text.matches("Le Xzarvec").count() + text.matches("LE XZARVEC").count()
+                > text.matches("Xzarvec").count() / 2;
             let after: Vec<&str> = output
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .windows(2)
-                .filter(|pair| pair[0].eq_ignore_ascii_case("le") && pair[0] != "le" && pair[1] != "juge")
+                .filter(|pair| {
+                    pair[0].eq_ignore_ascii_case("le") && pair[0] != "le" && pair[1] != "juge"
+                })
                 .map(|pair| pair[1].trim_end_matches(['.', ',']))
                 .collect();
             if bound {
                 assert!(!after.is_empty(), "{text}");
                 for word in &after {
-                    assert!(LE.iter().any(|n| n.eq_ignore_ascii_case(word)), "{text}: {word}");
+                    assert!(
+                        LE.iter().any(|n| n.eq_ignore_ascii_case(word)),
+                        "{text}: {word}"
+                    );
                 }
             }
             assert_eq!(result.restore(&output).plain_text, text, "{text}");
@@ -1057,7 +1067,10 @@ mod tests {
             plan: std::sync::Arc::new(altered),
             state,
         });
-        let error = session.rewrite(TEXT.as_bytes(), report).map(|_| ()).unwrap_err();
+        let error = session
+            .rewrite(TEXT.as_bytes(), report)
+            .map(|_| ())
+            .unwrap_err();
         assert_eq!(error, TxtError::NameResidual);
         assert_eq!(error.code(), "name_residual");
     }

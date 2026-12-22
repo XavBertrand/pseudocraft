@@ -389,7 +389,10 @@ pub(super) struct ContextualStatus {
     #[serde(rename = "namesDictionaryAvailable")]
     names_dictionary_available: bool,
     /// The saved detector is not part of this build.
-    #[serde(rename = "detectorUnavailable", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        rename = "detectorUnavailable",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     detector_unavailable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,

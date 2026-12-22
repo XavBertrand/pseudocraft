@@ -105,12 +105,7 @@ impl BoundaryRuntime {
 
     /// One already bounded text window, with explicit ordered native queries.
     /// No implicit truncation, no label mapping, no fallback on failure.
-    pub fn extract(
-        &self,
-        source: &str,
-        labels: &[String],
-        threshold: f32,
-    ) -> Result<EntityMap> {
+    pub fn extract(&self, source: &str, labels: &[String], threshold: f32) -> Result<EntityMap> {
         if source.is_empty()
             || source.contains('\0')
             || labels.is_empty()

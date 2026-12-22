@@ -10,21 +10,53 @@ use std::collections::BTreeMap;
 use time::{Date, Duration, Month};
 
 const PLACE_HEADS: &[&str] = &[
-    "Val", "Mont", "Roc", "Bel", "Clair", "Font", "Grand", "Haut", "Bois", "Pré", "Aigue",
-    "Combe", "Puy",
+    "Val", "Mont", "Roc", "Bel", "Clair", "Font", "Grand", "Haut", "Bois", "Pré", "Aigue", "Combe",
+    "Puy",
 ];
 const PLACE_TAILS: &[&str] = &[
-    "brume", "fauve", "lune", "rive", "ormel", "serein", "givre", "ardoise", "louvel",
-    "cerisaie", "bruyant", "vermeil", "doré",
+    "brume", "fauve", "lune", "rive", "ormel", "serein", "givre", "ardoise", "louvel", "cerisaie",
+    "bruyant", "vermeil", "doré",
 ];
 const STREET_NAMES: &[&str] = &[
-    "Aulnes", "Brumes", "Cèdres", "Dunes", "Érables", "Fougères", "Genêts", "Hêtres", "Iris",
-    "Jardins", "Lierres", "Mésanges", "Noyers", "Ormes", "Peupliers", "Saules", "Tilleuls",
+    "Aulnes",
+    "Brumes",
+    "Cèdres",
+    "Dunes",
+    "Érables",
+    "Fougères",
+    "Genêts",
+    "Hêtres",
+    "Iris",
+    "Jardins",
+    "Lierres",
+    "Mésanges",
+    "Noyers",
+    "Ormes",
+    "Peupliers",
+    "Saules",
+    "Tilleuls",
 ];
 const ORGANIZATION_NAMES: &[&str] = &[
-    "Alvéane", "Borvélis", "Cyrvenne", "Dorvance", "Elvorine", "Falmyre", "Gavrielle",
-    "Hestaval", "Ivrande", "Jorvelle", "Kerbrune", "Lysandre", "Morvane", "Nervalis",
-    "Ombreval", "Pervenche", "Quérial", "Rovélane", "Sylvarène", "Tervigne",
+    "Alvéane",
+    "Borvélis",
+    "Cyrvenne",
+    "Dorvance",
+    "Elvorine",
+    "Falmyre",
+    "Gavrielle",
+    "Hestaval",
+    "Ivrande",
+    "Jorvelle",
+    "Kerbrune",
+    "Lysandre",
+    "Morvane",
+    "Nervalis",
+    "Ombreval",
+    "Pervenche",
+    "Quérial",
+    "Rovélane",
+    "Sylvarène",
+    "Tervigne",
 ];
 /// Codes which name no French department.
 const DEPARTMENT_CODES: &[&str] = &["96", "99", "00", "979", "980", "989", "990", "995"];
@@ -91,7 +123,9 @@ fn capital(word: &str) -> String {
 }
 
 fn sigle(surface: &str) -> bool {
-    let mut parts = surface.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
+    let mut parts = surface
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|p| !p.is_empty());
     parts.clone().next().is_some()
         && parts.all(|p| p.chars().count() <= 4 && p.chars().all(|c| !c.is_lowercase()))
 }
@@ -121,7 +155,10 @@ fn organization(surface: &str, base: &str, number: u64) -> String {
 
 /// The number changes with the surface's own, the way word stays.
 fn street(surface: &str, base: &str, number: u64) -> Result<String, TxtError> {
-    let digits = surface.len() - surface.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let digits = surface.len()
+        - surface
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
     let way = way_end(surface).ok_or(TxtError::InvalidPseudonymSurface)?;
     let end = way;
     let mut lead = surface[..end].to_owned();
@@ -137,7 +174,10 @@ fn street(surface: &str, base: &str, number: u64) -> Result<String, TxtError> {
     let rest = &surface[end..];
     let blank = &rest[..rest.len() - rest.trim_start().len()];
     let blank = if blank.contains('\n') { blank } else { " " };
-    Ok(format!("{lead}{blank}{}", style(rest, &format!("des {base}"))))
+    Ok(format!(
+        "{lead}{blank}{}",
+        style(rest, &format!("des {base}"))
+    ))
 }
 
 /// Digits derived from the key alone, so every separator keeps the same number.
@@ -159,7 +199,11 @@ fn case_number(seed: &[u8; 32], surface: &str, key: &str) -> String {
                 return char::from(b'0' + (draw % 10) as u8);
             }
             let letter = char::from(SIGLE_LETTERS[(draw % SIGLE_LETTERS.len() as u64) as usize]);
-            if c.is_ascii_lowercase() { letter.to_ascii_lowercase() } else { letter }
+            if c.is_ascii_lowercase() {
+                letter.to_ascii_lowercase()
+            } else {
+                letter
+            }
         })
         .collect()
 }
@@ -177,7 +221,8 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         .ok()
         .and_then(|d| Date::from_calendar_date(year, month, d).ok())
         .ok_or(TxtError::Integrity)?;
-    let first = Date::from_calendar_date(year, Month::January, 1).map_err(|_| TxtError::Integrity)?;
+    let first =
+        Date::from_calendar_date(year, Month::January, 1).map_err(|_| TxtError::Integrity)?;
     let length = u64::from(time::util::days_in_year(year));
     let mut shifted = first + Duration::days((number % length) as i64);
     if shifted == date {
@@ -203,7 +248,10 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         .find(|w| w.chars().count() > 1 && !matches!(*w, "er"));
     if let Some(word) = word {
         let new = months[usize::from(u8::from(shifted.month())) - 1];
-        let day = surface.len() - surface.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let day = surface.len()
+            - surface
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .len();
         let month_at = surface.find(word).ok_or(TxtError::Integrity)?;
         let rest = &surface[month_at + word.len()..];
         return Ok(format!(
@@ -215,7 +263,9 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         ));
     }
     // A two-digit year keeps its writing.
-    let mut runs = surface.split(|c: char| !c.is_ascii_digit()).filter(|r| !r.is_empty());
+    let mut runs = surface
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|r| !r.is_empty());
     let (d, m) = (
         runs.next().ok_or(TxtError::InvalidPseudonymSurface)?,
         runs.next().ok_or(TxtError::InvalidPseudonymSurface)?,
@@ -245,7 +295,11 @@ pub(super) fn assign(
         let surface = slot.span.slice(text)?;
         let category = slot.kind.category();
         let dict_key: Key = (category, surface.to_owned());
-        if let Some(known) = dict.values.get(&dict_key).or_else(|| dict.forward.get(&dict_key)) {
+        if let Some(known) = dict
+            .values
+            .get(&dict_key)
+            .or_else(|| dict.forward.get(&dict_key))
+        {
             emitted.insert(slot.span, known.clone());
             continue;
         }
@@ -274,9 +328,11 @@ pub(super) fn assign(
                 ValueKind::Organization => organization(surface, &words, shared),
                 ValueKind::DepartmentCode | ValueKind::PostalCode => words.clone(),
                 ValueKind::CaseId => case_number(seed, surface, &words),
-                ValueKind::BirthDate | ValueKind::Date => {
-                    birth_date(surface, &slot.key, words.parse().map_err(|_| TxtError::Integrity)?)?
-                }
+                ValueKind::BirthDate | ValueKind::Date => birth_date(
+                    surface,
+                    &slot.key,
+                    words.parse().map_err(|_| TxtError::Integrity)?,
+                )?,
             };
             // Two writings which render alike still restore apart.
             if fixed.is_some() && attempt > 0 {

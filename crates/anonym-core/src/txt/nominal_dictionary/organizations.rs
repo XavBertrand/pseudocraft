@@ -5,19 +5,53 @@ use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
 
 const TYPES: [&str; 26] = [
-    "école", "collège", "lycée", "université", "crèche", "clinique", "hôpital", "cabinet",
-    "étude", "société", "entreprise", "association", "club", "assurance", "mutuelle", "banque",
-    "agence", "syndic", "ecole", "college", "foyer", "centre", "médiation", "régiment",
-    "programme", "dispositif",
+    "école",
+    "collège",
+    "lycée",
+    "université",
+    "crèche",
+    "clinique",
+    "hôpital",
+    "cabinet",
+    "étude",
+    "société",
+    "entreprise",
+    "association",
+    "club",
+    "assurance",
+    "mutuelle",
+    "banque",
+    "agence",
+    "syndic",
+    "ecole",
+    "college",
+    "foyer",
+    "centre",
+    "médiation",
+    "régiment",
+    "programme",
+    "dispositif",
 ];
 /// Legal forms are types only when written in capitals: "sa" is a possessive.
 const FORMS: [&str; 13] = [
-    "SELARL", "SCP", "SELAS", "SARL", "SAS", "SA", "SCI", "EURL", "EHPAD", "CMP", "CMPP", "CHU", "CH",
+    "SELARL", "SCP", "SELAS", "SARL", "SAS", "SA", "SCI", "EURL", "EHPAD", "CMP", "CMPP", "CHU",
+    "CH",
 ];
 const NATIONAL: [&str; 14] = [
-    "caf", "cpam", "urssaf", "pole emploi", "france travail", "education nationale",
-    "barreau", "securite sociale", "banque de france", "tresor public", "la poste",
-    "assurance maladie", "france", "cpam de",
+    "caf",
+    "cpam",
+    "urssaf",
+    "pole emploi",
+    "france travail",
+    "education nationale",
+    "barreau",
+    "securite sociale",
+    "banque de france",
+    "tresor public",
+    "la poste",
+    "assurance maladie",
+    "france",
+    "cpam de",
 ];
 const PARTICLES: [&str; 9] = ["de", "des", "du", "d", "la", "le", "les", "et", "l"];
 
@@ -83,8 +117,7 @@ fn introduces(gap: &str) -> bool {
 
 /// Between a type and its name, one line break is allowed, never a blank line.
 fn reaches(gap: &str) -> bool {
-    gap.matches('\n').count() <= 1
-        && introduces(&gap.replace("\r\n", " ").replace('\n', " "))
+    gap.matches('\n').count() <= 1 && introduces(&gap.replace("\r\n", " ").replace('\n', " "))
 }
 
 pub(super) struct Organizations {
@@ -158,7 +191,10 @@ pub(super) fn find(
             .take_while(|&i| words[i].start < span.end)
             .collect();
         // A row naming a type was handled above.
-        if inside.iter().any(|&i| is_type(&text[words[i].start..words[i].end])) {
+        if inside
+            .iter()
+            .any(|&i| is_type(&text[words[i].start..words[i].end]))
+        {
             continue;
         }
         let Some(&first) = inside.iter().find(|&&i| {
@@ -179,7 +215,10 @@ pub(super) fn find(
     // What the user declared is one, whatever the word lists say.
     let declared: BTreeSet<String> = declared
         .iter()
-        .filter_map(|&span| text.get(span.start..span.end).map(|s| (places::key(s), span)))
+        .filter_map(|&span| {
+            text.get(span.start..span.end)
+                .map(|s| (places::key(s), span))
+        })
         .map(|(key, span)| {
             seeds.entry(key.clone()).or_insert(span);
             key
@@ -195,7 +234,10 @@ pub(super) fn find(
     let mut keys: Vec<_> = seeds.keys().cloned().collect();
     keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
     // Only a word opening the key can open an occurrence.
-    let heads: Vec<String> = words.iter().map(|w| places::key(&text[w.start..w.end])).collect();
+    let heads: Vec<String> = words
+        .iter()
+        .map(|w| places::key(&text[w.start..w.end]))
+        .collect();
     for key in keys {
         let count = key.split(' ').count();
         let asserted = declared.contains(&key);
@@ -220,7 +262,9 @@ pub(super) fn find(
                 start: words[at].start,
                 end,
             };
-            if taken.iter().any(|t: &ByteSpan| t.start < span.end && span.start < t.end)
+            if taken
+                .iter()
+                .any(|t: &ByteSpan| t.start < span.end && span.start < t.end)
             {
                 continue;
             }
@@ -260,13 +304,25 @@ mod tests {
     #[test]
     fn the_proper_name_after_a_type_is_found_everywhere() {
         for (text, expected) in [
-            ("Au lycée Zarvil hier. Zarvil confirme.", vec!["Zarvil", "Zarvil"]),
+            (
+                "Au lycée Zarvil hier. Zarvil confirme.",
+                vec!["Zarvil", "Zarvil"],
+            ),
             ("La SELARL BQ-ZT écrit.", vec!["BQ-ZT"]),
             ("Son assurance VORTAL répond.", vec!["VORTAL"]),
             ("L'association Lueur Xamir agit.", vec!["Lueur Xamir"]),
-            ("Le cabinet Durvane & Osmin plaide.", vec!["Durvane & Osmin"]),
-            ("Suivi au CMP Zarvil et au foyer Osmin.", vec!["Zarvil", "Osmin"]),
-            ("La médiation Xamir du 3e régiment Ortavel.", vec!["Xamir", "Ortavel"]),
+            (
+                "Le cabinet Durvane & Osmin plaide.",
+                vec!["Durvane & Osmin"],
+            ),
+            (
+                "Suivi au CMP Zarvil et au foyer Osmin.",
+                vec!["Zarvil", "Osmin"],
+            ),
+            (
+                "La médiation Xamir du 3e régiment Ortavel.",
+                vec!["Xamir", "Ortavel"],
+            ),
         ] {
             assert_eq!(found(text), expected, "{text}");
         }

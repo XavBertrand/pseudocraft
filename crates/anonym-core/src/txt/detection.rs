@@ -308,7 +308,12 @@ pub(super) fn detect_with_policy(
                 report.c11_functional_nominal = functional_nominal.into();
             }
             if !lexical {
-                super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
+                super::nemo_identity::assign_established_people(
+                    text,
+                    &protected,
+                    history,
+                    &mut report,
+                );
                 if let Some(history) = history {
                     suggest_nemo_history(text, &protected, history, &mut report);
                 }

@@ -78,7 +78,10 @@ fn a_birth_date_is_replaced_in_every_writing_and_keeps_its_year() {
         text,
         &[("12/04/2012", "date_of_birth"), ("14/05/2012", "date")],
     );
-    gone(&out.output, &["12/04/2012", "12 avril 2012", "12/04/12", "Nantes", "(44)"]);
+    gone(
+        &out.output,
+        &["12/04/2012", "12 avril 2012", "12/04/12", "Nantes", "(44)"],
+    );
     kept(&out.output, &["Audience du 14/05/2012", "Né le ", "/2012"]);
     assert_eq!(out.questions, 0, "{}", out.output);
 }
@@ -86,7 +89,10 @@ fn a_birth_date_is_replaced_in_every_writing_and_keeps_its_year() {
 #[test]
 fn a_birth_marker_stops_at_the_end_of_its_sentence() {
     let text = "Né à Brest. Il signe le 12 mai 2023.\n";
-    kept(&export(&mut session(), text, &[]).output, &["Il signe le 12 mai 2023."]);
+    kept(
+        &export(&mut session(), text, &[]).output,
+        &["Il signe le 12 mai 2023."],
+    );
 }
 
 #[test]
@@ -124,10 +130,17 @@ fn a_town_keeps_one_pseudonym_across_its_writings_and_the_seats() {
     let mut session = session();
     let out = export(&mut session, text, &[]);
     gone(&out.output, &["Brieuc", "BRIEUC"]);
-    kept(&out.output, &["Tribunal judiciaire de ", "barreau de ", "St "]);
+    kept(
+        &out.output,
+        &["Tribunal judiciaire de ", "barreau de ", "St "],
+    );
     let report = inspected(&session, text, &[]);
     let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
-    assert!(plan.values.iter().all(|v| v.kind == ValueKind::Place && v.key == "saint brieuc"));
+    assert!(
+        plan.values
+            .iter()
+            .all(|v| v.kind == ValueKind::Place && v.key == "saint brieuc")
+    );
     assert_eq!(plan.values.len(), 4);
     // A second document of the case keeps the same replacements.
     assert_eq!(export(&mut session, text, &[]).output, out.output);
@@ -158,7 +171,14 @@ fn a_case_number_reads_the_same_whatever_its_separator() {
     let out = export(&mut session(), text, &[]);
     gone(&out.output, &["23/04567", "23.04567"]);
     kept(&out.output, &["3/4 du total", "le 12/05."]);
-    let number = out.output.split("RG ").nth(1).unwrap().split(' ').next().unwrap();
+    let number = out
+        .output
+        .split("RG ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap();
     kept(&out.output, &[&number.replace('/', ".")]);
 }
 
@@ -196,7 +216,13 @@ fn ordinary_model_rows_stay_in_clear_and_an_identifier_stays_protected() {
             ("pere.zorvil@exemple.invalid", "email"),
         ],
     );
-    kept(&out.output, &["Le père envoie un sms et un mail du 4 août avant noël.", "le 119."]);
+    kept(
+        &out.output,
+        &[
+            "Le père envoie un sms et un mail du 4 août avant noël.",
+            "le 119.",
+        ],
+    );
     gone(&out.output, &["pere.zorvil@exemple.invalid"]);
     assert_eq!(out.questions, 0, "{}", out.output);
 }
@@ -208,7 +234,10 @@ fn an_organization_keeps_its_type_word_and_one_pseudonym() {
                 La CAF et la CPAM aussi. Un lycée militaire et la société en difficulté.\n";
     let mut session = session();
     let out = export(&mut session, text, &[]);
-    gone(&out.output, &["Zarvil", "BQ-ZT", "VORTAL", "Lueur", "Xamir"]);
+    gone(
+        &out.output,
+        &["Zarvil", "BQ-ZT", "VORTAL", "Lueur", "Xamir"],
+    );
     kept(
         &out.output,
         &[
@@ -234,7 +263,10 @@ fn a_person_and_a_town_inside_an_organization_keep_their_own_pseudonym() {
         .iter()
         .map(|v| (v.kind, v.key.as_str()))
         .collect();
-    assert!(values.contains(&(ValueKind::Organization, "ostrel")), "{values:?}");
+    assert!(
+        values.contains(&(ValueKind::Organization, "ostrel")),
+        "{values:?}"
+    );
     assert_eq!(values.iter().filter(|v| v.0 == ValueKind::Place).count(), 2);
     assert!(!values.iter().any(|v| v.1.contains("qorvex")), "{values:?}");
 }
@@ -279,7 +311,10 @@ fn a_birth_date_as_documents_write_it_is_replaced() {
         assert_eq!(out.questions, 0, "{}", out.output);
     }
     let text = "Né le 4 aout 2007. Le 4 août 2007 reste noté.\n";
-    gone(&export(&mut session(), text, &[]).output, &["4 aout", "4 août"]);
+    gone(
+        &export(&mut session(), text, &[]).output,
+        &["4 aout", "4 août"],
+    );
 }
 
 #[test]
@@ -312,9 +347,10 @@ fn a_date_which_is_no_birth_date_stays_as_written() {
         let (standard, _) =
             super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
         assert!(
-            !standard.identifier_reviews().iter().any(|d| {
-                text[d.span().start..d.span().end].contains("20")
-            }),
+            !standard
+                .identifier_reviews()
+                .iter()
+                .any(|d| { text[d.span().start..d.span().end].contains("20") }),
             "{text}"
         );
     }
@@ -408,8 +444,9 @@ fn an_admitted_organization_written_without_capital_is_not_lost() {
         &[],
     );
     gone(&out.output, &["Orvane", "orvane"]);
-    assert!(listed("La société Orvane répond. Chez orvane aussi.\n")
-        .contains(&"orvane".to_owned()));
+    assert!(
+        listed("La société Orvane répond. Chez orvane aussi.\n").contains(&"orvane".to_owned())
+    );
 }
 
 #[test]
@@ -441,13 +478,20 @@ fn common_forms_of_a_birth_marker_are_read() {
         "Née dans le Finistère le 3 mars 1981.\n",
         "Né à l'hôpital de Quimper le 3 mars 1981.\n",
     ] {
-        gone(&export(&mut session(), text, &[]).output, &["le 3 mars", ": 3 mars"]);
+        gone(
+            &export(&mut session(), text, &[]).output,
+            &["le 3 mars", ": 3 mars"],
+        );
     }
     let session = session();
     let report = inspected(&session, "Née le trois mars 1981.\n", &[]);
-    let (standard, _) =
-        super::inspect_standard_review(&session, "Née le trois mars 1981.\n".as_bytes(), &report, &[])
-            .unwrap();
+    let (standard, _) = super::inspect_standard_review(
+        &session,
+        "Née le trois mars 1981.\n".as_bytes(),
+        &report,
+        &[],
+    )
+    .unwrap();
     assert_eq!(standard.identifier_reviews().len(), 1);
 }
 
@@ -456,7 +500,10 @@ fn an_address_survives_line_breaks_and_abbreviated_titles() {
     for (text, hidden) in [
         ("Demeurant 12 rue des\nOrvane 68000 COLMAR.\n", "Orvane"),
         ("Demeurant 12 rue des Orvanes\n68000\nColmar.\n", "Colmar"),
-        ("Domiciliée chez M. Varnel, 12 bis rue Haute à Quimper.\n", "Quimper"),
+        (
+            "Domiciliée chez M. Varnel, 12 bis rue Haute à Quimper.\n",
+            "Quimper",
+        ),
     ] {
         gone(&export(&mut session(), text, &[]).output, &[hidden]);
     }
@@ -500,7 +547,11 @@ fn a_date_after_a_birth_word_is_never_left_in_silence() {
     let report = inspected(&session, twice, &[]);
     let plan = inspect_names(twice.as_bytes(), &report, &[]).unwrap();
     assert_eq!(plan.value_questions, 1);
-    let out = export(&mut self::session(), "Il a vu le jour le 3 mars 1981.\n", &[]);
+    let out = export(
+        &mut self::session(),
+        "Il a vu le jour le 3 mars 1981.\n",
+        &[],
+    );
     gone(&out.output, &["le 3 mars 1981"]);
 }
 
@@ -573,13 +624,25 @@ fn abbreviated_short_and_spaced_birth_dates_are_replaced_when_unambiguous() {
 #[test]
 fn abbreviated_ways_spaced_postcodes_and_residences_are_addresses() {
     for (text, hidden) in [
-        ("Demeurant 12 r. des Peupliers 29000 Quimper.\n", "Peupliers"),
+        (
+            "Demeurant 12 r. des Peupliers 29000 Quimper.\n",
+            "Peupliers",
+        ),
         ("Demeurant 12 av. Varnel 29000 Quimper.\n", "Varnel"),
-        ("Demeurant 12 ch. des Peupliers 29000 Quimper.\n", "Peupliers"),
-        ("Adresse : 12 ZA des Peupliers 29000 Quimper.\n", "Peupliers"),
+        (
+            "Demeurant 12 ch. des Peupliers 29000 Quimper.\n",
+            "Peupliers",
+        ),
+        (
+            "Adresse : 12 ZA des Peupliers 29000 Quimper.\n",
+            "Peupliers",
+        ),
         ("Demeurant lieu-dit Kerzello 29000 Quimper.\n", "Kerzello"),
         ("Demeurant hameau de Kerzello, 29000 Quimper.\n", "Kerzello"),
-        ("Résidence Les Peupliers, bât. B, 29000 Quimper.\n", "Peupliers"),
+        (
+            "Résidence Les Peupliers, bât. B, 29000 Quimper.\n",
+            "Peupliers",
+        ),
         ("Demeurant 12 rue des Peupliers 29 000 Quimper.\n", "29 000"),
         ("Elle habite Quimper.\n", "Quimper"),
         ("Ils vivent à Quimper.\n", "Quimper"),
@@ -592,15 +655,33 @@ fn abbreviated_ways_spaced_postcodes_and_residences_are_addresses() {
         "Selon l'article R. 142 du code, la demande suit.\n",
         "La résidence habituelle est fixée chez la mère.\n",
     ] {
-        kept(&export(&mut session(), text, &[]).output, &[text.trim_end()]);
+        kept(
+            &export(&mut session(), text, &[]).output,
+            &[text.trim_end()],
+        );
     }
 }
 
 #[test]
 fn a_fictitious_name_never_repeats_the_real_one() {
     for name in [
-        "Aulnes", "Brumes", "Cèdres", "Dunes", "Érables", "Fougères", "Genêts", "Hêtres", "Iris",
-        "Jardins", "Lierres", "Mésanges", "Noyers", "Ormes", "Peupliers", "Saules", "Tilleuls",
+        "Aulnes",
+        "Brumes",
+        "Cèdres",
+        "Dunes",
+        "Érables",
+        "Fougères",
+        "Genêts",
+        "Hêtres",
+        "Iris",
+        "Jardins",
+        "Lierres",
+        "Mésanges",
+        "Noyers",
+        "Ormes",
+        "Peupliers",
+        "Saules",
+        "Tilleuls",
     ] {
         let text = format!("Demeurant 12 rue des {name} 29000 Quimper.\n");
         gone(&export(&mut session(), &text, &[]).output, &[name]);
@@ -640,12 +721,8 @@ mod choices {
                 }
             })
             .collect();
-        let (standard, _) = super::super::inspect_standard_review(
-            &session,
-            text.as_bytes(),
-            &report,
-            &decisions,
-        )?;
+        let (standard, _) =
+            super::super::inspect_standard_review(&session, text.as_bytes(), &report, &decisions)?;
         let answers = vec![ReviewDecision::Substitute; standard.identifier_reviews().len()];
         let ready = prepare_export(&session, text.as_bytes(), &report, &decisions, &answers)?;
         let output = session.rewrite(text.as_bytes(), ready)?.bytes;
@@ -673,14 +750,23 @@ mod choices {
                     Dossier RG 23/04567 puis 23.04567. La société Orvane répond. Puis Orvane.\n";
         for (written, kept_text) in [
             ("Brest", &["à Brest (29)", "revient à Brest"][..]),
-            ("3 mars 1981", &["le 3 mars 1981. Il", "le 3 mars 1981. Dossier"][..]),
+            (
+                "3 mars 1981",
+                &["le 3 mars 1981. Il", "le 3 mars 1981. Dossier"][..],
+            ),
             ("23/04567", &["RG 23/04567", "puis 23.04567"][..]),
             ("Orvane", &["société Orvane répond. Puis Orvane"][..]),
         ] {
-            let out = chosen(text, &[], &[(written, keep)]).unwrap_or_else(|e| panic!("{written}: {e:?}"));
+            let out = chosen(text, &[], &[(written, keep)])
+                .unwrap_or_else(|e| panic!("{written}: {e:?}"));
             kept(&out, kept_text);
         }
-        let out = chosen(text, &[("3 mars 1981", "date_of_birth")], &[("3 mars 1981", keep)]).unwrap();
+        let out = chosen(
+            text,
+            &[("3 mars 1981", "date_of_birth")],
+            &[("3 mars 1981", keep)],
+        )
+        .unwrap();
         kept(&out, &["le 3 mars 1981. Il"]);
     }
 
@@ -700,9 +786,18 @@ mod choices {
         let text = "Revu le 4 mai 2020. Puis le 04/05/2020 et le 4/5/20. Appel au 115.\n";
         let seen = [("4 mai 2020", "date"), ("115", "phone_number")];
         let out = chosen(text, &seen, &[("4 mai 2020", replace)]).unwrap();
-        gone(&out, &["4 mai 2020", "04/05/2020", "4/5/20.", "DONNEE-PROTEGEE"]);
+        gone(
+            &out,
+            &["4 mai 2020", "04/05/2020", "4/5/20.", "DONNEE-PROTEGEE"],
+        );
         kept(&out, &[" 2020. Puis le ", "au 115"]);
-        let day = out.split("Revu le ").nth(1).unwrap().split(" 2020").next().unwrap();
+        let day = out
+            .split("Revu le ")
+            .nth(1)
+            .unwrap()
+            .split(" 2020")
+            .next()
+            .unwrap();
         assert!(day.split(' ').count() == 2, "{out}");
         let out = chosen(text, &seen, &[("115", replace)]).unwrap();
         gone(&out, &["au 115"]);
@@ -713,7 +808,12 @@ mod choices {
     fn an_unknown_name_is_declared_a_place_or_an_organization() {
         let text = "Il a rejoint Zorvany hier. Zorvany confirme, zorvany aussi. Puis Pont.\n";
         for declare in [place as fn(ByteSpan) -> NameDecision, organization] {
-            let out = chosen(&text.replace(", zorvany aussi", ""), &[], &[("Zorvany", declare)]).unwrap();
+            let out = chosen(
+                &text.replace(", zorvany aussi", ""),
+                &[],
+                &[("Zorvany", declare)],
+            )
+            .unwrap();
             gone(&out, &["Zorvany"]);
         }
         let out = chosen(text, &[], &[("Pont", organization)]).unwrap();
@@ -724,11 +824,17 @@ mod choices {
     fn a_choice_which_names_nothing_is_refused() {
         let text = "Le bureau ouvre à huit heures.\n";
         for choice in [keep as fn(ByteSpan) -> NameDecision, replace] {
-            assert_eq!(chosen(text, &[], &[("bureau", choice)]), Err(TxtError::InvalidSpan));
+            assert_eq!(
+                chosen(text, &[], &[("bureau", choice)]),
+                Err(TxtError::InvalidSpan)
+            );
         }
         let text = "Demeurant 12 rue des Lilas 68000 Colmar.\n";
         // A street is not offered to be left in clear.
-        assert_eq!(chosen(text, &[], &[("12 rue des Lilas", keep)]), Err(TxtError::InvalidSpan));
+        assert_eq!(
+            chosen(text, &[], &[("12 rue des Lilas", keep)]),
+            Err(TxtError::InvalidSpan)
+        );
     }
 
     #[test]
@@ -737,10 +843,11 @@ mod choices {
         let session = session();
         let report = inspected(&session, text, &[("4 mai 2020", "date_of_birth")]);
         let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
-        assert!(plan.kept_clear.iter().any(|k| matches!(
-            k.1,
-            ClearReason::ModelBirthLabel | ClearReason::Temporal
-        )));
+        assert!(
+            plan.kept_clear
+                .iter()
+                .any(|k| matches!(k.1, ClearReason::ModelBirthLabel | ClearReason::Temporal))
+        );
     }
 }
 
@@ -765,14 +872,25 @@ mod trial {
         let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
         let shown = |span: ByteSpan| text[span.start..span.end].to_owned();
         (
-            standard.identifier_reviews().iter().map(|d| shown(d.span)).collect(),
+            standard
+                .identifier_reviews()
+                .iter()
+                .map(|d| shown(d.span))
+                .collect(),
             plan.kept_clear.iter().map(|k| shown(k.0)).collect(),
         )
     }
 
     #[test]
     fn words_of_correspondence_beside_a_name_stay_in_clear_without_a_question() {
-        for written in ["cf Mails", "cf Courriel", "cf SMS", "cf Appels", "voir Lettres", "cf Courriels"] {
+        for written in [
+            "cf Mails",
+            "cf Courriel",
+            "cf SMS",
+            "cf Appels",
+            "voir Lettres",
+            "cf Courriels",
+        ] {
             let (asked, _) = around_a_name(written);
             assert!(asked.is_empty(), "{written}: {asked:?}");
         }

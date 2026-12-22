@@ -260,26 +260,26 @@ fn open_review(
     }
     match loaded {
         document::Loaded::Review(input) => {
-            #[cfg_attr(
-                not(feature = "names-dictionary"),
-                allow(unused_variables)
-            )]
+            #[cfg_attr(not(feature = "names-dictionary"), allow(unused_variables))]
             let is_txt = input.is_txt();
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
-            let draft =
-                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model, route| {
-                    match route {
-                        InspectRoute::Standard => inspection.inspect_loaded(input, model),
-                        InspectRoute::Names => {
-                            #[cfg(feature = "names-dictionary")]
-                            if is_txt {
-                                return inspection.inspect_loaded_names(input, model);
-                            }
-                            Err(anonym_service::ExportError::InterventionRequired)
+            let draft = super::nemo_engine::inspect(
+                state,
+                window,
+                Some(&job),
+                &revision,
+                |model, route| match route {
+                    InspectRoute::Standard => inspection.inspect_loaded(input, model),
+                    InspectRoute::Names => {
+                        #[cfg(feature = "names-dictionary")]
+                        if is_txt {
+                            return inspection.inspect_loaded_names(input, model);
                         }
+                        Err(anonym_service::ExportError::InterventionRequired)
                     }
-                })?;
+                },
+            )?;
             job.finish()?;
             let is_nemo = draft.report().nemo_profile().is_some();
             let review = state

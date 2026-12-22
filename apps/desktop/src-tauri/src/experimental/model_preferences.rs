@@ -365,7 +365,10 @@ mod tests {
         let saved = ModelPreferences::read_at(dir.path())
             .unwrap()
             .for_distribution();
-        assert_eq!(saved.nemo_detector, ModelPreferences::default().nemo_detector);
+        assert_eq!(
+            saved.nemo_detector,
+            ModelPreferences::default().nemo_detector
+        );
     }
 
     #[cfg(not(feature = "s2-portable"))]
@@ -429,15 +432,17 @@ mod tests {
 
     #[test]
     fn the_default_detector_is_the_names_one_only_where_the_build_offers_it() {
-        let saved: ModelPreferences = serde_json::from_slice(
-            br#"{"contextual_enabled":false,"automatic_downloads":false}"#,
-        )
-        .unwrap();
+        let saved: ModelPreferences =
+            serde_json::from_slice(br#"{"contextual_enabled":false,"automatic_downloads":false}"#)
+                .unwrap();
         #[cfg(feature = "names-dictionary")]
         assert_eq!(saved.nemo_detector, NemoDetector::Gliner25C11Names);
         #[cfg(not(feature = "names-dictionary"))]
         assert_eq!(saved.nemo_detector, NemoDetector::N0);
-        assert_eq!(saved.nemo_detector, ModelPreferences::default().nemo_detector);
+        assert_eq!(
+            saved.nemo_detector,
+            ModelPreferences::default().nemo_detector
+        );
     }
 
     #[cfg(feature = "s2-portable")]

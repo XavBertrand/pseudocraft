@@ -1,28 +1,52 @@
 //! What a host shows and sends for a names review. Decisions travel by key
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
+use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, ValueKind,
     addable_occurrence, lexicon, name_key, preview_pseudonyms, preview_values,
 };
-use anonym_core::txt::Category;
 use std::collections::BTreeMap;
 
 /// One explicit choice of the user about names.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NameAction {
-    IsName { key: String },
-    NotAName { key: String },
-    AddName { start: usize, end: usize },
-    Attach { variant: String, base: String },
-    Detach { key: String },
+    IsName {
+        key: String,
+    },
+    NotAName {
+        key: String,
+    },
+    AddName {
+        start: usize,
+        end: usize,
+    },
+    Attach {
+        variant: String,
+        base: String,
+    },
+    Detach {
+        key: String,
+    },
     /// Every writing of the replaced value at this range stays in clear.
-    KeepValue { start: usize, end: usize },
+    KeepValue {
+        start: usize,
+        end: usize,
+    },
     /// Every writing of what stayed in clear at this range is replaced.
-    ReplaceKept { start: usize, end: usize },
-    DeclarePlace { start: usize, end: usize },
-    DeclareOrganization { start: usize, end: usize },
+    ReplaceKept {
+        start: usize,
+        end: usize,
+    },
+    DeclarePlace {
+        start: usize,
+        end: usize,
+    },
+    DeclareOrganization {
+        start: usize,
+        end: usize,
+    },
 }
 
 /// Holds document text: for local display, never to be logged or stored.
@@ -222,14 +246,18 @@ fn replaced_values(
     for &span in &plan.masked {
         masked.entry(written(text, span)?).or_default().push(span);
     }
-    values.extend(masked.into_iter().map(|(original, occurrences)| ReplacedValue {
-        kind: "masked",
-        original: original.to_owned(),
-        // The token depends on the session: the list only says it is neutral.
-        replacement: String::new(),
-        can_keep: false,
-        occurrences,
-    }));
+    values.extend(
+        masked
+            .into_iter()
+            .map(|(original, occurrences)| ReplacedValue {
+                kind: "masked",
+                original: original.to_owned(),
+                // The token depends on the session: the list only says it is neutral.
+                replacement: String::new(),
+                can_keep: false,
+                occurrences,
+            }),
+    );
     values.sort_by_key(|v| v.occurrences[0]);
     Ok(values)
 }
@@ -337,7 +365,8 @@ fn map(
                 .iter()
                 .find(|(variant, _)| key(*variant).as_deref() == Some(name.as_str()))
                 .and_then(|&(_, base)| key(base));
-            let common_word = lexicon::is_common_word(&name) && lexicon::female_share(&name).is_none();
+            let common_word =
+                lexicon::is_common_word(&name) && lexicon::female_share(&name).is_none();
             let attach = known(&name);
             let add = match attach {
                 true => None,
@@ -381,11 +410,16 @@ impl Store {
             &draft.report,
             &decisions,
         )?;
-        let pseudonyms =
-            preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
+        let pseudonyms = preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
         let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
         let previews = preview_values(&dictionary, &draft.input, &draft.report, &decisions)?;
-        let mut names = map(draft.text(), &base, &plan, &pseudonyms, revision(&base, actions)?)?;
+        let mut names = map(
+            draft.text(),
+            &base,
+            &plan,
+            &pseudonyms,
+            revision(&base, actions)?,
+        )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
         Ok(NamesReview {

@@ -182,43 +182,88 @@ fn grouped_review_with_edits(
     plan: &ReviewPlan,
     edits: Option<&ReviewEdits>,
 ) -> Result<Vec<GroupedReview>, Error> {
-    let mut groups: Vec<_> = anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
-        draft.text(), draft.report(), plan,
-    )?.into_iter().enumerate().map(|(id, group)| GroupedReview {
-        id,
-        kind: "person",
-        draft_target: None,
-        explicit_selection: group.explicit_selection,
-        titled_surname: group.titled_surname,
-        vetoes: group.vetoes.iter().map(|item| format!("{item:?}")).collect(),
-        members: group.members.into_iter().map(|item| GroupedReviewMember {
-            span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
-            candidate: None, family_compatibility: item.family_compatibility,
-        }).collect(),
-    }).collect();
+    let mut groups: Vec<_> =
+        anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
+            draft.text(),
+            draft.report(),
+            plan,
+        )?
+        .into_iter()
+        .enumerate()
+        .map(|(id, group)| GroupedReview {
+            id,
+            kind: "person",
+            draft_target: None,
+            explicit_selection: group.explicit_selection,
+            titled_surname: group.titled_surname,
+            vetoes: group
+                .vetoes
+                .iter()
+                .map(|item| format!("{item:?}"))
+                .collect(),
+            members: group
+                .members
+                .into_iter()
+                .map(|item| GroupedReviewMember {
+                    span: item.span,
+                    vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+                    candidate: None,
+                    family_compatibility: item.family_compatibility,
+                })
+                .collect(),
+        })
+        .collect();
     {
         use anonym_core::txt::nemo_organization_group_research;
         let first = groups.len();
-        groups.extend(nemo_organization_group_research::organization_suggestions_in_prepared_review(
-            draft.text(), draft.report(), plan,
-        )?.into_iter().enumerate().map(|(index, candidate)| GroupedReview {
-            id: first + index,
-            kind: "organization",
-            draft_target: None,
-            explicit_selection: false,
-            titled_surname: false,
-            vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
-            members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new(), candidate: None, family_compatibility: None }).collect(),
-        }));
+        groups.extend(
+            nemo_organization_group_research::organization_suggestions_in_prepared_review(
+                draft.text(),
+                draft.report(),
+                plan,
+            )?
+            .into_iter()
+            .enumerate()
+            .map(|(index, candidate)| GroupedReview {
+                id: first + index,
+                kind: "organization",
+                draft_target: None,
+                explicit_selection: false,
+                titled_surname: false,
+                vetoes: candidate
+                    .vetoes
+                    .iter()
+                    .map(|item| format!("{item:?}"))
+                    .collect(),
+                members: candidate
+                    .members
+                    .into_iter()
+                    .map(|span| GroupedReviewMember {
+                        span,
+                        vetoes: Vec::new(),
+                        candidate: None,
+                        family_compatibility: None,
+                    })
+                    .collect(),
+            }),
+        );
     }
     // Structural or anchor edits can invalidate facts from the immutable
     // starting plan. Until their evidence is rebuilt, don't use those facts
     // for the new existing-owner shortcuts (legacy proposals stay separate).
     if edits.is_some_and(|edits| {
-        !edits.excluded.is_empty() || !edits.separated.is_empty() || !edits.reclassified.is_empty()
-            || !edits.merged.is_empty() || !edits.added.is_empty()
-            || edits.mapping.iter().any(|edit| draft.report().entities
-                .binary_search_by_key(&edit.span, Detection::span).is_ok())
+        !edits.excluded.is_empty()
+            || !edits.separated.is_empty()
+            || !edits.reclassified.is_empty()
+            || !edits.merged.is_empty()
+            || !edits.added.is_empty()
+            || edits.mapping.iter().any(|edit| {
+                draft
+                    .report()
+                    .entities
+                    .binary_search_by_key(&edit.span, Detection::span)
+                    .is_ok()
+            })
     }) {
         return Ok(groups);
     }
@@ -226,7 +271,11 @@ fn grouped_review_with_edits(
     let (decisions, touched) = match edits {
         Some(edits) => (
             edits.decisions.as_slice(),
-            edits.mapping.iter().chain(&edits.iteration_proofs).map(|edit| edit.span)
+            edits
+                .mapping
+                .iter()
+                .chain(&edits.iteration_proofs)
+                .map(|edit| edit.span)
                 .chain(edits.reclassified.iter().map(ManualSpan::span))
                 .chain(edits.unassigned.iter().copied())
                 .collect(),
@@ -237,15 +286,28 @@ fn grouped_review_with_edits(
         }
     };
     for members in anonym_core::txt::nemo_exact_group_research::existing_owner_groups(
-        draft.text(), draft.report(), plan, decisions, &touched,
+        draft.text(),
+        draft.report(),
+        plan,
+        decisions,
+        &touched,
     )? {
         groups.push(GroupedReview {
-            id: groups.len(), kind: "person", draft_target: None, explicit_selection: true, titled_surname: false,
+            id: groups.len(),
+            kind: "person",
+            draft_target: None,
+            explicit_selection: true,
+            titled_surname: false,
             vetoes: Vec::new(),
-            members: members.into_iter().map(|member| GroupedReviewMember {
-                span: member.span, candidate: Some(member.candidate), vetoes: Vec::new(),
-                family_compatibility: None,
-            }).collect(),
+            members: members
+                .into_iter()
+                .map(|member| GroupedReviewMember {
+                    span: member.span,
+                    candidate: Some(member.candidate),
+                    vetoes: Vec::new(),
+                    family_compatibility: None,
+                })
+                .collect(),
         });
     }
     if let Some(edits) = edits {
@@ -253,21 +315,40 @@ fn grouped_review_with_edits(
         unavailable.extend(edits.iteration_proofs.iter().map(|edit| edit.span));
         if !iteration_has_structural_edits(edits) {
             for group in anonym_core::txt::nemo_exact_group_research::draft_identity_groups(
-                draft.text(), draft.report(), plan, &edits.decisions, &edits.mapping, &unavailable,
+                draft.text(),
+                draft.report(),
+                plan,
+                &edits.decisions,
+                &edits.mapping,
+                &unavailable,
             )? {
                 for legacy in &mut groups {
                     if legacy.draft_target.is_none()
-                        && legacy.members.iter().any(|member| group.members.contains(&member.span))
+                        && legacy
+                            .members
+                            .iter()
+                            .any(|member| group.members.contains(&member.span))
                     {
                         legacy.vetoes.push("RetainedExplicitDraftAnchor".into());
                     }
                 }
                 groups.push(GroupedReview {
-                    id: groups.len(), kind: "person", draft_target: Some(group.target),
-                    explicit_selection: true, titled_surname: false, vetoes: Vec::new(),
-                    members: group.members.into_iter().map(|span| GroupedReviewMember {
-                        span, vetoes: Vec::new(), candidate: None, family_compatibility: None,
-                    }).collect(),
+                    id: groups.len(),
+                    kind: "person",
+                    draft_target: Some(group.target),
+                    explicit_selection: true,
+                    titled_surname: false,
+                    vetoes: Vec::new(),
+                    members: group
+                        .members
+                        .into_iter()
+                        .map(|span| GroupedReviewMember {
+                            span,
+                            vetoes: Vec::new(),
+                            candidate: None,
+                            family_compatibility: None,
+                        })
+                        .collect(),
                 });
             }
         }
@@ -318,7 +399,11 @@ pub struct ReviewEdits {
     decisions: Vec<ReviewDecision>,
     #[serde(default)]
     mapping: Vec<MappingEdit>,
-    #[serde(default, rename = "iterationProofs", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        rename = "iterationProofs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     iteration_proofs: Vec<MappingEdit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reclassified: Vec<ManualSpan>,
@@ -331,7 +416,11 @@ pub struct ReviewEdits {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unassigned: Vec<ByteSpan>,
     #[cfg(feature = "names-dictionary")]
-    #[serde(default, rename = "nameDecisions", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        rename = "nameDecisions",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     name_decisions: Vec<anonym_service::NameAction>,
 }
 
@@ -770,7 +859,7 @@ impl Workspace {
         #[cfg(not(feature = "names-dictionary"))]
         let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
         let (plan, display_report) = match hybrid_review {
-            Some((report,plan)) => (plan,Some(report)),
+            Some((report, plan)) => (plan, Some(report)),
             None => (
                 self.store()?
                     .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)
@@ -833,11 +922,8 @@ impl Workspace {
                 }
                 outcome => outcome?,
             };
-        let basis = ReviewBasis::recapture_reopened(
-            draft.report(),
-            &historical_basis,
-            draft.text(),
-        )?;
+        let basis =
+            ReviewBasis::recapture_reopened(draft.report(), &historical_basis, draft.text())?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
         let stored: StoredReview =
             serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;
@@ -913,15 +999,24 @@ impl Workspace {
         });
         let mut iteration_proofs = stored.edits.iteration_proofs;
         for edit in &mut iteration_proofs {
-            reconcile |= !resolved_pending.contains(&edit.span) || !plan.restore_mapping(&stored.keys, edit);
+            reconcile |=
+                !resolved_pending.contains(&edit.span) || !plan.restore_mapping(&stored.keys, edit);
         }
         if !iteration_proofs.is_empty() {
-            let hydrated: Vec<_> = decisions.iter().map(|decision|
-                decision.unwrap_or(ReviewDecision::Automatic)).collect();
+            let hydrated: Vec<_> = decisions
+                .iter()
+                .map(|decision| decision.unwrap_or(ReviewDecision::Automatic))
+                .collect();
             anonym_core::txt::nemo_exact_group_research::validate_draft_identity_links(
-                draft.text(), draft.report(), &plan, &hydrated, &mapping,
-                &iteration_proofs, &BTreeSet::new(),
-            ).map_err(|_| Error::HistoricalReviewConflict)?;
+                draft.text(),
+                draft.report(),
+                &plan,
+                &hydrated,
+                &mapping,
+                &iteration_proofs,
+                &BTreeSet::new(),
+            )
+            .map_err(|_| Error::HistoricalReviewConflict)?;
         }
         let mut canonical_labels = stored.edits.canonical_labels;
         for label in &mut canonical_labels {
@@ -1071,13 +1166,26 @@ impl Workspace {
             return Err(Error::ReviewExpired);
         }
         let groups = grouped_review(&operation.draft, &operation.plan)?;
-        let group = groups.get(group_id).filter(|group| group.id == group_id)
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id)
             .ok_or(Error::InvalidReview)?;
-        if group.members.iter().any(|member| member.candidate.is_some())
-            || !group.vetoes.is_empty() || (detached && group.explicit_selection) || spans.len() < if detached { 1 } else { 2 }
-            || spans.len() > group.members.len() || (detached && spans.len() == group.members.len())
+        if group
+            .members
+            .iter()
+            .any(|member| member.candidate.is_some())
+            || !group.vetoes.is_empty()
+            || (detached && group.explicit_selection)
+            || spans.len() < if detached { 1 } else { 2 }
+            || spans.len() > group.members.len()
+            || (detached && spans.len() == group.members.len())
             || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
-            || spans.iter().any(|span| !group.members.iter().any(|m| m.span == *span && m.vetoes.is_empty()))
+            || spans.iter().any(|span| {
+                !group
+                    .members
+                    .iter()
+                    .any(|m| m.span == *span && m.vetoes.is_empty())
+            })
         {
             return Err(Error::InvalidReview);
         }
@@ -1094,19 +1202,35 @@ impl Workspace {
             if !operation.grouped_alias_scopes.contains(&scope) {
                 return Err(Error::ReviewExpired);
             }
-            let rendered = operation.suggested_spellings.get(&(spans[0], alias.to_owned()))
-                .ok_or(Error::ReviewExpired)?.clone();
-            if current_aliases.iter().any(|existing| existing.as_str() == alias || existing.as_str() == rendered.as_str()) {
+            let rendered = operation
+                .suggested_spellings
+                .get(&(spans[0], alias.to_owned()))
+                .ok_or(Error::ReviewExpired)?
+                .clone();
+            if current_aliases.iter().any(|existing| {
+                existing.as_str() == alias || existing.as_str() == rendered.as_str()
+            }) {
                 return Err(Error::InvalidReview);
             }
-            self.operation.as_mut().expect("checked operation").grouped_alias_scopes.remove(&scope);
-            return Ok(anonym_core::txt::SuggestedReviewAlias { alias: alias.to_owned(), rendered });
+            self.operation
+                .as_mut()
+                .expect("checked operation")
+                .grouped_alias_scopes
+                .remove(&scope);
+            return Ok(anonym_core::txt::SuggestedReviewAlias {
+                alias: alias.to_owned(),
+                rendered,
+            });
         }
         if operation.grouped_alias_scopes.len() >= 4096 {
             return Err(Error::ReviewExpired);
         }
-        let suggestion = self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)?;
-        self.operation.as_mut().expect("checked operation").grouped_alias_scopes
+        let suggestion =
+            self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)?;
+        self.operation
+            .as_mut()
+            .expect("checked operation")
+            .grouped_alias_scopes
             .insert((group_id, spans.to_vec(), detached, suggestion.alias.clone()));
         Ok(suggestion)
     }
@@ -1126,33 +1250,58 @@ impl Workspace {
             return Err(Error::ReviewExpired);
         }
         let groups = grouped_review_with_edits(&operation.draft, &operation.plan, Some(&edits))?;
-        let group = groups.get(group_id).filter(|group| group.id == group_id && group.vetoes.is_empty())
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id && group.vetoes.is_empty())
             .ok_or(Error::InvalidReview)?;
-        if spans.len() < 2 || spans.len() > group.members.len()
-            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len() {
+        if spans.len() < 2
+            || spans.len() > group.members.len()
+            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
+        {
             return Err(Error::InvalidReview);
         }
         let mut proposed = edits;
-        let result = spans.iter().map(|span| {
-            let member = group.members.iter().find(|row| row.span == *span && row.vetoes.is_empty())
-                .ok_or(Error::InvalidReview)?;
-            let candidate = member.candidate.ok_or(Error::InvalidReview)?;
-            let index = operation.draft.report().identifier_reviews()
-                .binary_search_by_key(span, Detection::span).map_err(|_| Error::InvalidReview)?;
-            let current = proposed.decisions.get_mut(index).ok_or(Error::InvalidReview)?;
-            if !matches!(current, ReviewDecision::Automatic) {
-                return Err(Error::InvalidReview);
-            }
-            *current = ReviewDecision::Link { candidate };
-            Ok(anonym_core::txt::nemo_exact_group_research::CandidateGroupMember { span: *span, candidate })
-        }).collect::<Result<Vec<_>, Error>>()?;
+        let result = spans
+            .iter()
+            .map(|span| {
+                let member = group
+                    .members
+                    .iter()
+                    .find(|row| row.span == *span && row.vetoes.is_empty())
+                    .ok_or(Error::InvalidReview)?;
+                let candidate = member.candidate.ok_or(Error::InvalidReview)?;
+                let index = operation
+                    .draft
+                    .report()
+                    .identifier_reviews()
+                    .binary_search_by_key(span, Detection::span)
+                    .map_err(|_| Error::InvalidReview)?;
+                let current = proposed
+                    .decisions
+                    .get_mut(index)
+                    .ok_or(Error::InvalidReview)?;
+                if !matches!(current, ReviewDecision::Automatic) {
+                    return Err(Error::InvalidReview);
+                }
+                *current = ReviewDecision::Link { candidate };
+                Ok(
+                    anonym_core::txt::nemo_exact_group_research::CandidateGroupMember {
+                        span: *span,
+                        candidate,
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         // Validate the entire prospective draft, including protection and
         // replacement collisions, before returning any confirmed decisions.
         let (report, _) = apply_edits(&operation.draft, &operation.plan, proposed)?;
         let mut scratch = operation.draft.clone();
         *scratch.report_mut() = report;
         self.store()?.preview_txt_with_conflict(
-            &selection.case_id, &operation.revision_id, &mut scratch, &mut None,
+            &selection.case_id,
+            &operation.revision_id,
+            &mut scratch,
+            &mut None,
         )?;
         Ok(result)
     }
@@ -1172,32 +1321,57 @@ impl Workspace {
             return Err(Error::ReviewExpired);
         }
         let groups = grouped_review_with_edits(&operation.draft, &operation.plan, Some(&edits))?;
-        let group = groups.get(group_id).filter(|group| group.id == group_id && group.vetoes.is_empty())
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id && group.vetoes.is_empty())
             .ok_or(Error::InvalidReview)?;
         let target = group.draft_target.as_ref().ok_or(Error::InvalidReview)?;
-        if spans.is_empty() || spans.len() > group.members.len()
+        if spans.is_empty()
+            || spans.len() > group.members.len()
             || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
         {
             return Err(Error::InvalidReview);
         }
         let mut proposed = edits;
-        let result = spans.iter().map(|span| {
-            if !group.members.iter().any(|row| row.span == *span && row.vetoes.is_empty()) {
-                return Err(Error::InvalidReview);
-            }
-            let index = operation.draft.report().identifier_reviews()
-                .binary_search_by_key(span, Detection::span).map_err(|_| Error::InvalidReview)?;
-            let current = proposed.decisions.get_mut(index).ok_or(Error::InvalidReview)?;
-            if !matches!(current, ReviewDecision::Automatic) { return Err(Error::InvalidReview); }
-            *current = ReviewDecision::Separate;
-            Ok(MappingEdit { span: *span, target: target.clone() })
-        }).collect::<Result<Vec<_>, Error>>()?;
+        let result = spans
+            .iter()
+            .map(|span| {
+                if !group
+                    .members
+                    .iter()
+                    .any(|row| row.span == *span && row.vetoes.is_empty())
+                {
+                    return Err(Error::InvalidReview);
+                }
+                let index = operation
+                    .draft
+                    .report()
+                    .identifier_reviews()
+                    .binary_search_by_key(span, Detection::span)
+                    .map_err(|_| Error::InvalidReview)?;
+                let current = proposed
+                    .decisions
+                    .get_mut(index)
+                    .ok_or(Error::InvalidReview)?;
+                if !matches!(current, ReviewDecision::Automatic) {
+                    return Err(Error::InvalidReview);
+                }
+                *current = ReviewDecision::Separate;
+                Ok(MappingEdit {
+                    span: *span,
+                    target: target.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         proposed.iteration_proofs.extend(result.iter().cloned());
         let (report, _) = apply_edits(&operation.draft, &operation.plan, proposed)?;
         let mut scratch = operation.draft.clone();
         *scratch.report_mut() = report;
         self.store()?.preview_txt_with_conflict(
-            &selection.case_id, &operation.revision_id, &mut scratch, &mut None,
+            &selection.case_id,
+            &operation.revision_id,
+            &mut scratch,
+            &mut None,
         )?;
         Ok(result)
     }
@@ -1283,8 +1457,14 @@ impl Workspace {
         expected_stamp: Option<&str>,
     ) -> Result<Approval, Error> {
         let mut stage = "preparation";
-        let result =
-            self.checked_review(selection, token, edits, prepare_only, expected_stamp, &mut stage);
+        let result = self.checked_review(
+            selection,
+            token,
+            edits,
+            prepare_only,
+            expected_stamp,
+            &mut stage,
+        );
         let refused = match &result {
             Err(error) => Some(wire_code(error)),
             Ok(Approval::Conflict { issue, .. }) => Some(wire_code(issue)),
@@ -1459,10 +1639,20 @@ impl Workspace {
                 return Ok(Approval::Prepared {
                     prepared: PreparedReview {
                         stamp,
-                        grouped_review: (!operation.draft.is_names() && operation.draft.report().c11_functional_nominal()
-                            .is_available())
-                            .then(|| grouped_review_with_edits(&operation.draft, &operation.plan, Some(&saved.edits)))
-                            .transpose()?,
+                        grouped_review: (!operation.draft.is_names()
+                            && operation
+                                .draft
+                                .report()
+                                .c11_functional_nominal()
+                                .is_available())
+                        .then(|| {
+                            grouped_review_with_edits(
+                                &operation.draft,
+                                &operation.plan,
+                                Some(&saved.edits),
+                            )
+                        })
+                        .transpose()?,
                         replacements: replacements
                             .into_iter()
                             .filter(|item| {
@@ -1481,8 +1671,13 @@ impl Workspace {
         operation.approved_diagnostic = Some(review_diagnostic::ApprovedDiagnostic::new(
             &operation.plan,
             &saved.edits.decisions,
-            &saved.edits.mapping.iter().chain(&saved.edits.iteration_proofs)
-                .cloned().collect::<Vec<_>>(),
+            &saved
+                .edits
+                .mapping
+                .iter()
+                .chain(&saved.edits.iteration_proofs)
+                .cloned()
+                .collect::<Vec<_>>(),
             preview.substitutions,
             automatic_masks,
         ));
@@ -1684,7 +1879,10 @@ fn review_view(
 }
 
 fn review_view_with_report(
-    selection: &Selection, revision_id: &str, draft: &TxtDraft, plan: &ReviewPlan,
+    selection: &Selection,
+    revision_id: &str,
+    draft: &TxtDraft,
+    plan: &ReviewPlan,
     display_report: &DetectionReport,
 ) -> Result<Review, Error> {
     // A silent zip would drop rows and hide an obligation from the reviewer.
@@ -2013,8 +2211,11 @@ fn resolve_direct_edits(
 }
 
 fn iteration_has_structural_edits(edits: &ReviewEdits) -> bool {
-    !edits.excluded.is_empty() || !edits.separated.is_empty() || !edits.reclassified.is_empty()
-        || !edits.merged.is_empty() || !edits.added.is_empty()
+    !edits.excluded.is_empty()
+        || !edits.separated.is_empty()
+        || !edits.reclassified.is_empty()
+        || !edits.merged.is_empty()
+        || !edits.added.is_empty()
 }
 
 fn iteration_unavailable(edits: &ReviewEdits) -> BTreeSet<ByteSpan> {
@@ -2026,13 +2227,22 @@ fn apply_edits(
     plan: &ReviewPlan,
     mut edits: ReviewEdits,
 ) -> Result<(DetectionReport, usize), Error> {
-    if draft.is_names() { return Err(Error::InvalidReview); }
+    if draft.is_names() {
+        return Err(Error::InvalidReview);
+    }
     let c11_links = edits.iteration_proofs.clone();
     if !edits.iteration_proofs.is_empty() {
-        if iteration_has_structural_edits(&edits) { return Err(Error::InvalidReview); }
+        if iteration_has_structural_edits(&edits) {
+            return Err(Error::InvalidReview);
+        }
         anonym_core::txt::nemo_exact_group_research::validate_draft_identity_links(
-            draft.text(), draft.report(), plan, &edits.decisions, &edits.mapping,
-            &edits.iteration_proofs, &iteration_unavailable(&edits),
+            draft.text(),
+            draft.report(),
+            plan,
+            &edits.decisions,
+            &edits.mapping,
+            &edits.iteration_proofs,
+            &iteration_unavailable(&edits),
         )?;
         edits.mapping.append(&mut edits.iteration_proofs);
     }

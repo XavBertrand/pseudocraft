@@ -83,13 +83,7 @@ impl Run {
                 _ => ReviewDecision::Substitute,
             })
             .collect();
-        let report = prepare_export(
-            &self.session,
-            &self.input,
-            &self.report,
-            &decisions,
-            &other,
-        )?;
+        let report = prepare_export(&self.session, &self.input, &self.report, &decisions, &other)?;
         let result = self.session.rewrite(&self.input, report)?;
         let bom = self.input.starts_with("\u{feff}".as_bytes());
         let output = String::from_utf8(result.bytes).unwrap();
@@ -241,12 +235,11 @@ fn independent_protections_win_over_names() {
             .iter()
             .all(|s| s.end <= at || s.start >= at + email.len())
     );
-    assert!(
-        plan.standard
-            .entities
-            .iter()
-            .any(|d| d.span() == ByteSpan { start: at, end: at + email.len() })
-    );
+    assert!(plan.standard.entities.iter().any(|d| d.span()
+        == ByteSpan {
+            start: at,
+            end: at + email.len()
+        }));
     let output = run.export(&[]).unwrap();
     assert!(!output.contains(email) && !output.contains("FR76 3000"));
 }
@@ -290,8 +283,10 @@ fn a_model_person_that_is_not_admitted_stays_visible() {
     for name in ["Conseil", "zentil"] {
         let start = text.find(name).unwrap();
         assert!(
-            plan.candidates.iter().any(|c| c.span.start == start
-                && c.reason == CandidateReason::ModelPersonNotAdmitted),
+            plan.candidates
+                .iter()
+                .any(|c| c.span.start == start
+                    && c.reason == CandidateReason::ModelPersonNotAdmitted),
             "{name}"
         );
     }
@@ -323,7 +318,10 @@ fn stale_unknown_and_repeated_decisions_are_refused() {
     let mut stale = plan.revision;
     stale[0] ^= 1;
     assert_eq!(try_with(&[decision(stale, 0)]), Err(TxtError::StaleReport));
-    assert_eq!(try_with(&[decision(plan.revision, 9)]), Err(TxtError::InvalidSpan));
+    assert_eq!(
+        try_with(&[decision(plan.revision, 9)]),
+        Err(TxtError::InvalidSpan)
+    );
     let twice = [decision(plan.revision, 0), decision(plan.revision, 0)];
     assert_eq!(try_with(&twice), Err(TxtError::InvalidSpan));
 }
@@ -338,14 +336,25 @@ fn rare_typos_share_the_base_with_the_same_difference() {
     let base = run.key(&plan, "varnel");
     for typo in ["varnell", "varnl"] {
         let key = &plan.keys[run.key(&plan, typo).0];
-        assert!(key.attached_automatically && key.attached_to == Some(base), "{typo}");
+        assert!(
+            key.attached_automatically && key.attached_to == Some(base),
+            "{typo}"
+        );
     }
     let output = run.export(&[]).unwrap();
     let root = between(&output, "M. ", " signe");
     let doubled = between(&output, "part. M. ", " note");
     let missing = between(&output, "note. M. ", " date");
-    assert_eq!(doubled.chars().count(), root.chars().count() + 1, "{doubled}");
-    assert_eq!(missing.chars().count(), root.chars().count() - 1, "{missing}");
+    assert_eq!(
+        doubled.chars().count(),
+        root.chars().count() + 1,
+        "{doubled}"
+    );
+    assert_eq!(
+        missing.chars().count(),
+        root.chars().count() - 1,
+        "{missing}"
+    );
 }
 
 #[test]
@@ -403,7 +412,10 @@ fn an_attached_spelling_can_be_detached_and_a_candidate_attached() {
         .export(&[NameDecision::Attach { variant, base }])
         .unwrap();
     let first = between(&output, "M. ", " signe");
-    assert_eq!(between(&output, "signe. M. ", " paie"), format!("{first}-2"));
+    assert_eq!(
+        between(&output, "signe. M. ", " paie"),
+        format!("{first}-2")
+    );
 }
 
 #[test]
@@ -469,8 +481,14 @@ fn a_model_row_that_is_no_identifier_is_cut_around_the_name() {
     assert_eq!(plan.split.len(), 1);
     let output = run.export(&[]).unwrap();
     let name = between(&output, "M. ", " signe");
-    assert!(output.contains(&format!("Joindre {name} ")), "one rendering");
-    assert!(output.contains(" bureau pour suite"), "an ordinary remainder stays");
+    assert!(
+        output.contains(&format!("Joindre {name} ")),
+        "one rendering"
+    );
+    assert!(
+        output.contains(" bureau pour suite"),
+        "an ordinary remainder stays"
+    );
 
     let mut run = Run::new(
         "M. Varnel signe.\nJoindre Varnel poste7 pour suite.\n",
@@ -530,7 +548,11 @@ fn grammatical_words_never_become_names_nor_questions() {
         ],
     );
     let plan = run.plan();
-    let keys: Vec<_> = plan.keys.iter().map(|k| (k.key.as_str(), k.question)).collect();
+    let keys: Vec<_> = plan
+        .keys
+        .iter()
+        .map(|k| (k.key.as_str(), k.question))
+        .collect();
     assert_eq!(keys, [("varnel", false)]);
     let output = run.export(&[]).unwrap();
     for kept in ["Si Monsieur ", "Sa demande", "Son conseil", "Car "] {
@@ -545,13 +567,25 @@ fn the_added_civil_titles_stay_clear_and_never_become_keys() {
                 Prof. Varnel et Docteure Varnel.";
     let mut run = Run::new(
         text,
-        &[("person", "Mr Varnel"), ("person", "Vve"), ("person", "Prof")],
+        &[
+            ("person", "Mr Varnel"),
+            ("person", "Vve"),
+            ("person", "Prof"),
+        ],
     );
     let plan = run.plan();
     let keys: Vec<_> = plan.keys.iter().map(|k| k.key.as_str()).collect();
     assert_eq!(keys, ["varnel"]);
     let output = run.export(&[]).unwrap();
-    for title in ["Mr ", "Mr. ", "MM. ", "Melle ", "Vve ", "Prof. ", "Docteure "] {
+    for title in [
+        "Mr ",
+        "Mr. ",
+        "MM. ",
+        "Melle ",
+        "Vve ",
+        "Prof. ",
+        "Docteure ",
+    ] {
         assert!(output.contains(title), "{title}");
     }
     assert!(!output.contains("Varnel"));

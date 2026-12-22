@@ -291,9 +291,15 @@ impl DetectionReport {
             .collect();
         // Only the model's ordinary words left of a cut line, and only when
         // the user kept them. No rule's own finding is concerned.
-        let ruled: BTreeSet<_> = verified.iter().chain(&suspicious).map(Detection::span).collect();
+        let ruled: BTreeSet<_> = verified
+            .iter()
+            .chain(&suspicious)
+            .map(Detection::span)
+            .collect();
         required.retain(|span| {
-            !(self.keepable_remainders.contains(span) && kept.contains(span) && !ruled.contains(span))
+            !(self.keepable_remainders.contains(span)
+                && kept.contains(span)
+                && !ruled.contains(span))
         });
         if required.iter().any(|&span| !covers(&staged.entities, span)) {
             return Err(TxtError::UnmaskedCritical);
@@ -460,7 +466,10 @@ pub(super) fn verify_value_residual(
     // Source offset of an output offset lying outside every replacement.
     let origin = |at: usize| -> Option<usize> {
         let index = replacements.partition_point(|(_, after)| after.end <= at);
-        if replacements.get(index).is_some_and(|(_, after)| after.start <= at) {
+        if replacements
+            .get(index)
+            .is_some_and(|(_, after)| after.start <= at)
+        {
             return None;
         }
         Some(match index.checked_sub(1) {
@@ -472,7 +481,8 @@ pub(super) fn verify_value_residual(
         })
     };
     let left = |at: usize| {
-        origin(at).is_some_and(|s| !asked.iter().any(|a| a.start <= s && s < a.end) && s < source.len())
+        origin(at)
+            .is_some_and(|s| !asked.iter().any(|a| a.start <= s && s < a.end) && s < source.len())
     };
     let words: Vec<(usize, usize, String)> = residual_words(output);
     let mut seen = BTreeSet::new();
@@ -487,15 +497,16 @@ pub(super) fn verify_value_residual(
             | ValueKind::Street => {
                 let wanted: Vec<&str> = value.key.split(' ').collect();
                 words.windows(wanted.len()).any(|window| {
-                    window.iter().map(|w| w.2.as_str()).eq(wanted.iter().copied())
+                    window
+                        .iter()
+                        .map(|w| w.2.as_str())
+                        .eq(wanted.iter().copied())
                         && left(window[0].0)
                         && (value.kind == ValueKind::Street
                             || output[window[0].0..].starts_with(char::is_uppercase))
                 })
             }
-            ValueKind::PostalCode => words
-                .iter()
-                .any(|w| w.2 == value.key && left(w.0)),
+            ValueKind::PostalCode => words.iter().any(|w| w.2 == value.key && left(w.0)),
             ValueKind::CaseId => {
                 let wanted: Vec<String> = value
                     .key
@@ -560,29 +571,42 @@ fn residual_dates(text: &str) -> Vec<(usize, String)> {
         .expect("fixed pattern")
     });
     const MONTHS: [&str; 12] = [
-        "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
-        "octobre", "novembre", "décembre",
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
     ];
     FULL.captures_iter(text)
         .filter_map(|c| {
             let number = |name: &str| c.name(name).and_then(|v| v.as_str().parse::<u32>().ok());
-            let month = number("m").or_else(|| number("month")).or_else(|| number("spaced")).or_else(|| {
-                let name = c.name("name")?.as_str().to_lowercase();
-                let name = match name.as_str() {
-                    "fevrier" | "févr" | "fevr" => "février",
-                    "janv" => "janvier",
-                    "avr" => "avril",
-                    "juil" => "juillet",
-                    "sept" => "septembre",
-                    "oct" => "octobre",
-                    "nov" => "novembre",
-                    "déc" | "dec" => "décembre",
-                    "aout" => "août",
-                    "decembre" => "décembre",
-                    other => other,
-                };
-                MONTHS.iter().position(|m| *m == name).map(|i| i as u32 + 1)
-            })?;
+            let month = number("m")
+                .or_else(|| number("month"))
+                .or_else(|| number("spaced"))
+                .or_else(|| {
+                    let name = c.name("name")?.as_str().to_lowercase();
+                    let name = match name.as_str() {
+                        "fevrier" | "févr" | "fevr" => "février",
+                        "janv" => "janvier",
+                        "avr" => "avril",
+                        "juil" => "juillet",
+                        "sept" => "septembre",
+                        "oct" => "octobre",
+                        "nov" => "novembre",
+                        "déc" | "dec" => "décembre",
+                        "aout" => "août",
+                        "decembre" => "décembre",
+                        other => other,
+                    };
+                    MONTHS.iter().position(|m| *m == name).map(|i| i as u32 + 1)
+                })?;
             let day = number("d").or_else(|| number("day"))?;
             let year = number("y").or_else(|| number("year"))?;
             Some((c.get(0)?.start(), format!("{year:04}-{month:02}-{day:02}")))

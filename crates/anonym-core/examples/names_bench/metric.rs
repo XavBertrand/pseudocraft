@@ -96,11 +96,19 @@ pub fn spelling_variant(a: &str, b: &str) -> bool {
             .collect()
     };
     let (a, b) = (plain(a), plain(b));
-    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    let (short, long) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
     if long.len() - short.len() > 1 {
         return false;
     }
-    let same = short.iter().zip(long.iter()).take_while(|(x, y)| x == y).count();
+    let same = short
+        .iter()
+        .zip(long.iter())
+        .take_while(|(x, y)| x == y)
+        .count();
     if same == short.len() {
         return true;
     }
@@ -118,7 +126,10 @@ impl Gold {
     }
 
     pub fn holds(&self, word: &str) -> bool {
-        self.components.iter().flatten().any(|own| *own == fold(word))
+        self.components
+            .iter()
+            .flatten()
+            .any(|own| *own == fold(word))
     }
 
     pub fn parse(list: &str) -> Self {
@@ -130,9 +141,10 @@ impl Gold {
                 .filter_map(|token| {
                     let mut parts: Vec<String> =
                         words(token).iter().map(|w| fold(w.text)).collect();
-                    while parts.first().is_some_and(|p| {
-                        PARTICLES.contains(&p.as_str()) || title_word(p)
-                    }) {
+                    while parts
+                        .first()
+                        .is_some_and(|p| PARTICLES.contains(&p.as_str()) || title_word(p))
+                    {
                         parts.remove(0);
                     }
                     (parts.iter().map(|p| p.chars().count()).sum::<usize>() >= 2).then_some(parts)
@@ -165,7 +177,10 @@ impl Gold {
         for component in &self.components {
             for window in all.windows(component.len()) {
                 if window[0].text.starts_with(char::is_uppercase)
-                    && window.iter().zip(component).all(|(w, c)| &fold(w.text) == c)
+                    && window
+                        .iter()
+                        .zip(component)
+                        .all(|(w, c)| &fold(w.text) == c)
                     && window
                         .windows(2)
                         .all(|p| joiner(&source[p[0].span.end..p[1].span.start]))
@@ -272,9 +287,7 @@ pub fn silently_clear_after_export(
     edits.sort_unstable_by_key(|e| e.source);
     gold.occurrences(source)
         .into_iter()
-        .filter(|&(span, _)| {
-            !covered(span, &edits) && !pending.iter().any(|&p| overlaps(p, span))
-        })
+        .filter(|&(span, _)| !covered(span, &edits) && !pending.iter().any(|&p| overlaps(p, span)))
         .count()
 }
 
@@ -462,24 +475,30 @@ pub fn measure(
     metrics.residual_in_output = Some(residual);
     metrics.recall = (!occurrences.is_empty()).then(|| replaced as f64 / occurrences.len() as f64);
     metrics.inconsistent_components = Some(inconsistent.len());
-    metrics.shared_surname_violations =
-        Some(inconsistent.iter().filter(|c| gold.shared.contains(**c)).count());
+    metrics.shared_surname_violations = Some(
+        inconsistent
+            .iter()
+            .filter(|c| gold.shared.contains(**c))
+            .count(),
+    );
     metrics.civil_titles_replaced = Some(titles);
     metrics.fp_keys = Some(false_positives.len());
     detail.components = per
         .into_iter()
-        .map(|(component, (done, missed_contexts, missed))| ComponentDetail {
-            component: component.join("-"),
-            replaced: done,
-            missed,
-            renderings: renderings
-                .get(component)
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect(),
-            missed_contexts,
-        })
+        .map(
+            |(component, (done, missed_contexts, missed))| ComponentDetail {
+                component: component.join("-"),
+                replaced: done,
+                missed,
+                renderings: renderings
+                    .get(component)
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect(),
+                missed_contexts,
+            },
+        )
         .collect();
     detail.false_positive_keys = false_positives.into_iter().collect();
     (metrics, detail)

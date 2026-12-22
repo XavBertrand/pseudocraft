@@ -877,7 +877,9 @@ impl<'a> DocumentNominalEvidence<'a> {
     /// a reversed ordering only when the occurrence repeats the written birth
     /// date. The result is a role hypothesis for explicit mapping.
     pub(super) fn declared_name_for_review(
-        &self, text: &str, span: ByteSpan,
+        &self,
+        text: &str,
+        span: ByteSpan,
     ) -> Option<((String, String), Form)> {
         let surface = span.slice(text).ok()?;
         if self.declared_given_for_review(text, span) {
@@ -892,25 +894,38 @@ impl<'a> DocumentNominalEvidence<'a> {
             || !bounded_surname(parsed.surname)
             || title_before(text, span.start).is_some()
             || !restoration_boundary(text, span.start, span.end)
-            || !native.roles_at(span.start, span.end).iter().any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
+            || !native
+                .roles_at(span.start, span.end)
+                .iter()
+                .any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
         {
             return None;
         }
         let first = component_key(parsed.given);
         let last = component_key(parsed.surname);
         let declared = |given: &str, surname: &str| {
-            self.declared_given.get(given).filter(|holders| holders.len() == 1)?
-                .first().filter(|(known, _)| known == surname).map(|(_, date)| *date)
+            self.declared_given
+                .get(given)
+                .filter(|holders| holders.len() == 1)?
+                .first()
+                .filter(|(known, _)| known == surname)
+                .map(|(_, date)| *date)
         };
         if declared(&first, &last).is_some() {
             return Some(((first, last), Form::Full));
         }
         let birth = declared(&last, &first)?;
-        static BIRTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
-            r"^[\p{Zs}]+née?[\p{Zs}]+le[\p{Zs}]+(?P<birth>", super::date::date_value_pattern!(), r")(?:[\p{Zs},;.\r\n]|$)"
-        )).unwrap());
+        static BIRTH: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"^[\p{Zs}]+née?[\p{Zs}]+le[\p{Zs}]+(?P<birth>",
+                super::date::date_value_pattern!(),
+                r")(?:[\p{Zs},;.\r\n]|$)"
+            ))
+            .unwrap()
+        });
         let tail = text.get(span.end..)?;
-        let actual = BIRTH.captures(&tail[..tail.floor_char_boundary(tail.len().min(128))])?
+        let actual = BIRTH
+            .captures(&tail[..tail.floor_char_boundary(tail.len().min(128))])?
             .name("birth")?;
         (super::date::ParsedDate::parse(actual.as_str())?.date == birth)
             .then_some(((last, first), Form::Reversed))
@@ -919,39 +934,59 @@ impl<'a> DocumentNominalEvidence<'a> {
     /// Review-only role proof for continuing a manually created full name.
     /// The field/title establishes the local role, not the identity itself.
     pub(super) fn draft_full_component(
-        &self, text: &str, anchor: ByteSpan, member: ByteSpan,
+        &self,
+        text: &str,
+        anchor: ByteSpan,
+        member: ByteSpan,
     ) -> Option<Form> {
         let native = self.native?;
         let source = anchor.slice(text).ok()?;
         let parts = person_name(source)?;
         let value = member.slice(text).ok()?;
-        if !parts.middle.is_empty() || !bounded_surname(parts.surname)
+        if !parts.middle.is_empty()
+            || !bounded_surname(parts.surname)
             || !parts.given.starts_with(char::is_uppercase)
-            || !native.roles_at(anchor.start, anchor.end).iter().any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
+            || !native
+                .roles_at(anchor.start, anchor.end)
+                .iter()
+                .any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
             || self.has_possible_role_conflict(value)
             || unresolved_given_family_context(text, anchor)
             || unresolved_given_family_context(text, member)
         {
             return None;
         }
-        let role = |role| native.roles_at(member.start, member.end).iter().any(|row| row.role == role);
+        let role = |role| {
+            native
+                .roles_at(member.start, member.end)
+                .iter()
+                .any(|row| row.role == role)
+        };
         let (title, title_start, wrapped) = short_or_full_title(text, member);
         let tail = text.get(member.end..)?.split(['\r', '\n']).next()?;
-        let field = tail.trim_matches(horizontal).is_empty()
-            .then(|| structured_component_form(text, title_start)).flatten();
+        let field = tail
+            .trim_matches(horizontal)
+            .is_empty()
+            .then(|| structured_component_form(text, title_start))
+            .flatten();
         let same = |part| component_key(value) == component_key(part);
-        if wrapped { return None; }
-        if title.is_none() && same(parts.given) && role(NominalRole::FirstName)
+        if wrapped {
+            return None;
+        }
+        if title.is_none()
+            && same(parts.given)
+            && role(NominalRole::FirstName)
             && !role(NominalRole::LastName)
             && (field == Some(Form::Given) || document_given_marker(text, member))
         {
             return Some(Form::Given);
         }
         let anchor_title = short_or_full_title(text, anchor).0;
-        if same(parts.surname) && role(NominalRole::LastName) && !role(NominalRole::FirstName)
+        if same(parts.surname)
+            && role(NominalRole::LastName)
+            && !role(NominalRole::FirstName)
             && !(title.is_some() && anchor_title.is_some() && title != anchor_title)
-            && (field == Some(Form::Surname)
-                || (title.is_some() && title == anchor_title))
+            && (field == Some(Form::Surname) || (title.is_some() && title == anchor_title))
             && structured_component_form(text, title_start).is_none_or(|form| form == Form::Surname)
         {
             return Some(Form::Surname);
@@ -2243,24 +2278,24 @@ mod tests {
                 }
                 #[cfg(feature = "identity-diagnostics")]
                 {
-                use super::super::nemo_exact_group_research::{
-                    ExactPersonGroupVeto, exact_person_groups_in_prepared_review,
-                };
-                let groups =
-                    exact_person_groups_in_prepared_review(&fixture.text, &report, &plan).unwrap();
-                for span in ambiguous {
-                    assert!(
-                        groups
-                            .iter()
-                            .any(
-                                |group| group.members.iter().any(|member| member.span == span
+                    use super::super::nemo_exact_group_research::{
+                        ExactPersonGroupVeto, exact_person_groups_in_prepared_review,
+                    };
+                    let groups =
+                        exact_person_groups_in_prepared_review(&fixture.text, &report, &plan)
+                            .unwrap();
+                    for span in ambiguous {
+                        assert!(
+                            groups
+                                .iter()
+                                .any(|group| group.members.iter().any(|member| member.span
+                                    == span
                                     && member
                                         .vetoes
-                                        .contains(&ExactPersonGroupVeto::UnresolvedFamilyRole))
-                            ),
-                        "{before:?}, {label}"
-                    );
-                }
+                                        .contains(&ExactPersonGroupVeto::UnresolvedFamilyRole))),
+                            "{before:?}, {label}"
+                        );
+                    }
                 }
                 let original = report.clone();
                 assert!(matches!(
@@ -2842,7 +2877,12 @@ mod tests {
         fixture.push("Mme ", "Claire", " témoigne.\r\n", "person_name");
         fixture.push("Nom de famille : ", "Claire", "\r\n", "last_name");
         fixture.push("Courrier de ", "Claire Varmont", ".\r\n", "person_name");
-        fixture.push("Identité : ", "Varmont Claire", " née le 12 janvier 2007.\r\n", "person_name");
+        fixture.push(
+            "Identité : ",
+            "Varmont Claire",
+            " née le 12 janvier 2007.\r\n",
+            "person_name",
+        );
         let (mut session, mut report) = inspect_with_c11_pool(&fixture);
         let plan = session
             .prepare_review(fixture.text.as_bytes(), &mut report)
@@ -2898,23 +2938,62 @@ mod tests {
         let group = groups.iter().find(|group| group.target == target).unwrap();
         assert!(group.members.contains(&span(4)) && group.members.contains(&span(5)));
         assert!(group.members.contains(&span(8)) && group.members.contains(&span(9)));
-        assert!(!group.members.contains(&span(2)), "unconfirmed reversal without the birth date");
+        assert!(
+            !group.members.contains(&span(2)),
+            "unconfirmed reversal without the birth date"
+        );
         let selected = [span(4), span(8), span(9)];
-        let links: Vec<_> = selected.iter().map(|&span| MappingEdit { span, target: target.clone() }).collect();
+        let links: Vec<_> = selected
+            .iter()
+            .map(|&span| MappingEdit {
+                span,
+                target: target.clone(),
+            })
+            .collect();
         let mut choices = decisions.clone();
-        for selected in selected { choices[plan.pending.iter().position(|row| row.span == selected).unwrap()] = ReviewDecision::Separate; }
-        validate_draft_identity_links(&fixture.text, &report, &plan, &choices, &manual, &links, &Default::default()).unwrap();
+        for selected in selected {
+            choices[plan
+                .pending
+                .iter()
+                .position(|row| row.span == selected)
+                .unwrap()] = ReviewDecision::Separate;
+        }
+        validate_draft_identity_links(
+            &fixture.text,
+            &report,
+            &plan,
+            &choices,
+            &manual,
+            &links,
+            &Default::default(),
+        )
+        .unwrap();
         let mut approved = report.clone();
-        approved.resolve_export_review(fixture.text.as_bytes(), &plan, &choices, &report).unwrap();
+        approved
+            .resolve_export_review(fixture.text.as_bytes(), &plan, &choices, &report)
+            .unwrap();
         let mapping: Vec<_> = manual.iter().chain(&links).cloned().collect();
         approved.apply_mapping(&plan, &mapping).unwrap();
-        approved.apply_c11_declared_name_forms(&fixture.text, &report, &links).unwrap();
+        approved
+            .apply_c11_declared_name_forms(&fixture.text, &report, &links)
+            .unwrap();
         use super::Form;
-        assert_eq!(approved.review_choices[&span(3)].owner_and_form().1, Form::Given);
-        assert_eq!(approved.review_choices[&span(8)].owner_and_form().1, Form::Full);
-        assert_eq!(approved.review_choices[&span(9)].owner_and_form().1, Form::Reversed);
+        assert_eq!(
+            approved.review_choices[&span(3)].owner_and_form().1,
+            Form::Given
+        );
+        assert_eq!(
+            approved.review_choices[&span(8)].owner_and_form().1,
+            Form::Full
+        );
+        assert_eq!(
+            approved.review_choices[&span(9)].owner_and_form().1,
+            Form::Reversed
+        );
         let result = session.rewrite(fixture.text.as_bytes(), approved).unwrap();
-        let restored = TxtSession::from_snapshot(session.snapshot()).unwrap().restore(std::str::from_utf8(&result.bytes).unwrap());
+        let restored = TxtSession::from_snapshot(session.snapshot())
+            .unwrap()
+            .restore(std::str::from_utf8(&result.bytes).unwrap());
         assert_eq!(restored.plain_text.as_bytes(), fixture.text.as_bytes());
         let edit = MappingEdit {
             span: span(4),

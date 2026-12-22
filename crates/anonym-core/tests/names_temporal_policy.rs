@@ -138,7 +138,10 @@ fn only_the_birth_date_changes_and_every_other_date_is_listed() {
         preserves,
         values[..5].iter().map(|v| at(S, v)).collect::<Vec<_>>()
     );
-    assert_eq!(listed(input, &hybrid), values[1..].iter().map(|v| at(S, v)).collect::<Vec<_>>());
+    assert_eq!(
+        listed(input, &hybrid),
+        values[1..].iter().map(|v| at(S, v)).collect::<Vec<_>>()
+    );
     let ready = prepare_export(&session, input, &hybrid, &[], &[]).unwrap();
     let out = session.rewrite(input, ready).unwrap();
     let [edit] = out.replacement_spans() else {

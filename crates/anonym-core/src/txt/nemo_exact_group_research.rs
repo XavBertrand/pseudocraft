@@ -1516,9 +1516,15 @@ pub fn draft_identity_groups(
         if anchors.next().is_some() {
             continue;
         }
-        let Some((declared_key, _)) = nominal.declared_name_for_review(text, anchor) else { continue };
-        if report.entities.iter().any(|item| item.category == Category::Person
-            && nominal.declared_name_for_review(text, item.span).is_some_and(|(key, _)| key == declared_key)) {
+        let Some((declared_key, _)) = nominal.declared_name_for_review(text, anchor) else {
+            continue;
+        };
+        if report.entities.iter().any(|item| {
+            item.category == Category::Person
+                && nominal
+                    .declared_name_for_review(text, item.span)
+                    .is_some_and(|(key, _)| key == declared_key)
+        }) {
             continue;
         }
         // Candidate-free full-name variants of this same declaration can be
@@ -1527,27 +1533,45 @@ pub fn draft_identity_groups(
         let mut furthest = 0;
         for (index, (item, row)) in pending.iter().zip(&plan.pending).enumerate() {
             let span = item.span;
-            let overlap = span.start < furthest || pending.get(index + 1).is_some_and(|next| next.span.start < span.end);
+            let overlap = span.start < furthest
+                || pending
+                    .get(index + 1)
+                    .is_some_and(|next| next.span.start < span.end);
             furthest = furthest.max(span.end);
-            if item.category != Category::Person || item.source != DetectionSource::Nemo
-                || raw.get(&span).is_none_or(|(_, _, label)| *label != "person_name")
-                || overlap || incompatible.contains(&span) || report.homonym_reviews.contains(&span)
-                || !matches!(row.reason, ReviewReason::AmbiguousIdentity) || !row.candidates.is_empty()
-                || protected.overlaps(span) || unresolved_given_family_context(text, span)
-                || report.guard_context_conflicts.iter().any(|guard| guard.start < span.end && span.start < guard.end)
+            if item.category != Category::Person
+                || item.source != DetectionSource::Nemo
+                || raw
+                    .get(&span)
+                    .is_none_or(|(_, _, label)| *label != "person_name")
+                || overlap
+                || incompatible.contains(&span)
+                || report.homonym_reviews.contains(&span)
+                || !matches!(row.reason, ReviewReason::AmbiguousIdentity)
+                || !row.candidates.is_empty()
+                || protected.overlaps(span)
+                || unresolved_given_family_context(text, span)
+                || report
+                    .guard_context_conflicts
+                    .iter()
+                    .any(|guard| guard.start < span.end && span.start < guard.end)
             {
                 continue;
             }
-            if nominal.declared_name_for_review(text, span).is_some_and(|(key, form)| {
-                key == declared_key && matches!(form, Form::Full | Form::Reversed)
-            }) {
+            if nominal
+                .declared_name_for_review(text, span)
+                .is_some_and(|(key, form)| {
+                    key == declared_key && matches!(form, Form::Full | Form::Reversed)
+                })
+            {
                 members.push(span);
             }
         }
         members.sort_unstable();
         members.dedup();
-        if members.windows(2).any(|pair| coordinated_mentions(text, pair[0], pair[1])
-            || directly_asserts_distinctness(text, pair[0], with_local_title(text, pair[1]))) {
+        if members.windows(2).any(|pair| {
+            coordinated_mentions(text, pair[0], pair[1])
+                || directly_asserts_distinctness(text, pair[0], with_local_title(text, pair[1]))
+        }) {
             continue;
         }
         let mut candidates = Vec::new();
@@ -1560,15 +1584,22 @@ pub fn draft_identity_groups(
                 .pending
                 .binary_search_by_key(&span, |row| row.span)
                 .map_err(|_| TxtError::StaleReport)?;
-            if by_span.get(&span).is_some_and(|selected| *selected == target)
-                && matches!(decisions[index], ReviewDecision::Separate) {
+            if by_span
+                .get(&span)
+                .is_some_and(|selected| *selected == target)
+                && matches!(decisions[index], ReviewDecision::Separate)
+            {
                 continue;
             }
-            if by_span.contains_key(&span) || !matches!(decisions[index], ReviewDecision::Automatic) {
+            if by_span.contains_key(&span) || !matches!(decisions[index], ReviewDecision::Automatic)
+            {
                 contradictory = true;
                 break;
             }
-            if nominal.declared_name_for_review(text, span).is_some_and(|(key, _)| key == declared_key) {
+            if nominal
+                .declared_name_for_review(text, span)
+                .is_some_and(|(key, _)| key == declared_key)
+            {
                 candidates.push(span);
             }
         }
@@ -1587,19 +1618,34 @@ pub fn draft_identity_groups(
         return Ok(groups);
     }
     let mut furthest = 0;
-    let clear: Vec<_> = pending.iter().enumerate().map(|(i, item)| {
-        let span = item.span;
-        let overlap = span.start < furthest
-            || pending.get(i + 1).is_some_and(|peer| peer.span.start < span.end);
-        furthest = furthest.max(span.end);
-        !overlap && item.category == Category::Person && item.source == DetectionSource::Nemo
-            && raw.contains_key(&span)
-            && clear_component_geometry(text, report, &protected, &incompatible, span)
-    }).collect();
-    let explicit_links: BTreeSet<_> = pending.iter().zip(decisions)
-        .filter_map(|(item, decision)| matches!(decision, ReviewDecision::Link { .. }).then_some(item.span))
+    let clear: Vec<_> = pending
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let span = item.span;
+            let overlap = span.start < furthest
+                || pending
+                    .get(i + 1)
+                    .is_some_and(|peer| peer.span.start < span.end);
+            furthest = furthest.max(span.end);
+            !overlap
+                && item.category == Category::Person
+                && item.source == DetectionSource::Nemo
+                && raw.contains_key(&span)
+                && clear_component_geometry(text, report, &protected, &incompatible, span)
+        })
         .collect();
-    for edit in manual.iter().filter(|edit| !unavailable.contains(&edit.span)) {
+    let explicit_links: BTreeSet<_> = pending
+        .iter()
+        .zip(decisions)
+        .filter_map(|(item, decision)| {
+            matches!(decision, ReviewDecision::Link { .. }).then_some(item.span)
+        })
+        .collect();
+    for edit in manual
+        .iter()
+        .filter(|edit| !unavailable.contains(&edit.span))
+    {
         let anchor = edit.span;
         if !matches!(&edit.target, MappingTarget::New { anchor: a }
             | MappingTarget::Replacement { anchor: a, .. } if *a == anchor)
@@ -1611,8 +1657,11 @@ pub fn draft_identity_groups(
         };
         let surface = anchor.slice(text)?;
         if !bounded_full_name(surface)
-            || raw.get(&anchor).is_none_or(|(_, _, label)| *label != "person_name")
-            || pending[ai].category != Category::Person || pending[ai].source != DetectionSource::Nemo
+            || raw
+                .get(&anchor)
+                .is_none_or(|(_, _, label)| *label != "person_name")
+            || pending[ai].category != Category::Person
+            || pending[ai].source != DetectionSource::Nemo
             || !matches!(decisions[ai], ReviewDecision::Separate)
             || !matches!(plan.pending[ai].reason, ReviewReason::AmbiguousIdentity)
             || !plan.pending[ai].candidates.is_empty()
@@ -1623,8 +1672,10 @@ pub fn draft_identity_groups(
         let mut members = Vec::new();
         for (i, (item, row)) in pending.iter().zip(&plan.pending).enumerate() {
             let span = item.span;
-            if span == anchor || item.category != Category::Person
-                || item.source != DetectionSource::Nemo || !raw.contains_key(&span)
+            if span == anchor
+                || item.category != Category::Person
+                || item.source != DetectionSource::Nemo
+                || !raw.contains_key(&span)
                 || !matches!(row.reason, ReviewReason::AmbiguousIdentity)
                 || !row.candidates.is_empty()
                 || !clear[i]
@@ -1633,39 +1684,53 @@ pub fn draft_identity_groups(
             {
                 continue;
             }
-            if nominal.draft_full_component(text, anchor, span).is_none() { continue; }
+            if nominal.draft_full_component(text, anchor, span).is_none() {
+                continue;
+            }
             let component = span.slice(text)?;
-            let component_of = |value| {
-                super::identity::same_person_spelling(value, component)
-            };
+            let component_of = |value| super::identity::same_person_spelling(value, component);
             // Other full names are evidence against uniqueness, including
             // pending observations. Exact duplicates already under review as
             // homonyms or explicit different owners remain contrary evidence.
             let competitor = report.entities.iter().chain(pending).any(|other| {
-                if other.category != Category::Person || other.span == anchor || other.span == span {
+                if other.category != Category::Person || other.span == anchor || other.span == span
+                {
                     return false;
                 }
-                let Ok(value) = other.span.slice(text) else { return true };
+                let Ok(value) = other.span.slice(text) else {
+                    return true;
+                };
                 let value = person_title_end(value).map_or(value, |end| &value[end..]);
                 if let Some(name) = person_name(value).filter(|_| bounded_full_name(value)) {
                     // A case/accent/spacing variant is also a competitor:
                     // the normalized spelling is not evidence of ownership.
-                    let shares = component_of(name.given) || component_of(name.surname)
+                    let shares = component_of(name.given)
+                        || component_of(name.surname)
                         || name.middle.split_whitespace().any(component_of);
-                    shares && (value != surface || other.identity.is_some()
-                        || explicit_links.contains(&other.span)
-                        || report.homonym_reviews.contains(&other.span)
-                        || incompatible.contains(&other.span)
-                        || by_span.get(&other.span).is_some_and(|target| *target != &edit.target))
+                    shares
+                        && (value != surface
+                            || other.identity.is_some()
+                            || explicit_links.contains(&other.span)
+                            || report.homonym_reviews.contains(&other.span)
+                            || incompatible.contains(&other.span)
+                            || by_span
+                                .get(&other.span)
+                                .is_some_and(|target| *target != &edit.target))
                 } else {
-                    component_of(value) && (other.identity.is_some()
-                        || explicit_links.contains(&other.span)
-                        || report.homonym_reviews.contains(&other.span)
-                        || by_span.get(&other.span).is_some_and(|target| *target != &edit.target))
+                    component_of(value)
+                        && (other.identity.is_some()
+                            || explicit_links.contains(&other.span)
+                            || report.homonym_reviews.contains(&other.span)
+                            || by_span
+                                .get(&other.span)
+                                .is_some_and(|target| *target != &edit.target))
                 }
             });
-            if competitor || contradictory_pair(text, anchor, span)
-                || groups.iter().filter(|group| group.target == edit.target)
+            if competitor
+                || contradictory_pair(text, anchor, span)
+                || groups
+                    .iter()
+                    .filter(|group| group.target == edit.target)
                     .flat_map(|group| &group.members)
                     .any(|&peer| contradictory_pair(text, peer, span))
             {
@@ -1678,22 +1743,35 @@ pub fn draft_identity_groups(
         if members.len() > 512 {
             continue;
         }
-        let compatible: Vec<_> = members.iter().enumerate().filter_map(|(i, span)| {
-            (!members.iter().enumerate().any(|(j, other)| {
-                i != j && contradictory_pair(text, *span, *other)
-            })).then_some(*span)
-        }).collect();
+        let compatible: Vec<_> = members
+            .iter()
+            .enumerate()
+            .filter_map(|(i, span)| {
+                (!members
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| i != j && contradictory_pair(text, *span, *other)))
+                .then_some(*span)
+            })
+            .collect();
         if !compatible.is_empty() {
-            additional.push(DraftIdentityGroup { target: edit.target.clone(), members: compatible });
+            additional.push(DraftIdentityGroup {
+                target: edit.target.clone(),
+                members: compatible,
+            });
         }
     }
     let mut claims = BTreeMap::<ByteSpan, usize>::new();
     for group in &additional {
-        for span in &group.members { *claims.entry(*span).or_default() += 1; }
+        for span in &group.members {
+            *claims.entry(*span).or_default() += 1;
+        }
     }
     for mut group in additional {
         group.members.retain(|span| claims[span] == 1);
-        if group.members.is_empty() { continue; }
+        if group.members.is_empty() {
+            continue;
+        }
         if let Some(prior) = groups.iter_mut().find(|prior| prior.target == group.target) {
             prior.members.extend(group.members);
             prior.members.sort_unstable();
@@ -1711,15 +1789,24 @@ fn contradictory_pair(text: &str, a: ByteSpan, b: ByteSpan) -> bool {
 }
 
 fn clear_component_geometry(
-    text: &str, report: &DetectionReport, protected: &ProtectedRanges,
-    incompatible: &BTreeSet<ByteSpan>, span: ByteSpan,
+    text: &str,
+    report: &DetectionReport,
+    protected: &ProtectedRanges,
+    incompatible: &BTreeSet<ByteSpan>,
+    span: ByteSpan,
 ) -> bool {
     restoration_boundary(text, span.start, span.end)
         && !protected.overlaps(span)
         && !incompatible.contains(&span)
         && !report.homonym_reviews.contains(&span)
-        && !report.guard_context_conflicts.iter().any(|other| other.start < span.end && span.start < other.end)
-        && !report.entities.iter().any(|other| other.span.start < span.end && span.start < other.span.end)
+        && !report
+            .guard_context_conflicts
+            .iter()
+            .any(|other| other.start < span.end && span.start < other.end)
+        && !report
+            .entities
+            .iter()
+            .any(|other| other.span.start < span.end && span.start < other.span.end)
 }
 
 /// Revalidate accepted continuation links at each approval and replay.

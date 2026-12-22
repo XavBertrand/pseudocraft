@@ -5,10 +5,7 @@ use super::{places, tokens};
 use crate::txt::{date::ParsedDate, surface::lexical_canonical};
 use regex::Regex;
 use serde::Serialize;
-use std::{
-    collections::HashSet,
-    sync::LazyLock,
-};
+use std::{collections::HashSet, sync::LazyLock};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,16 +38,65 @@ pub(super) fn is_general(key: &str) -> bool {
 }
 
 const CARDINALS: [&str; 10] = [
-    "nord", "sud", "est", "ouest", "centre", "nord est", "nord ouest", "sud est", "sud ouest",
+    "nord",
+    "sud",
+    "est",
+    "ouest",
+    "centre",
+    "nord est",
+    "nord ouest",
+    "sud est",
+    "sud ouest",
     "métropole",
 ];
 
 const MARKERS: [&str; 46] = [
-    "janvier", "février", "fevrier", "mars", "avril", "mai", "juin", "juillet", "août", "aout",
-    "septembre", "octobre", "novembre", "décembre", "decembre", "lundi", "mardi", "mercredi",
-    "jeudi", "vendredi", "samedi", "dimanche", "noël", "noel", "pâques", "toussaint", "ascension",
-    "pentecôte", "printemps", "été", "automne", "hiver", "an", "ans", "année", "années", "mois",
-    "semaine", "semaines", "jour", "jours", "heure", "heures", "minute", "minutes", "h",
+    "janvier",
+    "février",
+    "fevrier",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "aout",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+    "decembre",
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+    "noël",
+    "noel",
+    "pâques",
+    "toussaint",
+    "ascension",
+    "pentecôte",
+    "printemps",
+    "été",
+    "automne",
+    "hiver",
+    "an",
+    "ans",
+    "année",
+    "années",
+    "mois",
+    "semaine",
+    "semaines",
+    "jour",
+    "jours",
+    "heure",
+    "heures",
+    "minute",
+    "minutes",
+    "h",
 ];
 
 /// Documents and meetings a date may introduce.
@@ -69,10 +115,40 @@ const CORRESPONDENCE: [&str; 11] = [
 const REFERRALS: [&str; 2] = ["cf", "voir"];
 
 const LINKS: [&str; 34] = [
-    "le", "la", "les", "l", "de", "d", "du", "des", "au", "aux", "à", "en", "et", "ou", "depuis",
-    "pendant", "durant", "vers", "environ", "début", "fin", "mi", "courant", "dernier",
-    "dernière", "prochain", "prochaine", "vacances", "rentrée", "scolaire", "matin", "soir",
-    "midi", "âgé",
+    "le",
+    "la",
+    "les",
+    "l",
+    "de",
+    "d",
+    "du",
+    "des",
+    "au",
+    "aux",
+    "à",
+    "en",
+    "et",
+    "ou",
+    "depuis",
+    "pendant",
+    "durant",
+    "vers",
+    "environ",
+    "début",
+    "fin",
+    "mi",
+    "courant",
+    "dernier",
+    "dernière",
+    "prochain",
+    "prochaine",
+    "vacances",
+    "rentrée",
+    "scolaire",
+    "matin",
+    "soir",
+    "midi",
+    "âgé",
 ];
 
 static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
@@ -124,7 +200,9 @@ fn listed(folded: &str) -> bool {
 
 fn correspondence(folded: &str) -> bool {
     CORRESPONDENCE.contains(&folded)
-        || folded.strip_suffix('s').is_some_and(|one| CORRESPONDENCE.contains(&one))
+        || folded
+            .strip_suffix('s')
+            .is_some_and(|one| CORRESPONDENCE.contains(&one))
         || REFERRALS.contains(&folded)
 }
 
@@ -152,7 +230,9 @@ fn plain(text: &str, at: usize, written: &str, folded: &str) -> bool {
 }
 
 fn ordinary(text: &str, start: usize, surface: &str) -> bool {
-    every_word(surface, |at, written, folded| plain(text, start + at, written, folded))
+    every_word(surface, |at, written, folded| {
+        plain(text, start + at, written, folded)
+    })
 }
 
 /// What is left of a line beside a name and needs no question: words of
@@ -172,7 +252,9 @@ pub(super) fn common_words(surface: &str) -> bool {
 
 fn isolated(text: &str, start: usize, end: usize) -> bool {
     let glued = |c: char| c.is_alphanumeric() || matches!(c, '/' | '-' | '+');
-    !text[..start].trim_end().ends_with(|c: char| c.is_numeric() || c == '+')
+    !text[..start]
+        .trim_end()
+        .ends_with(|c: char| c.is_numeric() || c == '+')
         && !text[end..].trim_start().starts_with(char::is_numeric)
         && !text[..start].chars().next_back().is_some_and(glued)
         && !text[end..].chars().next().is_some_and(glued)
@@ -187,9 +269,7 @@ pub(super) fn reason(text: &str, start: usize, end: usize) -> Option<ClearReason
         return Some(ClearReason::PublicNumber);
     }
     let folded = places::key(surface);
-    if places::is_country(&folded)
-        || CARDINALS.iter().any(|c| places::key(c) == folded)
-    {
+    if places::is_country(&folded) || CARDINALS.iter().any(|c| places::key(c) == folded) {
         return Some(ClearReason::Geography);
     }
     if temporal(surface) {
@@ -231,7 +311,10 @@ mod tests {
             ("Le code 4521 suit.", "4521"),
             ("Compte 119 222 ouvert.", "119"),
             ("Note 12 reçue.", "12"),
-            ("Écrire à jean@exemple.invalid vite.", "jean@exemple.invalid"),
+            (
+                "Écrire à jean@exemple.invalid vite.",
+                "jean@exemple.invalid",
+            ),
         ] {
             assert_eq!(of(text, part), None, "{text}");
         }

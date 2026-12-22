@@ -59,12 +59,66 @@ pub struct LocalDetail {
 
 /// Type words and particles stay in clear beside a replaced proper name.
 const KEPT_WORDS: &[&str] = &[
-    "de", "des", "du", "d", "la", "le", "les", "l", "a", "au", "aux", "et", "en", "sur", "sous",
-    "ecole", "college", "lycee", "universite", "creche", "clinique", "hopital", "ehpad",
-    "cabinet", "etude", "selarl", "scp", "selas", "sarl", "sas", "sa", "sci", "eurl", "societe",
-    "entreprise", "association", "club", "assurance", "mutuelle", "banque", "agence", "syndic",
-    "cmp", "cmpp", "chu", "ch", "foyer", "centre", "mediation", "regiment", "rue", "avenue",
-    "boulevard", "place", "quai", "chemin", "route", "impasse", "allee", "cours",
+    "de",
+    "des",
+    "du",
+    "d",
+    "la",
+    "le",
+    "les",
+    "l",
+    "a",
+    "au",
+    "aux",
+    "et",
+    "en",
+    "sur",
+    "sous",
+    "ecole",
+    "college",
+    "lycee",
+    "universite",
+    "creche",
+    "clinique",
+    "hopital",
+    "ehpad",
+    "cabinet",
+    "etude",
+    "selarl",
+    "scp",
+    "selas",
+    "sarl",
+    "sas",
+    "sa",
+    "sci",
+    "eurl",
+    "societe",
+    "entreprise",
+    "association",
+    "club",
+    "assurance",
+    "mutuelle",
+    "banque",
+    "agence",
+    "syndic",
+    "cmp",
+    "cmpp",
+    "chu",
+    "ch",
+    "foyer",
+    "centre",
+    "mediation",
+    "regiment",
+    "rue",
+    "avenue",
+    "boulevard",
+    "place",
+    "quai",
+    "chemin",
+    "route",
+    "impasse",
+    "allee",
+    "cours",
 ];
 
 fn folded(c: char) -> char {
@@ -80,7 +134,13 @@ fn tokens(text: &str) -> Vec<(ByteSpan, String)> {
             start.get_or_insert(at);
         } else if let Some(from) = start.take() {
             let word: String = text[from..at].chars().map(folded).collect();
-            out.push((ByteSpan { start: from, end: at }, word));
+            out.push((
+                ByteSpan {
+                    start: from,
+                    end: at,
+                },
+                word,
+            ));
         }
     }
     out
@@ -148,7 +208,9 @@ fn rows(list: &str) -> Result<(Vec<Row>, usize), String> {
         .min_by_key(|&c| distinct[c])
         .ok_or("no type column")?;
     let safe = |k: &str| {
-        k.len() <= 24 && k.chars().all(|c| c.is_alphabetic() || matches!(c, '_' | '-' | ' '))
+        k.len() <= 24
+            && k.chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '_' | '-' | ' '))
     };
     if distinct[kind] > 15 || table.iter().any(|r| !safe(r[kind])) {
         return Err("the type column does not look like a type column".to_owned());
@@ -170,8 +232,18 @@ fn rows(list: &str) -> Result<(Vec<Row>, usize), String> {
 /// The calendar day a writing names.
 fn day(written: &str) -> Option<(u32, u32, u32)> {
     const MONTHS: [&str; 12] = [
-        "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre",
-        "octobre", "novembre", "decembre",
+        "janvier",
+        "fevrier",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "aout",
+        "septembre",
+        "octobre",
+        "novembre",
+        "decembre",
     ];
     let parts: Vec<String> = tokens(written).into_iter().map(|t| t.1).collect();
     let [a, b, c] = parts.as_slice() else {
@@ -180,12 +252,21 @@ fn day(written: &str) -> Option<(u32, u32, u32)> {
     let number = |v: &str| v.trim_end_matches("er").parse::<u32>().ok();
     let month = number(b).or_else(|| MONTHS.iter().position(|m| m == b).map(|i| i as u32 + 1))?;
     let (first, last) = (number(a)?, number(c)?);
-    let (year, day) = if first > 31 { (first, last) } else { (last, first) };
+    let (year, day) = if first > 31 {
+        (first, last)
+    } else {
+        (last, first)
+    };
     Some((year % 100, month, day))
 }
 
 /// Coarse context of a range: never a word of the document.
-fn shape(source: &str, span: ByteSpan, edits: &[(ByteSpan, String)], words: &[(ByteSpan, String)]) -> String {
+fn shape(
+    source: &str,
+    span: ByteSpan,
+    edits: &[(ByteSpan, String)],
+    words: &[(ByteSpan, String)],
+) -> String {
     let written = &source[span.start..span.end];
     let gap: String = source[..span.start]
         .chars()
@@ -218,7 +299,27 @@ fn shape(source: &str, span: ByteSpan, edits: &[(ByteSpan, String)], words: &[(B
     }
     let next = words.iter().find(|w| w.0.start >= span.end);
     if next.is_some_and(|(_, w)| {
-        ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre", "heures", "h", "euros", "ans", "mois", "jours"].contains(&w.as_str())
+        [
+            "janvier",
+            "fevrier",
+            "mars",
+            "avril",
+            "mai",
+            "juin",
+            "juillet",
+            "aout",
+            "septembre",
+            "octobre",
+            "novembre",
+            "decembre",
+            "heures",
+            "h",
+            "euros",
+            "ans",
+            "mois",
+            "jours",
+        ]
+        .contains(&w.as_str())
     }) {
         tags.push("before_month_or_unit");
     }
@@ -231,9 +332,23 @@ fn shape(source: &str, span: ByteSpan, edits: &[(ByteSpan, String)], words: &[(B
     if !parts.is_empty() && parts.iter().all(|(_, w)| lexicon::is_common_word(w)) {
         tags.push("common_words");
     }
-    let line = source[..span.start].rsplit('\n').next().unwrap_or_default().to_lowercase();
-    let recent: String = line.chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect();
-    if ["né ", "née ", "né(e)", "naissance"].iter().any(|m| recent.contains(m)) {
+    let line = source[..span.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let recent: String = line
+        .chars()
+        .rev()
+        .take(48)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if ["né ", "née ", "né(e)", "naissance"]
+        .iter()
+        .any(|m| recent.contains(m))
+    {
         tags.push("after_birth_marker");
     }
     let gap: String = gap.chars().rev().collect();
@@ -254,7 +369,11 @@ fn rendering(source: &str, span: ByteSpan, edits: &[(ByteSpan, String)]) -> Stri
     if at < span.end {
         out.push_str(&source[at..span.end]);
     }
-    tokens(&out).into_iter().map(|t| t.1).collect::<Vec<_>>().join(" ")
+    tokens(&out)
+        .into_iter()
+        .map(|t| t.1)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn run(
@@ -267,7 +386,8 @@ pub fn run(
     let mut session = TxtSession::with_seed([42; 32]);
     let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
         .map_err(|_| "replay refused: capture does not match this source".to_owned())?;
-    let plan = inspect(&session, input, &report).map_err(|e| format!("plan refused: {}", e.code()))?;
+    let plan =
+        inspect(&session, input, &report).map_err(|e| format!("plan refused: {}", e.code()))?;
     let answers: Vec<Decision> = plan
         .keys
         .iter()
@@ -356,7 +476,11 @@ pub fn run(
     for q in &questions {
         *result
             .question_shapes
-            .entry(format!("{:?}[{}]", q.category(), shape(source, q.span(), &edits, &words)))
+            .entry(format!(
+                "{:?}[{}]",
+                q.category(),
+                shape(source, q.span(), &edits, &words)
+            ))
             .or_default() += 1;
     }
 
@@ -389,7 +513,11 @@ pub fn run(
                 .iter()
                 .filter(|(_, w)| !KEPT_WORDS.contains(&w.as_str()) || inside.len() == 1)
                 .collect();
-            let covered = |at: ByteSpan| spans.iter().any(|&e| e.start <= at.start && at.end <= e.end);
+            let covered = |at: ByteSpan| {
+                spans
+                    .iter()
+                    .any(|&e| e.start <= at.start && at.end <= e.end)
+            };
             let done = needed.iter().filter(|(at, _)| covered(*at)).count();
             if done == needed.len() && !needed.is_empty() {
                 kind.replaced += 1;
@@ -404,7 +532,15 @@ pub fn run(
                             let gap = |from: usize, to: usize| {
                                 source.get(from..to).map_or(String::new(), |g| {
                                     g.chars()
-                                        .map(|c| if c.is_ascii_digit() { '9' } else if c.is_alphabetic() { 'a' } else { c })
+                                        .map(|c| {
+                                            if c.is_ascii_digit() {
+                                                '9'
+                                            } else if c.is_alphabetic() {
+                                                'a'
+                                            } else {
+                                                c
+                                            }
+                                        })
                                         .take(6)
                                         .collect()
                                 })
@@ -418,7 +554,11 @@ pub fn run(
                         format!("{c} {size}")
                     })
                     .collect();
-                rendered_by.push(format!("by_{}[{}]", by.join("+"), shape(source, span, &[], &words)));
+                rendered_by.push(format!(
+                    "by_{}[{}]",
+                    by.join("+"),
+                    shape(source, span, &[], &words)
+                ));
                 continue;
             }
             let signalled = questions.iter().any(|q| overlaps(q.span(), span))
@@ -426,12 +566,16 @@ pub fn run(
             let written = &source[span.start..span.end];
             let cause = if done > 0 {
                 "partly_replaced"
-            } else if !written.chars().any(char::is_uppercase) && !written.chars().any(char::is_numeric)
+            } else if !written.chars().any(char::is_uppercase)
+                && !written.chars().any(char::is_numeric)
             {
                 "no_capital_and_no_digit"
             } else if needed.iter().all(|(_, w)| lexicon::is_common_word(w)) {
                 "common_words_only"
-            } else if needed.iter().any(|(_, w)| lexicon::female_share(w).is_some()) {
+            } else if needed
+                .iter()
+                .any(|(_, w)| lexicon::female_share(w).is_some())
+            {
                 "holds_a_listed_given_name"
             } else if written.chars().any(char::is_numeric) {
                 "holds_digits"
@@ -459,13 +603,24 @@ pub fn run(
         kind.silent_values += usize::from(silent_value);
         // A suffixed writing extends the shortest rendering, it does not
         // contradict it.
-        let shortest = renderings.iter().min_by_key(|r| r.len()).cloned().unwrap_or_default();
+        let shortest = renderings
+            .iter()
+            .min_by_key(|r| r.len())
+            .cloned()
+            .unwrap_or_default();
         let inconsistent = renderings.iter().any(|r| !r.contains(&shortest));
         kind.inconsistent_values += usize::from(inconsistent);
         if inconsistent {
             let lengths: BTreeSet<usize> = renderings.iter().map(String::len).collect();
-            let tag = if lengths.len() > 1 { "different_lengths" } else { "same_length" };
-            *kind.causes.entry(format!("inconsistent[{tag}]")).or_default() += 1;
+            let tag = if lengths.len() > 1 {
+                "different_lengths"
+            } else {
+                "same_length"
+            };
+            *kind
+                .causes
+                .entry(format!("inconsistent[{tag}]"))
+                .or_default() += 1;
             for by in rendered_by {
                 *kind.causes.entry(by).or_default() += 1;
             }
@@ -497,14 +652,18 @@ pub fn run(
             .entry(format!("{category}[{}]", shape(source, *span, &[], &words)))
             .or_default() += 1;
         // Another writing of a listed date is that date.
-        if category == "Date" && day(written).is_some_and(|d| rows.iter().any(|r| day(&r.value) == Some(d))) {
+        if category == "Date"
+            && day(written).is_some_and(|d| rows.iter().any(|r| day(&r.value) == Some(d)))
+        {
             result.listed_dates_written_otherwise += 1;
             continue;
         }
         if category == "Date" {
             result.dates_changed_outside_list += 1;
         }
-        if !written.chars().any(|c| c.is_numeric() || c.is_uppercase() || c == '@')
+        if !written
+            .chars()
+            .any(|c| c.is_numeric() || c.is_uppercase() || c == '@')
             && parts
                 .iter()
                 .all(|(_, w)| lexicon::is_common_word(w) || lexicon::is_function_word(w))

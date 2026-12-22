@@ -100,10 +100,16 @@ mod tests {
 
     #[test]
     fn data_stays_under_two_megabytes() {
-        let total = [GIVEN_NAMES, COMMON_WORDS, CIVIL_TITLES, PARTICLES, LEGAL_STOPLIST]
-            .iter()
-            .map(|data| data.len())
-            .sum::<usize>();
+        let total = [
+            GIVEN_NAMES,
+            COMMON_WORDS,
+            CIVIL_TITLES,
+            PARTICLES,
+            LEGAL_STOPLIST,
+        ]
+        .iter()
+        .map(|data| data.len())
+        .sum::<usize>();
         assert!(total < 2_000_000);
     }
 }

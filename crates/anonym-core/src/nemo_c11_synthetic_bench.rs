@@ -234,10 +234,11 @@ fn oracle_keys<'a>(source: &str, gold: &'a [Gold]) -> BTreeMap<String, BTreeSet<
     for g in gold {
         let surface = &source[g.start..g.end];
         if surface.split_whitespace().count() > 1
-            && let Some(id) = g.identity.as_deref() {
-                keys.entry(normalized_owner(surface))
-                    .or_default()
-                    .insert(id);
+            && let Some(id) = g.identity.as_deref()
+        {
+            keys.entry(normalized_owner(surface))
+                .or_default()
+                .insert(id);
         }
     }
     keys

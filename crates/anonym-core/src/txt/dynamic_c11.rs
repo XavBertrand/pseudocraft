@@ -354,18 +354,29 @@ fn apply(
             Ok(("rust_existing_owner_confirmation", 1))
         }
         ScenarioAction::ConfirmNew { spans } => {
-            if spans.len() < 2 { return Err(TxtError::InvalidSpan); }
+            if spans.len() < 2 {
+                return Err(TxtError::InvalidSpan);
+            }
             let indices = select(report, state, spans)?;
             let groups = exact_person_groups_in_prepared_review(text, report, plan)?;
-            if !groups.iter().any(|group| group.vetoes.is_empty() && spans.iter().all(|span| {
-                group.members.iter().any(|member| member.span == *span && member.vetoes.is_empty())
-            })) {
+            if !groups.iter().any(|group| {
+                group.vetoes.is_empty()
+                    && spans.iter().all(|span| {
+                        group
+                            .members
+                            .iter()
+                            .any(|member| member.span == *span && member.vetoes.is_empty())
+                    })
+            }) {
                 return Err(TxtError::StaleReport);
             }
             let anchor = *spans.iter().min().ok_or(TxtError::InvalidSpan)?;
             for (&index, &span) in indices.iter().zip(spans) {
                 state.decisions[index] = ReviewDecision::Separate;
-                state.manual.push(MappingEdit { span, target: MappingTarget::New { anchor } });
+                state.manual.push(MappingEdit {
+                    span,
+                    target: MappingTarget::New { anchor },
+                });
             }
             state.confirmed.push(spans.clone());
             Ok(("rust_new_identity_group_confirmation", 1))
@@ -636,20 +647,40 @@ pub fn run(
                 let emitted = replacement.output.slice(body)?;
                 let original = replacement.source.slice(text)?;
                 let restored_exactly = reopened.restore(emitted).plain_text == original;
-                let owner = output.detections.review_choices.get(&replacement.source)
+                let owner = output
+                    .detections
+                    .review_choices
+                    .get(&replacement.source)
                     .map(|choice| choice.owner_and_form().0)
-                    .or_else(|| output.detections.entities.iter().find(|row| row.span == replacement.source)
-                        .and_then(|row| row.identity.as_ref().map(|identity| identity.canonical.as_str())));
+                    .or_else(|| {
+                        output
+                            .detections
+                            .entities
+                            .iter()
+                            .find(|row| row.span == replacement.source)
+                            .and_then(|row| {
+                                row.identity
+                                    .as_ref()
+                                    .map(|identity| identity.canonical.as_str())
+                            })
+                    });
                 result.local_substitutions.push(LocalSubstitution {
                     source: replacement.source,
                     output: replacement.output,
                     emitted: emitted.to_owned(),
-                    owner_digest: owner.map(|owner| format!("{:x}", Sha256::digest(owner.as_bytes()))),
+                    owner_digest: owner
+                        .map(|owner| format!("{:x}", Sha256::digest(owner.as_bytes()))),
                     restored_exactly,
                 });
             }
             result.restored_substitution_pairs = Some(result.local_substitutions.len());
-            result.incorrect_restored_pairs = Some(result.local_substitutions.iter().filter(|row| !row.restored_exactly).count());
+            result.incorrect_restored_pairs = Some(
+                result
+                    .local_substitutions
+                    .iter()
+                    .filter(|row| !row.restored_exactly)
+                    .count(),
+            );
             result.independent_protections_covered = Some(
                 report
                     .entities
@@ -781,26 +812,53 @@ mod tests {
             "schema":1,"contract":"c11-decoded-pre-s2-exact-v1",
             "source_sha256":format!("{:x}",Sha256::digest(input.as_bytes())),
             "window_count":1,"complete":true,"decoded_unique_rows":rows.len(),"rows":rows
-        })).unwrap();
+        }))
+        .unwrap();
         let ProductPhase::Ready { report, review } =
             replay_c11_before_s2(input.as_bytes(), &archive, &session, &[]).unwrap()
-        else { panic!("prepared replay expected"); };
+        else {
+            panic!("prepared replay expected");
+        };
         (session, *report, *review, spans)
     }
 
     #[test]
     fn creating_full_anchor_can_confirm_typed_components_in_one_action_and_restore() {
         let input = "Éloane Morval déclare.\r\nPrénom : Éloane\r\nNom de famille : Morval\r\n";
-        let (mut session, report, plan, spans) = explicit_fixture(input, &[
-            ("Éloane Morval", "full_name"), ("Éloane", "first_name"), ("Morval", "last_name")
-        ]);
+        let (mut session, report, plan, spans) = explicit_fixture(
+            input,
+            &[
+                ("Éloane Morval", "full_name"),
+                ("Éloane", "first_name"),
+                ("Morval", "last_name"),
+            ],
+        );
         assert_eq!(plan.pending.len(), 3);
         let actions = [
             ScenarioAction::Create { anchor: spans[0] },
-            ScenarioAction::AttachDraft { anchor: spans[0], spans: spans[1..].to_vec() },
+            ScenarioAction::AttachDraft {
+                anchor: spans[0],
+                spans: spans[1..].to_vec(),
+            },
         ];
-        let before = run(input.as_bytes(), &mut session, &report, &plan, Arm::Precedent, &actions).unwrap();
-        let after = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype, &actions).unwrap();
+        let before = run(
+            input.as_bytes(),
+            &mut session,
+            &report,
+            &plan,
+            Arm::Precedent,
+            &actions,
+        )
+        .unwrap();
+        let after = run(
+            input.as_bytes(),
+            &mut session,
+            &report,
+            &plan,
+            Arm::Prototype,
+            &actions,
+        )
+        .unwrap();
         assert_eq!(after.steps[1].new_collective_proposals, 1);
         assert_eq!(after.steps[2].newly_resolved_mentions, 2);
         assert_eq!(after.steps[2].cumulative_decisions, 2);
@@ -813,9 +871,26 @@ mod tests {
         let surname = applied.iter().find(|row| row.source == spans[2]).unwrap();
         assert_eq!(full.owner_digest, given.owner_digest);
         assert_eq!(full.owner_digest, surname.owner_digest);
-        assert_eq!(full.emitted, format!("{} {}", given.emitted, surname.emitted));
-        let undo = [actions[0].clone(), actions[1].clone(), ScenarioAction::Undo, ScenarioAction::Undo, actions[1].clone()];
-        let rewind = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype, &undo).unwrap();
+        assert_eq!(
+            full.emitted,
+            format!("{} {}", given.emitted, surname.emitted)
+        );
+        let undo = [
+            actions[0].clone(),
+            actions[1].clone(),
+            ScenarioAction::Undo,
+            ScenarioAction::Undo,
+            actions[1].clone(),
+        ];
+        let rewind = run(
+            input.as_bytes(),
+            &mut session,
+            &report,
+            &plan,
+            Arm::Prototype,
+            &undo,
+        )
+        .unwrap();
         assert_eq!(rewind.steps[3].returned_to_review, 2);
         assert_eq!(rewind.steps[5].status, "blocked");
         assert_eq!(rewind.steps[5].unresolved_mentions, 3);
@@ -824,12 +899,25 @@ mod tests {
     #[test]
     fn competing_same_surname_is_withheld_without_withdrawing_independent_given_names() {
         let input = "Éloane Morval déclare.\nAlma Morval conteste.\nPrénom : Éloane\nNom de famille : Morval\nPrénom : Éloane\n";
-        let (mut session, report, plan, spans) = explicit_fixture(input, &[
-            ("Éloane Morval", "full_name"), ("Alma Morval", "full_name"),
-            ("Éloane", "first_name"), ("Morval", "last_name"), ("Éloane", "first_name")
-        ]);
-        let outcome = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype,
-            &[ScenarioAction::Create { anchor: spans[0] }]).unwrap();
+        let (mut session, report, plan, spans) = explicit_fixture(
+            input,
+            &[
+                ("Éloane Morval", "full_name"),
+                ("Alma Morval", "full_name"),
+                ("Éloane", "first_name"),
+                ("Morval", "last_name"),
+                ("Éloane", "first_name"),
+            ],
+        );
+        let outcome = run(
+            input.as_bytes(),
+            &mut session,
+            &report,
+            &plan,
+            Arm::Prototype,
+            &[ScenarioAction::Create { anchor: spans[0] }],
+        )
+        .unwrap();
         let groups = outcome.steps[1].local_draft_proposals();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].members, vec![spans[2], spans[4]]);

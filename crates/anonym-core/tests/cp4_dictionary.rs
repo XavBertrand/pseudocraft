@@ -11,11 +11,9 @@ struct Dossier {
 
 #[test]
 fn a_dictionary_of_the_lexical_route_still_loads_and_restores() {
-    let dossier: Dossier =
-        serde_json::from_str(include_str!("fixtures/cp4/dossier.json")).unwrap();
+    let dossier: Dossier = serde_json::from_str(include_str!("fixtures/cp4/dossier.json")).unwrap();
     assert!(dossier.dictionary["lexical_bases"].is_object());
-    let snapshot: DictionarySnapshot =
-        serde_json::from_value(dossier.dictionary.clone()).unwrap();
+    let snapshot: DictionarySnapshot = serde_json::from_value(dossier.dictionary.clone()).unwrap();
     let session = TxtSession::from_snapshot(snapshot).unwrap();
     assert_ne!(dossier.export, dossier.source);
     assert_eq!(session.restore(&dossier.export).plain_text, dossier.source);

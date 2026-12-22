@@ -687,10 +687,9 @@ fn a_dossier_written_by_the_lexical_route_still_opens_and_restores() {
         "../../../anonym-core/tests/fixtures/cp4/dossier.json"
     ))
     .unwrap();
-    let dictionary = TxtSession::from_snapshot(
-        serde_json::from_value(dossier["dictionary"].clone()).unwrap(),
-    )
-    .unwrap();
+    let dictionary =
+        TxtSession::from_snapshot(serde_json::from_value(dossier["dictionary"].clone()).unwrap())
+            .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cases.db");
     let mut store = open(&path);

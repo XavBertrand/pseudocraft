@@ -1,8 +1,8 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
 #[cfg(feature = "nominal-dictionary")]
-mod temporal_lexical;
-#[cfg(feature = "nominal-dictionary")]
 mod staging;
+#[cfg(feature = "nominal-dictionary")]
+mod temporal_lexical;
 
 mod arbitration;
 pub mod augmentation;
@@ -10,6 +10,12 @@ pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
+#[cfg(all(
+    feature = "nemo-c11",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+pub mod dynamic_c11;
 #[cfg(any(feature = "nemo-live-s2", feature = "nemo-c11"))]
 pub(crate) mod experimental_s2;
 mod export_guard;
@@ -20,8 +26,6 @@ mod name_recovery;
 mod nemo_adapter;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_exact_group_research;
-#[cfg(all(feature = "nemo-c11", feature = "nemo-replay", feature = "identity-diagnostics"))]
-pub mod dynamic_c11;
 mod nemo_identity;
 pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
 #[cfg(feature = "nominal-dictionary")]

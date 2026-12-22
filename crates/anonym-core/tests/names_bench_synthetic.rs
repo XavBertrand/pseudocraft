@@ -143,8 +143,8 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
     let mut all = Vec::new();
     for fixture in FIXTURES {
         let gold = Gold::parse(fixture.gold);
-        let (report, _) =
-            arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None).expect(fixture.name);
+        let (report, _) = arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None)
+            .expect(fixture.name);
         all.push(serde_json::json!({ "fixture": fixture.name, "report": report }));
     }
     println!("{}", serde_json::to_string(&all).unwrap());
@@ -167,7 +167,10 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
             assert_eq!(report[criterion], expected, "{name} {criterion}");
         }
         assert!(report["fp_keys"].as_u64().unwrap() <= 3, "{name}");
-        assert!(report["questions_nominal"].as_u64().unwrap() <= 10, "{name}");
+        assert!(
+            report["questions_nominal"].as_u64().unwrap() <= 10,
+            "{name}"
+        );
     }
 }
 
@@ -181,8 +184,8 @@ fn replaced_words_outside_the_reference_are_numbered_with_their_motive() {
         seen: &[],
     };
     let gold = Gold::parse(fixture.gold);
-    let (_, detail) =
-        arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None).expect("synthetic export");
+    let (_, detail) = arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None)
+        .expect("synthetic export");
     let rows: Vec<_> = detail
         .off_list
         .iter()
@@ -281,7 +284,10 @@ fn metric_claims_nothing_without_an_export() {
     let gold = Gold::parse("Paul Varnel\n");
     let (m, _) = metric::measure("Paul Varnel", &gold, None, &[], &[]);
     assert_eq!(m.gold_capitalized_occurrences, 2);
-    assert_eq!((m.replaced, m.recall, m.residual_in_output), (None, None, None));
+    assert_eq!(
+        (m.replaced, m.recall, m.residual_in_output),
+        (None, None, None)
+    );
 }
 
 #[test]
@@ -296,7 +302,11 @@ fn spellings_of_a_reference_word_are_recognized() {
         assert!(metric::spelling_variant(a, b), "{a} {b}");
         assert!(metric::spelling_variant(b, a), "{b} {a}");
     }
-    for (a, b) in [("varnel", "varnelle"), ("varnel", "vranel"), ("varnel", "arnelx")] {
+    for (a, b) in [
+        ("varnel", "varnelle"),
+        ("varnel", "vranel"),
+        ("varnel", "arnelx"),
+    ] {
         assert!(!metric::spelling_variant(a, b), "{a} {b}");
     }
 }

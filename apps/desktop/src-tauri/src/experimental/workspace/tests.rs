@@ -1988,26 +1988,51 @@ fn seed_native_historical_restore_probe() {
     let scenario = hosted("PC57_RESTORE_SCENARIO");
     assert!(matches!(scenario.as_str(), "minimal" | "extended"));
     let extended = scenario == "extended";
-    let original = "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
+    let original =
+        "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
     let source = if extended {
         let pdf = root.join("synthetic-webview.pdf");
-        fs::write(&pdf, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf")).unwrap();
+        fs::write(
+            &pdf,
+            include_bytes!(
+                "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf"
+            ),
+        )
+        .unwrap();
         pdf
     } else {
         let txt = root.join("synthetic-witness.txt");
         fs::write(&txt, original.as_bytes()).unwrap();
         txt
     };
-    let spans: Vec<_> = original.match_indices("gabarit").map(|(start, word)| ByteSpan { start, end: start + word.len() }).collect();
+    let spans: Vec<_> = original
+        .match_indices("gabarit")
+        .map(|(start, word)| ByteSpan {
+            start,
+            end: start + word.len(),
+        })
+        .collect();
     let edits = |alias: &str, generation| ReviewEdits {
-        added: spans.iter().map(|span| ManualSpan {
-            start: span.start, end: span.end, category: Category::Person, separate: false,
-        }).collect(),
-        mapping: spans.iter().map(|&span| MappingEdit {
-            span, target: MappingTarget::Replacement {
-                anchor: spans[0], generation, alias: Some(alias.into()),
-            },
-        }).collect(),
+        added: spans
+            .iter()
+            .map(|span| ManualSpan {
+                start: span.start,
+                end: span.end,
+                category: Category::Person,
+                separate: false,
+            })
+            .collect(),
+        mapping: spans
+            .iter()
+            .map(|&span| MappingEdit {
+                span,
+                target: MappingTarget::Replacement {
+                    anchor: spans[0],
+                    generation,
+                    alias: Some(alias.into()),
+                },
+            })
+            .collect(),
         ..ReviewEdits::default()
     };
     let mut workspace = Workspace::default();
@@ -2016,11 +2041,13 @@ fn seed_native_historical_restore_probe() {
     let inspection = workspace.import_revision(&case.selection).unwrap();
     let revision = inspection.revision_id().to_owned();
     let draft = if extended {
-        inspection.inspect_ocr(
-            OcrReviewSource::from_test_fixture(&source).unwrap(),
-            vec![OcrReviewedPage::Transcribed(original.into())],
-            &mut Fixture,
-        ).unwrap()
+        inspection
+            .inspect_ocr(
+                OcrReviewSource::from_test_fixture(&source).unwrap(),
+                vec![OcrReviewedPage::Transcribed(original.into())],
+                &mut Fixture,
+            )
+            .unwrap()
     } else {
         inspection.inspect_txt(&source, &mut Fixture).unwrap()
     };
@@ -2028,31 +2055,63 @@ fn seed_native_historical_restore_probe() {
     let mut selection = case.selection.clone();
     let mut exports = Vec::new();
     for (index, base) in ["Luc Valdepin", "Emma Brumeflor"].into_iter().enumerate() {
-        let approved = workspace.approve(&selection, &review.token, edits(base, index as u32 + 1)).unwrap();
-        let emitted = approved.text.strip_prefix("Le ").unwrap().split_once(" reste").unwrap().0;
+        let approved = workspace
+            .approve(&selection, &review.token, edits(base, index as u32 + 1))
+            .unwrap();
+        let emitted = approved
+            .text
+            .strip_prefix("Le ")
+            .unwrap()
+            .split_once(" reste")
+            .unwrap()
+            .0;
         assert_ne!(emitted, "gabarit");
         assert_eq!(approved.text.matches(emitted).count(), 2);
         let extension = if extended { "md" } else { "txt" };
         let name = format!("probe-{}.{extension}", index + 1);
-        let record = workspace.export(&selection, &review.token, &root, &name).unwrap();
-        let target = RestoreTarget { revision_id: record.details.unwrap().revision_id, operation_id: Some(record.id.clone()) };
+        let record = workspace
+            .export(&selection, &review.token, &root, &name)
+            .unwrap();
+        let target = RestoreTarget {
+            revision_id: record.details.unwrap().revision_id,
+            operation_id: Some(record.id.clone()),
+        };
         let artifact = fs::read_to_string(root.join(&name)).unwrap();
         assert_eq!(artifact.matches(emitted).count(), 2);
-        let alias_matches = workspace.restore(&selection, &target, emitted).unwrap().plain_text == "gabarit";
-        let bytes_match = workspace.restore(&selection, &target, &artifact).unwrap().plain_text == original;
+        let alias_matches = workspace
+            .restore(&selection, &target, emitted)
+            .unwrap()
+            .plain_text
+            == "gabarit";
+        let bytes_match = workspace
+            .restore(&selection, &target, &artifact)
+            .unwrap()
+            .plain_text
+            == original;
         exports.push(serde_json::json!({"name": name, "id": record.id, "alias": emitted, "projection": approved.text,
             "backend_alias_exact": alias_matches, "backend_file_exact": bytes_match}));
         if index == 0 {
             drop(workspace);
             workspace = Workspace::default();
             workspace.initialize(false).unwrap();
-            selection = workspace.open(Some(case.case.id.clone())).unwrap().unwrap().selection;
-            review = workspace.reopen_mappings(&selection, target.operation_id.as_deref().unwrap()).unwrap();
+            selection = workspace
+                .open(Some(case.case.id.clone()))
+                .unwrap()
+                .unwrap()
+                .selection;
+            review = workspace
+                .reopen_mappings(&selection, target.operation_id.as_deref().unwrap())
+                .unwrap();
         }
     }
-    fs::write(root.join("witness.json"), serde_json::to_vec(&serde_json::json!({
-        "source": original, "exports": exports, "scenario": scenario
-    })).unwrap()).unwrap();
+    fs::write(
+        root.join("witness.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "source": original, "exports": exports, "scenario": scenario
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -2072,22 +2131,39 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
         let case = workspace.open(Some(case_id)).unwrap().unwrap();
         let selection = &case.selection;
         let output = fs::read(directory.join("group-output.txt")).unwrap();
-        let restored = workspace.restore(
-            selection,
-            &RestoreTarget { revision_id, operation_id: Some(operation_id.clone()) },
-            std::str::from_utf8(&output).unwrap(),
-        ).unwrap();
+        let restored = workspace
+            .restore(
+                selection,
+                &RestoreTarget {
+                    revision_id,
+                    operation_id: Some(operation_id.clone()),
+                },
+                std::str::from_utf8(&output).unwrap(),
+            )
+            .unwrap();
         assert_eq!(restored.plain_text.as_bytes(), SOURCE.as_bytes());
         let reopened = workspace.reopen_mappings(selection, &operation_id).unwrap();
-        let wire = |advanced| workspace.review_diagnostic(selection, &reopened.token, advanced).unwrap();
+        let wire = |advanced| {
+            workspace
+                .review_diagnostic(selection, &reopened.token, advanced)
+                .unwrap()
+        };
         let aggregate: serde_json::Value = serde_json::from_slice(&wire(false)).unwrap();
         assert_eq!(aggregate["evidence_status"]["review_origin"], "reopened");
-        assert_eq!(aggregate["evidence_status"]["product_and_automatic_family_proofs"], "complete");
+        assert_eq!(
+            aggregate["evidence_status"]["product_and_automatic_family_proofs"],
+            "complete"
+        );
         assert_eq!(aggregate["rust_initial_review_rows"], 3);
         assert!(aggregate.get("geometry").is_none());
         let detail = wire(true);
         let text = std::str::from_utf8(&detail).unwrap();
-        for secret in [NAME, "group-source.txt", reopened.token.as_str(), operation_id.as_str()] {
+        for secret in [
+            NAME,
+            "group-source.txt",
+            reopened.token.as_str(),
+            operation_id.as_str(),
+        ] {
             assert!(!text.contains(secret));
         }
         let trace: serde_json::Value = serde_json::from_slice(&detail).unwrap();
@@ -2095,9 +2171,19 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
         assert_eq!(trace["product_rows_total"], 3);
         assert_eq!(trace["initial_pending_total"], 3);
         assert_eq!(trace["proposal_groups"][0]["members_total"], 3);
-        assert!(trace["proposal_groups"][0]["members"].as_array().unwrap().iter().all(|member| {
-            !member["vetoes"].as_array().unwrap().iter().any(|veto| veto == "non_exact_native_range")
-        }));
+        assert!(
+            trace["proposal_groups"][0]["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|member| {
+                    !member["vetoes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|veto| veto == "non_exact_native_range")
+                })
+        );
         // A historical export does not authorize or certify a new preview.
         assert!(trace["approved_preview"].is_null());
         fs::write(directory.join("native-restart-verified"), b"verified").unwrap();
@@ -2111,7 +2197,10 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
             Err(InferenceError::InvalidInput)
         }
 
-        fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
             Ok(Some(NemoOutput {
                 profile: NemoProfile::ExperimentalS2,
                 llm_enabled: false,
@@ -2140,13 +2229,19 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     let review = import_document(&mut workspace, scope, &source, &mut GroupFixture).unwrap();
     assert_eq!(review.identifier_reviews.len(), 3);
     let summary: serde_json::Value = serde_json::from_slice(
-        &workspace.review_diagnostic(scope, &review.token, false).unwrap(),
-    ).unwrap();
+        &workspace
+            .review_diagnostic(scope, &review.token, false)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(summary["rust_initial_review_rows"], 3);
     assert!(summary.get("geometry").is_none());
     let initial: serde_json::Value = serde_json::from_slice(
-        &workspace.review_diagnostic(scope, &review.token, true).unwrap(),
-    ).unwrap();
+        &workspace
+            .review_diagnostic(scope, &review.token, true)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(initial["initial_pending_total"], 3);
     assert!(initial["approved_preview"].is_null());
     assert_eq!(initial["proposal_groups"][0]["members_total"], 3);
@@ -2155,35 +2250,75 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     assert_eq!(proposal.members.len(), 3);
     let spans: Vec<_> = proposal.members.iter().map(|member| member.span).collect();
     let preview = workspace
-        .suggest_group_alias(scope, &review.token, proposal.id, &spans[..2], false, &[], None)
+        .suggest_group_alias(
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            None,
+        )
         .unwrap();
     assert!(matches!(
         workspace.suggest_group_alias(
-            scope, &review.token, proposal.id, &spans[1..], false, &[], Some(&preview.alias)
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[1..],
+            false,
+            &[],
+            Some(&preview.alias)
         ),
         Err(Error::ReviewExpired)
     ));
     assert!(matches!(
         workspace.suggest_group_alias(
-            scope, "stale-token", proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+            scope,
+            "stale-token",
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias)
         ),
         Err(Error::ReviewExpired)
     ));
     let confirmed = workspace
         .suggest_group_alias(
-            scope, &review.token, proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias),
         )
         .unwrap();
     assert_eq!(confirmed.alias, preview.alias);
     assert_eq!(confirmed.rendered, preview.rendered);
     assert!(matches!(
         workspace.suggest_group_alias(
-            scope, &review.token, proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias)
         ),
         Err(Error::ReviewExpired)
     ));
     assert_eq!(workspace.snapshot(scope).unwrap().mapping_count, 0);
-    assert_eq!(workspace.review(scope, Some(&review.token)).unwrap().unwrap().identifier_reviews.len(), 3);
+    assert_eq!(
+        workspace
+            .review(scope, Some(&review.token))
+            .unwrap()
+            .unwrap()
+            .identifier_reviews
+            .len(),
+        3
+    );
 
     // Mirror one front-end group confirmation, then decide separately about
     // the third member. The unselected span gets no target from that group.
@@ -2196,17 +2331,26 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
         decisions: vec![ReviewDecision::Separate; 3],
         mapping: spans[..2]
             .iter()
-            .map(|span| MappingEdit { span: *span, target: target.clone() })
+            .map(|span| MappingEdit {
+                span: *span,
+                target: target.clone(),
+            })
             .collect(),
         ..ReviewEdits::default()
     };
     let Approval::Prepared { prepared } = workspace
-        .approve_review(scope, &review.token, edits.clone(), true, None).unwrap()
-    else { panic!("preparation must be non-authorizing"); };
+        .approve_review(scope, &review.token, edits.clone(), true, None)
+        .unwrap()
+    else {
+        panic!("preparation must be non-authorizing");
+    };
     assert_eq!(prepared.replacements.len(), 3);
     let planned: serde_json::Value = serde_json::from_slice(
-        &workspace.review_diagnostic(scope, &review.token, true).unwrap(),
-    ).unwrap();
+        &workspace
+            .review_diagnostic(scope, &review.token, true)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(planned["approved_preview"].is_null());
     assert_eq!(planned["product_rows"], initial["product_rows"]);
     assert!(matches!(
@@ -2215,13 +2359,18 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     ));
     assert!(!root.path().join("unapproved.txt").exists());
     let Approval::Approved(approved) = workspace
-        .approve_review(scope, &review.token, edits, false, Some(&prepared.stamp)).unwrap()
-    else { panic!("unchanged prepared preview must approve"); };
+        .approve_review(scope, &review.token, edits, false, Some(&prepared.stamp))
+        .unwrap()
+    else {
+        panic!("unchanged prepared preview must approve");
+    };
     assert_eq!(approved.substitutions, 3);
     assert!(!approved.text.contains(NAME));
     assert_eq!(approved.text.matches(&confirmed.rendered).count(), 2);
 
-    let trace = workspace.review_diagnostic(scope, &review.token, true).unwrap();
+    let trace = workspace
+        .review_diagnostic(scope, &review.token, true)
+        .unwrap();
     let wire = std::str::from_utf8(&trace).unwrap();
     for secret in [NAME, &confirmed.rendered, "group-source.txt", &review.token] {
         assert!(!wire.contains(secret));
@@ -2234,22 +2383,36 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     assert_eq!(final_plan["mapping_edits_total"], 2);
     assert_eq!(final_plan["decisions_total"], 3);
     assert_eq!(final_plan["guard_additions_total"], 0);
-    assert_eq!(trace["initial_pending"][0]["span_id"], initial["initial_pending"][0]["span_id"]);
+    assert_eq!(
+        trace["initial_pending"][0]["span_id"],
+        initial["initial_pending"][0]["span_id"]
+    );
 
-    let operation = workspace.export(scope, &review.token, root.path(), "group-output.txt").unwrap();
+    let operation = workspace
+        .export(scope, &review.token, root.path(), "group-output.txt")
+        .unwrap();
     let revision_id = operation.details.unwrap().revision_id;
-    assert_eq!(fs::read(root.path().join("group-output.txt")).unwrap(), approved.text.as_bytes());
-    assert!(workspace.review_diagnostic(scope, &review.token, false).is_err());
+    assert_eq!(
+        fs::read(root.path().join("group-output.txt")).unwrap(),
+        approved.text.as_bytes()
+    );
+    assert!(
+        workspace
+            .review_diagnostic(scope, &review.token, false)
+            .is_err()
+    );
     fs::write(
         root.path().join("fixture-ids.json"),
         serde_json::to_vec(&(&scope.case_id, &revision_id, &operation.id)).unwrap(),
-    ).unwrap();
+    )
+    .unwrap();
     drop(workspace);
 
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", RESTART_TEST, "--nocapture"])
         .env(CHILD, root.path())
-        .output().unwrap();
+        .output()
+        .unwrap();
     assert!(
         result.status.success(),
         "new process did not complete the DPAPI witness: {} {}",
@@ -2285,7 +2448,10 @@ mod names_dictionary {
             panic!("a names inspection uses the injected NeMo output")
         }
 
-        fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
             let (mut entities, mut rows) = (Vec::new(), Vec::new());
             for &(surface, label, role) in self.0 {
                 let start = text.find(surface).unwrap();
@@ -2405,7 +2571,10 @@ mod names_dictionary {
             decided.decisions[..],
             [ReviewDecision::Automatic, ReviewDecision::Mask]
         ));
-        assert_ne!(decided.review.names.as_ref().unwrap().revision, map.revision);
+        assert_ne!(
+            decided.review.names.as_ref().unwrap().revision,
+            map.revision
+        );
         assert_eq!(decided.review.name_decisions, actions);
         let reopened = workspace
             .review(&selection, Some(&opened.token))
@@ -2477,7 +2646,13 @@ mod names_dictionary {
             end: start + "Quimper".len(),
         }];
         let decided = workspace
-            .decide_names(&selection, &opened.token, &map.revision, actions.clone(), &[])
+            .decide_names(
+                &selection,
+                &opened.token,
+                &map.revision,
+                actions.clone(),
+                &[],
+            )
             .unwrap();
         let kept = decided.review.names.as_ref().unwrap();
         assert!(kept.replaced.is_empty());

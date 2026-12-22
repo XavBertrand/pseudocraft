@@ -46,7 +46,12 @@ pub fn addable_occurrence(text: &str, spans: &[ByteSpan]) -> Result<Option<ByteS
         let (keys, _) = classify(text, &[seed], &BTreeSet::new());
         let found = occurrences::find(text, &keys, &[])?;
         let written = |key: &String| found.iter().any(|o| o.parts.iter().any(|p| p.key == *key));
-        if !keys.is_empty() && keys.keys().filter(|k| !k.chars().any(name_hyphen)).all(written) {
+        if !keys.is_empty()
+            && keys
+                .keys()
+                .filter(|k| !k.chars().any(name_hyphen))
+                .all(written)
+        {
             return Ok(Some(span));
         }
     }
@@ -86,8 +91,7 @@ fn classify(
     for seed in seeds {
         for &word in &seed.words {
             for entry in entries(text, word) {
-                let (proven, modelled, added) =
-                    proposed.entry(word_key(text, entry)).or_default();
+                let (proven, modelled, added) = proposed.entry(word_key(text, entry)).or_default();
                 *added |= seed.source == SeedSource::Added;
                 *proven |= seed.deterministic();
                 *modelled |= seed.source == SeedSource::Model;
@@ -141,9 +145,8 @@ fn adjacent(text: &str, words: &[ByteSpan], keys: &BTreeMap<String, Status>) -> 
             && !lexicon::is_common_word(&key)
             && tokens::title_end(text, words[i]).is_none()
     };
-    let touching = |left: usize| {
-        tokens::only_horizontal(&text[words[left].end..words[left + 1].start])
-    };
+    let touching =
+        |left: usize| tokens::only_horizontal(&text[words[left].end..words[left + 1].start]);
     let mut seeds = Vec::new();
     let mut i = 0;
     while i < words.len() {
@@ -255,10 +258,7 @@ mod tests {
             ],
         );
         let admission = admit(text, &seen, &[]).unwrap();
-        assert_eq!(
-            admission.keys.keys().collect::<Vec<_>>(),
-            [&key("Xyzor")]
-        );
+        assert_eq!(admission.keys.keys().collect::<Vec<_>>(), [&key("Xyzor")]);
         assert!(admission.filtered.contains("cour"));
         assert!(admission.filtered.contains("père"));
         assert!(!admission.keys.contains_key("de"));

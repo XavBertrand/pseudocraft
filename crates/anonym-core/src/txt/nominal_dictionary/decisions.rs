@@ -10,21 +10,40 @@ pub struct KeyId(pub usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum NameDecision {
-    IsName { key: KeyId },
-    NotAName { key: KeyId },
-    AddName { span: ByteSpan },
+    IsName {
+        key: KeyId,
+    },
+    NotAName {
+        key: KeyId,
+    },
+    AddName {
+        span: ByteSpan,
+    },
     /// Another spelling of `base`: same pseudonym base, its own rendering.
-    Attach { variant: KeyId, base: KeyId },
+    Attach {
+        variant: KeyId,
+        base: KeyId,
+    },
     /// Gives an attached spelling a pseudonym of its own.
-    Detach { key: KeyId },
+    Detach {
+        key: KeyId,
+    },
     /// Leaves every writing of the replaced value at `span` in clear.
-    KeepValue { span: ByteSpan },
+    KeepValue {
+        span: ByteSpan,
+    },
     /// Replaces every writing of what was left in clear at `span`.
-    ReplaceKept { span: ByteSpan },
+    ReplaceKept {
+        span: ByteSpan,
+    },
     /// The word at `span` is a place, wherever it is written.
-    DeclarePlace { span: ByteSpan },
+    DeclarePlace {
+        span: ByteSpan,
+    },
     /// The word at `span` is an organization, wherever it is written.
-    DeclareOrganization { span: ByteSpan },
+    DeclareOrganization {
+        span: ByteSpan,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -107,9 +126,10 @@ pub(super) fn resolve(
             return Err(TxtError::InvalidSpan);
         }
     }
-    let chained = applied.attached.values().any(|base| {
-        applied.attached.contains_key(base) || applied.rejected.contains(base)
-    });
+    let chained = applied
+        .attached
+        .values()
+        .any(|base| applied.attached.contains_key(base) || applied.rejected.contains(base));
     if chained {
         return Err(TxtError::InvalidSpan);
     }

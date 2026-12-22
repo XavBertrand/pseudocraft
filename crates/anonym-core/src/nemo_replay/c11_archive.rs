@@ -150,16 +150,15 @@ pub fn capture_c11_before_s2(
     ort: &Path,
 ) -> Result<Vec<u8>, ReplayError> {
     let (source, _) = decode(input).map_err(|_| ReplayError::Source)?;
-    let (raw, _, windows) =
-        crate::nemo_c11::observe_decoded(
-            source,
-            graph_dir,
-            ort,
-            &AtomicBool::new(false),
-            None,
-            |_| {},
-        )
-            .map_err(|_| ReplayError::Native)?;
+    let (raw, _, windows) = crate::nemo_c11::observe_decoded(
+        source,
+        graph_dir,
+        ort,
+        &AtomicBool::new(false),
+        None,
+        |_| {},
+    )
+    .map_err(|_| ReplayError::Native)?;
     encode_archival_input(input, raw, windows)
 }
 
@@ -194,7 +193,7 @@ pub fn replay_c11_before_s2(
     Ok(product)
 }
 
-fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11,usize),ReplayError> {
+fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11, usize), ReplayError> {
     let (source, raw, windows) = decode_archival_input(input, archive)?;
     let offsets = source_offsets(source);
     let (native, functional, _) = crate::nemo_c11::finalize_observed(source, &raw, windows, None)
@@ -210,7 +209,7 @@ fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11,usize),
         }),
         functional,
     };
-    Ok((engine,native.final_entities.entities.len()))
+    Ok((engine, native.final_entities.entities.len()))
 }
 
 /// The exact injected engine used by the replays above, for benches that drive
@@ -226,10 +225,15 @@ pub fn c11_replay_engine(
 /// not prepare identity proposals or allocate names in the A engine.
 #[cfg(feature = "nominal-dictionary")]
 pub fn replay_c11_hybrid_before_s2(
-    input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
+    input: &[u8],
+    archive: &[u8],
+    session: &TxtSession,
+    fields: &[OcrNirField],
 ) -> Result<crate::txt::DetectionReport, ReplayError> {
     let (mut engine, _) = injected_archive(input, archive)?;
-    session.detect_c11_hybrid(input, &mut engine, fields).map_err(|_| ReplayError::Native)
+    session
+        .detect_c11_hybrid(input, &mut engine, fields)
+        .map_err(|_| ReplayError::Native)
 }
 
 #[cfg(test)]

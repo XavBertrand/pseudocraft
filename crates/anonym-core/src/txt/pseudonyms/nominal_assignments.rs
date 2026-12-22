@@ -23,8 +23,7 @@ const LE_NAMES: &[&str] = &[
 
 /// Surnames written after "La": La Fontaine, La Roche, La Porte…
 const LA_NAMES: &[&str] = &[
-    "Fontaine", "Roche", "Porte", "Croix", "Salle", "Motte", "Borde", "Barre", "Rivière",
-    "Forge",
+    "Fontaine", "Roche", "Porte", "Croix", "Salle", "Motte", "Borde", "Barre", "Rivière", "Forge",
 ];
 
 /// The pool of a role, its fallback when spent, then ligatured surnames, only
@@ -85,7 +84,8 @@ fn allocate(
         .iter()
         .flat_map(|(_, parts)| parts.iter().map(|(_, key)| key))
         .collect();
-    let free = |word: &str, used: &BTreeSet<String>| !original.contains(word) && !used.contains(word);
+    let free =
+        |word: &str, used: &BTreeSet<String>| !original.contains(word) && !used.contains(word);
     // A base key without an occurrence of its own still anchors its variants.
     let mut wanted = BTreeSet::new();
     for &key in &needed {

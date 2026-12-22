@@ -9,16 +9,17 @@ pub mod pdf;
 mod pdf_output;
 mod storage;
 
+#[cfg(feature = "nominal-dictionary")]
+pub use storage::exports::names::{
+    KeptValue, NameAction, NameCandidate, NameEntry, NameMap, NamesReview, ReplacedValue,
+    carry_decisions,
+};
 pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,
 };
 #[cfg(feature = "ocr-preview")]
 pub use storage::exports::{MAX_OCR_REVIEW_TEXT, OcrReviewedPage};
-#[cfg(feature = "nominal-dictionary")]
-pub use storage::exports::names::{
-    KeptValue, NameAction, NameCandidate, NameEntry, NameMap, ReplacedValue, NamesReview, carry_decisions,
-};
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,
 };

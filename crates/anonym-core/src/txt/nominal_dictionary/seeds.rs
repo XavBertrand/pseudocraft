@@ -152,7 +152,8 @@ fn given_name(text: &str, word: ByteSpan) -> bool {
             && !lexicon::is_function_word(&key)
     };
     let parts = tokens::parts(text, word);
-    !structural(text, word) && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))
+    !structural(text, word)
+        && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))
 }
 
 /// The name the user selected, without its titles and particles.

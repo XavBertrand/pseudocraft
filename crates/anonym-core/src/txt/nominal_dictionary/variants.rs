@@ -144,10 +144,7 @@ fn listed(key: &str) -> bool {
 pub(super) fn families(counts: &BTreeMap<String, usize>) -> Families {
     let mut spellings = BTreeMap::<String, Vec<&str>>::new();
     for key in counts.keys() {
-        spellings
-            .entry(typographic_key(key))
-            .or_default()
-            .push(key);
+        spellings.entry(typographic_key(key)).or_default().push(key);
     }
     let mut found = Families::default();
     let mut groups: Vec<Group> = spellings
@@ -214,9 +211,10 @@ pub(super) fn families(counts: &BTreeMap<String, usize>) -> Families {
             if found.automatic.get(variant.members[0]).map(String::as_str)
                 != Some(groups[b].members[0])
             {
-                found
-                    .near
-                    .push((variant.members[0].to_owned(), groups[b].members[0].to_owned()));
+                found.near.push((
+                    variant.members[0].to_owned(),
+                    groups[b].members[0].to_owned(),
+                ));
             }
         }
     }

@@ -50,9 +50,10 @@ pub(super) fn words(text: &str) -> Vec<ByteSpan> {
         }
         let Some(from) = start else { continue };
         let inner = graphemes.get(i + 1).is_some_and(|&(_, next)| letter(next));
-        let joins = g.chars().next().is_some_and(|c| {
-            name_hyphen(c) || (apostrophe(c) && !is_elision(&text[from..offset]))
-        });
+        let joins = g
+            .chars()
+            .next()
+            .is_some_and(|c| name_hyphen(c) || (apostrophe(c) && !is_elision(&text[from..offset])));
         if inner && joins {
             continue;
         }
@@ -131,10 +132,7 @@ mod tests {
     use super::*;
 
     fn surfaces(text: &str) -> Vec<&str> {
-        words(text)
-            .iter()
-            .map(|w| &text[w.start..w.end])
-            .collect()
+        words(text).iter().map(|w| &text[w.start..w.end]).collect()
     }
 
     #[test]

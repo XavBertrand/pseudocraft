@@ -229,10 +229,12 @@ mod shared_tests {
     fn a_shared_processor_builds_the_same_rows() {
         shared::<Processor>();
         let mut vocab = serde_json::Map::new();
-        for (id, token) in ["[UNK]", "(", ")", "entities", "person", "city", "xyzor", "signe", "."]
-            .into_iter()
-            .chain(SPECIAL.iter().copied())
-            .enumerate()
+        for (id, token) in [
+            "[UNK]", "(", ")", "entities", "person", "city", "xyzor", "signe", ".",
+        ]
+        .into_iter()
+        .chain(SPECIAL.iter().copied())
+        .enumerate()
         {
             vocab.insert(token.to_owned(), id.into());
         }

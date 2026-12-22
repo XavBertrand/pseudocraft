@@ -193,7 +193,9 @@ impl NemoProductObservation {
     /// code only; it is not an edit, authority, or identity proposal.
     pub fn semantic_meaning(&self, source: &str) -> Option<NemoObservationMeaning> {
         let span = interval(&self.raw);
-        if cfg!(feature = "nominal-dictionary") && standalone_public_date_label(source, span, &self.raw.label) {
+        if cfg!(feature = "nominal-dictionary")
+            && standalone_public_date_label(source, span, &self.raw.label)
+        {
             Some(NemoObservationMeaning::ProceduralDateInProse)
         } else {
             semantic_meaning(source, span, &self.raw.label)
@@ -263,26 +265,40 @@ fn typed_count(value: &str, age: bool) -> bool {
 /// Bounded, adjacent lexical context. A date merely near one of these words
 /// or a span embedded in a longer address is not a documentary field.
 fn immediately_preceded(text: &str, span: ByteSpan, phrases: &[&str]) -> bool {
-    let Some(left) = text.get(..span.start) else { return false };
+    let Some(left) = text.get(..span.start) else {
+        return false;
+    };
     let left = &left[left.ceil_char_boundary(left.len().saturating_sub(128))..];
     let left = left.rsplit(['\r', '\n']).next().unwrap_or_default();
-    if !left.ends_with(char::is_whitespace) { return false; }
-    let prefix = super::surface::canonical(left).split_whitespace().collect::<Vec<_>>().join(" ");
-    phrases.iter().any(|phrase| prefix.strip_suffix(phrase).is_some_and(|before| {
-        before.is_empty() || before.ends_with(|ch: char| !super::surface::word(ch))
-    }))
+    if !left.ends_with(char::is_whitespace) {
+        return false;
+    }
+    let prefix = super::surface::canonical(left)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    phrases.iter().any(|phrase| {
+        prefix.strip_suffix(phrase).is_some_and(|before| {
+            before.is_empty() || before.ends_with(|ch: char| !super::surface::word(ch))
+        })
+    })
 }
 
 fn correspondence_medium_in_prose(text: &str, span: ByteSpan, surface: &str) -> bool {
-    if !restoration_boundary(text, span.start, span.end) { return false; }
+    if !restoration_boundary(text, span.start, span.end) {
+        return false;
+    }
     let right = text[span.end..].trim_start_matches(char::is_whitespace);
     match surface {
-        "mail" | "courriel" => immediately_preceded(text, span, &["par", "ce"])
-            && (right.starts_with(['.', ',', ';', ')']) || right.starts_with("et ")),
-        "sms" => immediately_preceded(text, span, &["échange de", "échanges de"])
-            && right.starts_with("entre "),
-        "rar" => immediately_preceded(text, span, &["courrier"])
-            && right.starts_with("à "),
+        "mail" | "courriel" => {
+            immediately_preceded(text, span, &["par", "ce"])
+                && (right.starts_with(['.', ',', ';', ')']) || right.starts_with("et "))
+        }
+        "sms" => {
+            immediately_preceded(text, span, &["échange de", "échanges de"])
+                && right.starts_with("entre ")
+        }
+        "rar" => immediately_preceded(text, span, &["courrier"]) && right.starts_with("à "),
         _ => false,
     }
 }
@@ -442,11 +458,31 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
                     "date du courrier" | "date d'envoi" | "date de réception" => DocumentaryDate,
                     "date de naissance" | "date de naissance de l'enfant" => BirthDate,
                     _ if immediately_preceded(text, span, &["né le", "née le"])
-                        && restoration_boundary(text, span.start, span.end) => BirthDateInProse,
-                    _ if immediately_preceded(text, span, &["jugement du", "jugement de divorce du", "ordonnance du", "arrêt du"])
-                        && restoration_boundary(text, span.start, span.end) => ProceduralDateInProse,
-                    _ if immediately_preceded(text, span, &["mail du", "courriel du", "courrier du"])
-                        && restoration_boundary(text, span.start, span.end) => CorrespondenceDateInProse,
+                        && restoration_boundary(text, span.start, span.end) =>
+                    {
+                        BirthDateInProse
+                    }
+                    _ if immediately_preceded(
+                        text,
+                        span,
+                        &[
+                            "jugement du",
+                            "jugement de divorce du",
+                            "ordonnance du",
+                            "arrêt du",
+                        ],
+                    ) && restoration_boundary(text, span.start, span.end) =>
+                    {
+                        ProceduralDateInProse
+                    }
+                    _ if immediately_preceded(
+                        text,
+                        span,
+                        &["mail du", "courriel du", "courrier du"],
+                    ) && restoration_boundary(text, span.start, span.end) =>
+                    {
+                        CorrespondenceDateInProse
+                    }
                     _ => UncertainTemporalValue,
                 }
             } else if matches!(
@@ -1321,7 +1357,11 @@ pub(super) fn bounded_linguistic_proof(
     None
 }
 
-pub(super) fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
+pub(super) fn standalone_civil_title(
+    text: &str,
+    span: ByteSpan,
+    next: Option<&NemoEntity>,
+) -> bool {
     let Some(next) = next else {
         return false;
     };
@@ -1356,8 +1396,14 @@ pub(super) fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&N
 fn temporal_query(label: &str) -> bool {
     matches!(
         label,
-        "date_of_birth" | "sensitive_date" | "document_date" | "expiration_date"
-            | "transaction_date" | "date" | "date_time" | "time"
+        "date_of_birth"
+            | "sensitive_date"
+            | "document_date"
+            | "expiration_date"
+            | "transaction_date"
+            | "date"
+            | "date_time"
+            | "time"
     )
 }
 
@@ -1365,9 +1411,10 @@ fn temporal_query(label: &str) -> bool {
 pub(in crate::txt) fn hybrid_temporal_proof(text: &str, span: ByteSpan, label: &str) -> bool {
     temporal_query(label)
         && restoration_boundary(text, span.start, span.end)
-        && span.slice(text).is_ok_and(|value| super::temporal_lexical::classify(
-            value, &text[..span.start], &text[span.end..],
-        ).is_some())
+        && span.slice(text).is_ok_and(|value| {
+            super::temporal_lexical::classify(value, &text[..span.start], &text[span.end..])
+                .is_some()
+        })
 }
 
 pub(super) struct IndependentReviews<'a> {
@@ -1397,8 +1444,11 @@ pub(super) fn integrate(
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     #[cfg(feature = "nominal-dictionary")]
     let original_protections = if hybrid_temporal {
-        rules.iter().filter(|row| row.category != Category::Date)
-            .map(Detection::span).collect::<Vec<_>>()
+        rules
+            .iter()
+            .filter(|row| row.category != Category::Date)
+            .map(Detection::span)
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -1436,20 +1486,32 @@ pub(super) fn integrate(
     // The feature AND explicit runtime route are required. Independent
     // protections win, including a partial date/identity or date/ID overlap.
     #[cfg(feature = "nominal-dictionary")]
-    let temporal: std::collections::BTreeSet<_> = if hybrid_temporal && checked_c11_source
-        && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
+    let temporal: std::collections::BTreeSet<_> = if hybrid_temporal
+        && checked_c11_source
+        && output.profile == NemoProfile::ExperimentalS2
+        && !output.llm_enabled
     {
-        output.entities.iter().filter_map(|raw| {
-            let span = interval(raw);
-            (hybrid_temporal_proof(text, span, &raw.label)
-                && !original_protections.iter().any(|r| intersects(*r, span))
-                && !pending.iter().any(|r| intersects(r.span, span))
-                && !independent.iter().any(|r| intersects(r.span, span)
-                    && !(r.span == span && r.category == Category::Date))
-                && !protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span))
+        output
+            .entities
+            .iter()
+            .filter_map(|raw| {
+                let span = interval(raw);
+                (hybrid_temporal_proof(text, span, &raw.label)
+                    && !original_protections.iter().any(|r| intersects(*r, span))
+                    && !pending.iter().any(|r| intersects(r.span, span))
+                    && !independent.iter().any(|r| {
+                        intersects(r.span, span)
+                            && !(r.span == span && r.category == Category::Date)
+                    })
+                    && !protected
+                        .get_or_init(|| ProtectedRanges::find(text))
+                        .overlaps(span))
                 .then_some(span)
-        }).collect()
-    } else { Default::default() };
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
     #[cfg(not(feature = "nominal-dictionary"))]
     let temporal = {
         let _ = hybrid_temporal;
@@ -1460,17 +1522,26 @@ pub(super) fn integrate(
     // observation agree on the bytes. The explicit local birth grammar
     // resolves the type conflict in favour of mandatory protection. Never
     // absorb a partial overlap or an independent pending decision.
-    if checked_c11_source && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
-    {
-        for item in independent.iter_mut().filter(|item| item.category == Category::Date) {
+    if checked_c11_source && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled {
+        for item in independent
+            .iter_mut()
+            .filter(|item| item.category == Category::Date)
+        {
             let span = item.span;
-            let matched = output.entities.binary_search_by_key(&span.start, |raw| raw.start)
-                .ok().map(|index| &output.entities[index]);
-            if matched.is_some_and(|raw| interval(raw) == span && raw.label == "date_of_birth"
-                && raw.source == "fallback"
-                && c11_certain_birth(text, span, &raw.label, lexical_temporal))
-                && !pending.iter().any(|row| intersects(row.span, span))
-                && !protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span)
+            let matched = output
+                .entities
+                .binary_search_by_key(&span.start, |raw| raw.start)
+                .ok()
+                .map(|index| &output.entities[index]);
+            if matched.is_some_and(|raw| {
+                interval(raw) == span
+                    && raw.label == "date_of_birth"
+                    && raw.source == "fallback"
+                    && c11_certain_birth(text, span, &raw.label, lexical_temporal)
+            }) && !pending.iter().any(|row| intersects(row.span, span))
+                && !protected
+                    .get_or_init(|| ProtectedRanges::find(text))
+                    .overlaps(span)
             {
                 item.category = Category::SensitiveData;
             }
@@ -1647,7 +1718,8 @@ pub(super) fn integrate(
                 && !output.llm_enabled
                 && raw.source == "fallback"
                 && (documentary_field_proof(text, span, &raw.label, checked_c11_source)
-                    || (checked_c11_source && lexical_temporal
+                    || (checked_c11_source
+                        && lexical_temporal
                         && standalone_public_date_label(text, span, &raw.label)
                         && c11_proof_enabled(NemoObservationMeaning::ProceduralDateInProse)))
             {
@@ -2978,20 +3050,90 @@ mod tests {
         use NemoObservationMeaning::*;
 
         let cases = [
-            ("Canal de transmission : courrier recommandé\r\n", "courrier recommandé", "email", Some(ExplicitDeliveryChannel)),
-            ("Mode de notification : mail\r\n", "mail", "email", Some(ExplicitDeliveryChannel)),
-            ("Canal de correspondance : SMS\r\n", "SMS", "email", Some(ExplicitDeliveryChannel)),
-            ("En leur qualité de mandataire, les personnes signent.", "En leur qualité de mandataire", "person_name", Some(ExplicitCapacityPhrase)),
-            ("Elle signe en sa qualité de greffière.", "en sa qualité de greffière", "person_name", Some(ExplicitCapacityPhrase)),
-            ("Canal de transmission : autre valeur\r\n", "autre valeur", "email", None),
-            ("Contact : courrier recommandé\r\n", "courrier recommandé", "email", None),
-            ("Canal de transmission : mail de Tess Morval\r\n", "mail de Tess Morval", "email", None),
-            ("Canal de transmission : mail, Tess Morval\r\n", "mail", "email", None),
-            ("Canal de correspondance : tess@example.invalid\r\n", "tess@example.invalid", "email", None),
-            ("Elle signe en sa qualité de greffière Tess Morval.", "en sa qualité de greffière", "person_name", None),
-            ("Elle signe en sa qualité de greffière Tess Morval.", "en sa qualité de greffière Tess Morval", "person_name", None),
-            ("Elle signe en sa qualité de mère de Tess Morval.", "en sa qualité de mère de Tess Morval", "person_name", None),
-            ("Elle signe en sa qualité de mandataire.", "en sa qualité de mandataire", "employee_id", None),
+            (
+                "Canal de transmission : courrier recommandé\r\n",
+                "courrier recommandé",
+                "email",
+                Some(ExplicitDeliveryChannel),
+            ),
+            (
+                "Mode de notification : mail\r\n",
+                "mail",
+                "email",
+                Some(ExplicitDeliveryChannel),
+            ),
+            (
+                "Canal de correspondance : SMS\r\n",
+                "SMS",
+                "email",
+                Some(ExplicitDeliveryChannel),
+            ),
+            (
+                "En leur qualité de mandataire, les personnes signent.",
+                "En leur qualité de mandataire",
+                "person_name",
+                Some(ExplicitCapacityPhrase),
+            ),
+            (
+                "Elle signe en sa qualité de greffière.",
+                "en sa qualité de greffière",
+                "person_name",
+                Some(ExplicitCapacityPhrase),
+            ),
+            (
+                "Canal de transmission : autre valeur\r\n",
+                "autre valeur",
+                "email",
+                None,
+            ),
+            (
+                "Contact : courrier recommandé\r\n",
+                "courrier recommandé",
+                "email",
+                None,
+            ),
+            (
+                "Canal de transmission : mail de Tess Morval\r\n",
+                "mail de Tess Morval",
+                "email",
+                None,
+            ),
+            (
+                "Canal de transmission : mail, Tess Morval\r\n",
+                "mail",
+                "email",
+                None,
+            ),
+            (
+                "Canal de correspondance : tess@example.invalid\r\n",
+                "tess@example.invalid",
+                "email",
+                None,
+            ),
+            (
+                "Elle signe en sa qualité de greffière Tess Morval.",
+                "en sa qualité de greffière",
+                "person_name",
+                None,
+            ),
+            (
+                "Elle signe en sa qualité de greffière Tess Morval.",
+                "en sa qualité de greffière Tess Morval",
+                "person_name",
+                None,
+            ),
+            (
+                "Elle signe en sa qualité de mère de Tess Morval.",
+                "en sa qualité de mère de Tess Morval",
+                "person_name",
+                None,
+            ),
+            (
+                "Elle signe en sa qualité de mandataire.",
+                "en sa qualité de mandataire",
+                "employee_id",
+                None,
+            ),
         ];
         let mut baseline_count = 0;
         let mut active_count = 0;
@@ -3003,7 +3145,8 @@ mod tests {
             let mut observed = entity(&text, value, label);
             observed.source = "fallback".to_owned();
             let span = interval(&observed);
-            let proof = semantic_meaning(&text, span, label).filter(|m| matches!(m, ExplicitCapacityPhrase | ExplicitDeliveryChannel));
+            let proof = semantic_meaning(&text, span, label)
+                .filter(|m| matches!(m, ExplicitCapacityPhrase | ExplicitDeliveryChannel));
             assert_eq!(proof, expected, "{text}");
             for authenticated in [false, true] {
                 let mut session = TxtSession::with_seed([42; 32]);
@@ -3013,33 +3156,47 @@ mod tests {
                     evidence: Default::default(),
                     entities: vec![observed.clone()],
                 }));
-                let mut report = session.detect(
-                    source,
-                    &mut C11Replay(raw_engine, if authenticated {
-                        NominalEvidence::from_source(&text, []).unwrap()
-                    } else {
-                        NominalEvidence::default()
-                    }),
-                ).unwrap();
+                let mut report = session
+                    .detect(
+                        source,
+                        &mut C11Replay(
+                            raw_engine,
+                            if authenticated {
+                                NominalEvidence::from_source(&text, []).unwrap()
+                            } else {
+                                NominalEvidence::default()
+                            },
+                        ),
+                    )
+                    .unwrap();
                 let plan = session.prepare_review(source, &mut report).unwrap();
                 let original = report.clone();
                 let preserved = authenticated && expected.is_some();
-                let local_pending = plan.pending.iter().filter(|row| intersects(row.span, span)).count();
+                let local_pending = plan
+                    .pending
+                    .iter()
+                    .filter(|row| intersects(row.span, span))
+                    .count();
                 if authenticated {
                     active_count += local_pending;
                 } else {
                     baseline_count += local_pending;
                 }
-                report.resolve_export_review(
-                    source,
-                    &plan,
-                    &vec![ReviewDecision::Automatic; plan.pending.len()],
-                    &original,
-                ).unwrap();
+                report
+                    .resolve_export_review(
+                        source,
+                        &plan,
+                        &vec![ReviewDecision::Automatic; plan.pending.len()],
+                        &original,
+                    )
+                    .unwrap();
                 let output = session.rewrite(source, report).unwrap();
                 let rendered = std::str::from_utf8(&output.bytes).unwrap();
                 assert_eq!(
-                    output.replacement_spans().iter().any(|row| contains(row.source, span)),
+                    output
+                        .replacement_spans()
+                        .iter()
+                        .any(|row| contains(row.source, span)),
                     !preserved,
                     "{text}"
                 );
@@ -3318,15 +3475,69 @@ mod tests {
     fn c11_adjacent_documentary_dates_and_media_preserve_only_proven_ranges() {
         use NemoObservationMeaning::*;
         let cases = [
-            ("Le jugement de divorce du 07 février 2019 est définitif.", "07 février 2019", "date_of_birth", ProceduralDateInProse, false),
-            ("Elle répond au mail du 07 février 2019.", "07 février 2019", "date_of_birth", CorrespondenceDateInProse, false),
-            ("Je vous réponds par mail.", "mail", "email", CorrespondenceMediumInProse, false),
-            ("Échanges de sms entre les parties.", "sms", "email", CorrespondenceMediumInProse, false),
-            ("Courrier RAR à la partie adverse.", "RAR", "email", CorrespondenceMediumInProse, false),
-            ("Mme Exemple est née le 07 février 2019.", "07 février 2019", "date_of_birth", BirthDateInProse, true),
-            ("Le jugement précise sa naissance le 07 février 2019.", "07 février 2019", "date_of_birth", UncertainTemporalValue, true),
-            ("On le contacte par mail@example.invalid.", "mail@example.invalid", "email", EmailAddress, true),
-            ("Référence du jugement : 07 février 2019 et Mme Exemple.", "07 février 2019 et Mme Exemple", "date_of_birth", UncertainTemporalValue, true),
+            (
+                "Le jugement de divorce du 07 février 2019 est définitif.",
+                "07 février 2019",
+                "date_of_birth",
+                ProceduralDateInProse,
+                false,
+            ),
+            (
+                "Elle répond au mail du 07 février 2019.",
+                "07 février 2019",
+                "date_of_birth",
+                CorrespondenceDateInProse,
+                false,
+            ),
+            (
+                "Je vous réponds par mail.",
+                "mail",
+                "email",
+                CorrespondenceMediumInProse,
+                false,
+            ),
+            (
+                "Échanges de sms entre les parties.",
+                "sms",
+                "email",
+                CorrespondenceMediumInProse,
+                false,
+            ),
+            (
+                "Courrier RAR à la partie adverse.",
+                "RAR",
+                "email",
+                CorrespondenceMediumInProse,
+                false,
+            ),
+            (
+                "Mme Exemple est née le 07 février 2019.",
+                "07 février 2019",
+                "date_of_birth",
+                BirthDateInProse,
+                true,
+            ),
+            (
+                "Le jugement précise sa naissance le 07 février 2019.",
+                "07 février 2019",
+                "date_of_birth",
+                UncertainTemporalValue,
+                true,
+            ),
+            (
+                "On le contacte par mail@example.invalid.",
+                "mail@example.invalid",
+                "email",
+                EmailAddress,
+                true,
+            ),
+            (
+                "Référence du jugement : 07 février 2019 et Mme Exemple.",
+                "07 février 2019 et Mme Exemple",
+                "date_of_birth",
+                UncertainTemporalValue,
+                true,
+            ),
         ];
         for (text, value, label, meaning, covered) in cases {
             let text = format!("{text}\r\nContact : preuve@example.invalid.");
@@ -3335,21 +3546,55 @@ mod tests {
             observed.source = "fallback".to_owned();
             let raw = interval(&observed);
             let mut session = TxtSession::with_seed([42; 32]);
-            let mut report = session.detect(bytes, &mut C11Replay(Replay(Some(NemoOutput {
-                profile: NemoProfile::ExperimentalS2,
-                llm_enabled: false,
-                evidence: Default::default(),
-                entities: vec![observed],
-            })), NominalEvidence::from_source(&text, []).unwrap())).unwrap();
-            assert_eq!(report.nemo_product_observations()[0].semantic_meaning(&text), Some(meaning));
+            let mut report = session
+                .detect(
+                    bytes,
+                    &mut C11Replay(
+                        Replay(Some(NemoOutput {
+                            profile: NemoProfile::ExperimentalS2,
+                            llm_enabled: false,
+                            evidence: Default::default(),
+                            entities: vec![observed],
+                        })),
+                        NominalEvidence::from_source(&text, []).unwrap(),
+                    ),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations()[0].semantic_meaning(&text),
+                Some(meaning)
+            );
             let plan = session.prepare_review(bytes, &mut report).unwrap();
-            if matches!(meaning, BirthDateInProse | ProceduralDateInProse | CorrespondenceDateInProse | CorrespondenceMediumInProse) {
-                assert!(plan.pending.iter().all(|row| !intersects(row.span, raw)), "{text} — {value}: {:?}", report.nemo_product_observations()[0].disposition);
+            if matches!(
+                meaning,
+                BirthDateInProse
+                    | ProceduralDateInProse
+                    | CorrespondenceDateInProse
+                    | CorrespondenceMediumInProse
+            ) {
+                assert!(
+                    plan.pending.iter().all(|row| !intersects(row.span, raw)),
+                    "{text} — {value}: {:?}",
+                    report.nemo_product_observations()[0].disposition
+                );
             }
             let original = report.clone();
-            report.resolve_export_review(bytes, &plan, &vec![ReviewDecision::Automatic; plan.pending.len()], &original).unwrap();
+            report
+                .resolve_export_review(
+                    bytes,
+                    &plan,
+                    &vec![ReviewDecision::Automatic; plan.pending.len()],
+                    &original,
+                )
+                .unwrap();
             let output = session.rewrite(bytes, report).unwrap();
-            assert_eq!(output.replacement_spans().iter().any(|row| intersects(row.source, raw)), covered);
+            assert_eq!(
+                output
+                    .replacement_spans()
+                    .iter()
+                    .any(|row| intersects(row.source, raw)),
+                covered
+            );
             let rendered = std::str::from_utf8(&output.bytes).unwrap();
             assert!(!rendered.contains("preuve@example.invalid"));
             assert_eq!(output.restore(rendered).plain_text.as_bytes(), bytes);
@@ -4797,7 +5042,7 @@ mod tests {
                     malformed_ibans: &[],
                     checked_c11_source: false,
                     lexical_temporal: false,
-                hybrid_temporal: false,
+                    hybrid_temporal: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),
@@ -4962,7 +5207,7 @@ mod tests {
                     malformed_ibans: &[],
                     checked_c11_source: false,
                     lexical_temporal: false,
-                hybrid_temporal: false,
+                    hybrid_temporal: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),

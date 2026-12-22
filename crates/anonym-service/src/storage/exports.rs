@@ -362,7 +362,12 @@ impl TxtInspection {
         self.inspect_loaded_mode(input, model, Route::Names)
     }
 
-    fn inspect_loaded_mode(self, input: ReviewInput, model: &mut dyn InferenceEngine, route: Route) -> Result<TxtDraft, ExportError> {
+    fn inspect_loaded_mode(
+        self,
+        input: ReviewInput,
+        model: &mut dyn InferenceEngine,
+        route: Route,
+    ) -> Result<TxtDraft, ExportError> {
         let (bytes, evidence) = match input.text {
             ReviewText::Txt(bytes) => (bytes, None),
             ReviewText::Pdf(pdf::Projection {
@@ -641,9 +646,15 @@ impl TxtInspection {
         let fields = [];
         let mut report = if route != Route::Standard {
             #[cfg(feature = "nominal-dictionary")]
-            { self.revision.dictionary.detect_c11_hybrid(&bytes, model, &fields)? }
+            {
+                self.revision
+                    .dictionary
+                    .detect_c11_hybrid(&bytes, model, &fields)?
+            }
             #[cfg(not(feature = "nominal-dictionary"))]
-            { return Err(TxtError::StaleReport.into()); }
+            {
+                return Err(TxtError::StaleReport.into());
+            }
         } else if fields.is_empty() {
             self.revision.dictionary.detect(&bytes, model)?
         } else {
@@ -832,12 +843,14 @@ impl Store {
         names: &[anonym_core::txt::nominal_dictionary::Decision],
     ) -> Result<(DetectionReport, ReviewPlan), ExportError> {
         let dictionary = self.names_dictionary(draft)?;
-        Ok(anonym_core::txt::nominal_dictionary::inspect_standard_review(
-            &dictionary,
-            &draft.input,
-            &draft.report,
-            names,
-        )?)
+        Ok(
+            anonym_core::txt::nominal_dictionary::inspect_standard_review(
+                &dictionary,
+                &draft.input,
+                &draft.report,
+                names,
+            )?,
+        )
     }
 
     /// Seal explicit decisions into the report `preview_txt` and `export_txt`

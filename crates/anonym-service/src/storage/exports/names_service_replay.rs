@@ -37,9 +37,12 @@ fn capture(input: &str, seen: &[(&str, &str)]) -> Vec<u8> {
             body.match_indices(text).map(move |(at, _)| {
                 let end = at + text.len();
                 let chars = [body[..at].chars().count(), body[..end].chars().count()];
-                (at, serde_json::json!({
-                    "label": label, "score": 0.96, "utf8": [at, end], "chars": chars,
-                }))
+                (
+                    at,
+                    serde_json::json!({
+                        "label": label, "score": 0.96, "utf8": [at, end], "chars": chars,
+                    }),
+                )
             })
         })
         .collect();
@@ -172,7 +175,12 @@ fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
     let case = store.create_case("synthetique").unwrap().id;
     let path = temp.path().join("un.txt");
     fs::write(&path, text).unwrap();
-    let seen = [("person", "Xyzor Qorvex"), ("city", "Zorvany"), ("employee_id", "4521"), ("employee_id", "7348")];
+    let seen = [
+        ("person", "Xyzor Qorvex"),
+        ("city", "Zorvany"),
+        ("employee_id", "4521"),
+        ("employee_id", "7348"),
+    ];
     let draft = import(&store, &case, &path, &capture(text, &seen));
     let review = store.names_review(&draft, &[]).unwrap();
     let declared: Vec<bool> = review
@@ -181,10 +189,19 @@ fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
         .iter()
         .map(|p| serde_json::to_value(p).unwrap()["canKeepInClear"] == true)
         .collect();
-    assert!(declared.contains(&true) && declared.contains(&false), "both kinds needed: {declared:?}");
+    assert!(
+        declared.contains(&true) && declared.contains(&false),
+        "both kinds needed: {declared:?}"
+    );
     for (i, &flag) in declared.iter().enumerate() {
         let answers: Vec<_> = (0..declared.len())
-            .map(|j| if j == i { ReviewDecision::Keep } else { ReviewDecision::Substitute })
+            .map(|j| {
+                if j == i {
+                    ReviewDecision::Keep
+                } else {
+                    ReviewDecision::Substitute
+                }
+            })
             .collect();
         let result = store.prepare_names_actions(&draft, &[], &answers);
         assert_eq!(result.is_ok(), flag, "question {i}");
@@ -203,7 +220,11 @@ fn every_action_declared_on_a_candidate_succeeds() {
     let case = store.create_case("synthetique").unwrap().id;
     let path = temp.path().join("un.txt");
     fs::write(&path, text).unwrap();
-    let seen = [("person", "Xyzor Qorvex"), ("person", "preneur"), ("person", "Boulanger")];
+    let seen = [
+        ("person", "Xyzor Qorvex"),
+        ("person", "preneur"),
+        ("person", "Boulanger"),
+    ];
     let draft = import(&store, &case, &path, &capture(text, &seen));
     let review = store.names_review(&draft, &[]).unwrap();
     let (mut added, mut refused) = (0, 0);
@@ -211,7 +232,9 @@ fn every_action_declared_on_a_candidate_succeeds() {
         let flags = serde_json::to_value(candidate).unwrap();
         let mut offered = Vec::new();
         if flags["attach"] == true {
-            offered.push(NameAction::IsName { key: candidate.key.clone() });
+            offered.push(NameAction::IsName {
+                key: candidate.key.clone(),
+            });
         }
         match flags["add"]["start"].as_u64() {
             Some(start) => offered.push(NameAction::AddName {
@@ -231,20 +254,39 @@ fn every_action_declared_on_a_candidate_succeeds() {
                 .map(|n| NameAction::IsName { key: n.key.clone() })
                 .collect();
             actions.push(action);
-            let next = store.names_review(&draft, &actions).unwrap_or_else(|e| panic!("{actions:?}: {e:?}"));
-            assert!(next.map.names.iter().all(|n| n.status == "auto"), "{actions:?} leaves a question");
-            let answers = vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
-            store.prepare_names_actions(&draft, &actions, &answers).unwrap();
+            let next = store
+                .names_review(&draft, &actions)
+                .unwrap_or_else(|e| panic!("{actions:?}: {e:?}"));
+            assert!(
+                next.map.names.iter().all(|n| n.status == "auto"),
+                "{actions:?} leaves a question"
+            );
+            let answers =
+                vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
+            store
+                .prepare_names_actions(&draft, &actions, &answers)
+                .unwrap();
             added += 1;
         }
     }
-    assert!(added >= 1 && refused >= 1, "added {added}, refused {refused}");
+    assert!(
+        added >= 1 && refused >= 1,
+        "added {added}, refused {refused}"
+    );
 
     // Adding a common word answers the question it would otherwise raise.
     let start = text.find("Charpentier").unwrap();
-    let action = [NameAction::AddName { start, end: start + "Charpentier".len() }];
+    let action = [NameAction::AddName {
+        start,
+        end: start + "Charpentier".len(),
+    }];
     let next = store.names_review(&draft, &action).unwrap();
-    let new = next.map.names.iter().find(|n| n.key == "charpentier").unwrap();
+    let new = next
+        .map
+        .names
+        .iter()
+        .find(|n| n.key == "charpentier")
+        .unwrap();
     assert_eq!((new.status, new.added), ("auto", true));
 }
 
@@ -335,7 +377,9 @@ fn only_an_explicit_current_decision_on_an_unchanged_source_is_exported() {
 /// get the proposal, one by one. Every preparation must succeed and give each
 /// automatic row its replacement. Returns how many sequences were run.
 fn grouped_actions(store: &Store, case: &str, path: &Path, archive: &[u8]) -> usize {
-    let review = store.names_review(&import(store, case, path, archive), &[]).unwrap();
+    let review = store
+        .names_review(&import(store, case, path, archive), &[])
+        .unwrap();
     let rows: Vec<(Category, bool, ReviewDecision)> = review
         .standard
         .identifier_reviews()
@@ -368,10 +412,12 @@ fn grouped_actions(store: &Store, case: &str, path: &Path, archive: &[u8]) -> us
     for &(category, keep) in &sequences {
         let answers: Vec<_> = rows
             .iter()
-            .map(|(own, keepable, proposal)| match category.is_none_or(|c| c == *own) {
-                true if keep && *keepable => ReviewDecision::Keep,
-                _ => *proposal,
-            })
+            .map(
+                |(own, keepable, proposal)| match category.is_none_or(|c| c == *own) {
+                    true if keep && *keepable => ReviewDecision::Keep,
+                    _ => *proposal,
+                },
+            )
             .collect();
         let mut draft = import(store, case, path, archive);
         let revision = draft.revision_id.clone();
@@ -381,7 +427,11 @@ fn grouped_actions(store: &Store, case: &str, path: &Path, archive: &[u8]) -> us
         let preview = store.preview_txt(case, &revision, &mut draft).unwrap();
         let missing = review.standard.entities.iter();
         let missing = missing.filter(|d| preview.rendered_replacement(d.span()).is_none());
-        assert_eq!(missing.count(), 0, "{category:?} keep={keep}: rows without replacement");
+        assert_eq!(
+            missing.count(),
+            0,
+            "{category:?} keep={keep}: rows without replacement"
+        );
     }
     sequences.len()
 }
@@ -405,7 +455,10 @@ fn private_reference_through_the_store() {
     let gaps = gap_report(
         &store.names_review(&draft, &[]).unwrap().map.candidates,
         &gold,
-        input.split(|b| b.is_ascii_whitespace()).filter(|w| !w.is_empty()).count(),
+        input
+            .split(|b| b.is_ascii_whitespace())
+            .filter(|w| !w.is_empty())
+            .count(),
     );
     let independent: Vec<ByteSpan> = draft
         .report()
@@ -472,7 +525,9 @@ fn gap_report(
     gold: &metric::Gold,
     words: usize,
 ) -> (serde_json::Value, serde_json::Value) {
-    let count = |keep: &dyn Fn(&names::NameCandidate) -> bool| candidates.iter().filter(|c| keep(c)).count();
+    let count = |keep: &dyn Fn(&names::NameCandidate) -> bool| {
+        candidates.iter().filter(|c| keep(c)).count()
+    };
     let parts_hold = |c: &names::NameCandidate| c.key.split('-').any(|part| gold.holds(part));
     let occurrences: usize = candidates.iter().map(|c| c.occurrences.len()).sum();
     let aggregate = serde_json::json!({
@@ -519,8 +574,14 @@ fn gap_report(
 /// A new, owner-only file outside the working tree, or no file at all.
 fn write_outside_repository(path: &std::path::Path, value: &serde_json::Value) {
     use std::io::Write;
-    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
     assert!(
         !parent.canonicalize().unwrap().starts_with(repository),
         "the detail file must be outside the repository"
@@ -528,7 +589,11 @@ fn write_outside_repository(path: &std::path::Path, value: &serde_json::Value) {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path).unwrap().write_all(&serde_json::to_vec_pretty(value).unwrap()).unwrap();
+    options
+        .open(path)
+        .unwrap()
+        .write_all(&serde_json::to_vec_pretty(value).unwrap())
+        .unwrap();
 }
 
 /// Stands in for the native C11 engine: every `(surface, label, role)` is one
@@ -629,8 +694,16 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
     assert_eq!(armand["status"], "auto");
     assert_eq!(asked(&first), ["zarbu", "Zorvany"]);
     assert!(first.map.names.iter().all(|n| n.status == "auto"));
-    let surname = first.map.names.iter().find(|n| n.key == "solvaret").unwrap();
-    assert_eq!((surname.original.as_str(), surname.role), ("Solvaret", "surname"));
+    let surname = first
+        .map
+        .names
+        .iter()
+        .find(|n| n.key == "solvaret")
+        .unwrap();
+    assert_eq!(
+        (surname.original.as_str(), surname.role),
+        ("Solvaret", "surname")
+    );
 
     let actions = [NameAction::NotAName {
         key: "solvaret".into(),
@@ -663,16 +736,24 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
 
     // An unanswered question blocks the export.
     assert_eq!(
-        store.prepare_names_actions(&draft, &actions, &carried).err(),
+        store
+            .prepare_names_actions(&draft, &actions, &carried)
+            .err(),
         Some(TxtError::ReviewRequired.into())
     );
     let prepared = store
         .prepare_names_actions(&draft, &actions, &[ReviewDecision::Substitute; 2])
         .unwrap();
     *draft.report_mut() = prepared;
-    let output = store.preview_txt(&case, &revision, &mut draft).unwrap().text;
+    let output = store
+        .preview_txt(&case, &revision, &mut draft)
+        .unwrap()
+        .text;
     let given = next.map.names.iter().find(|n| n.key == "armand").unwrap();
-    assert!(output.contains(&given.pseudonym), "the preview name is emitted");
+    assert!(
+        output.contains(&given.pseudonym),
+        "the preview name is emitted"
+    );
     assert!(output.contains("Solvaret signe"));
     assert!(!output.contains("Armand") && !output.contains("Brumelle"));
 }
@@ -740,13 +821,25 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|v| (v["kind"].as_str().unwrap(), v["original"].as_str().unwrap(), v["canKeep"] == true))
+        .map(|v| {
+            (
+                v["kind"].as_str().unwrap(),
+                v["original"].as_str().unwrap(),
+                v["canKeep"] == true,
+            )
+        })
         .collect();
     assert_eq!(
         kinds,
-        [("birth_date", "3 mars 1981", true), ("place", "Quimper", true)]
+        [
+            ("birth_date", "3 mars 1981", true),
+            ("place", "Quimper", true)
+        ]
     );
-    assert_eq!(wire["replaced"][1]["occurrences"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        wire["replaced"][1]["occurrences"].as_array().unwrap().len(),
+        2
+    );
     assert_ne!(wire["replaced"][1]["replacement"], "Quimper");
     assert_eq!(wire["kept"][0]["original"], "4 mai 2020");
     assert_eq!(wire["kept"][0]["reason"], "model_birth_label");
@@ -763,19 +856,39 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
     assert_ne!(next.map.revision, first.map.revision);
     assert!(next.map.replaced.iter().any(|v| v.original == "Zorvany"));
     assert!(next.map.replaced.iter().all(|v| v.original != "Quimper"));
-    assert!(next.map.kept.iter().any(|v| v.original == "Quimper" && !v.can_replace));
+    assert!(
+        next.map
+            .kept
+            .iter()
+            .any(|v| v.original == "Quimper" && !v.can_replace)
+    );
 
     // A kept value stays listed once, with the writing its undo was taken on,
     // and what only a mask can replace is listed too.
-    assert_eq!(next.map.kept.iter().filter(|v| v.reason == "user_kept").count(), 1);
+    assert_eq!(
+        next.map
+            .kept
+            .iter()
+            .filter(|v| v.reason == "user_kept")
+            .count(),
+        1
+    );
     let (start, end) = span("3 mars 1981");
     let kept_date = store
         .names_review(&draft, &[NameAction::KeepValue { start, end }])
         .unwrap();
-    assert!(kept_date.map.kept.iter().any(|v| v.original == "3 mars 1981" && v.reason == "user_kept"));
+    assert!(
+        kept_date
+            .map
+            .kept
+            .iter()
+            .any(|v| v.original == "3 mars 1981" && v.reason == "user_kept")
+    );
 
     let answers = vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
-    let prepared = store.prepare_names_actions(&draft, &actions, &answers).unwrap();
+    let prepared = store
+        .prepare_names_actions(&draft, &actions, &answers)
+        .unwrap();
     let mut draft = draft;
     *draft.report_mut() = prepared;
     store.preview_txt(&case, &revision, &mut draft).unwrap();
@@ -823,7 +936,10 @@ fn a_value_only_a_mask_can_replace_stays_listed() {
     assert_eq!(wire["replaced"][0]["kind"], "masked");
     assert_eq!(wire["replaced"][0]["original"], "115");
     assert_eq!(wire["replaced"][0]["canKeep"], false);
-    assert_eq!(wire["replaced"][0]["occurrences"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        wire["replaced"][0]["occurrences"].as_array().unwrap().len(),
+        2
+    );
     assert!(next.map.kept.is_empty());
 }
 
@@ -979,7 +1095,10 @@ fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
         let target = folder.join("sortie.txt");
         store.export_txt(&case, &revision, draft, &target).unwrap();
         let output = fs::read_to_string(target).unwrap();
-        assert!(output.contains(written) && !output.contains("Vernet"), "{output}");
+        assert!(
+            output.contains(written) && !output.contains("Vernet"),
+            "{output}"
+        );
         assert_eq!(restored(&mut store, &case, &output), text);
     }
 }

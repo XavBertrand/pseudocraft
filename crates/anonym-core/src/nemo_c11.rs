@@ -2,8 +2,8 @@
 //! This feature has no LLM dependency and can be verified independently.
 use crate::{
     c11_trace::{
-        C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, C11Timings, NominalCollector, NominalProjectionCensus,
-        NominalWindow, NominalWindowCardinality,
+        C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, C11Timings, NominalCollector,
+        NominalProjectionCensus, NominalWindow, NominalWindowCardinality,
     },
     inference::{
         direct::initialize_pinned_runtime,
@@ -423,18 +423,16 @@ mod tests {
 
     /// A fake engine: every window reports its own first word, and a word the
     /// next window reports too, at the same score.
-    fn fake(
-        windows: &[Window],
-        i: usize,
-        piece: &str,
-    ) -> Result<EntityMap, C11Failure> {
+    fn fake(windows: &[Window], i: usize, piece: &str) -> Result<EntityMap, C11Failure> {
         use nemo_gliner2_qualification::infer::Entity;
         // Later windows finish first.
         std::thread::sleep(std::time::Duration::from_millis(
             ((windows.len() - i) * 7 % 11) as u64,
         ));
         let mut found = EntityMap::new();
-        let shared = windows.get(i + 1).map(|next| next.byte[0] - windows[i].byte[0]);
+        let shared = windows
+            .get(i + 1)
+            .map(|next| next.byte[0] - windows[i].byte[0]);
         for start in [Some(0), shared].into_iter().flatten() {
             let end = start + piece[start..].find(' ').unwrap_or(piece.len() - start);
             let char = [piece[..start].chars().count(), piece[..end].chars().count()];
@@ -516,7 +514,10 @@ mod tests {
             assert_eq!(run(Some(windows.len()), None), Some(C11Failure::Cancelled));
             for panics in [false, true] {
                 for at in [0, windows.len() / 2, windows.len() - 1] {
-                    assert_eq!(run(None, Some((at, panics))), Some(C11Failure::OrtExecution));
+                    assert_eq!(
+                        run(None, Some((at, panics))),
+                        Some(C11Failure::OrtExecution)
+                    );
                 }
             }
         }
@@ -530,7 +531,9 @@ mod tests {
             8,
             &AtomicBool::new(false),
             |i| {
-                std::thread::sleep(std::time::Duration::from_millis(((count - i) % 8) as u64 * 3));
+                std::thread::sleep(std::time::Duration::from_millis(
+                    ((count - i) % 8) as u64 * 3,
+                ));
                 Ok(i)
             },
             |_| {},
@@ -633,14 +636,23 @@ mod tests {
             (rows, nominal.finish(&EntityMap::new()))
         };
         let result = analyze(&text, &graph, &ort, &AtomicBool::new(false), |_| {}).unwrap();
-        let timings = result.2.and_then(|ledger| ledger.timings).expect("stage durations");
+        let timings = result
+            .2
+            .and_then(|ledger| ledger.timings)
+            .expect("stage durations");
         println!("C11 {}", serde_json::to_string(&timings).unwrap());
         let one = run(Some(1));
         assert!(!one.0.is_empty());
         for threads in [None, Some(2), Some(8)] {
             let several = run(threads);
-            assert!(one.0 == several.0, "observations differ with {threads:?} threads");
-            assert!(one.1 == several.1, "nominal ledger differs with {threads:?} threads");
+            assert!(
+                one.0 == several.0,
+                "observations differ with {threads:?} threads"
+            );
+            assert!(
+                one.1 == several.1,
+                "nominal ledger differs with {threads:?} threads"
+            );
         }
     }
 

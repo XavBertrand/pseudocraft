@@ -10,10 +10,7 @@ use super::{
     occurrences::Occurrence,
     organizations, places, tokens,
 };
-use crate::txt::{
-    date::ParsedDate,
-    surface::lexical_canonical,
-};
+use crate::txt::{date::ParsedDate, surface::lexical_canonical};
 use regex::Regex;
 use serde::Serialize;
 use std::{
@@ -41,7 +38,12 @@ impl ValueKind {
     pub fn keepable(self) -> bool {
         matches!(
             self,
-            Self::BirthDate | Self::Date | Self::CaseId | Self::Place | Self::Department | Self::Organization
+            Self::BirthDate
+                | Self::Date
+                | Self::CaseId
+                | Self::Place
+                | Self::Department
+                | Self::Organization
         )
     }
 
@@ -175,14 +177,22 @@ static BIRTH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
         r"|[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{1,2}(?:[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{2,4})?",
         r"|[0-9]{1,2}[\p{Zs}][0-9]{1,2}[\p{Zs}](?:19|20)[0-9]{2}",
-        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:", months!(), r")\b|", abbreviated!(), r")(?:[\p{Zs}]+[0-9]{4})?",
-        r"|(?:(?:", months!(), r")[\p{Zs}]+)?(?:19|20)[0-9]{2})",
+        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")\b|",
+        abbreviated!(),
+        r")(?:[\p{Zs}]+[0-9]{4})?",
+        r"|(?:(?:",
+        months!(),
+        r")[\p{Zs}]+)?(?:19|20)[0-9]{2})",
     ))
 });
 /// Something like a date which nothing above reads.
 static UNREAD_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
-        r"(?i)^(?:(?:\p{L}+[\p{Zs}\-]){0,3}(?:", months!(), r")\b|[0-9]+)",
+        r"(?i)^(?:(?:\p{L}+[\p{Zs}\-]){0,3}(?:",
+        months!(),
+        r")\b|[0-9]+)",
         r"(?:(?:[\p{Zs}./\-]+\p{L}+)?[\p{Zs}./\-]+[0-9]{2,4})?",
     ))
 });
@@ -192,12 +202,15 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
         r"|[0-9]{1,2}(?:[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}[0-9]{1,2}[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}",
         r"|[\p{Zs}][0-9]{2}[\p{Zs}]",
-        r"|(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:", months!(), r")|", abbreviated!(), r")[\p{Zs}]+)[0-9]{4})",
+        r"|(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")|",
+        abbreviated!(),
+        r")[\p{Zs}]+)[0-9]{4})",
     ))
 });
-static SHORT_DATE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?P<d>[0-9]{1,2})[/.\-](?P<m>[0-9]{1,2})[/.\-](?P<y>[0-9]{2})")
-});
+static SHORT_DATE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?P<d>[0-9]{1,2})[/.\-](?P<m>[0-9]{1,2})[/.\-](?P<y>[0-9]{2})"));
 
 fn delimited(text: &str, start: usize, end: usize) -> bool {
     let inner = |a: Option<char>, b: Option<char>| {
@@ -226,7 +239,10 @@ fn read_date(written: &str) -> Option<time::Date> {
     let month = match month.parse::<u8>() {
         Ok(number) => number,
         Err(_) => {
-            let folded = month.to_lowercase().replace("fevr", "févr").replace("dec", "déc");
+            let folded = month
+                .to_lowercase()
+                .replace("fevr", "févr")
+                .replace("dec", "déc");
             MONTH_ABBREVIATIONS.iter().position(|m| *m == folded)? as u8 + 1
         }
     };
@@ -273,15 +289,66 @@ pub(super) fn writings(text: &str, date: time::Date) -> Vec<ByteSpan> {
 /// What stands before "né" says who was born.
 fn person_before(text: &str, at: usize, names: &[ByteSpan]) -> bool {
     const PERSONS: [&str; 56] = [
-        "il", "elle", "ils", "elles", "je", "tu", "nous", "vous", "lui", "iel", "enfant", "fils",
-        "fille", "garçon", "époux", "épouse", "conjoint", "conjointe", "mineur", "mineure",
-        "majeur", "majeure", "père", "mère", "frère", "sœur", "soeur", "bébé", "homme", "femme",
-        "personne", "intéressé", "intéressée", "requérant", "requérante", "demandeur",
-        "demanderesse", "défendeur", "défenderesse", "salarié", "salariée", "patient",
-        "patiente", "victime", "prévenu", "prévenue", "aîné", "aînée", "cadet", "cadette",
-        "jumeau", "jumelle", "neveu", "nièce", "concubin", "compagne",
+        "il",
+        "elle",
+        "ils",
+        "elles",
+        "je",
+        "tu",
+        "nous",
+        "vous",
+        "lui",
+        "iel",
+        "enfant",
+        "fils",
+        "fille",
+        "garçon",
+        "époux",
+        "épouse",
+        "conjoint",
+        "conjointe",
+        "mineur",
+        "mineure",
+        "majeur",
+        "majeure",
+        "père",
+        "mère",
+        "frère",
+        "sœur",
+        "soeur",
+        "bébé",
+        "homme",
+        "femme",
+        "personne",
+        "intéressé",
+        "intéressée",
+        "requérant",
+        "requérante",
+        "demandeur",
+        "demanderesse",
+        "défendeur",
+        "défenderesse",
+        "salarié",
+        "salariée",
+        "patient",
+        "patiente",
+        "victime",
+        "prévenu",
+        "prévenue",
+        "aîné",
+        "aînée",
+        "cadet",
+        "cadette",
+        "jumeau",
+        "jumelle",
+        "neveu",
+        "nièce",
+        "concubin",
+        "compagne",
     ];
-    const BETWEEN: [&str; 9] = ["est", "sont", "était", "a", "été", "qui", "donc", "bien", "s"];
+    const BETWEEN: [&str; 9] = [
+        "est", "sont", "était", "a", "été", "qui", "donc", "bien", "s",
+    ];
     let mut head = &text[..at];
     loop {
         head = head.trim_end_matches([' ', '\t', '\u{a0}', '\u{202f}']);
@@ -331,8 +398,14 @@ static ANY_DATE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)\b(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
         r"|[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{2,4}",
         r"|[0-9]{1,2} [0-9]{2} (?:19|20)[0-9]{2}",
-        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:", months!(), r")\b|", abbreviated!(), r")(?:[\p{Zs}]+(?:(?:19|20)[0-9]{2}|[0-9]{2}\b))?",
-        r"|(?:", months!(), r")[\p{Zs}]+(?:19|20)[0-9]{2}",
+        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")\b|",
+        abbreviated!(),
+        r")(?:[\p{Zs}]+(?:(?:19|20)[0-9]{2}|[0-9]{2}\b))?",
+        r"|(?:",
+        months!(),
+        r")[\p{Zs}]+(?:19|20)[0-9]{2}",
         r"|(?:19|20)[0-9]{2})\b",
     ))
 });
@@ -352,7 +425,9 @@ static OTHER_VERB: LazyLock<Regex> = LazyLock::new(|| {
 fn sentence_end(text: &str, from: usize) -> usize {
     static END: LazyLock<Regex> = LazyLock::new(|| pattern(r"[.!?;](?:\s|$)|\n[\p{Zs}\t\r]*\n"));
     static SHORTENED: LazyLock<Regex> = LazyLock::new(|| {
-        pattern(r"(?i)\b(?:M|MM|Me|Dr|St|Ste|janv|févr|fevr|avr|juil|sept|oct|nov|déc|dec|av|r|ch|bât)$")
+        pattern(
+            r"(?i)\b(?:M|MM|Me|Dr|St|Ste|janv|févr|fevr|avr|juil|sept|oct|nov|déc|dec|av|r|ch|bât)$",
+        )
     });
     END.find_iter(&text[from..])
         .map(|found| from + found.start())
@@ -368,8 +443,8 @@ fn birth_net(slots: &Slots, unclear: &mut Vec<ByteSpan>) -> Vec<ByteSpan> {
     let mut asked = BTreeSet::new();
     for word in BIRTH_WORD.find_iter(text) {
         let before = &text[..word.start()];
-        let born_of_another = before.ends_with(['-', '\u{2010}', '\u{2011}'])
-            || NOT_HUMAN.is_match(before);
+        let born_of_another =
+            before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before);
         let end = sentence_end(text, word.end());
         for date in ANY_DATE.find_iter(&text[word.end()..end]) {
             let span = ByteSpan {
@@ -408,7 +483,8 @@ fn birth_dates(slots: &mut Slots, names: &[ByteSpan]) -> Vec<ByteSpan> {
         let born_word = marker.as_str().starts_with(['n', 'N'])
             && !marker.as_str().to_lowercase().starts_with("naissance");
         // "dernier-né", "nouveau-né" and a dispute born one day are no one.
-        if born_word && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before))
+        if born_word
+            && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before))
         {
             continue;
         }
@@ -512,9 +588,8 @@ fn case_numbers(slots: &mut Slots, doubts: &[ByteSpan]) {
                     start: found.start(),
                     end: found.end() + tail,
                 };
-                let covered = |b: ByteSpan| {
-                    doubts.contains(&b) && span.start <= b.start && b.end <= span.end
-                };
+                let covered =
+                    |b: ByteSpan| doubts.contains(&b) && span.start <= b.start && b.end <= span.end;
                 let held: Vec<ByteSpan> = slots.blocked.clone();
                 slots.blocked.retain(|&b| !covered(b));
                 slots.add(span, ValueKind::CaseId, parts.join("/"));
@@ -540,10 +615,13 @@ static TO_POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static DWELLING: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)\b(?:demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant)|adresse)\b[^.;\n]{0,30}$")
+    pattern(
+        r"(?i)\b(?:demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant)|adresse)\b[^.;\n]{0,30}$",
+    )
 });
-static POSTCODE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)"));
+static POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)")
+});
 
 /// Where the way word of a street surface ends.
 pub(in crate::txt) fn way_end(surface: &str) -> Option<usize> {
@@ -568,7 +646,8 @@ fn street_end(
         let surface = &text[word.start..word.end];
         let first = previous == from && word.start == from + gap;
         let between = &text[previous..word.start];
-        let wrapped = content == 0 && between.trim().is_empty() && between.matches('\n').count() == 1;
+        let wrapped =
+            content == 0 && between.trim().is_empty() && between.matches('\n').count() == 1;
         if !(first || wrapped || places::joined(between)) || content > 5 {
             break;
         }
@@ -582,7 +661,10 @@ fn street_end(
             && words
                 .get(at + 1)
                 .is_some_and(|w| tokens::upper_initial(&text[w.start..w.end]));
-        if tokens::upper_initial(surface) || numbered || (!particle && content == 0 && !surface.chars().any(|c| c.is_numeric())) {
+        if tokens::upper_initial(surface)
+            || numbered
+            || (!particle && content == 0 && !surface.chars().any(|c| c.is_numeric()))
+        {
             named |= tokens::upper_initial(surface);
             content += 1;
             end = Some(word.end);
@@ -605,11 +687,17 @@ fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>
         let at = words.partition_point(|w| w.start < way.end());
         let rest = &text[way.end()..];
         let blank = &rest[..rest.len() - rest.trim_start().len()];
-        let gap = if blank.matches('\n').count() <= 1 { blank.len() } else { 0 };
-        let closed = TO_POSTCODE.captures(&text[way.end() + gap..]).map(|c| {
-            way.end() + gap + c.name("name").expect("name").as_str().trim_end().len()
-        });
-        let walked = (gap > 0).then(|| street_end(text, words, at, way.end(), gap)).flatten();
+        let gap = if blank.matches('\n').count() <= 1 {
+            blank.len()
+        } else {
+            0
+        };
+        let closed = TO_POSTCODE
+            .captures(&text[way.end() + gap..])
+            .map(|c| way.end() + gap + c.name("name").expect("name").as_str().trim_end().len());
+        let walked = (gap > 0)
+            .then(|| street_end(text, words, at, way.end(), gap))
+            .flatten();
         let Some(end) = closed.or(walked.map(|(end, _)| end)) else {
             continue;
         };
@@ -632,8 +720,10 @@ fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>
         for name in &streets {
             let count = name.split(' ').count();
             let from = words.partition_point(|w| w.start < found.start());
-            let start = (from..words.len().min(from + 3))
-                .find(|&i| places::key(&text[words[i].start..words[i].end]) == name.split(' ').next().unwrap_or(""));
+            let start = (from..words.len().min(from + 3)).find(|&i| {
+                places::key(&text[words[i].start..words[i].end])
+                    == name.split(' ').next().unwrap_or("")
+            });
             let Some(start) = start else { continue };
             for last in start..words.len().min(start + count + 2) {
                 let span = ByteSpan {
@@ -706,7 +796,9 @@ static SEAT: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Regions and departments follow "en" or "dans le".
 static WITHIN: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)\b(?:en(?:[\p{Zs}]+région)?[\p{Zs}]+|dans[\p{Zs}]+(?:(?:le|la|les)[\p{Zs}]+|l['’]))")
+    pattern(
+        r"(?i)\b(?:en(?:[\p{Zs}]+région)?[\p{Zs}]+|dans[\p{Zs}]+(?:(?:le|la|les)[\p{Zs}]+|l['’]))",
+    )
 });
 static CODE_AFTER: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[\p{Zs}]*\([\p{Zs}]*(?P<code>[0-9]{2,3}|2[ABab])[\p{Zs}]*\)"));
@@ -725,17 +817,22 @@ fn place_values(
         words.get(at).filter(|w| w.start == offset).map(|_| at)
     };
     for found in BORN_OR_LIVING_AT.find_iter(text) {
-        if let Some(span) = word_at(found.end()).and_then(|at| places::written_at(text, words, at)) {
+        if let Some(span) = word_at(found.end()).and_then(|at| places::written_at(text, words, at))
+        {
             admitted.insert(places::key(&text[span.start..span.end]));
         }
     }
     for found in SEAT.find_iter(text).chain(LIVING.find_iter(text)) {
-        if let Some((span, _)) = word_at(found.end()).and_then(|at| places::listed_at(text, words, at)) {
+        if let Some((span, _)) =
+            word_at(found.end()).and_then(|at| places::listed_at(text, words, at))
+        {
             admitted.insert(places::key(&text[span.start..span.end]));
         }
     }
     for found in WITHIN.find_iter(text) {
-        if let Some((span, _)) = word_at(found.end()).and_then(|at| places::listed_at(text, words, at)) {
+        if let Some((span, _)) =
+            word_at(found.end()).and_then(|at| places::listed_at(text, words, at))
+        {
             let key = places::key(&text[span.start..span.end]);
             if places::known(&key).is_some_and(|k| k.region || k.department) {
                 admitted.insert(key);
@@ -761,15 +858,21 @@ fn place_values(
         }
     }
     admitted.retain(|key| !places::is_country(key));
-    let longest = admitted.iter().map(|k| k.split(' ').count()).max().unwrap_or(0);
-    let heads: BTreeSet<&str> = admitted.iter().filter_map(|k| k.split(' ').next()).collect();
+    let longest = admitted
+        .iter()
+        .map(|k| k.split(' ').count())
+        .max()
+        .unwrap_or(0);
+    let heads: BTreeSet<&str> = admitted
+        .iter()
+        .filter_map(|k| k.split(' ').next())
+        .collect();
     let mut at = 0;
     while at < words.len() {
         let mut next = at + 1;
         let word = &text[words[at].start..words[at].end];
         let head = places::key(word);
-        if tokens::upper_initial(word)
-            && head.split(' ').next().is_some_and(|h| heads.contains(h))
+        if tokens::upper_initial(word) && head.split(' ').next().is_some_and(|h| heads.contains(h))
         {
             let mut best = None;
             for last in at..words.len().min(at + longest + 1) {
@@ -797,7 +900,11 @@ fn place_values(
                         start: span.end + code.start(),
                         end: span.end + code.end(),
                     };
-                    slots.add(span, ValueKind::DepartmentCode, code.as_str().to_uppercase());
+                    slots.add(
+                        span,
+                        ValueKind::DepartmentCode,
+                        code.as_str().to_uppercase(),
+                    );
                 }
                 next = after;
             }
@@ -847,7 +954,11 @@ pub(super) fn apply(
     let owned = |category| {
         matches!(
             category,
-            Category::Address | Category::Date | Category::CaseId | Category::Organization | Category::Location
+            Category::Address
+                | Category::Date
+                | Category::CaseId
+                | Category::Organization
+                | Category::Location
         )
     };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
@@ -908,12 +1019,21 @@ pub(super) fn apply(
         &organizations_proposed,
         &choices.organizations,
     );
-    let mut cuts: Vec<ByteSpan> = slots.taken.values().map(|s| s.span).chain(blocked.iter().copied()).collect();
+    let mut cuts: Vec<ByteSpan> = slots
+        .taken
+        .values()
+        .map(|s| s.span)
+        .chain(blocked.iter().copied())
+        .collect();
     cuts.sort_unstable();
     for (span, key) in &organizations.found {
         for part in around(text, *span, &cuts) {
             if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
-                let key = if part == *span { key.clone() } else { places::key(&text[part.start..part.end]) };
+                let key = if part == *span {
+                    key.clone()
+                } else {
+                    places::key(&text[part.start..part.end])
+                };
                 slots.add(part, ValueKind::Organization, key);
             }
         }
@@ -988,7 +1108,8 @@ pub(super) fn apply(
     let mut keepable = BTreeSet::new();
     // A date set aside for an explicit reason is not replaced by the birth
     // rule of the other routes either.
-    let set_aside = |d: &Detection| d.category == Category::Date && aside.iter().any(|&s| overlaps(s, d.span));
+    let set_aside =
+        |d: &Detection| d.category == Category::Date && aside.iter().any(|&s| overlaps(s, d.span));
     for list in [&mut standard.entities, &mut standard.identifier_reviews] {
         list.retain(|d| !set_aside(d));
     }
@@ -1019,12 +1140,19 @@ pub(super) fn apply(
                 }
                 // Ordinary words left of a cut line may still be a name: they
                 // are asked, and the user may answer that they stay.
-                if model_only(&row) && (beside || cut) && clear::common_words(&text[span.start..span.end]) {
+                if model_only(&row)
+                    && (beside || cut)
+                    && clear::common_words(&text[span.start..span.end])
+                {
                     keepable.insert(span);
                 }
                 let part = Detection {
                     span,
-                    category: if cut { Category::SensitiveData } else { row.category },
+                    category: if cut {
+                        Category::SensitiveData
+                    } else {
+                        row.category
+                    },
                     ..row.clone()
                 };
                 // An unconfirmed place is one question, not a silent mask.
@@ -1084,9 +1212,9 @@ pub(super) fn apply(
         list.sort_by_key(Detection::span);
         list.dedup_by_key(|d| d.span);
     }
-    standard.identity_claims.retain(|span, _| {
-        standard.identifier_reviews.iter().any(|r| r.span == *span)
-    });
+    standard
+        .identity_claims
+        .retain(|span, _| standard.identifier_reviews.iter().any(|r| r.span == *span));
     policy.kept = kept.into_iter().collect();
     policy
 }

@@ -1745,15 +1745,19 @@ fn guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen() {
 #[test]
 fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() {
     use anonym_core::{
-        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput, NemoProfile},
-        txt::{ReviewBasis, ReviewDecision, ReviewEvidenceAvailability,
-        nemo_exact_group_research::exact_person_groups_in_prepared_review},
+        inference::{
+            EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+            NemoProfile,
+        },
+        txt::{
+            ReviewBasis, ReviewDecision, ReviewEvidenceAvailability,
+            nemo_exact_group_research::exact_person_groups_in_prepared_review,
+        },
     };
     const TEXT: &str =
         "\u{feff}Éloïse Brumelle signe. Éloïse Brumelle répond. Éloïse Brumelle confirme.\r\n";
     const CHILD: &str = "PSEUDOCRAFT_S2_STORAGE_TEST_DIR";
-    const RESTART_TEST: &str =
-        "storage::exports::protocol::tests::s2_restart_restores_product_evidence_and_group_proposals_without_inference";
+    const RESTART_TEST: &str = "storage::exports::protocol::tests::s2_restart_restores_product_evidence_and_group_proposals_without_inference";
 
     if let Some(directory) = std::env::var_os(CHILD) {
         let directory = PathBuf::from(directory);
@@ -1761,16 +1765,35 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
             serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
         let store = open(&directory.join(DB));
         let (mut draft, saved, _) = store.reopen_review(&case, &revision, &export).unwrap();
-        assert_eq!(saved.persisted_functional_availability(), ReviewEvidenceAvailability::Complete);
-        assert_eq!(saved.persisted_functional_nominal_availability(), ReviewEvidenceAvailability::Complete);
+        assert_eq!(
+            saved.persisted_functional_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
+        assert_eq!(
+            saved.persisted_functional_nominal_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
         assert_eq!(draft.report().nemo_product_observations().len(), 3);
-        assert_eq!(draft.report().c11_functional_nominal().observations().len(), 3);
-        let rebound = ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
-        assert_eq!(rebound.persisted_functional_nominal_availability(), ReviewEvidenceAvailability::Complete);
-        let plan = store.prepare_reopened_review(&case, &revision, &mut draft).unwrap();
+        assert_eq!(
+            draft.report().c11_functional_nominal().observations().len(),
+            3
+        );
+        let rebound =
+            ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
+        assert_eq!(
+            rebound.persisted_functional_nominal_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
+        let plan = store
+            .prepare_reopened_review(&case, &revision, &mut draft)
+            .unwrap();
         assert_eq!(plan.pending.len(), 3);
         let output = fs::read_to_string(directory.join("short-names.anon.txt")).unwrap();
-        let restored = store.revision(&case, &revision).unwrap().dictionary.restore(&output);
+        let restored = store
+            .revision(&case, &revision)
+            .unwrap()
+            .dictionary
+            .restore(&output);
         assert_eq!(restored.plain_text.as_bytes(), TEXT.as_bytes());
         fs::write(directory.join("restart-verified"), b"verified").unwrap();
         return;
@@ -1781,24 +1804,36 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
         fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
             panic!("S2 fixture must not call a model")
         }
-        fn take_c11_functional_nominal(&mut self) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+        fn take_c11_functional_nominal(
+            &mut self,
+        ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
             let text = TEXT.strip_prefix('\u{feff}').unwrap();
             let rows: Vec<_> = text.match_indices("Éloïse Brumelle").map(|(start, name)| {
                 serde_json::json!({"start": start, "end": start + name.len(), "role": "full_name", "score": 0.9})
             }).collect();
             let seal: [u8; 32] = Sha256::digest(text).into();
             // The same strict serde type as a persisted fixture: no model.
-            serde_json::from_value(serde_json::json!({"source_sha256": seal, "rows": rows})).unwrap()
+            serde_json::from_value(serde_json::json!({"source_sha256": seal, "rows": rows}))
+                .unwrap()
         }
-        fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
             Ok(Some(NemoOutput {
                 profile: NemoProfile::ExperimentalS2,
                 llm_enabled: false,
                 evidence: Default::default(),
-                entities: text.match_indices("Éloïse Brumelle").map(|(start, name)| NemoEntity {
-                    start, end: start + name.len(), label: "person_name".into(),
-                    score: Some(0.91), source: "fallback".into(),
-                }).collect(),
+                entities: text
+                    .match_indices("Éloïse Brumelle")
+                    .map(|(start, name)| NemoEntity {
+                        start,
+                        end: start + name.len(),
+                        label: "person_name".into(),
+                        score: Some(0.91),
+                        source: "fallback".into(),
+                    })
+                    .collect(),
             }))
         }
     }
@@ -1812,20 +1847,35 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
     let mut store = open(&database);
     let case = store.create_case("Revue fictive").unwrap();
     let base = &case.active_revision;
-    let mut draft = store.txt_inspection(&case.id, base).unwrap().inspect_txt(&source, &mut Replay).unwrap();
+    let mut draft = store
+        .txt_inspection(&case.id, base)
+        .unwrap()
+        .inspect_txt(&source, &mut Replay)
+        .unwrap();
     let basis = ReviewBasis::capture(draft.report()).unwrap();
-    let plan = store.prepare_txt_review(&case.id, base, &mut draft).unwrap();
-    let initial = exact_person_groups_in_prepared_review(draft.text(), draft.report(), &plan).unwrap();
+    let plan = store
+        .prepare_txt_review(&case.id, base, &mut draft)
+        .unwrap();
+    let initial =
+        exact_person_groups_in_prepared_review(draft.text(), draft.report(), &plan).unwrap();
     assert_eq!(initial.len(), 1);
     assert_eq!(initial[0].members.len(), 3);
     assert!(initial[0].vetoes.is_empty());
     assert_eq!(draft.report().nemo_product_observations().len(), 3);
     let mut resolved = draft.report().clone();
-    draft.resolve_safe_export_review(&mut resolved, &plan, &vec![ReviewDecision::Separate; plan.pending.len()]).unwrap();
+    draft
+        .resolve_safe_export_review(
+            &mut resolved,
+            &plan,
+            &vec![ReviewDecision::Separate; plan.pending.len()],
+        )
+        .unwrap();
     *draft.report_mut() = resolved;
     let preview = store.preview_txt(&case.id, base, &mut draft).unwrap();
     assert!(!preview.text.contains("Brumelle"));
-    draft.record_review(basis, Zeroizing::new("{\"synthetic\":true}".into())).unwrap();
+    draft
+        .record_review(basis, Zeroizing::new("{\"synthetic\":true}".into()))
+        .unwrap();
     let record = store.export_txt(&case.id, base, draft, &output).unwrap();
     assert_eq!(fs::read_to_string(&output).unwrap(), preview.text);
     drop(store);
@@ -1834,59 +1884,108 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
     // Before the fix, reopened mappings retained the pending spans but lost
     // the product rows used to assess group eligibility.
     let historical = store.revision(&case.id, base).unwrap().dictionary;
-    let (mut reopened, saved, _) = store.reopen_review(&case.id, &record.revision_id, &record.id).unwrap();
-    assert_eq!(saved.persisted_functional_availability(), ReviewEvidenceAvailability::Complete);
+    let (mut reopened, saved, _) = store
+        .reopen_review(&case.id, &record.revision_id, &record.id)
+        .unwrap();
+    assert_eq!(
+        saved.persisted_functional_availability(),
+        ReviewEvidenceAvailability::Complete
+    );
     assert_eq!(reopened.report().nemo_product_observations().len(), 3);
-    let current = store.prepare_reopened_review(&case.id, &record.revision_id, &mut reopened).unwrap();
-    let groups = exact_person_groups_in_prepared_review(reopened.text(), reopened.report(), &current).unwrap();
+    let current = store
+        .prepare_reopened_review(&case.id, &record.revision_id, &mut reopened)
+        .unwrap();
+    let groups =
+        exact_person_groups_in_prepared_review(reopened.text(), reopened.report(), &current)
+            .unwrap();
     assert_eq!(groups.len(), 1);
     use anonym_core::txt::nemo_exact_group_research::ExactPersonGroupVeto;
     // The exported document has populated the active dictionary. Its new,
     // legitimate candidate conflicts may change the suggestions, but not
     // the availability of the original native coordinates.
     assert_eq!(
-        groups[0].members.iter().map(|member| member.span).collect::<Vec<_>>(),
-        initial[0].members.iter().map(|member| member.span).collect::<Vec<_>>(),
+        groups[0]
+            .members
+            .iter()
+            .map(|member| member.span)
+            .collect::<Vec<_>>(),
+        initial[0]
+            .members
+            .iter()
+            .map(|member| member.span)
+            .collect::<Vec<_>>(),
     );
-    assert!(groups[0].members.iter().all(|member| !member.vetoes.contains(&ExactPersonGroupVeto::NonExactNativeRange)));
+    assert!(groups[0].members.iter().all(|member| {
+        !member
+            .vetoes
+            .contains(&ExactPersonGroupVeto::NonExactNativeRange)
+    }));
 
     // At the same dictionary revision, the saved evidence yields identical
     // suggestions; replacing it with the legacy DTO reproduces the defect.
-    let mut same = saved.restore(text.as_bytes(), &historical, &historical).unwrap();
-    let same_plan = historical.prepare_review(text.as_bytes(), &mut same).unwrap();
+    let mut same = saved
+        .restore(text.as_bytes(), &historical, &historical)
+        .unwrap();
+    let same_plan = historical
+        .prepare_review(text.as_bytes(), &mut same)
+        .unwrap();
     let same = exact_person_groups_in_prepared_review(reopened.text(), &same, &same_plan).unwrap();
     assert_eq!(same[0].members, initial[0].members);
     assert_eq!(same[0].vetoes, initial[0].vetoes);
     let old = saved.without_review_evidence_metadata().unwrap();
-    let mut without = old.restore(text.as_bytes(), &historical, &historical).unwrap();
-    assert_eq!(without.identifier_reviews().len(), reopened.report().identifier_reviews().len());
+    let mut without = old
+        .restore(text.as_bytes(), &historical, &historical)
+        .unwrap();
+    assert_eq!(
+        without.identifier_reviews().len(),
+        reopened.report().identifier_reviews().len()
+    );
     assert!(without.nemo_product_observations().is_empty());
-    let old_plan = historical.prepare_review(text.as_bytes(), &mut without).unwrap();
+    let old_plan = historical
+        .prepare_review(text.as_bytes(), &mut without)
+        .unwrap();
     let old = exact_person_groups_in_prepared_review(reopened.text(), &without, &old_plan).unwrap();
     assert_eq!(old.len(), 1);
-    assert!(old[0].vetoes.contains(&ExactPersonGroupVeto::TooFewEligible));
-    assert!(old[0].members.iter().all(|member| member.vetoes.contains(&ExactPersonGroupVeto::NonExactNativeRange)));
+    assert!(
+        old[0]
+            .vetoes
+            .contains(&ExactPersonGroupVeto::TooFewEligible)
+    );
+    assert!(old[0].members.iter().all(|member| {
+        member
+            .vetoes
+            .contains(&ExactPersonGroupVeto::NonExactNativeRange)
+    }));
 
-    let restored = store.revision(&case.id, &record.revision_id).unwrap().dictionary.restore(&preview.text);
+    let restored = store
+        .revision(&case.id, &record.revision_id)
+        .unwrap()
+        .dictionary
+        .restore(&preview.text);
     assert_eq!(restored.plain_text.as_bytes(), text.as_bytes());
     fs::write(
         root.path().join("fixture-ids.json"),
         serde_json::to_vec(&(&case.id, &record.revision_id, &record.id)).unwrap(),
-    ).unwrap();
+    )
+    .unwrap();
     drop(store);
     assert!(!root.path().join("restart-verified").exists());
 
     let result = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", RESTART_TEST, "--nocapture"])
         .env(CHILD, root.path())
-        .output().unwrap();
+        .output()
+        .unwrap();
     assert!(
         result.status.success(),
         "S2 restart process failed: {} {}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr),
     );
-    assert_eq!(fs::read(root.path().join("restart-verified")).unwrap(), b"verified");
+    assert_eq!(
+        fs::read(root.path().join("restart-verified")).unwrap(),
+        b"verified"
+    );
 }
 
 #[test]

@@ -673,11 +673,28 @@ fn dispatch(args: &[OsString], build: &str) -> Outcome<()> {
                 build,
             )
         }
-        [cmd, txt, capture, script, out, fixed_seed, prior_sha, expected_sha] if cmd == "scenario-from" => {
-            ensure(exact_text(expected_sha)? == build, "scenario executable build mismatch")?;
+        [
+            cmd,
+            txt,
+            capture,
+            script,
+            out,
+            fixed_seed,
+            prior_sha,
+            expected_sha,
+        ] if cmd == "scenario-from" => {
+            ensure(
+                exact_text(expected_sha)? == build,
+                "scenario executable build mismatch",
+            )?;
             dynamic_io::scenario_from(
-                Path::new(txt), Path::new(capture), Path::new(script), Path::new(out),
-                exact_text(fixed_seed)?, build, exact_text(prior_sha)?,
+                Path::new(txt),
+                Path::new(capture),
+                Path::new(script),
+                Path::new(out),
+                exact_text(fixed_seed)?,
+                build,
+                exact_text(prior_sha)?,
             )
         }
         [cmd, txt, capture, script, out, fixed_seed, expected_sha] if cmd == "scenario" => {
