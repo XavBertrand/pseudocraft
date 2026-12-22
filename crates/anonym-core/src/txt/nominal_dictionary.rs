@@ -11,6 +11,7 @@ mod tokens;
 mod variants;
 
 pub(in crate::txt) use admission::Status;
+pub use admission::addable_occurrence;
 pub use decisions::{Decision, KeyId, NameDecision};
 pub(in crate::txt) use occurrences::find;
 pub(in crate::txt) use report::{NominalStaging, staging_seal};

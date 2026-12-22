@@ -184,6 +184,62 @@ fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
     assert!(grouped_actions(&store, &case, &path, &capture(text, &seen)) >= 2);
 }
 
+/// The candidate list declares what each word accepts, and everything declared
+/// succeeds: adding it, attaching it, then preparing the export.
+#[test]
+fn every_action_declared_on_a_candidate_succeeds() {
+    let text = "M. Xyzor Qorvex signe. Il est preneur du bail. Le locataire Zorvakel paie. \
+        Boulanger reste. Puis Zorvakel part. Le Charpentier signe.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("un.txt");
+    fs::write(&path, text).unwrap();
+    let seen = [("person", "Xyzor Qorvex"), ("person", "preneur"), ("person", "Boulanger")];
+    let draft = import(&store, &case, &path, &capture(text, &seen));
+    let review = store.names_review(&draft, &[]).unwrap();
+    let (mut added, mut refused) = (0, 0);
+    for candidate in &review.map.candidates {
+        let flags = serde_json::to_value(candidate).unwrap();
+        let mut offered = Vec::new();
+        if flags["attach"] == true {
+            offered.push(NameAction::IsName { key: candidate.key.clone() });
+        }
+        match flags["add"]["start"].as_u64() {
+            Some(start) => offered.push(NameAction::AddName {
+                start: start as usize,
+                end: flags["add"]["end"].as_u64().unwrap() as usize,
+            }),
+            None if flags["attach"] != true => refused += 1,
+            None => {}
+        }
+        for action in offered {
+            // The questions the document already asks are answered alongside.
+            let mut actions: Vec<_> = review
+                .map
+                .names
+                .iter()
+                .filter(|n| n.status == "ask")
+                .map(|n| NameAction::IsName { key: n.key.clone() })
+                .collect();
+            actions.push(action);
+            let next = store.names_review(&draft, &actions).unwrap_or_else(|e| panic!("{actions:?}: {e:?}"));
+            assert!(next.map.names.iter().all(|n| n.status == "auto"), "{actions:?} leaves a question");
+            let answers = vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
+            store.prepare_names_actions(&draft, &actions, &answers).unwrap();
+            added += 1;
+        }
+    }
+    assert!(added >= 1 && refused >= 1, "added {added}, refused {refused}");
+
+    // Adding a common word answers the question it would otherwise raise.
+    let start = text.find("Charpentier").unwrap();
+    let action = [NameAction::AddName { start, end: start + "Charpentier".len() }];
+    let next = store.names_review(&draft, &action).unwrap();
+    let new = next.map.names.iter().find(|n| n.key == "charpentier").unwrap();
+    assert_eq!((new.status, new.added), ("auto", true));
+}
+
 const FIRST: &str = "\u{feff}M. Xyzor Qorvex signe le bail.\r\nQorvex paie le loyer.";
 const SECOND: &str = "Mme Alice Daubrel répond à M. Xyzor Qorvex.";
 

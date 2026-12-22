@@ -53,8 +53,14 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
   const byKey = new Map(names.names.map(entry => [entry.key, entry]));
   const label = (key: string) => byKey.get(key)?.original ?? key;
   const asking = names.names.filter(entry => entry.status === "ask");
-  const bases = names.names.filter(entry => entry.attachedTo === undefined);
-  const decide = (action: NameAction) => onDecide([...actions, action]);
+  const bases = names.names.filter(entry => entry.attachedTo === undefined && !entry.added);
+  // One decision per name: a new one replaces the earlier one, which the native
+  // side would refuse to stack. A rejected name keeps no attachment to it.
+  const subject = (action: NameAction) => action.action === "add_name" ? undefined
+    : action.action === "attach" ? action.variant : action.key;
+  const decide = (action: NameAction) => onDecide([...actions.filter(earlier => subject(action) === undefined
+    || subject(earlier) !== subject(action)
+      && !(action.action === "not_a_name" && earlier.action === "attach" && earlier.base === action.key)), action]);
   const describe = (action: NameAction) => {
     switch (action.action) {
       case "is_name": return tr(`« ${label(action.key)} » est un nom`, `“${label(action.key)}” is a name`);
@@ -74,9 +80,10 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
           <strong>{candidate.surface}</strong>{" "}
           <span>{pick(reasons[candidate.reason])}{candidate.near !== undefined && ` (« ${label(candidate.near)} »)`}
             {" · "}{candidate.occurrences.length} occurrence(s)</span>{" "}
-          <button type="button" className="button" disabled={busy}
-            onClick={() => decide({ action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>
-          {bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}
+          {(candidate.attach !== false || candidate.add) && <button type="button" className="button" disabled={busy}
+            onClick={() => decide(candidate.attach === false ? { action: "add_name", ...candidate.add! }
+              : { action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>}
+          {candidate.attach !== false && bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}
             <select value={base} disabled={busy} aria-label={tr(`Rattacher « ${candidate.surface} » à`, `Attach “${candidate.surface}” to`)}
               onChange={event => setAttaching({ ...attaching, [candidate.key]: event.currentTarget.value })}>
               <option value="">—</option>
@@ -103,12 +110,12 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
             : tr(`Rattaché à « ${label(entry.attachedTo!)} »`, `Attached to “${label(entry.attachedTo!)}”`)
           : tr("Automatique", "Automatic")}</td>
       <td className="names-actions">
-        {entry.status === "ask" && <button type="button" className="button" disabled={busy}
+        {!entry.added && <>{entry.status === "ask" && <button type="button" className="button" disabled={busy}
           onClick={() => decide({ action: "is_name", key: entry.key })}>{tr("C’est un nom", "It is a name")}</button>}
         {attached && <button type="button" className="text-button" disabled={busy}
           onClick={() => decide({ action: "detach", key: entry.key })}>{tr("Détacher", "Detach")}</button>}
         <button type="button" className="text-button" disabled={busy}
-          onClick={() => decide({ action: "not_a_name", key: entry.key })}>{tr("Pas un nom", "Not a name")}</button>
+          onClick={() => decide({ action: "not_a_name", key: entry.key })}>{tr("Pas un nom", "Not a name")}</button></>}
       </td>
     </tr>;
   }

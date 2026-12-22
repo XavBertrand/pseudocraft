@@ -219,6 +219,8 @@ export interface NameEntry {
   occurrences: { start: number; end: number }[];
   attachedTo?: string;
   attachedAutomatically: boolean;
+  /** Added by the user: only undo applies. */
+  added?: boolean;
 }
 
 export interface NameCandidate {
@@ -229,6 +231,10 @@ export interface NameCandidate {
   occurrences: { start: number; end: number }[];
   /** A common word which is not a listed given name (informational). */
   commonWord?: boolean;
+  /** Native rule: false when "it is a name" and "attach" cannot apply to this key. */
+  attach?: boolean;
+  /** The occurrence "add as a name" accepts when the key itself cannot be decided. */
+  add?: { start: number; end: number };
 }
 
 export interface NameMap { names: NameEntry[]; candidates: NameCandidate[]; revision: string; }

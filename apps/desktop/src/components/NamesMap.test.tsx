@@ -347,3 +347,34 @@ it("undoes a grouped action with a single click", () => {
     cleanup();
   }
 });
+
+it("offers on a candidate only what the native flags declare", () => {
+  const onDecide = show(vi.fn(), { names: { ...map, candidates: [
+    { key: "brumelle", surface: "Brumelle", reason: "model_person_not_admitted", occurrences: spans(2), attach: false, add: { start: 10, end: 15 } },
+    { key: "preneur", surface: "preneur", reason: "model_person_not_admitted", occurrences: spans(1), attach: false },
+  ] } });
+  const [brumelle, preneur] = screen.getAllByRole("listitem");
+  expect(within(brumelle).queryByRole("combobox")).toBeNull();
+  expect(within(preneur).queryByRole("button")).toBeNull();
+  expect(within(preneur).queryByRole("combobox")).toBeNull();
+  fireEvent.click(within(brumelle).getByRole("button", { name: "C’est un nom" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "add_name", start: 10, end: 15 }]);
+});
+
+it("offers no per-name decision on a name the user added, and never attaches to it", () => {
+  const added = { ...map.names[0], key: "brumelle", original: "Brumelle", added: true };
+  show(vi.fn(), { names: { ...map, names: [map.names[1], added] } });
+  expect(within(screen.getAllByRole("row")[2]).queryByRole("button")).toBeNull();
+  for (const option of screen.getAllByRole("option")) expect(option.textContent).not.toBe("Brumelle");
+});
+
+it("replaces an earlier decision on the same name instead of stacking a second one", () => {
+  const onDecide = show(vi.fn(), { actions: [
+    { action: "is_name", key: "rose" }, { action: "attach", variant: "solvare", base: "armand" }] });
+  fireEvent.click(within(screen.getAllByRole("row")[4]).getByRole("button", { name: "Pas un nom" }));
+  expect(onDecide).toHaveBeenLastCalledWith([
+    { action: "attach", variant: "solvare", base: "armand" }, { action: "not_a_name", key: "rose" }]);
+  // Rejecting a base also drops the attachments the user made to it.
+  fireEvent.click(within(screen.getAllByRole("row")[1]).getByRole("button", { name: "Pas un nom" }));
+  expect(onDecide).toHaveBeenLastCalledWith([{ action: "is_name", key: "rose" }, { action: "not_a_name", key: "armand" }]);
+});

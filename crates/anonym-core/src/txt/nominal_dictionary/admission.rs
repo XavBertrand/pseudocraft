@@ -2,12 +2,12 @@
 //! which capitalized words are only reported.
 use super::{
     super::ByteSpan,
-    lexicon,
+    lexicon, occurrences,
     seeds::{self, Seed, SeedSource},
     tokens::{self, key, upper_initial},
 };
 use crate::inference::nominal_evidence::NominalEvidence;
-use crate::txt::{TxtError, identity::name_component};
+use crate::txt::{TxtError, identity::name_component, surface::name_hyphen};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ADJACENCY_ROUNDS: usize = 3;
@@ -30,6 +30,27 @@ pub(super) struct Admission {
     pub seeds: Vec<Seed>,
     /// Capitalized words outside every list and seed, shown as possible misses.
     pub candidates: Vec<ByteSpan>,
+}
+
+/// The first of `spans` that can be added as a name: every key it would create
+/// is written somewhere the search replaces. A lowercase common word is prose,
+/// so adding it would leave a key without any occurrence.
+pub fn addable_occurrence(text: &str, spans: &[ByteSpan]) -> Result<Option<ByteSpan>, TxtError> {
+    let words = tokens::words(text);
+    for &span in spans {
+        let seed = match seeds::added(text, &words, span) {
+            Ok(seed) => seed,
+            Err(TxtError::InvalidSpan) => continue,
+            Err(error) => return Err(error),
+        };
+        let (keys, _) = classify(text, &[seed], &BTreeSet::new());
+        let found = occurrences::find(text, &keys, &[])?;
+        let written = |key: &String| found.iter().any(|o| o.parts.iter().any(|p| p.key == *key));
+        if !keys.is_empty() && keys.keys().filter(|k| !k.chars().any(name_hyphen)).all(written) {
+            return Ok(Some(span));
+        }
+    }
+    Ok(None)
 }
 
 /// A word and, for a hyphen compound, each of its parts.
@@ -88,8 +109,9 @@ fn classify(
             }
             continue;
         }
-        let status = match (lexicon::is_common_word(&key), proven) {
+        let status = match (lexicon::is_common_word(&key), proven || added) {
             (false, _) => Status::Auto,
+            // The user's own addition answers the question it would raise.
             (true, true) => Status::AutoHomograph,
             (true, false) => Status::Ask,
         };

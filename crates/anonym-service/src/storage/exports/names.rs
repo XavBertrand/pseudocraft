@@ -2,7 +2,8 @@
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, Decision, KeyId, NameDecision, NamePlan, lexicon, name_key, preview_pseudonyms,
+    CandidateReason, Decision, KeyId, NameDecision, NamePlan, addable_occurrence, lexicon, name_key,
+    preview_pseudonyms,
 };
 use std::collections::BTreeMap;
 
@@ -41,6 +42,8 @@ pub struct NameEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<String>,
     pub attached_automatically: bool,
+    /// Added by the user: no per-name decision applies, only undo.
+    pub added: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -56,6 +59,11 @@ pub struct NameCandidate {
     /// no candidate is added, removed or reclassified because of it.
     #[serde(rename = "commonWord")]
     pub common_word: bool,
+    /// Whether "it is a name" and "attach" apply to the key itself.
+    pub attach: bool,
+    /// The occurrence "add as a name" accepts; none when no addition can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add: Option<ByteSpan>,
 }
 
 /// The name map and the review of everything else, computed together.
@@ -111,11 +119,14 @@ fn written(text: &str, span: ByteSpan) -> Result<&str, ExportError> {
 
 fn map(
     text: &str,
+    base: &NamePlan,
     plan: &NamePlan,
     pseudonyms: &BTreeMap<String, String>,
     revision: String,
 ) -> Result<NameMap, ExportError> {
     let key = |id: KeyId| plan.keys.get(id.0).map(|k| k.key.clone());
+    // Decisions on a key are bound to the plan without decisions.
+    let known = |name: &str| base.keys.iter().any(|k| k.key == name);
     let names = plan
         .keys
         .iter()
@@ -129,6 +140,7 @@ fn map(
                 occurrences: k.occurrences.clone(),
                 attached_to: k.attached_to.and_then(key),
                 attached_automatically: k.attached_automatically,
+                added: !known(&k.key),
             })
         })
         .collect::<Result<_, ExportError>>()?;
@@ -153,7 +165,14 @@ fn map(
                 .find(|(variant, _)| key(*variant).as_deref() == Some(name.as_str()))
                 .and_then(|&(_, base)| key(base));
             let common_word = lexicon::is_common_word(&name) && lexicon::female_share(&name).is_none();
+            let attach = known(&name);
+            let add = match attach {
+                true => None,
+                false => addable_occurrence(text, &occurrences)?,
+            };
             Ok(NameCandidate {
+                attach,
+                add,
                 common_word,
                 surface: written(text, occurrences[0])?.to_owned(),
                 near: near.filter(|_| reason == "near_variant"),
@@ -190,7 +209,7 @@ impl Store {
             preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
         let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
         Ok(NamesReview {
-            map: map(draft.text(), &plan, &pseudonyms, revision(&base, actions)?)?,
+            map: map(draft.text(), &base, &plan, &pseudonyms, revision(&base, actions)?)?,
             standard,
             plan: review,
         })
