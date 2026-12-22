@@ -880,7 +880,10 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
     <h2 id="restore">Restaurer une réponse IA</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
-    {(published.length > 0 || historicalId !== null) && <div className="restoration-context">
+    {(published.length > 0 || historicalId !== null) && <details className="restoration-context"
+      // A chosen earlier export is never hidden.
+      open={historicalId !== null || undefined}>
+      <summary>Options avancées</summary>
       <label className="text-label" htmlFor="restoration-export">Correspondances à utiliser</label>
       <select id="restoration-export" value={historicalId ?? ""} disabled={disabled || copying}
         onChange={(event) => onSelectExport(event.target.value || null)}>
@@ -893,7 +896,7 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
       {historicalId !== null && <p role="status">{historic
         ? <>Pour le document <strong>{historic.sourceName}</strong> · export du {exportDate.format(historic.processedAt)}</>
         : "Cet export n’est plus disponible. Choisissez un autre export ou le dictionnaire actuel du dossier."}</p>}
-    </div>}
+    </details>}
     <div className="text-grid">
       <div className="text-column">
         <label className="text-label" htmlFor="llm-response">Réponse IA</label>
