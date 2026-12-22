@@ -1595,10 +1595,6 @@ pub(super) fn integrate(
         .peekable();
     while let Some((index, (raw, mapped_category))) = final_rows.next() {
         let span = interval(&raw);
-        #[cfg(feature = "nominal-dictionary")]
-        let checked_temporal_label = hybrid_temporal && temporal_query(&raw.label);
-        #[cfg(not(feature = "nominal-dictionary"))]
-        let checked_temporal_label = false;
         let disposition = if let Some(disposition) = grouped[index] {
             disposition
         } else if temporal.contains(&span) {
@@ -1751,9 +1747,6 @@ pub(super) fn integrate(
                 } else if identity_category(category)
                     || (!output.llm_enabled && raw.source == "fallback")
                 {
-                    if checked_temporal_label {
-                    } else {
-                    }
                     // Fallback-only output does not become an automatic mask
                     // in the explicit no-Qwen mode. A coalesced candidate
                     // with an accepted independent origin cannot have source
