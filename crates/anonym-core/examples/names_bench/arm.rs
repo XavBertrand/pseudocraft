@@ -134,9 +134,9 @@ fn evidence_by_word(source: &str) -> std::collections::BTreeMap<String, Evidence
             run.push(j);
             j += 1;
         }
-        let words: Vec<&str> = run.iter().map(|&k| text(&tokens[k])).filter(|w| !particle(w) || upper(w) && false).collect();
+        let words: Vec<&str> = run.iter().map(|&k| text(&tokens[k])).filter(|w| !particle(w)).collect();
         let before = i.checked_sub(1).map(|k| text(&tokens[k]));
-        let titled = before.is_some_and(|b| title(b));
+        let titled = before.is_some_and(title);
         let flags: Vec<bool> = if words.len() < 2 {
             vec![titled]
         } else {
@@ -159,12 +159,12 @@ fn evidence_by_word(source: &str) -> std::collections::BTreeMap<String, Evidence
             } else if n == 0 { e.run_first += 1 } else if n + 1 == words.len() { e.run_last += 1 } else { e.run_middle += 1 }
             if flags.get(n).copied().unwrap_or(false) { e.votes_surname += 1 } else if words.len() >= 2 || titled { e.votes_given += 1 }
         }
-        if let Some(b) = before {
-            if capital(b) && matches!(metric::fold(b).as_str(), "le" | "la") {
-                if let Some(w) = words.first() {
-                    found.entry(metric::fold(w)).or_default().after_particle += 1;
-                }
-            }
+        if let Some(b) = before
+            && capital(b)
+            && matches!(metric::fold(b).as_str(), "le" | "la")
+            && let Some(w) = words.first()
+        {
+            found.entry(metric::fold(w)).or_default().after_particle += 1;
         }
         i = j.max(i + 1);
     }
@@ -178,8 +178,10 @@ fn role_accuracy(
 ) -> RoleAccuracy {
     use anonym_core::txt::nominal_dictionary::lexicon;
     let evidence = evidence_by_word(source);
-    let mut out = RoleAccuracy::default();
-    out.ambivalent_components_all_keys = keys.iter().filter(|k| k.role == "ambivalent").count();
+    let mut out = RoleAccuracy {
+        ambivalent_components_all_keys: keys.iter().filter(|k| k.role == "ambivalent").count(),
+        ..RoleAccuracy::default()
+    };
     let (mut p_total, mut p_ok, mut n_total, mut n_ok) = (0usize, 0usize, 0usize, 0usize);
     for line in table.lines().skip(1) {
         let Some((component, expected)) = line.split_once('\t') else { continue };

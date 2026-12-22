@@ -17,7 +17,7 @@ pub struct Type {
     pub values: usize,
     pub absent_values: usize,
     pub occurrences: usize,
-    /// Same digits inside a date, a fraction or a quantity.
+    /// Same digits elsewhere: a list number, a date, a fraction, a quantity.
     pub numbers_not_counted: usize,
     pub replaced: usize,
     pub signalled: usize,
@@ -100,6 +100,19 @@ fn find(haystack: &[(ByteSpan, String)], needle: &[String]) -> Vec<(usize, usize
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
     a.start < b.end && b.start < a.end
+}
+
+/// Whether digits written here are the listed number. A short code is only
+/// one between parentheses; elsewhere it is a list number, a count or part of
+/// a date.
+fn counted(text: &str, words: &[(ByteSpan, String)], at: usize, needle: &str) -> bool {
+    let span = words[at].0;
+    if needle.len() <= 3 {
+        return text[..span.start].trim_end().ends_with('(')
+            && text[span.end..].trim_start().starts_with(')');
+    }
+    let tags = shape(text, span, &[], words);
+    !tags.contains("inside_a_compound") && !tags.contains("before_month_or_unit")
 }
 
 struct Row {
@@ -354,10 +367,7 @@ pub fn run(
         let mut found = find(&words, &needle);
         if needle.len() == 1 && needle[0].chars().all(|c| c.is_ascii_digit()) {
             let before = found.len();
-            found.retain(|&(first, _)| {
-                let tags = shape(source, words[first].0, &[], &words);
-                !tags.contains("inside_a_compound") && !tags.contains("before_month_or_unit")
-            });
+            found.retain(|&(first, _)| counted(source, &words, first, &needle[0]));
             kind.numbers_not_counted += before - found.len();
         }
         if found.is_empty() {
@@ -464,10 +474,7 @@ pub fn run(
         let digits = needle.len() == 1 && needle[0].chars().all(|c| c.is_ascii_digit());
         kind.remaining += find(&emitted, &needle)
             .into_iter()
-            .filter(|&(first, _)| {
-                let tags = shape(&output, emitted[first].0, &[], &emitted);
-                !digits || !tags.contains("inside_a_compound") && !tags.contains("before_month_or_unit")
-            })
+            .filter(|&(first, _)| !digits || counted(&output, &emitted, first, &needle[0]))
             .count();
     }
 
