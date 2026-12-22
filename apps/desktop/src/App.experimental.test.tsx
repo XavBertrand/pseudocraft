@@ -2383,6 +2383,12 @@ describe("Rust-proposed identity groups in the production review map", () => {
     const first = map.getAllByRole("button").find(button => button.hasAttribute("data-decision-key"))!;
     fireEvent.click(first);
     expect(screen.getByText(/Plusieurs titulaires possibles/)).toBeTruthy();
+    // The Windows probes look for both kinds of action inside this one element.
+    expect(document.querySelectorAll("#review-inline-decision")).toHaveLength(1);
+    const inline = within(document.getElementById("review-inline-decision")!);
+    for (const name of [/Associer à une identité existante/, /Créer une nouvelle identité/, /Créer une identité distincte/]) {
+      expect(inline.getByRole("button", { name })).toBeTruthy();
+    }
     expect(map.queryByRole("button", { name: /Associer les .* occurrences/ })).toBeNull();
     expect(map.getByRole("button", { name: /Associer à Édith Verrin/ })).toHaveProperty("disabled", true);
     expect(map.getByRole("button", { name: /Associer à Édith Verna-Lume/ }).getAttribute("aria-pressed")).toBe("false");

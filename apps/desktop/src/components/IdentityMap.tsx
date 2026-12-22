@@ -1,10 +1,12 @@
 import { groupEligibility, type GroupEligibility } from "./groupEligibility";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { Pencil, RotateCw, Pin, X, Plus, Ellipsis } from "lucide-react";
 import { InlineIdentityProposal, type InlineProposalActions } from "./GroupedIdentityReview";
 import type { GroupedReview, ManualSpan, MappingTarget } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
+/** True for a decision card shown inside the pending actions, which then carry its id. */
+export const NestedDecision = createContext(false);
 export type NameCategory = "person" | "organization";
 export type MapRow = {
   key: string; span: Range; category: ManualSpan["category"]; value: string;
@@ -814,7 +816,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           setPendingPickerKey(row.key);
           setChoosingTarget(true); setTargetSearch(""); setTargetLimit(20);
         }
-        return <div id={showCompetingDecision ? undefined : "review-inline-decision"} tabIndex={showCompetingDecision ? undefined : -1} className="identity-pending-actions review-controls"
+        return <div id="review-inline-decision" tabIndex={showCompetingDecision ? undefined : -1} className="identity-pending-actions review-controls"
           role="group" aria-label={tr("Décision pour cette mention", "Decision for this mention")}>
           {excluded.length > 0 && <button type="button" className="button" disabled={disabled}
             onClick={() => onResolvePending(excluded, "exclude")}>{tr("Écarter le faux positif", "Exclude false positive")}{amount(excluded)}</button>}
@@ -838,7 +840,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
             </select>
           </label>}
           {choosingTarget && pendingPickerKey === row.key && destinationPicker()}
-          {showCompetingDecision && decisionCard}
+          {showCompetingDecision && <NestedDecision.Provider value>{decisionCard}</NestedDecision.Provider>}
           {decisionAdvice}
         </div>;
       })()}</Fragment>;

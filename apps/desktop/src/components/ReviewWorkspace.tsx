@@ -1,5 +1,5 @@
 import type { FrontendGroupProjection } from "../types/workspace";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
 import { eligibleReviewEffort } from "./reviewEffort";
@@ -7,7 +7,7 @@ import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGro
 import { ReviewSplit } from "./ReviewSplit";
 import { NamesMap } from "./NamesMap";
 import { ValueSections, type ValueQuestion } from "./ValueSections";
-import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
+import { IdentityMap, NestedDecision, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import { useReviewAssistance } from "../hooks/useReviewAssistance";
 import type {
@@ -158,9 +158,10 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
   competingHint: string;
   incompatibleHint: string;
 }) {
+  const nested = useContext(NestedDecision);
   const isIdentifier = item.reason === "identifier";
   const reason = isIdentifier ? copy.identifier : item.reason === "identity_conflict" ? copy.conflict : copy.ambiguous;
-  return <section className="review-card" id="review-inline-decision" aria-labelledby="review-decision-heading">
+  return <section className="review-card" id={nested ? undefined : "review-inline-decision"} aria-labelledby="review-decision-heading">
     <div className="review-card-meta">
       <span>{reason} · {copy.categories[item.category]} · {location(copy, item.line, item.page)}</span>
       {decision && <span className="review-decided"><Check size={15} aria-hidden="true" />{copy.resolved}</span>}
