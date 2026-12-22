@@ -2678,3 +2678,43 @@ describe("Rust-proposed identity groups in the production review map", () => {
     expect(service.suggestGroupAlias).not.toHaveBeenCalled();
   });
 });
+
+describe("names review", () => {
+  const source = "Zorvane signe la note.";
+  const written = { start: 0, end: 7 };
+  const zorvane = { key: "zorvane", original: "Zorvane", pseudonym: "Belcour", role: "surname" as const,
+    occurrences: [written], parts: [written], attachedAutomatically: false };
+  const names = (status: "ask" | "auto") => ({ names: [{ ...zorvane, status }], candidates: [], revision: status });
+  const review: CaseReview = { token: "noms-1", filename: "note.txt", text: source, selection,
+    revisionId: first.activeRevision, entities: [], names: names("ask") };
+
+  it("answers, prepares and publishes through the same native calls", async () => {
+    const service = backend();
+    service.pickDocument = vi.fn().mockResolvedValue(reviewResult(review));
+    service.decideNames = vi.fn(async (_selection, _token, _revision, nameDecisions) =>
+      ({ review: { ...review, names: names("auto"), nameDecisions }, decisions: [], droppedDecisions: 0 }));
+    service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "n".repeat(64),
+      replacements: [{ ...written, category: "person" as const, replacement: "Belcour" }] } }));
+    await openFirst(service);
+    fireEvent.click(button("Choisir un document"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cacher" }));
+    await waitFor(() => expect(button("Enregistrer la copie").getAttribute("aria-disabled")).toBe("false"));
+    const decisions = [{ action: "is_name", key: "zorvane" }];
+    expect(service.decideNames).toHaveBeenCalledWith(selection, "noms-1", "ask", decisions, []);
+    fireEvent.click(button("Enregistrer la copie"));
+    await waitFor(() => expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "synthétique.anon.txt"));
+    expect(service.approve).toHaveBeenCalledWith(selection, "noms-1",
+      { excluded: [], added: [], nameDecisions: decisions }, "n".repeat(64));
+    expect(await screen.findByText("Fichier TXT exporté.")).toBeTruthy();
+  });
+
+  it("abandons the review through the native side", async () => {
+    const service = backend();
+    service.pickDocument = vi.fn().mockResolvedValue(reviewResult(review));
+    await openFirst(service);
+    fireEvent.click(button("Choisir un document"));
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner la vérification" }));
+    await waitFor(() => expect(service.cancel).toHaveBeenCalledWith(selection, "noms-1"));
+    expect(await screen.findByText("Revue annulée.")).toBeTruthy();
+  });
+});
