@@ -5,6 +5,8 @@ import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./revie
 import { eligibleReviewEffort } from "./reviewEffort";
 import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGroupBlock } from "./groupEligibility";
 import { ReviewSplit } from "./ReviewSplit";
+import { positions } from "../review/positions";
+import { proposedAnswer } from "../review/rules";
 import { NamesMap } from "./NamesMap";
 import { ValueSections, type ValueQuestion } from "./ValueSections";
 import { IdentityMap, NestedDecision, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
@@ -62,23 +64,6 @@ function AssistanceBudget({ label, all, value, onChange }: {
 }) {
   return <label>{label} <input type="number" min={1} max={4096} step={1} value={value}
     placeholder={all} onChange={event => onChange(event.currentTarget.value)} /></label>;
-}
-
-function positions(text: string) {
-  const bytes = new Uint32Array(text.length + 1);
-  const units = new Uint32Array(text.length * 3 + 1);
-  let offset = 0;
-  let index = 0;
-  for (const character of text) {
-    units[offset] = index;
-    bytes[index] = offset + 1; // zero marks the middle of a surrogate pair
-    const value = character.codePointAt(0)!;
-    offset += value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
-    index += character.length;
-  }
-  units[offset] = index;
-  bytes[index] = offset + 1;
-  return { bytes, units };
 }
 
 function selectedUnits(root: HTMLElement) {
@@ -445,11 +430,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       "This review uses the name map: manual additions and edits of the identity map are not supported."));
     return true;
   }
-  /** The protective answer the screen proposes for a question; every one is also offered one by one. */
-  function proposal(item: Occurrence): ReviewDecision {
-    if (item.reason === "identifier") return { action: "substitute" };
-    return item.canMaskAmbiguousPerson === true ? { action: "mask_ambiguous_person" } : { action: "separate" };
-  }
   const keepable = (item: Occurrence) => item.canKeepInClear !== false;
   const groupedQuestions: [ManualSpan["category"], Occurrence[]][] = [];
   if (namesReview) {
@@ -468,7 +448,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
     setGroupNotice(items.length < open.length ? { applied: items.length, left: open.length - items.length } : null);
     const next = { ...explicitDecisions };
-    for (const item of items) next[item.index] = kind === "keep" ? { action: "keep" } : proposal(item);
+    for (const item of items) next[item.index] = kind === "keep" ? { action: "keep" } : proposedAnswer(item);
     setDecisions(next);
     setIndex(undefined);
     setGroupConfirm(null);
@@ -485,7 +465,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const next = { ...explicitDecisions };
     for (const item of occurrences.filter(item => indices.includes(item.index))) {
       if (answer === null) delete next[item.index];
-      else next[item.index] = answer === "keep" ? { action: "keep" } : proposal(item);
+      else next[item.index] = answer === "keep" ? { action: "keep" } : proposedAnswer(item);
     }
     setDecisions(next);
     setIndex(undefined);
