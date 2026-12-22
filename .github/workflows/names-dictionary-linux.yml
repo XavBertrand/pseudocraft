@@ -1,0 +1,50 @@
+name: Name dictionary (Linux)
+
+# The experimental names build: synthetic fixtures only, no model, no document.
+on:
+  pull_request:
+    branches: [develop, master]
+  push:
+    branches: [develop, master]
+    paths:
+      - '.github/workflows/names-dictionary-linux.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/anonym-core/**'
+      - 'crates/anonym-service/**'
+      - 'apps/desktop/**'
+      - '!apps/desktop/docs/**'
+      - 'tools/nemo-compatible/rust/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  names-dictionary:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Select the repository Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
+          rustup default 1.95.0
+      - name: Test the engine with the name dictionary
+        run: cargo test --locked -p anonym-core --features nominal-dictionary,nemo-replay,identity-diagnostics
+      - name: Test the service with the name dictionary
+        run: cargo test --locked -p anonym-service --features nominal-dictionary,neural-replay
+      - name: Lint the name dictionary without warnings
+        run: |
+          cargo clippy --locked -p anonym-core --features nominal-dictionary,nemo-replay,identity-diagnostics --all-targets -- -D warnings
+          cargo clippy --locked -p anonym-service --features nominal-dictionary,neural-replay --all-targets -- -D warnings
+      - name: Test the interface
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run test
