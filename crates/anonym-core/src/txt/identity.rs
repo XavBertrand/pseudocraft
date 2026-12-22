@@ -115,6 +115,15 @@ pub(super) fn person_title_end(surface: &str) -> Option<usize> {
     TITLE.find(surface).map(|prefix| prefix.end())
 }
 
+/// The titles which the historical detection strips from a person span. A title
+/// outside this list stays inside the span, and is therefore masked with it.
+pub(super) fn historical_person_title_end(surface: &str) -> Option<usize> {
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
+    });
+    TITLE.find(surface).map(|prefix| prefix.end())
+}
+
 pub(super) fn surname_particle(part: &str) -> bool {
     let folded = canonical(part);
     matches!(

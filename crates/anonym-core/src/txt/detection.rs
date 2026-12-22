@@ -743,7 +743,7 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
         _ => None,
     };
     let prefix = (detection.category == Category::Person)
-        .then(|| super::identity::person_title_end(surface))
+        .then(|| super::identity::historical_person_title_end(surface))
         .flatten()
         .or_else(|| pattern.and_then(|pattern| pattern.find(surface).map(|prefix| prefix.end())))
         .or_else(|| {
