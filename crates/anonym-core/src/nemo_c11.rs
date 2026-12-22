@@ -80,7 +80,7 @@ pub(crate) fn observe_decoded(
     }
     progress(event(NemoStage::Preparing, 0, None, None));
     initialize_pinned_runtime(ort_library).map_err(|_| C11Failure::OrtInitialization)?;
-    let mut runtime = BoundaryRuntime::from_initialized_path(graph_dir)
+    let runtime = BoundaryRuntime::from_initialized_path(graph_dir)
         .map_err(|_| C11Failure::ModelUnavailable)?;
     let labels: Vec<String> = serde_json::from_str(include_str!("nemo_s2_labels.json"))
         .map_err(|_| C11Failure::InvalidInput)?;

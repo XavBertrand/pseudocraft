@@ -61,7 +61,7 @@ fn run() -> Result<()> {
     {
         return Err("C11 reference suite has no positive, Unicode or multi-query evidence".into());
     }
-    let mut runtime = BoundaryRuntime::from_initialized_path(&pack)?;
+    let runtime = BoundaryRuntime::from_initialized_path(&pack)?;
     let mut count = 0;
     for (i, case) in reference.cases.iter().enumerate() {
         let mut expected = BTreeMap::new();

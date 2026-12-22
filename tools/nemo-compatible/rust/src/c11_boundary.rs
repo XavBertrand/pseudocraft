@@ -91,12 +91,12 @@ impl BoundaryRuntime {
 
     /// Check the full text plus query prefix before choosing a document-wide
     /// window size. A capacity failure is never interpreted as an empty result.
-    pub fn window_fits(&mut self, source: &str, labels: &[String]) -> Result<bool> {
+    pub fn window_fits(&self, source: &str, labels: &[String]) -> Result<bool> {
         let queries: Vec<_> = labels
             .iter()
             .map(|s| (s.clone(), vec![s.clone()]))
             .collect();
-        let row = self.processor.row(source, &queries)?;
+        let row = self.processor.row_shared(source, &queries)?;
         Ok(
             row.ids.len() <= self.manifest.max_position_embeddings.min(512)
                 && self.heads.range(row.words.len()..).next().is_some(),
@@ -106,7 +106,7 @@ impl BoundaryRuntime {
     /// One already bounded text window, with explicit ordered native queries.
     /// No implicit truncation, no label mapping, no fallback on failure.
     pub fn extract(
-        &mut self,
+        &self,
         source: &str,
         labels: &[String],
         threshold: f32,
@@ -126,7 +126,7 @@ impl BoundaryRuntime {
             .iter()
             .map(|s| (s.clone(), vec![s.clone()]))
             .collect();
-        let row = self.processor.row(source, &queries)?;
+        let row = self.processor.row_shared(source, &queries)?;
         let seq = row.ids.len();
         let count = row.words.len();
         let q = labels.len();
@@ -330,6 +330,16 @@ fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// One runtime is shared by the window threads: no `&mut` path is left.
+    #[test]
+    fn a_shared_runtime_runs_windows() {
+        fn sync<T: Send + Sync>() {}
+        sync::<BoundaryRuntime>();
+        let _: fn(&BoundaryRuntime, &str, &[String]) -> Result<bool> = BoundaryRuntime::window_fits;
+        let _: fn(&BoundaryRuntime, &str, &[String], f32) -> Result<EntityMap> =
+            BoundaryRuntime::extract;
+    }
+
     #[test]
     fn boundary_is_half_open_and_keeps_unicode_source_offsets() {
         let words = [[0, 2], [3, 8], [9, 10]];

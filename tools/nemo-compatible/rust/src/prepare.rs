@@ -146,57 +146,117 @@ impl Processor {
         })
     }
 
-    fn extend(&mut self, value: &str, target: &mut Vec<i64>) -> Result<()> {
-        if let Some(ids) = self.cache.get(value) {
-            target.extend(ids);
-        } else {
-            let ids = self
-                .tokenizer
-                .encode(value, false)?
-                .get_ids()
-                .iter()
-                .map(|&id| i64::from(id))
-                .collect::<Vec<_>>();
-            target.extend(&ids);
-            if self.cache.len() < 8192 {
-                self.cache.insert(value.to_owned(), ids);
-            }
-        }
-        Ok(())
+    pub fn row(&mut self, source: &str, labels: &[(String, Vec<String>)]) -> Result<Row> {
+        build_row(&self.tokenizer, &mut self.cache, source, labels)
     }
 
-    pub fn row(&mut self, source: &str, labels: &[(String, Vec<String>)]) -> Result<Row> {
-        if labels.is_empty() {
-            return Err("entities profile requires at least one label".into());
+    /// `row` from a shared processor. The memo lives for this row only, so
+    /// threads share the tokenizer without a lock; the ids are the same.
+    pub fn row_shared(&self, source: &str, labels: &[(String, Vec<String>)]) -> Result<Row> {
+        build_row(&self.tokenizer, &mut BTreeMap::new(), source, labels)
+    }
+}
+
+fn extend(
+    tokenizer: &Tokenizer,
+    cache: &mut BTreeMap<String, Vec<i64>>,
+    value: &str,
+    target: &mut Vec<i64>,
+) -> Result<()> {
+    if let Some(ids) = cache.get(value) {
+        target.extend(ids);
+    } else {
+        let ids = tokenizer
+            .encode(value, false)?
+            .get_ids()
+            .iter()
+            .map(|&id| i64::from(id))
+            .collect::<Vec<_>>();
+        target.extend(&ids);
+        if cache.len() < 8192 {
+            cache.insert(value.to_owned(), ids);
         }
-        let mut schema = vec!["(".into(), "[P]".into(), "entities".into(), "(".into()];
-        for (label, _) in labels {
-            schema.extend(["[E]".into(), label.clone()]);
+    }
+    Ok(())
+}
+
+fn build_row(
+    tokenizer: &Tokenizer,
+    cache: &mut BTreeMap<String, Vec<i64>>,
+    source: &str,
+    labels: &[(String, Vec<String>)],
+) -> Result<Row> {
+    if labels.is_empty() {
+        return Err("entities profile requires at least one label".into());
+    }
+    let mut schema = vec!["(".into(), "[P]".into(), "entities".into(), "(".into()];
+    for (label, _) in labels {
+        schema.extend(["[E]".into(), label.clone()]);
+    }
+    schema.extend([")".into(), ")".into()]);
+    let mut ids = Vec::new();
+    let mut markers = Vec::new();
+    for (i, token) in schema.iter().enumerate() {
+        if i == 1 || (i >= 4 && i < schema.len() - 2 && i % 2 == 0) {
+            markers.push(ids.len());
         }
-        schema.extend([")".into(), ")".into()]);
-        let mut ids = Vec::new();
-        let mut markers = Vec::new();
-        for (i, token) in schema.iter().enumerate() {
-            if i == 1 || (i >= 4 && i < schema.len() - 2 && i % 2 == 0) {
-                markers.push(ids.len());
-            }
-            self.extend(token, &mut ids)?;
+        extend(tokenizer, cache, token, &mut ids)?;
+    }
+    extend(tokenizer, cache, "[SEP_TEXT]", &mut ids)?;
+    let mut row = geometry_row(source);
+    let mut text_indices = Vec::new();
+    for lower in &row.words {
+        text_indices.push(ids.len());
+        extend(tokenizer, cache, lower, &mut ids)?;
+    }
+    if text_indices.iter().any(|&i| i >= ids.len()) {
+        return Err("word has no accessible first-subtoken representation".into());
+    }
+    row.ids = ids;
+    row.schema = schema;
+    row.markers = markers;
+    row.text_indices = text_indices;
+    Ok(row)
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    fn shared<T: Send + Sync>() {}
+
+    #[test]
+    fn a_shared_processor_builds_the_same_rows() {
+        shared::<Processor>();
+        let mut vocab = serde_json::Map::new();
+        for (id, token) in ["[UNK]", "(", ")", "entities", "person", "city", "xyzor", "signe", "."]
+            .into_iter()
+            .chain(SPECIAL.iter().copied())
+            .enumerate()
+        {
+            vocab.insert(token.to_owned(), id.into());
         }
-        self.extend("[SEP_TEXT]", &mut ids)?;
-        let mut row = geometry_row(source);
-        let mut text_indices = Vec::new();
-        for lower in &row.words {
-            text_indices.push(ids.len());
-            self.extend(lower, &mut ids)?;
-        }
-        if text_indices.iter().any(|&i| i >= ids.len()) {
-            return Err("word has no accessible first-subtoken representation".into());
-        }
-        row.ids = ids;
-        row.schema = schema;
-        row.markers = markers;
-        row.text_indices = text_indices;
-        Ok(row)
+        let json = serde_json::json!({
+            "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
+            "normalizer": null, "pre_tokenizer": {"type": "WhitespaceSplit"},
+            "post_processor": null, "decoder": null,
+            "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"}
+        });
+        let path = std::env::temp_dir().join(format!("tokenizer-{}.json", std::process::id()));
+        std::fs::write(&path, json.to_string()).unwrap();
+        let mut processor = Processor::from_path(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let labels = labels(&["person".to_owned(), "city".to_owned()]);
+        let text = "Xyzor signe. Xyzor signe";
+        let first = processor.row(text, &labels).unwrap();
+        let cached = processor.row(text, &labels).unwrap();
+        let shared_row = processor.row_shared(text, &labels).unwrap();
+        assert_eq!(first.ids, cached.ids);
+        assert_eq!(first.ids, shared_row.ids);
+        assert_eq!(
+            (first.markers, first.text_indices),
+            (shared_row.markers, shared_row.text_indices)
+        );
     }
 }
 
