@@ -248,7 +248,7 @@ fn role_accuracy(
 /// A careful user: the most protective answer `resolve_review` accepts for each
 /// standard review. Only identities and organizations admit a neutral mask;
 /// every other category is replaced by its pseudonym.
-fn careful(standard: &DetectionReport) -> Vec<ReviewDecision> {
+pub(super) fn careful(standard: &DetectionReport) -> Vec<ReviewDecision> {
     standard
         .identifier_reviews()
         .iter()

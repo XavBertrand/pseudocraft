@@ -2,9 +2,11 @@
 //!
 //! Inputs come from the environment so that private paths never appear in
 //! arguments, logs or the repository:
-//! `PSEUDOCRAFT_PRIVATE_NAMES_TXT`, `_CAPTURE` and `_GOLD`.
+//! `PSEUDOCRAFT_PRIVATE_NAMES_TXT`, `_CAPTURE` and `_GOLD`, and for `--arm infos`
+//! the list in `PSEUDOCRAFT_PRIVATE_INFOS_TSV`.
 //! `--local-detail <path>` writes the per component detail outside the tree.
 mod arm;
+mod infos;
 mod metric;
 
 use std::{
@@ -75,7 +77,7 @@ fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
 }
 
 fn run() -> Result<(), String> {
-    let usage = "usage: names_bench --arm cp4|names [--local-detail <path>] [--roles-reference <path>] \
+    let usage = "usage: names_bench --arm cp4|names|infos [--local-detail <path>] [--roles-reference <path>] \
         | --lexicon-coverage | --roles-template <path>";
     if let [flag, path] = &std::env::args_os().skip(1).collect::<Vec<_>>()[..]
         && flag == "--roles-template"
@@ -107,6 +109,22 @@ fn run() -> Result<(), String> {
     let list = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_NAMES_GOLD")?)
         .map_err(|_| "reference list is not UTF-8".to_owned())?;
     let gold = metric::Gold::parse(&list);
+    if selected.as_deref() == Some("infos") {
+        let values = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_INFOS_TSV")?)
+            .map_err(|_| "information list is not UTF-8".to_owned())?;
+        let (report, detail) = infos::run(&input, &archive, &gold, &values)?;
+        if let Some(path) = detail_path {
+            let bytes = serde_json::to_vec_pretty(&detail).map_err(|_| "detail encoding".to_owned())?;
+            private_file(&path)?
+                .write_all(&bytes)
+                .map_err(|_| "detail cannot be written".to_owned())?;
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|_| "report encoding".to_owned())?
+        );
+        return Ok(());
+    }
     let (report, detail) = match selected.as_deref() {
         Some("cp4") => arm::cp4(&input, &archive, &gold)?,
         Some("names") => {
