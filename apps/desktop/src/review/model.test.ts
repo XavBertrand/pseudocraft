@@ -297,3 +297,27 @@ test("an answered name can be asked again, and a rejected one does not appear tw
     occurrences: spans(text, "Rose"), canKeep: false }], rejected: [{ key: "rose", original: "Rose", occurrences: [] }] });
   expect(model(street, at([{ action: "not_a_name", key: "rose" }])).words.map(entry => entry.text)).toEqual(["Rose"]);
 });
+
+test("shows a name rejected and then added again as hidden", () => {
+  const text = "Zorvane arrive. Zorvane repart.";
+  const entry = name(text, "Zorvane", { added: true });
+  const actions: NameAction[] = [{ action: "not_a_name", key: entry.key },
+    { action: "add_name", start: 0, end: 7 }];
+  // Every place is covered by the added name: the rejection has no position left.
+  const model = reviewModel(draft(text, { names: [entry],
+    rejected: [{ key: entry.key, original: "Zorvane", occurrences: [] }] }), { actions, answers: [] });
+  const [word] = model.words;
+  expect(word).toMatchObject({ state: "hidden", replacement: "Faux-Zorvane" });
+  expect(word!.occurrences.map(at => at.state)).toEqual(["hidden", "hidden"]);
+  expect(word!.actions).toMatchObject({ keep: true, hide: false, reopen: false });
+  expect(model.apply(word!.id, { kind: "keep" })!.actions).toEqual([actions[0]]);
+});
+
+test("does not let a source without position hide an open question", () => {
+  const text = "Solvaret signe.";
+  const model = reviewModel(draft(text, { rejected: [{ key: "solvaret", original: "Solvaret", occurrences: [] }] },
+    { identifierReviews: [question(text, "Solvaret")] }),
+  { actions: [{ action: "not_a_name", key: "solvaret" }], answers: [] });
+  expect(model.words[0]).toMatchObject({ state: "question" });
+  expect(model.words[0]!.actions.reopen).toBe(true);
+});

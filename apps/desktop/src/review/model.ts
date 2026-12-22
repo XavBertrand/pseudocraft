@@ -302,6 +302,17 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
 
   const built = new Map<string, { word: Word; entry: Entry }>();
   for (const [id, noted] of entries) {
+    // A source without any position (a rejected name written again elsewhere)
+    // says nothing about a word which has occurrences: it only keeps the way
+    // back on a choice, and not even that once the word is hidden.
+    const located = noted.parts.filter(part => part.occurrences.length)
+      .sort((a, b) => urgency[a.state] - urgency[b.state]);
+    if (located.length) {
+      const ways = located[0]!.state === "hidden" ? [] : noted.parts
+        .filter(part => !part.occurrences.length && part.ops.reopen)
+        .map(part => ({ ...part, state: located[0]!.state, ops: { reopen: part.ops.reopen } }));
+      noted.parts = [...located, ...ways];
+    }
     const parts = [...noted.parts].sort((a, b) => urgency[a.state] - urgency[b.state]);
     if (!parts.length) continue;
     const seen = new Map<string, Occurrence>();
