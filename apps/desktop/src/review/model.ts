@@ -205,10 +205,10 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     }
     found.attachedTo = name.attachedTo && (nameByKey.get(name.attachedTo)?.original ?? name.attachedTo);
     found.parts.push({ state: ask ? "question" : "hidden", category: "personne",
-      occurrences: name.occurrences, replacement: name.pseudonym, ops });
+      occurrences: name.parts, replacement: name.pseudonym, ops });
   }
 
-  const rejected = new Set(snapshot.actions.flatMap(action => action.action === "not_a_name" ? [action.key] : []));
+  const rejected = new Map((names?.rejected ?? []).map(name => [name.key, name]));
   // The native side lists a word once per reason; one word takes one decision.
   const candidates = new Map<string, NameCandidate[]>();
   for (const candidate of names?.candidates ?? []) {
@@ -258,7 +258,8 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     } else if (value.canReplace) {
       ops.hide = push({ action: "replace_kept", ...value.occurrences[0]! });
     }
-    entry(value.original).parts.push({ state: "visible", category: fromReason[value.reason],
+    entry(value.original).parts.push({ state: "visible",
+      category: value.kind ? fromKind[value.kind] : fromReason[value.reason],
       occurrences: value.occurrences, ops });
   }
 
@@ -293,14 +294,9 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       occurrences: [entity], replacement: entity.pseudonym ?? undefined, ops: {} });
   }
 
-  // A rejected name may be in no list any more: it stays reachable, without
-  // any position, so that the choice can be taken back.
-  for (const key of rejected) {
-    if (nameByKey.has(key)) continue;
-    const listed = idOfKey.get(key) ?? [...entries.keys()].find(id => id.toLocaleLowerCase("fr") === key);
-    const found = entry(listed ?? key, key);
-    if (listed) idOfKey.set(key, listed);
-    found.parts.push({ state: "visible", category: null, occurrences: [],
+  // A rejected name may be in no other list: the choice can still be taken back.
+  for (const { key, original, occurrences } of rejected.values()) {
+    entry(original, key).parts.push({ state: "visible", category: null, occurrences,
       ops: { hide: push({ action: "is_name", key }), reopen: drop(decided(key)) } });
   }
 

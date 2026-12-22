@@ -217,6 +217,8 @@ export interface NameEntry {
   status: "auto" | "ask";
   /** Where the name is written: UTF-8 byte ranges of the document body. */
   occurrences: { start: number; end: number }[];
+  /** Where this word itself is written, inside `occurrences`. */
+  parts: { start: number; end: number }[];
   attachedTo?: string;
   attachedAutomatically: boolean;
   /** Added by the user: only undo applies. */
@@ -254,6 +256,16 @@ export interface KeptValue {
     | "public_number" | "geography" | "user_kept";
   occurrences: { start: number; end: number }[];
   canReplace: boolean;
+  /** What the value is, for one the user chose to keep. */
+  kind?: ReplacedValue["kind"];
+}
+
+/** A name the user rejected, listed elsewhere or not. */
+export interface RejectedName {
+  key: string;
+  original: string;
+  /** Where the word is written and nothing else of the review covers it. */
+  occurrences: { start: number; end: number }[];
 }
 
 export interface NameMap {
@@ -261,6 +273,7 @@ export interface NameMap {
   candidates: NameCandidate[];
   replaced?: ReplacedValue[];
   kept?: KeptValue[];
+  rejected?: RejectedName[];
   /** Indices of standard questions about one same value: one answer each. */
   questionGroups?: number[][];
   revision: string;

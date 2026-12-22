@@ -1,5 +1,6 @@
 /** Invented reviews for the tests of the review model. */
-import type { NameCandidate, NameEntry, NameMap, PendingOccurrence, ReviewDraft } from "../types/workspace";
+import type { NameCandidate, NameEntry, NameMap, PendingOccurrence, ReviewDraft,
+  RejectedName } from "../types/workspace";
 
 const size = (text: string) => new TextEncoder().encode(text).length;
 
@@ -21,7 +22,11 @@ export const draft = (text: string, names: Partial<NameMap> = {}, rest: Partial<
 
 export const name = (text: string, original: string, more: Partial<NameEntry> = {}): NameEntry => ({
   key: original.toLowerCase(), original, pseudonym: `Faux-${original}`, role: "surname", status: "auto",
-  occurrences: spans(text, original), attachedAutomatically: false, ...more,
+  occurrences: spans(text, original), parts: spans(text, original), attachedAutomatically: false, ...more,
+});
+
+export const rejectedName = (text: string, original: string): RejectedName => ({
+  key: original.toLowerCase(), original, occurrences: spans(text, original),
 });
 
 export const candidate = (text: string, surface: string, more: Partial<NameCandidate> = {}): NameCandidate => ({

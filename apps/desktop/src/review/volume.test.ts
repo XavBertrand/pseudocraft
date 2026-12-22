@@ -20,7 +20,7 @@ test("builds and answers a 200-page review with 5 000 occurrences", () => {
   }
   const map: Partial<NameMap> = {
     names: found.slice(0, 200).map((occurrences, at) => ({ key: `n${at}`, original: `Nom${at}é`, pseudonym: `P${at}`,
-      role: "surname", status: at % 2 ? "ask" : "auto", occurrences, attachedAutomatically: false })),
+      role: "surname", status: at % 2 ? "ask" : "auto", occurrences, parts: occurrences, attachedAutomatically: false })),
     candidates: found.slice(200, 350).map((occurrences, at) => ({ key: `c${at}`, surface: `Nom${at + 200}é`,
       reason: "capitalized_unknown", occurrences, attach: true })),
     replaced: found.slice(350).map((occurrences, at) => ({ kind: "place", original: `Nom${at + 350}é`,

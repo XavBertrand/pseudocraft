@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { NameAction, ReviewDraft } from "../types/workspace";
-import { candidate, draft, name, question, spans } from "./fixtures";
+import { candidate, draft, name, question, rejectedName, spans } from "./fixtures";
 import { decisionsFor, reviewModel, type Gesture, type Snapshot, type Word } from "./model";
 
 const none: Snapshot = { actions: [], answers: [] };
@@ -119,6 +119,22 @@ test("a choice made on a value is taken back by removing its action", () => {
   expect(offered(word(code, "44", chosen))).toEqual([]);
 });
 
+test("each word of a compound name has its own positions", () => {
+  const source = "Élise Martel signe. Martel confirme.";
+  const whole = [spans(source, "Élise Martel")[0]!, spans(source, "Martel")[1]!];
+  const compound = draft(source, { names: [
+    name(source, "Élise", { occurrences: [whole[0]!] }), name(source, "Martel", { occurrences: whole }),
+  ] });
+  expect(model(compound).words.map(entry => [entry.text, entry.occurrences.map(({ from, to }) => source.slice(from, to))]))
+    .toEqual([["Élise", ["Élise"]], ["Martel", ["Martel", "Martel"]]]);
+});
+
+test("a value kept by the user keeps its category", () => {
+  const kept = draft(text, { kept: [{ original: "Belrive", reason: "user_kept", kind: "place",
+    occurrences: spans(text, "Belrive"), canReplace: false }] });
+  expect(word(kept, "Belrive")).toMatchObject({ state: "visible", category: "lieu" });
+});
+
 test("a masked value is one word with its standard row, and its mask is not invented", () => {
   const span = spans(text, "Zorvany")[0]!;
   const masked = draft(text, { replaced: [{ kind: "masked", original: "Zorvany", replacement: "",
@@ -184,12 +200,13 @@ test("a spelling admitted as a name stays hidden and only gains the resemblance"
 
 test("a rejected name stays reachable even when the native lists drop it", () => {
   const rejected = at([{ action: "not_a_name", key: "rose" }]);
-  const gone = draft(text);
-  expect(word(gone, "rose", rejected)).toMatchObject({ state: "visible", occurrences: [] });
-  expect(model(gone, rejected).apply("rose", { kind: "hide" })!.actions).toEqual([{ action: "is_name", key: "rose" }]);
-  expect(model(gone, rejected).apply("rose", { kind: "reopen" })).toEqual(none);
+  const gone = draft(text, { rejected: [rejectedName(text, "Rose")] });
+  expect(word(gone, "Rose", rejected)).toMatchObject({ state: "visible" });
+  expect(word(gone, "Rose", rejected).occurrences.map(({ start, end }) => ({ start, end }))).toEqual(spans(text, "Rose"));
+  expect(model(gone, rejected).apply("Rose", { kind: "hide" })!.actions).toEqual([{ action: "is_name", key: "rose" }]);
+  expect(model(gone, rejected).apply("Rose", { kind: "reopen" })).toEqual(none);
   // Listed again as a candidate, it is the user's choice, not a possible miss.
-  const listed = draft(text, { candidates: [candidate(text, "Rose")] });
+  const listed = draft(text, { candidates: [candidate(text, "Rose")], rejected: [rejectedName(text, "Rose")] });
   expect(word(listed, "Rose", rejected).state).toBe("visible");
   expect(model(listed, rejected).words).toHaveLength(1);
 });
@@ -256,7 +273,7 @@ test("converts UTF-8 ranges past accents, emoji, ligatures, no-break spaces and 
 });
 
 test("refuses a range which falls inside a character", () => {
-  const broken = draft("Œil", { names: [name("Œil", "Œil", { occurrences: [{ start: 1, end: 4 }] })] });
+  const broken = draft("Œil", { names: [name("Œil", "Œil", { parts: [{ start: 1, end: 4 }] })] });
   expect(() => model(broken)).toThrow(RangeError);
 });
 
@@ -275,7 +292,8 @@ test("an answered name can be asked again, and a rejected one does not appear tw
   const answered = draft(text, { names: [name(text, "Rose")] });
   const yes = at([{ action: "is_name", key: "rose" }]);
   expect(model(answered, yes).apply("Rose", { kind: "reopen" })).toEqual(none);
+  // Covered by another row, the rejected name comes without a position of its own.
   const street = draft(text, { replaced: [{ kind: "street", original: "Rose", replacement: "x",
-    occurrences: spans(text, "Rose"), canKeep: false }] });
+    occurrences: spans(text, "Rose"), canKeep: false }], rejected: [{ key: "rose", original: "Rose", occurrences: [] }] });
   expect(model(street, at([{ action: "not_a_name", key: "rose" }])).words.map(entry => entry.text)).toEqual(["Rose"]);
 });
