@@ -2,7 +2,7 @@ use super::{
     AssignmentConflicts, Category, Detection, DetectionReport, Dictionary, Form, Identity, Key,
     TxtError, TxtSession, assign, canonical, component_policy, decode, fold_name, given_name,
     given_name_gender, name, name_attempt, organization_name_candidate, random, render_name,
-    separate_owner, set_date_shift, surname,
+    repeats_a_word, separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
     DetectionSource, IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
@@ -866,7 +866,9 @@ pub(super) fn assign_reviewed(
             && (original.contains(&canonical(&base))
                 || dictionary.reserved_names.contains(&canonical(&base))
                 || (category == Category::Person
-                    && (given_name(&base).map(fold_name) == first
+                    && (repeats_a_word(&base, surface)
+                        || repeats_a_word(&base, name_source)
+                        || given_name(&base).map(fold_name) == first
                         || dictionary
                             .person_surnames
                             .contains(&canonical(surname(&base))))))

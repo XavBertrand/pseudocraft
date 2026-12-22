@@ -236,3 +236,57 @@ pub(super) fn assign(
     }
     Ok(emitted)
 }
+
+#[cfg(test)]
+mod original_word_tests {
+    use super::*;
+    use crate::txt::pseudonyms::repeats_a_word;
+
+    #[test]
+    fn a_name_detected_alone_never_appears_in_its_base() {
+        let names: BTreeSet<_> = [PERSON_SURNAMES, FEMININE_NAMES, MASCULINE_NAMES]
+            .concat()
+            .into_iter()
+            .collect();
+        let roles = [
+            Role::Surname,
+            Role::Given(Gender::Feminine),
+            Role::Given(Gender::Masculine),
+            Role::Ambivalent(Gender::Unknown),
+        ];
+        let mut leaks = Vec::new();
+        for name in names {
+            let source = format!("La note cite {name} ce jour.");
+            let start = source.find(name).unwrap();
+            let span = ByteSpan {
+                start,
+                end: start + name.len(),
+            };
+            let key = lexical_canonical(name);
+            for role in roles {
+                let plan = NominalStaging {
+                    slots: vec![(span, vec![(span, key.clone())])],
+                    roles: BTreeMap::from([(key.clone(), role)]),
+                    attached: BTreeMap::new(),
+                    residual: BTreeMap::new(),
+                    decisions: Vec::new(),
+                    values: Vec::new(),
+                    asked: Vec::new(),
+                };
+                for seed in 0..8 {
+                    let chosen = allocate(
+                        &[seed; 32],
+                        &Dictionary::default(),
+                        &canonical(&source),
+                        &plan,
+                    )
+                    .unwrap();
+                    if repeats_a_word(&chosen[&key], name) {
+                        leaks.push(format!("{name} -> {}", chosen[&key]));
+                    }
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{} leaks: {leaks:?}", leaks.len());
+    }
+}

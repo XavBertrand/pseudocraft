@@ -1138,6 +1138,7 @@ fn assign(
                             if let Some(alias) = given_cohort
                                 .and_then(|key| given_cohorts.get(key))
                                 .and_then(Option::as_deref)
+                                .filter(|alias| !repeats_a_word(alias, surface))
                             {
                                 format!("{alias} {}", surname(&base))
                             } else {
@@ -1153,7 +1154,9 @@ fn assign(
                         }
                         if detection.category == Category::Person {
                             let surname = surname(&base);
-                            if given_name(&base).map(fold_name) == person_first
+                            if repeats_a_word(&base, surface)
+                                || repeats_a_word(&base, &identity_key.1)
+                                || given_name(&base).map(fold_name) == person_first
                                 || (conflicts.s2_components
                                     && needs_given.contains(identity_key.1.as_str())
                                     && base.split_whitespace().next().is_some_and(|given| {
@@ -1416,6 +1419,20 @@ pub(super) fn fold_name(name: &str) -> String {
         .filter(|&character| !is_combining_mark(character))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether a fictitious person name repeats a word of the name it replaces,
+/// ignoring case and accents. A name detected alone would otherwise stay
+/// readable inside its own pseudonym.
+pub(super) fn repeats_a_word(fictitious: &str, replaced: &str) -> bool {
+    let words = |value: &str| -> BTreeSet<String> {
+        fold_name(value)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    !words(fictitious).is_disjoint(&words(replaced))
 }
 
 pub(super) fn given_name_gender(folded: &str) -> Option<GivenNameGender> {
@@ -2343,5 +2360,105 @@ mod surname_allocator_tests {
                 text
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod pseudonym_original_word_tests {
+    use super::*;
+    use crate::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+    use crate::txt::{TxtSession, process};
+
+    struct Alone(&'static str);
+
+    impl InferenceEngine for Alone {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find(self.0).expect("fixture name");
+            Ok(vec![EntitySpan {
+                start,
+                end: start + self.0.len(),
+                label: "person".into(),
+                score: 0.9,
+            }])
+        }
+    }
+
+    fn words(value: &str) -> Vec<String> {
+        fold_name(value)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn a_name_detected_alone_never_appears_in_its_pseudonym() {
+        let names: BTreeSet<_> = [PERSON_SURNAMES, FEMININE_NAMES, MASCULINE_NAMES]
+            .concat()
+            .into_iter()
+            .collect();
+        let mut leaks = Vec::new();
+        for name in names {
+            let source = format!("La note cite {name} ce jour.");
+            for seed in 0..8 {
+                let mut session = TxtSession::with_seed([seed; 32]);
+                let result = process(source.as_bytes(), &mut Alone(name), &mut session).unwrap();
+                let output = std::str::from_utf8(&result.bytes).unwrap();
+                let original = words(name);
+                for mapping in session.mappings() {
+                    if words(&mapping.pseudonym)
+                        .iter()
+                        .any(|word| original.contains(word))
+                    {
+                        leaks.push(format!("{name} -> {}", mapping.pseudonym));
+                    }
+                }
+                assert_ne!(output, source, "{name} stayed clear");
+                assert_eq!(result.restore(output).plain_text, source);
+            }
+        }
+        assert!(leaks.is_empty(), "{} leaks: {leaks:?}", leaks.len());
+    }
+
+    #[test]
+    fn a_reviewed_name_never_appears_in_its_pseudonym() {
+        let names: BTreeSet<_> = [PERSON_SURNAMES, FEMININE_NAMES, MASCULINE_NAMES]
+            .concat()
+            .into_iter()
+            .collect();
+        let mut leaks = Vec::new();
+        for name in names {
+            let source = format!("La note cite {name} ce jour.");
+            let start = source.find(name).unwrap();
+            let detection = Detection {
+                span: ByteSpan {
+                    start,
+                    end: start + name.len(),
+                },
+                category: Category::Person,
+                confidence: crate::txt::Confidence::new(1.0).unwrap(),
+                source: crate::txt::DetectionSource::Manual,
+                identity: Some(Identity {
+                    canonical: canonical(name),
+                    form: Form::Full,
+                }),
+            };
+            for seed in 0..8 {
+                let pseudonym = assign_reviewed(
+                    &[seed; 32],
+                    &mut Dictionary::default(),
+                    &source,
+                    &canonical(&source),
+                    &detection,
+                    &IdentityChoice::Link(detection.identity.clone().unwrap()),
+                    &mut BTreeSet::new(),
+                )
+                .unwrap();
+                if repeats_a_word(&pseudonym, name) {
+                    leaks.push(format!("{name} -> {pseudonym}"));
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{} leaks: {leaks:?}", leaks.len());
     }
 }
