@@ -227,6 +227,61 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
     parts.map(|p| p.span.end - p.span.start).sum::<usize>() > 0
 }
 
+/// Lists the dates the model saw which stay in clear: those a temporal
+/// certificate covers, and the incomplete ones the profile preserves.
+#[cfg(feature = "lexical-temporal-hybrid")]
+fn list_dates_left_in_clear(
+    report: &DetectionReport,
+    standard: &DetectionReport,
+    policy: &mut standard_policy::Policy,
+) {
+    use super::clear::ClearReason;
+    use crate::txt::NemoDisposition;
+    for row in report.nemo_product_observations() {
+        let span = ByteSpan {
+            start: row.raw.start,
+            end: row.raw.end,
+        };
+        let born = row.raw.label == "date_of_birth";
+        if born
+            && let Some(listed) = policy
+                .kept
+                .iter_mut()
+                .find(|k| k.0 == span && k.1 == ClearReason::Temporal)
+        {
+            listed.1 = ClearReason::ModelBirthLabel;
+        }
+        let dated = born
+            || matches!(
+                row.raw.label.as_str(),
+                "sensitive_date" | "document_date" | "expiration_date" | "transaction_date"
+                    | "date" | "date_time" | "time"
+            );
+        let left = row.disposition == NemoDisposition::PreservedHybridTemporal
+            || dated && row.disposition == NemoDisposition::PreservedByProfile;
+        let listed = policy
+            .slots
+            .iter()
+            .map(|s| s.span)
+            .chain(policy.uncertified.iter().copied())
+            .chain(policy.kept.iter().map(|k| k.0))
+            .any(|other| overlaps(other, span))
+            || standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .any(|d| overlaps(d.span, span));
+        if left && !listed {
+            let reason = if born {
+                ClearReason::ModelBirthLabel
+            } else {
+                ClearReason::Temporal
+            };
+            policy.kept.push((span, reason));
+        }
+    }
+}
+
 /// Replaces every writing of what the user no longer wants in clear: a date
 /// which can be read becomes another date, the rest a neutral mask.
 fn replace_kept(
@@ -370,33 +425,7 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         );
     // What a temporal certificate leaves in clear is listed too.
     #[cfg(feature = "lexical-temporal-hybrid")]
-    for proof in report.nemo_product_observations().iter().filter(|row| {
-        row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
-    }) {
-        let span = ByteSpan {
-            start: proof.raw.start,
-            end: proof.raw.end,
-        };
-        let listed = policy
-            .slots
-            .iter()
-            .map(|s| s.span)
-            .chain(policy.uncertified.iter().copied())
-            .chain(policy.kept.iter().map(|k| k.0))
-            .any(|other| overlaps(other, span))
-            || standard
-                .entities
-                .iter()
-                .chain(&standard.identifier_reviews)
-                .any(|d| overlaps(d.span, span));
-        if !listed {
-            let reason = match proof.raw.label.as_str() {
-                "date_of_birth" => super::clear::ClearReason::ModelBirthLabel,
-                _ => super::clear::ClearReason::Temporal,
-            };
-            policy.kept.push((span, reason));
-        }
-    }
+    list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
     if policy.unmatched {
         return Err(TxtError::InvalidSpan);

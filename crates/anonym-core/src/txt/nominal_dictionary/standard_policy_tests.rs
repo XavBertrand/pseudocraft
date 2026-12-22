@@ -749,7 +749,7 @@ mod choices {
 mod trial {
     use super::choices::chosen;
     use super::*;
-    use crate::txt::ByteSpan;
+    use crate::txt::{ByteSpan, nominal_dictionary::ClearReason};
 
     fn around_a_name(written: &str) -> (Vec<String>, Vec<String>) {
         let text = format!("Mme Odile Vernet signe. Vu {written} Vernet ce jour.\n");
@@ -796,5 +796,26 @@ mod trial {
             super::super::organizations::find(text, &words, &[], &[]).found
         };
         assert!(spans(text).is_empty(), "{:?}", spans(text));
+    }
+
+    #[test]
+    fn a_partial_date_left_in_clear_is_listed_with_its_reason() {
+        for (written, label, reason) in [
+            ("3 juin", "date", ClearReason::Temporal),
+            ("mars 2019", "date", ClearReason::Temporal),
+            ("2019", "document_date", ClearReason::Temporal),
+            ("3 juin", "date_of_birth", ClearReason::ModelBirthLabel),
+        ] {
+            let text = format!("Revu {written} au cabinet.\n");
+            let session = session();
+            let report = inspected(&session, &text, &[(written, label)]);
+            let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+            let listed: Vec<_> = plan
+                .kept_clear
+                .iter()
+                .map(|k| (&text[k.0.start..k.0.end], k.1))
+                .collect();
+            assert_eq!(listed, [(written, reason)], "{label}");
+        }
     }
 }
