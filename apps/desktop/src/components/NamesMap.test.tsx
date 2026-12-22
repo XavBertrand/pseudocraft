@@ -217,7 +217,7 @@ it("answers a whole category in one confirmed action with a single native check,
   fireEvent.click(screen.getByRole("button", { name: "Laisser en clair toutes (2)" }));
   expect(screen.getByRole("alertdialog").textContent).toContain("2 valeur(s)");
   expect(screen.getByRole("alertdialog").textContent).toContain("en clair");
-  fireEvent.click(screen.getByRole("button", { name: "Annuler l’action" }));
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy();
 });
 
