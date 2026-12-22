@@ -10,6 +10,7 @@ mod model_preferences;
 mod model_registry;
 mod nemo_engine;
 mod ocr_review;
+mod theme;
 use ocr_review::OcrSession;
 mod workspace;
 
@@ -1064,6 +1065,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
+            theme::get_theme,
+            theme::set_theme,
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,

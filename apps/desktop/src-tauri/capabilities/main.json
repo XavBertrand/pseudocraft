@@ -6,6 +6,8 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-get-backend-info",
+    "allow-get-theme",
+    "allow-set-theme",
     "allow-list-sessions",
     "allow-anonymize-file",
     "allow-deanonymize-text",

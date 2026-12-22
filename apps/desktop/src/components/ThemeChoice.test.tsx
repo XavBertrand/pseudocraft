@@ -1,44 +1,74 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { applyTheme, readTheme } from "../lib/theme";
-import { ThemeChoice } from "./ThemeChoice";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+const native = vi.hoisted(() => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
+vi.mock("@tauri-apps/api/core", () => native);
+
+async function load() {
+  const theme = await import("../lib/theme");
+  const { ThemeChoice } = await import("./ThemeChoice");
+  return { ...theme, ThemeChoice };
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  native.invoke.mockReset().mockResolvedValue("windows");
+  native.isTauri.mockReturnValue(true);
+});
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
-  localStorage.clear();
   delete document.documentElement.dataset.theme;
 });
 
 const pressed = () => screen.getAllByRole("button", { pressed: true }).map((button) => button.textContent);
+const chosen = () => document.documentElement.dataset.theme;
 
-test("follows Windows until a theme is chosen, then keeps only that choice", () => {
+test("follows Windows until a theme is chosen, then sends only that choice to the native side", async () => {
+  const { ThemeChoice } = await load();
   render(<ThemeChoice />);
   expect(pressed()).toEqual(["Comme Windows"]);
-  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(chosen()).toBeUndefined();
 
   fireEvent.click(screen.getByRole("button", { name: "Nuit" }));
   expect(pressed()).toEqual(["Nuit"]);
-  expect(document.documentElement.dataset.theme).toBe("nuit");
-  expect({ ...localStorage }).toEqual({ "pc-theme": "nuit" });
+  expect(chosen()).toBe("nuit");
+  expect(native.invoke.mock.calls).toEqual([["set_theme", { theme: "nuit" }]]);
+  expect(localStorage.length).toBe(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Comme Windows" }));
-  expect(document.documentElement.dataset.theme).toBeUndefined();
+  expect(chosen()).toBeUndefined();
 });
 
-test("restores a stored choice and ignores an unknown one", () => {
-  localStorage.setItem("pc-theme", "clair");
-  applyTheme(readTheme());
-  expect(document.documentElement.dataset.theme).toBe("clair");
-  localStorage.setItem("pc-theme", "rose");
-  expect(readTheme()).toBe("windows");
+test("shows the saved choice and ignores an unknown or failed reading", async () => {
+  const { ThemeChoice, loadTheme } = await load();
+  render(<ThemeChoice />);
+  native.invoke.mockResolvedValueOnce("rose").mockRejectedValueOnce("model_cache").mockResolvedValueOnce("clair");
+  await act(() => loadTheme());
+  await act(() => loadTheme());
+  expect(chosen()).toBeUndefined();
+  await act(() => loadTheme());
+  expect(chosen()).toBe("clair");
+  expect(pressed()).toEqual(["Clair"]);
 });
 
-test("still changes the theme when storage is refused", () => {
-  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("denied"); });
+test("a choice made while the saved one is read wins, even when it cannot be saved", async () => {
+  const { ThemeChoice, loadTheme } = await load();
+  let saved!: (theme: string) => void;
+  native.invoke.mockReturnValueOnce(new Promise((resolve) => { saved = resolve; })).mockRejectedValue("model_cache");
+  const reading = loadTheme();
   render(<ThemeChoice language="en" />);
   fireEvent.click(screen.getByRole("button", { name: "Dark" }));
-  expect(document.documentElement.dataset.theme).toBe("nuit");
+  await act(async () => { saved("clair"); await reading; });
+  expect(chosen()).toBe("nuit");
+});
+
+test("outside the desktop application nothing is read or saved", async () => {
+  native.isTauri.mockReturnValue(false);
+  const { ThemeChoice, loadTheme } = await load();
+  await loadTheme();
+  render(<ThemeChoice />);
+  fireEvent.click(screen.getByRole("button", { name: "Nuit" }));
+  expect(chosen()).toBe("nuit");
+  expect(native.invoke).not.toHaveBeenCalled();
 });
