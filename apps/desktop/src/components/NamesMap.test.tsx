@@ -335,3 +335,15 @@ it("leaves in clear only the accepting questions of a mixed category and says wh
   expect(screen.getByText("1 appliquée, 1 à traiter une par une.")).toBeTruthy();
   await waitFor(() => expect(onPrepare.mock.lastCall?.[0].decisions).toEqual([{ action: "automatic" }, { action: "keep" }]));
 });
+
+it("undoes a grouped action with a single click", () => {
+  for (const name of [/^Appliquer la proposition à toutes/, /^Laisser en clair toutes/]) {
+    render(<ReviewWorkspace {...props} draft={groupDraft([true, true])} onPrepare={preparing() as never} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmer (2)" }));
+    expect(screen.queryByRole("button", { name: "Décisions (2)" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Annuler l’action" }));
+    expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy();
+    cleanup();
+  }
+});

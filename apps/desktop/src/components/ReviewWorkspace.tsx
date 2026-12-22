@@ -461,6 +461,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const open = unresolved.filter(item => item.category === category);
     const items = kind === "keep" ? open.filter(keepable) : open;
     if (busy || open.length < 2 || items.length === 0) return;
+    // One history entry for the whole group: a single undo takes it back.
+    saveMapEdit();
+    const keys = new Set(items.map(item => spanKey(item)));
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
     setGroupNotice(items.length < open.length ? { applied: items.length, left: open.length - items.length } : null);
     const next = { ...explicitDecisions };
     for (const item of items) next[item.index] = kind === "keep" ? { action: "keep" } : proposal(item);
