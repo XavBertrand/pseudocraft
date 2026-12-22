@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FileSpreadsheet, FileText, Folder, Presentation, Plus, Search, ShieldCheck, Trash2, WifiOff } from "lucide-react";
+import { FileSpreadsheet, FileText, Folder, Presentation, Plus, Search, Trash2, WifiOff } from "lucide-react";
+import icone from "../assets/icone.svg";
 import type { BackendInfo, FileKind } from "../types/workspace";
 
 export const shortDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -33,7 +34,7 @@ export function Sidebar({ entries, selectedId, info, disabled, mutationsDisabled
     ? [...entries.filter(({ id }) => id === selectedId), ...matches] : matches;
   return (
     <aside className="sidebar" aria-label={onCreate ? "Dossiers" : undefined}>
-      <div className="brand"><span className="brand-mark"><ShieldCheck aria-hidden="true" size={24} /></span>
+      <div className="brand"><img className="brand-mark" src={icone} alt="" />
         <span><strong>PseudoCraft</strong><small>ATELIER DE CONFIDENTIALITÉ</small></span>
       </div>
       {onCreate && <button className="button primary new-case" disabled={disabled || mutationsDisabled || !canCreate} onClick={() => { setQuery(""); onCreate(); }}><Plus size={18} aria-hidden="true" /> Nouveau dossier</button>}
