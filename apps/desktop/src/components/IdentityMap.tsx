@@ -16,6 +16,8 @@ export type MapRow = {
   replacement?: string;
   exportState?: "active" | "pending" | "excluded" | "unavailable";
   replacementReason?: string;
+  /** No decision owed by this row: its replacement waits for other answers. */
+  awaiting?: boolean;
   canLink?: boolean;
   canReclassify?: boolean;
   canMergeFragments?: boolean;
@@ -664,7 +666,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       const replacementId = first.key;
       const category = categoryLabels?.[first.category] ?? first.category;
       const stateLabel = first.unassigned ? tr("Non associée", "Unassigned") : exportState === "excluded" ? tr("Reste en clair", "Remains visible")
-        : exportState === "pending" ? tr("À décider", "Needs a decision")
+        : exportState === "pending" ? first.awaiting ? tr("En attente", "Waiting") : tr("À décider", "Needs a decision")
           : exportState === "unavailable" ? tr("Aucune substitution disponible", "No replacement available")
             : tr("Substituée", "Replaced");
       const replacement = exportState === "active" ? replacementFor(first) : undefined;

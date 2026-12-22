@@ -437,6 +437,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
   const tr = (fr: string, en: string) => language === "fr" ? fr : en;
   const namesToConfirm = draft.names?.names.filter(entry => entry.status === "ask").length ?? 0;
+  /** Answers still owed before a names review can be prepared at all. */
+  const openAnswers = namesReview ? unresolved.length + namesToConfirm : 0;
   /** Manual edits of the identity map are not part of a names review: Rust refuses them at approval. */
   function namesRefuse() {
     if (!namesReview) return false;
@@ -520,7 +522,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const actual = emitted.get(key);
     const needsDecision = status === "pending";
     const awaitingGuard = Boolean(onPrepare && "reason" in item && status === "confirmed" && !prepared);
-    const exportState = status === "excluded" ? "excluded" : detached ? "unavailable" : needsDecision || awaitingGuard ? "pending"
+    // A names review prepares nothing until every question is answered: a row
+    // without a replacement is then waiting, not failing.
+    const awaitingAnswers = Boolean(onPrepare && openAnswers > 0 && !actual && !needsDecision
+      && !detached && status !== "excluded");
+    const exportState = status === "excluded" ? "excluded" : detached ? "unavailable"
+      : needsDecision || awaitingGuard || awaitingAnswers ? "pending"
       : actual || !onPrepare && (proposal || target || status === "automatic") ? "active" : "unavailable";
     mapRows.push({ key, span: { start, end }, category, target, unassigned: detached,
       status: target && mappingBySpan.has(key) ? "confirmed" : status,
@@ -540,9 +547,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       canExcludePending: "reason" in item && (item as PendingOccurrence).canExcludeAsFalsePositive === true,
       canReclassifyPending: "reason" in item && (item as PendingOccurrence).canReclassifyIdentity === true,
       ...(onPrepare ? {
-        exportState, replacement: detached ? undefined : actual?.replacement,
+        exportState, awaiting: awaitingAnswers, replacement: detached ? undefined : actual?.replacement,
         replacementReason: detached ? undefined : needsDecision
           ? tr("Une décision est nécessaire pour finaliser ce remplacement.", "A decision is required to finalize this replacement.")
+          : awaitingAnswers
+            ? openAnswers > 1 ? tr(`Remplacement calculé après les ${openAnswers} réponses restantes`,
+              `Replacement computed after the ${openAnswers} remaining answers`)
+              : tr("Remplacement calculé après la réponse restante", "Replacement computed after the remaining answer")
           : awaitingGuard
             ? tr("Vérification de l’association en cours.", "Checking this assignment.")
           : !actual && status !== "excluded" ? (currentPreparation
@@ -1537,7 +1548,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
             : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
               : copy.needSubstitution}</p>
-          {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
+          {(preparationError != null || conflict && !showIssue) && openAnswers === 0 && !approved && <div role="alert">
             <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {preparationText(preparationError)} {preparationError != null
               && <span>{tr("(code : ", "(code: ")}{preparationCode(preparationError)})</span>}</p>
             {past.length > 0 && <button type="button" className="button" disabled={busy} onClick={undoLast}>

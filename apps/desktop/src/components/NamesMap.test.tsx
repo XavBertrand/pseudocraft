@@ -297,14 +297,15 @@ it("always explains a refused preparation and offers to undo the last action", a
     const onPrepare = vi.fn(async (edits: { decisions?: { action: string }[] }): Promise<never> => {
       throw edits.decisions?.every(item => item.action === "automatic") ? "review_required" : code;
     });
-    render(<ReviewWorkspace {...props} draft={draft} onPrepare={onPrepare as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Décisions (2)" }));
+    render(<ReviewWorkspace {...props} draft={{ ...draft, identifierReviews: draft.identifierReviews.slice(0, 1) }}
+      onPrepare={onPrepare as never} />);
+    fireEvent.click(screen.getByRole("button", { name: "Décisions (1)" }));
     const card = document.getElementById("review-inline-decision")!;
     fireEvent.click(within(card).getAllByRole("button").find(button => /Conserver en clair/.test(button.textContent ?? ""))!);
     const alert = await screen.findByText(new RegExp(text));
     expect(alert.textContent).not.toMatch(/fiables\.\s*$/);
     fireEvent.click(screen.getByRole("button", { name: "Annuler la dernière action" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Décisions (1)" })).toBeTruthy());
     cleanup();
   }
 });
@@ -390,4 +391,16 @@ it("shows the error code of a refused preparation, never anything from the docum
     expect(alert.textContent).not.toContain("Zorvakel");
     cleanup();
   }
+});
+
+it("says an automatic row waits for the remaining answers, without any alert", async () => {
+  const { draft } = phoneDraft();
+  const onPrepare = vi.fn(async (): Promise<never> => { throw "identifier_review_required"; });
+  render(<ReviewWorkspace {...props} draft={draft} onPrepare={onPrepare} />);
+  await waitFor(() => expect(onPrepare).toHaveBeenCalled());
+  await new Promise(resolve => setTimeout(resolve, 300));
+  expect(screen.getAllByText("Remplacement calculé après les 2 réponses restantes").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Aucune substitution disponible/)).toBeNull();
+  expect(screen.queryByText(/choisissez une action/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
