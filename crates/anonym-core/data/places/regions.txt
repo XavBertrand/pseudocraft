@@ -1,0 +1,18 @@
+auvergne-rhône-alpes
+bourgogne-franche-comté
+bretagne
+centre-val de loire
+corse
+grand est
+guadeloupe
+guyane
+hauts-de-france
+la réunion
+martinique
+mayotte
+normandie
+nouvelle-aquitaine
+occitanie
+pays de la loire
+provence-alpes-côte d'azur
+île-de-france
