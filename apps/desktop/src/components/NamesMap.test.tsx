@@ -378,3 +378,16 @@ it("replaces an earlier decision on the same name instead of stacking a second o
   fireEvent.click(within(screen.getAllByRole("row")[1]).getByRole("button", { name: "Pas un nom" }));
   expect(onDecide).toHaveBeenLastCalledWith([{ action: "is_name", key: "rose" }, { action: "not_a_name", key: "armand" }]);
 });
+
+it("shows the error code of a refused preparation, never anything from the document", async () => {
+  for (const [rejection, code] of [["integrity", "integrity"], [{ nemo_failure: { stage: "x" } }, "nemo_failure"],
+    [new Error("Zorvakel 09.12.34.56.78"), "unknown"]] as const) {
+    const { draft } = phoneDraft();
+    const onPrepare = vi.fn(async (): Promise<never> => { throw rejection; });
+    render(<ReviewWorkspace {...props} draft={{ ...draft, identifierReviews: [] }} onPrepare={onPrepare} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(`(code : ${code})`);
+    expect(alert.textContent).not.toContain("Zorvakel");
+    cleanup();
+  }
+});

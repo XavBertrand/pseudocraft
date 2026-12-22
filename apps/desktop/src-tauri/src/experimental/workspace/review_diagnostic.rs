@@ -350,7 +350,17 @@ impl Workspace {
             c11_before_s2: operation.draft.c11_review_evidence().map(c11_counts),
             ..result
         };
-        serde_json::to_vec_pretty(&result).map_err(|_| Error::Integrity)
+        let mut value = serde_json::to_value(&result).map_err(|_| Error::Integrity)?;
+        if let Some(refused) = &operation.last_refused_preparation {
+            value
+                .as_object_mut()
+                .ok_or(Error::Integrity)?
+                .insert(
+                    "lastRefusedPreparation".to_owned(),
+                    serde_json::to_value(refused).map_err(|_| Error::Integrity)?,
+                );
+        }
+        serde_json::to_vec_pretty(&value).map_err(|_| Error::Integrity)
     }
 }
 

@@ -622,6 +622,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     if (!state) return;
     setFuture([snapshot(), ...future]); setPast(past.slice(0, -1)); restoreMap(state);
   }
+  /** A native error code, safe to read out: never a message or a value. */
+  function preparationCode(error: unknown): string {
+    const code = typeof error === "string" ? error
+      : error !== null && typeof error === "object" ? Object.keys(error)[0] : undefined;
+    return code !== undefined && /^[a-z0-9_]{1,64}$/.test(code) ? code : "unknown";
+  }
   /** Always a sentence: a refused preparation is never shown with an empty reason. */
   function preparationText(code: unknown): string {
     if (code === "unmasked_critical") {
@@ -1532,7 +1538,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
               : copy.needSubstitution}</p>
           {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
-            <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {preparationText(preparationError)}</p>
+            <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {preparationText(preparationError)} {preparationError != null
+              && <span>{tr("(code : ", "(code: ")}{preparationCode(preparationError)})</span>}</p>
             {past.length > 0 && <button type="button" className="button" disabled={busy} onClick={undoLast}>
               {tr("Annuler la dernière action", "Undo the last action")}
             </button>}

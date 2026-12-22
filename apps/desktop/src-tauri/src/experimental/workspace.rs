@@ -436,6 +436,26 @@ pub enum Approval {
     },
 }
 
+/// The last refused preparation of an operation, for the aggregate diagnostic:
+/// a native code and a stage, never anything from the document.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RefusedPreparation {
+    code: String,
+    stage: &'static str,
+    succeeded_since: bool,
+}
+
+/// The wire name of an error or issue, without its payload.
+fn wire_code(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(code)) => code,
+        Ok(serde_json::Value::Object(fields)) => fields.into_iter().next().map(|field| field.0),
+        _ => None,
+    }
+    .unwrap_or_else(|| "unknown".to_owned())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewIssue {
@@ -476,6 +496,7 @@ struct ReviewOperation {
     approved: Option<TxtDraft>,
     // Geometry-free choices for the currently approved preview only.
     approved_diagnostic: Option<review_diagnostic::ApprovedDiagnostic>,
+    last_refused_preparation: Option<RefusedPreparation>,
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
     legacy_basis: Option<ReviewBasis>,
@@ -796,6 +817,7 @@ impl Workspace {
             plan,
             approved: None,
             approved_diagnostic: None,
+            last_refused_preparation: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             legacy_basis,
@@ -950,6 +972,7 @@ impl Workspace {
             name_decisions: Vec::new(),
             approved: None,
             approved_diagnostic: None,
+            last_refused_preparation: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),
@@ -1272,6 +1295,45 @@ impl Workspace {
         prepare_only: bool,
         expected_stamp: Option<&str>,
     ) -> Result<Approval, Error> {
+        let mut stage = "preparation";
+        let result =
+            self.checked_review(selection, token, edits, prepare_only, expected_stamp, &mut stage);
+        let refused = match &result {
+            Err(error) => Some(wire_code(error)),
+            Ok(Approval::Conflict { issue, .. }) => Some(wire_code(issue)),
+            Ok(_) => None,
+        };
+        if self.operation(selection, token).is_ok()
+            && let Some(operation) = self.operation.as_mut()
+        {
+            match refused {
+                Some(code) => {
+                    operation.last_refused_preparation = Some(RefusedPreparation {
+                        code,
+                        stage,
+                        succeeded_since: false,
+                    });
+                }
+                None => {
+                    if let Some(last) = &mut operation.last_refused_preparation {
+                        last.succeeded_since = true;
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// `approve_review` itself; `stage` follows how far it went.
+    fn checked_review(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        edits: ReviewEdits,
+        prepare_only: bool,
+        expected_stamp: Option<&str>,
+        stage: &mut &'static str,
+    ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
         if operation.approved.is_some() {
             return Err(Error::ReviewExpired);
@@ -1320,6 +1382,7 @@ impl Workspace {
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
+        *stage = "preview";
         let preview = self.store()?.preview_txt_with_conflict(
             &selection.case_id,
             &operation.revision_id,
@@ -1376,6 +1439,7 @@ impl Workspace {
             }
         }
         if prepare_only || expected_stamp.is_some() {
+            *stage = "replacement_check";
             let undecided: Vec<_> = operation
                 .draft
                 .report()

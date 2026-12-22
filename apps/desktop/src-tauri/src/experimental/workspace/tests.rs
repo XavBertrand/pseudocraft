@@ -2621,6 +2621,51 @@ mod names_dictionary {
     }
 
     #[test]
+    fn the_diagnostic_names_the_last_refused_preparation_and_its_stage() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, NAMES_DOSSIER).unwrap();
+        let mut engine = Injected(
+            &[
+                ("Armand Solvaret", "person_name", "full_name"),
+                ("cabinet Solvaret", "organization_name", ""),
+                ("Brumelle Conseil", "organization_name", ""),
+            ],
+            None,
+        );
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let refused = |workspace: &Workspace| -> serde_json::Value {
+            let bytes = workspace
+                .review_diagnostic(&selection, &opened.token, false)
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["lastRefusedPreparation"]
+                .clone()
+        };
+        assert!(refused(&workspace).is_null());
+        let unanswered = ReviewEdits {
+            decisions: vec![ReviewDecision::Automatic; 2],
+            ..Default::default()
+        };
+        assert!(
+            workspace
+                .approve_review(&selection, &opened.token, unanswered, true, None)
+                .is_err()
+        );
+        assert_eq!(
+            refused(&workspace),
+            serde_json::json!({"code": "identifier_review_required",
+                "stage": "preparation", "succeededSince": false})
+        );
+        assert!(matches!(
+            workspace.approve_review(&selection, &opened.token, masks(2), true, None),
+            Ok(Approval::Prepared { .. })
+        ));
+        assert_eq!(refused(&workspace)["succeededSince"], true);
+    }
+
+    #[test]
     fn an_open_name_question_refuses_approval_and_export() {
         let root = tempfile::tempdir().unwrap();
         let mut workspace = open(&root.path().join("cases.sqlite3"));
