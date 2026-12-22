@@ -6,6 +6,7 @@ import { textesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { marks as layMarks, type Mark } from "../../review/view";
 import type { ApprovedReview, ReviewConflict, ReviewDraft } from "../../types/workspace";
+import { ConfirmAbandon } from "./ConfirmAbandon";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { DocumentView, markAt, type Spot } from "./DocumentView";
 import { SidePanel, type Tab, type Target } from "./SidePanel";
@@ -34,6 +35,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
 }) {
   const texts = textesRevue[language];
   const locked = busy || exporting || approved !== null;
+  const [abandoning, setAbandoning] = useState(false);
   const review = useNamesReview({ draft, locked, language, texts, ...calls });
   const { model, pending } = review;
   const { words, questions } = model;
@@ -217,7 +219,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         {questions ? <button type="button" className="button names-ask" data-opens="" onClick={answerNext}>{texts.answer(questions)}</button>
           : <button type="button" className="button primary" aria-disabled={!canSave}
             onClick={() => { if (canSave) void review.save(); }}>{texts.save}</button>}
-        <button type="button" className="text-button" disabled={busy || pending} onClick={onClose}>{texts.abandon}</button>
+        <button type="button" className="text-button" disabled={busy || pending}
+          onClick={() => review.chose ? setAbandoning(true) : onClose()}>{texts.abandon}</button>
       </>}
     </header>
     <div className="names-body">
@@ -276,6 +279,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         setBubble({ ...bubble, occurrence });
       }}
       onClose={closeBubble} />}
+    {abandoning && <ConfirmAbandon texts={texts} busy={busy || pending} onStay={() => setAbandoning(false)}
+      onAbandon={() => { setAbandoning(false); onClose(); }} />}
     {done && <div className="names-toast" role="status">
       <span>{done.text}</span>
       {review.canUndo && !approved && <button type="button" onClick={() => { forget(); setBubble(null); void review.undo(); }}>{texts.undo}</button>}

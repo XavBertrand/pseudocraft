@@ -8,6 +8,11 @@ import { NamesReview } from "./NamesReview";
 afterEach(cleanup);
 const noop = () => undefined;
 
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute("open"); } },
+});
+
 // Invented names only.
 const text = "Élise Zorvane écrit à Quillon.\r\nÉlise attend l’avis de Solvaret.";
 
@@ -228,4 +233,45 @@ it("refuses to save a copy which would leave a hidden word readable, and leads t
   await click(within(alert).getByRole("button", { name: "Voir le passage" }));
   expect(document.querySelector("[data-here]")!.getAttribute("data-from")).toBe(String(text.indexOf("Zorvane")));
   expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Laisser visible" })).toBeTruthy();
+});
+
+it("abandons at once when nothing was chosen", async () => {
+  const onClose = vi.fn();
+  show({ onClose });
+  await click(button("Abandonner la vérification"));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("asks before abandoning after a choice, even one undone since", async () => {
+  const onClose = vi.fn();
+  show({ onClose });
+  await click(card("Zorvane").getByRole("button", { name: "Cacher" }));
+  await click(head().getByRole("button", { name: "Annuler" }));
+  await click(button("Abandonner la vérification"));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "Abandonner la vérification ?" })).toBeTruthy();
+  expect(document.activeElement).toBe(button("Continuer la vérification"));
+  await click(button("Continuer la vérification"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  await click(button("Abandonner la vérification"));
+  await click(button("Abandonner"));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("asks before abandoning a resumed review which already holds choices", async () => {
+  const onClose = vi.fn();
+  show({ onClose, draft: native([{ action: "is_name", key: "zorvane" }]) });
+  await click(button("Abandonner la vérification"));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+it("does not count a choice the native side refused", async () => {
+  const onClose = vi.fn();
+  show({ onClose, onDecideNames: vi.fn(async (): Promise<NameDecisionResult> => { throw "busy"; }) });
+  await click(card("Zorvane").getByRole("button", { name: "Cacher" }));
+  await click(button("Abandonner la vérification"));
+  expect(onClose).toHaveBeenCalledOnce();
 });

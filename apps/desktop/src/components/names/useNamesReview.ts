@@ -66,7 +66,10 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     if (calling.current || locked || next === history) return false;
     setRefusal(null);
     setDropped(0);
-    const say = () => setDone(previous => ({ text: message, key: (previous?.key ?? 0) + 1 }));
+    const say = () => {
+      setChose(true);
+      setDone(previous => ({ text: message, key: (previous?.key ?? 0) + 1 }));
+    };
     if (!needsNative(history.present, next.present)) {
       setState({ review, history: next });
       say();
@@ -126,6 +129,9 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
 
   const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements) : null,
     [review.text, model, prepared, exact]);
+  /** A choice made here, or found in the review: abandoning would lose it. */
+  const [chose, setChose] = useState(() => history.present.actions.length > 0 || history.present.answers.length > 0);
+
   async function save() {
     if (!prepared || !exact || locked || pending) return;
     const refreshed = await onApprove(edits, true, prepared.stamp);
@@ -136,7 +142,7 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     review, model, pending, refusal, dropped, done, edits, answered, prepared, exact,
     conflict: current?.result && "conflict" in current.result ? current.result : null,
     prepareError: current?.error ?? (prepared && !exact && !readable ? "integrity" : undefined),
-    readable,
+    readable, chose,
     retry: () => { setPreparation(undefined); setAttempts(count => count + 1); },
     canUndo: history.past.length > 0, canRedo: history.future.length > 0,
     undo: () => move(undo(history), texts.done.undone),
