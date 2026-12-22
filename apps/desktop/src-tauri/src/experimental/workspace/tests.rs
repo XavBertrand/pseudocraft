@@ -2658,8 +2658,13 @@ mod names_dictionary {
             serde_json::json!({"code": "identifier_review_required",
                 "stage": "preparation", "succeededSince": false})
         );
+        // The first question accepts only a substitution.
+        let answered = ReviewEdits {
+            decisions: vec![ReviewDecision::Substitute, ReviewDecision::Mask],
+            ..Default::default()
+        };
         assert!(matches!(
-            workspace.approve_review(&selection, &opened.token, masks(2), true, None),
+            workspace.approve_review(&selection, &opened.token, answered, true, None),
             Ok(Approval::Prepared { .. })
         ));
         assert_eq!(refused(&workspace)["succeededSince"], true);
