@@ -2666,6 +2666,70 @@ mod names_dictionary {
     }
 
     #[test]
+    fn a_prepared_names_review_gives_the_automatic_phone_its_replacement() {
+        let text = "M. Armand Solvaret signe.\r\nTel : 09.12.34.56.78.\r\n\
+            Le cabinet Solvaret conseille.\r\nLa societe Brumelle Conseil facture.\r\n\
+            Dossier 4521 ouvert a Lyon.\r\n";
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, text).unwrap();
+        let mut engine = Injected(
+            &[
+                ("Armand Solvaret", "person_name", "full_name"),
+                ("cabinet Solvaret", "organization_name", ""),
+                ("Brumelle Conseil", "organization_name", ""),
+                ("4521", "employee_id", ""),
+                ("Lyon", "city", ""),
+            ],
+            None,
+        );
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let view = serde_json::to_value(&opened).unwrap();
+        let questions = view["identifierReviews"].as_array().unwrap();
+        assert!(questions.len() >= 3, "{} questions", questions.len());
+        // Answered as on screen: only what each question declares it accepts.
+        let decisions: Vec<_> = questions
+            .iter()
+            .enumerate()
+            .map(|(i, question)| {
+                if question["reason"] == "identifier" {
+                    if question["canKeepInClear"] == true {
+                        ReviewDecision::Keep
+                    } else {
+                        ReviewDecision::Substitute
+                    }
+                } else if i % 2 == 0 {
+                    ReviewDecision::Mask
+                } else {
+                    ReviewDecision::Separate
+                }
+            })
+            .collect();
+        let edits = ReviewEdits {
+            decisions,
+            ..Default::default()
+        };
+        let Approval::Prepared { prepared } = workspace
+            .approve_review(&selection, &opened.token, edits, true, None)
+            .unwrap()
+        else {
+            panic!("a dry run returns the prepared replacements")
+        };
+        let prepared = serde_json::to_value(&prepared).unwrap();
+        let start = text.find("09.12").unwrap();
+        let phone = prepared["replacements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["start"] == start)
+            .expect("the phone has a replacement");
+        assert_eq!(phone["category"], "phone_number");
+        assert_ne!(phone["replacement"], "09.12.34.56.78");
+    }
+
+    #[test]
     fn an_open_name_question_refuses_approval_and_export() {
         let root = tempfile::tempdir().unwrap();
         let mut workspace = open(&root.path().join("cases.sqlite3"));
