@@ -63,6 +63,10 @@ pub struct PendingReview {
     pub(super) can_exclude_as_false_positive: bool,
     #[serde(rename = "canReclassifyIdentity")]
     pub(super) can_reclassify_identity: bool,
+    /// Whether "leave in clear" is an answer the export accepts: a category with
+    /// mandatory masking is never left in clear.
+    #[serde(rename = "canKeepInClear")]
+    pub(super) can_keep_in_clear: bool,
     #[serde(skip)]
     pub(super) span: ByteSpan,
 }

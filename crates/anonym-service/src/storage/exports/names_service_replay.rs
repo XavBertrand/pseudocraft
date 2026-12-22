@@ -153,6 +153,36 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
     &text[from..from + text[from..].find(after).unwrap()]
 }
 
+/// Every question declares whether "leave in clear" is accepted, and the
+/// export agrees: a declared answer is prepared, an undeclared one is refused
+/// by the guard, which the flag never replaces.
+#[test]
+fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
+    let text = "M. Xyzor Qorvex habite a Lyon. Dossier 4521 ouvert. Service 3919.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("un.txt");
+    fs::write(&path, text).unwrap();
+    let seen = [("person", "Xyzor Qorvex"), ("city", "Lyon"), ("employee_id", "4521"), ("employee_id", "3919")];
+    let draft = import(&store, &case, &path, &capture(text, &seen));
+    let review = store.names_review(&draft, &[]).unwrap();
+    let declared: Vec<bool> = review
+        .plan
+        .pending
+        .iter()
+        .map(|p| serde_json::to_value(p).unwrap()["canKeepInClear"] == true)
+        .collect();
+    assert!(declared.contains(&true) && declared.contains(&false), "both kinds needed: {declared:?}");
+    for (i, &flag) in declared.iter().enumerate() {
+        let answers: Vec<_> = (0..declared.len())
+            .map(|j| if j == i { ReviewDecision::Keep } else { ReviewDecision::Substitute })
+            .collect();
+        let result = store.prepare_names_actions(&draft, &[], &answers);
+        assert_eq!(result.is_ok(), flag, "question {i}");
+    }
+}
+
 const FIRST: &str = "\u{feff}M. Xyzor Qorvex signe le bail.\r\nQorvex paie le loyer.";
 const SECOND: &str = "Mme Alice Daubrel répond à M. Xyzor Qorvex.";
 
