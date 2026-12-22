@@ -1425,12 +1425,11 @@ describe("persistent TXT desktop workspace", () => {
     await within(workspace).findByText("Nom du dossier");
     expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
 
-    // The dossier is enough: the choice of an earlier export is folded away.
-    const advanced = within(workspace).getByText("Options avancées").closest("details")!;
-    expect(advanced.open).toBe(false);
     const correspondence = within(workspace).getByRole("combobox", { name: "Correspondances à utiliser" });
+    // WebDriver cannot click an option inside a closed <details>: the Windows
+    // probes need this menu outside any.
+    expect(correspondence.closest("details:not([open])")).toBeNull();
     fireEvent.change(correspondence, { target: { value: published.id } });
-    expect(advanced.open).toBe(true);
     expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
     expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
     await within(workspace).findByText("Nom de l’ancien export");
