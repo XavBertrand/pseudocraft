@@ -337,7 +337,7 @@ pub(super) fn strip_accents(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::admission::{Status, admit},
+        super::admission::admit,
         super::seeds::tests::evidence,
         *,
     };
