@@ -449,7 +449,7 @@ struct RefusedPreparation {
 /// The wire name of an error or issue, without its payload.
 fn wire_code(value: &impl Serialize) -> String {
     match serde_json::to_value(value) {
-        Ok(serde_json::Value::String(code)) => code,
+        Ok(serde_json::Value::String(code)) => Some(code),
         Ok(serde_json::Value::Object(fields)) => fields.into_iter().next().map(|field| field.0),
         _ => None,
     }
