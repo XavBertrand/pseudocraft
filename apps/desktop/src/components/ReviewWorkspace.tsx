@@ -1512,17 +1512,18 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           </label>
         </div>
         <div className="review-summary">
+          {/* The frozen Windows probe parses the first two counters: the number
+              of active replacements, then the exact number of decisions left. */}
           <div className="review-counts" role="status">
             <span>{approved ? copy.confirmed(approved.substitutions) : tr(
               `${activeCount} ${activeCount === 1 ? "substitution active" : "substitutions actives"}`,
               `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
-            {!approved && namesReview && <span className={namesToConfirm > 0 ? "review-count-pending" : "review-decided"}>
-              {tr(`Noms à confirmer : ${namesToConfirm}`, `Names to confirm: ${namesToConfirm}`)}</span>}
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && remaining > 0 ? "review-count-pending" : "review-decided"}>
-              {effort ? tr(`Décisions restantes (estimation prudente) : ${effort.conservative}`, `Remaining decisions (conservative estimate): ${effort.conservative}`)
-                : copy.remaining(approved ? 0 : remaining)}
+              {copy.remaining(approved ? 0 : remaining)}
             </span>
+            {!approved && namesReview && <span className={namesToConfirm > 0 ? "review-count-pending" : "review-decided"}>
+              {tr(`Noms à confirmer : ${namesToConfirm}`, `Names to confirm: ${namesToConfirm}`)}</span>}
             {effort && <>
               <span>{tr(`Mentions détectées dans le plan : ${detectedCount}`, `Detected mentions in plan: ${detectedCount}`)}</span>
               <span>{tr(`Substitutions automatiques : ${automaticCount}`, `Automatic replacements: ${automaticCount}`)}</span>
@@ -1540,6 +1541,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               <span>{tr(`Mentions sans groupe utilisable : ${effort.isolated}`, `Mentions without a usable group: ${effort.isolated}`)}</span>
               <span>{tr(`Décisions (borne basse si les groupes sont acceptés) : ${effort.minimum}`,
                 `Decisions (lower bound if groups are accepted): ${effort.minimum}`)}</span>
+              <span>{tr(`Décisions restantes (estimation prudente) : ${effort.conservative}`,
+                `Remaining decisions (conservative estimate): ${effort.conservative}`)}</span>
               <span>{tr(`Mentions protégées dans l’aperçu sans attribution : ${protectedWithoutOwner}`,
                 `Protected mentions in preview without assignment: ${protectedWithoutOwner}`)}</span>
               <span>{tr(`Vérifications en attente : ${waitingForChecks}`, `Pending checks: ${waitingForChecks}`)}</span>

@@ -349,6 +349,21 @@ it("undoes a grouped action with a single click", () => {
   }
 });
 
+it("puts the two numeric counters before the names to confirm", async () => {
+  render(<ReviewWorkspace {...props} draft={{ ...groupDraft([true, true]), names: map }} onPrepare={preparing() as never} />);
+  const counts = () => Array.from(document.querySelector(".review-counts")!.children, node => node.textContent!);
+  const numbers = () => counts().slice(0, 2).map(value => Number.parseInt(value, 10));
+  const names = counts()[2];
+  expect(names).toMatch(/^Noms à confirmer : [1-9]/);
+  const [active, remaining] = numbers();
+  expect(Number.isInteger(active)).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Décisions (2)" }));
+  fireEvent.click(card().getByRole("button", { name: "Remplacer cette valeur" }));
+  await waitFor(() => expect(numbers()[1]).toBe(remaining - 1));
+  expect(Number.isInteger(numbers()[0])).toBe(true);
+  expect(counts()[2]).toBe(names);
+});
+
 it("offers on a candidate only what the native flags declare", () => {
   const onDecide = show(vi.fn(), { names: { ...map, candidates: [
     { key: "brumelle", surface: "Brumelle", reason: "model_person_not_admitted", occurrences: spans(2), attach: false, add: { start: 10, end: 15 } },

@@ -2338,6 +2338,21 @@ describe("Rust-proposed identity groups in the production review map", () => {
     expect(vi.mocked(service.prepareReview!).mock.calls.every(([, , edit]) => !edit.mapping?.length)).toBe(true);
   });
 
+  it("keeps the two numeric counters the Windows probe reads when one group member is answered", async () => {
+    const { map } = await setup({ ...groupedDraft, nemoProfile: "experimental_s2", nemoLlmEnabled: false });
+    const counts = () => Array.from(document.querySelector(".review-counts")!.children,
+      node => Number.parseInt(node.textContent!, 10)).slice(0, 2);
+    const [active, remaining] = counts();
+    expect([active, remaining]).toEqual([0, 3]);
+    const estimate = "Décisions restantes (estimation prudente) : 1";
+    expect(screen.getByText(estimate)).toBeTruthy();
+    fireEvent.click(button("Décisions (3)"));
+    fireEvent.click(map.getByRole("button", { name: "Créer une nouvelle identité" }));
+    await waitFor(() => expect(counts()).toEqual([1, 2]));
+    // Two members of the group remain: one collective gesture is still the estimate.
+    expect(screen.getByText(estimate)).toBeTruthy();
+  });
+
   it("reconciles an incompatible category with renderer and aggregate export", async () => {
     const group = groupedDraft.groupedReview![0];
     const { service, map } = await setup({
