@@ -68,35 +68,44 @@ pub(super) fn inspect(
         let c11_review_evidence = Cell::new(None);
         let last_progress = Cell::new(None);
         let diagnostic = Cell::new(None);
-        let draft = inspect(
-            &mut Engine {
-                #[cfg(not(test))]
-                state,
-                models,
-                profile,
-                #[cfg(feature = "s2-portable")]
-                use_c11: preferences.uses_c11(),
-                #[cfg(feature = "s2-portable")]
-                c11_review_evidence: &c11_review_evidence,
-                #[cfg(feature = "s2-portable")]
-                c11_functional_nominal: Default::default(),
-                llm,
-                detection_device: state.nemo_detection_device(),
-                cancel: job.cancellation(),
-                progress: |p| {
-                    last_progress.set(Some(p));
-                    job.nemo_progress(window, p);
-                },
-                last_progress: &last_progress,
-                diagnostic: &diagnostic,
+        let engine = Engine {
+            #[cfg(not(test))]
+            state,
+            models,
+            profile,
+            llm,
+            detection_device: state.nemo_detection_device(),
+            cancel: job.cancellation(),
+            progress: |p| {
+                last_progress.set(Some(p));
+                job.nemo_progress(window, p);
             },
-            if preferences.uses_names() {
-                InspectRoute::Names
-            } else {
-                InspectRoute::Standard
-            },
-        )
-        .map_err(|error| {
+            last_progress: &last_progress,
+            diagnostic: &diagnostic,
+        };
+        let route = if preferences.uses_names() {
+            InspectRoute::Names
+        } else {
+            InspectRoute::Standard
+        };
+        #[cfg(feature = "s2-portable")]
+        let draft = if preferences.uses_c11() {
+            let mut engine = C11Engine {
+                engine,
+                review_evidence: &c11_review_evidence,
+                functional_nominal: Default::default(),
+            };
+            inspect(&mut engine, route)
+        } else {
+            let mut engine = engine;
+            inspect(&mut engine, route)
+        };
+        #[cfg(not(feature = "s2-portable"))]
+        let draft = {
+            let mut engine = engine;
+            inspect(&mut engine, route)
+        };
+        let draft = draft.map_err(|error| {
             if matches!(
                 error,
                 ExportError::Txt(anonym_core::txt::TxtError::Inference(
@@ -158,12 +167,6 @@ struct Engine<'a, F> {
     state: &'a State,
     models: NemoModelPaths,
     profile: NemoProfile,
-    #[cfg(feature = "s2-portable")]
-    use_c11: bool,
-    #[cfg(feature = "s2-portable")]
-    c11_review_evidence: &'a Cell<Option<anonym_core::c11_trace::C11NominalLedger>>,
-    #[cfg(feature = "s2-portable")]
-    c11_functional_nominal: anonym_core::inference::nominal_evidence::NominalEvidence,
     llm: Option<NemoLlmProfile>,
     detection_device: anonym_core::inference::device::DevicePreference,
     cancel: &'a AtomicBool,
@@ -186,27 +189,7 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
         };
         #[cfg(feature = "s2-portable")]
-        {
-            self.c11_functional_nominal = Default::default();
-        }
-        #[cfg(feature = "s2-portable")]
         if self.profile == NemoProfile::ExperimentalS2 {
-            if self.use_c11 {
-                let result = nemo_runtime::analyze_c11_s2_cpu(
-                    source,
-                    &self.models,
-                    self.cancel,
-                    &mut self.progress,
-                    failure,
-                )
-                .map(|mut analysis| {
-                    self.c11_review_evidence
-                        .set(analysis.take_c11_nominal_hypotheses());
-                    self.c11_functional_nominal = analysis.take_c11_functional_nominal();
-                    analysis
-                });
-                return finish_native_analysis(self.profile, result);
-            }
             return finish_native_analysis(
                 self.profile,
                 nemo_runtime::analyze_s2_cpu(
@@ -253,13 +236,6 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
         finish_native_analysis(self.profile, result)
     }
 
-    #[cfg(feature = "s2-portable")]
-    fn take_c11_functional_nominal(
-        &mut self,
-    ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
-        std::mem::take(&mut self.c11_functional_nominal)
-    }
-
     fn report_nemo_product_failure(
         &mut self,
         reason: NemoProductFailure,
@@ -278,6 +254,63 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             stage: None,
             cause: None,
         }));
+    }
+}
+
+/// The C11 detector. It wraps `Engine`, whose fields the legal acceptance
+/// probes construct by name, and replaces only the S2 detection.
+#[cfg(feature = "s2-portable")]
+struct C11Engine<'a, F> {
+    engine: Engine<'a, F>,
+    review_evidence: &'a Cell<Option<anonym_core::c11_trace::C11NominalLedger>>,
+    functional_nominal: anonym_core::inference::nominal_evidence::NominalEvidence,
+}
+
+#[cfg(feature = "s2-portable")]
+impl<F: FnMut(NemoProgress)> InferenceEngine for C11Engine<'_, F> {
+    fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        self.engine.infer(request)
+    }
+
+    fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        self.functional_nominal = Default::default();
+        if self.engine.profile != NemoProfile::ExperimentalS2 {
+            return self.engine.final_nemo_entities(source);
+        }
+        let last_progress = self.engine.last_progress;
+        let diagnostic = self.engine.diagnostic;
+        let result = nemo_runtime::analyze_c11_s2_cpu(
+            source,
+            &self.engine.models,
+            self.engine.cancel,
+            &mut self.engine.progress,
+            |reason| {
+                diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
+            },
+        )
+        .map(|mut analysis| {
+            self.review_evidence
+                .set(analysis.take_c11_nominal_hypotheses());
+            self.functional_nominal = analysis.take_c11_functional_nominal();
+            analysis
+        });
+        finish_native_analysis(self.engine.profile, result)
+    }
+
+    fn take_c11_functional_nominal(
+        &mut self,
+    ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.functional_nominal)
+    }
+
+    fn report_nemo_product_failure(
+        &mut self,
+        reason: NemoProductFailure,
+        completed: usize,
+        total: usize,
+    ) {
+        self.engine
+            .report_nemo_product_failure(reason, completed, total);
     }
 }
 
