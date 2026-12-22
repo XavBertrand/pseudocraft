@@ -2,7 +2,7 @@
 //! occurrence, compound included, maps to one emitted value.
 use super::{
     Category, Dictionary, FEMININE_NAMES, Key, MASCULINE_NAMES, PERSON_SURNAMES, TxtError,
-    canonical,
+    canonical, fold_name,
     pools::{AMBIVALENT_NAMES, EPICENE, LIGATURE_NAMES, can_emit, generator_surface, matches_base},
     random, style,
 };
@@ -113,8 +113,11 @@ fn allocate(
         }
     }
     let start = |key: &str| random(seed, Category::Person, key, 0) as usize;
+    // A new name is also refused when only case or accents tell it apart from
+    // the original. Saved names and their written variants keep the exact check.
+    let unaccented = fold_name(original);
     let new = bases(&roles, &plan.attached, &chosen, reservoir, start, |word| {
-        free(word, &used)
+        free(word, &used) && !unaccented.contains(&fold_name(word))
     })
     .ok_or(TxtError::PseudonymExhausted)?;
     used.extend(new.values().map(|s| canonical(s)));
@@ -182,6 +185,7 @@ pub(super) fn assign(
     used.extend(dict.reserved_names.iter().cloned());
     used.extend(dict.person_surnames.iter().cloned());
     let mut emitted = BTreeMap::new();
+    let unaccented = fold_name(original);
     for (span, parts) in &plan.slots {
         let surface = span.slice(text)?;
         if !generator_surface(surface) {
@@ -222,7 +226,7 @@ pub(super) fn assign(
                 .find(|value| {
                     let k = canonical(value);
                     can_emit(dict, &dict_key, value)
-                        && !original.contains(&k)
+                        && !unaccented.contains(&fold_name(&k))
                         && (!used.contains(&k) || canonical(&base) == k)
                         && !bases.contains(&k)
                 })
@@ -240,7 +244,107 @@ pub(super) fn assign(
 #[cfg(test)]
 mod original_word_tests {
     use super::*;
-    use crate::txt::pseudonyms::repeats_a_word;
+    use crate::txt::pseudonyms::{fold_name, repeats_a_word};
+
+    fn unaccented(value: &str) -> String {
+        let folded = fold_name(value);
+        let mut chars = folded.chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    }
+
+    /// The pseudonym drawn for a surname detected alone, after `seed`.
+    fn base_of(name: &str, role: Role, seed: [u8; 32]) -> String {
+        let source = format!("La note cite {name} ce jour.");
+        let start = source.find(name).unwrap();
+        let span = ByteSpan {
+            start,
+            end: start + name.len(),
+        };
+        let key = lexical_canonical(name);
+        let plan = NominalStaging {
+            slots: vec![(span, vec![(span, key.clone())])],
+            roles: BTreeMap::from([(key.clone(), role)]),
+            attached: BTreeMap::new(),
+            residual: BTreeMap::new(),
+            decisions: Vec::new(),
+            values: Vec::new(),
+            asked: Vec::new(),
+        };
+        let mut chosen =
+            allocate(&seed, &Dictionary::default(), &canonical(&source), &plan).unwrap();
+        chosen.remove(&key).unwrap()
+    }
+
+    fn seed(number: u16) -> [u8; 32] {
+        let mut seed = [0; 32];
+        seed[..2].copy_from_slice(&number.to_le_bytes());
+        seed
+    }
+
+    #[test]
+    fn a_name_written_without_accents_never_receives_the_accented_one() {
+        let lists = [
+            PERSON_SURNAMES,
+            FEMININE_NAMES,
+            MASCULINE_NAMES,
+            EPICENE,
+            AMBIVALENT_NAMES,
+            LE_NAMES,
+            LA_NAMES,
+        ];
+        let names: BTreeSet<String> = lists
+            .concat()
+            .into_iter()
+            .filter(|name| fold_name(name) != name.to_lowercase())
+            .map(unaccented)
+            .collect();
+        assert!(names.contains("Benoit") && names.contains("Noel"));
+        let roles = [
+            Role::Surname,
+            Role::Given(Gender::Feminine),
+            Role::Given(Gender::Masculine),
+            Role::Given(Gender::Unknown),
+            Role::Ambivalent(Gender::Unknown),
+        ];
+        let mut leaks = BTreeSet::new();
+        for name in &names {
+            for role in roles {
+                for number in 0..1024 {
+                    let base = base_of(name, role, seed(number));
+                    if repeats_a_word(&base, name) {
+                        leaks.insert(format!("{name} -> {base}"));
+                    }
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{} leaks: {leaks:?}", leaks.len());
+    }
+
+    #[test]
+    fn a_saved_name_confused_with_the_document_is_numbered() {
+        let source = "Marc signe avec Benoit.";
+        let span = ByteSpan { start: 0, end: 4 };
+        let plan = NominalStaging {
+            slots: vec![(span, vec![(span, "marc".to_owned())])],
+            roles: BTreeMap::new(),
+            attached: BTreeMap::new(),
+            residual: BTreeMap::new(),
+            decisions: Vec::new(),
+            values: Vec::new(),
+            asked: Vec::new(),
+        };
+        let mut dict = Dictionary::default();
+        dict.lexical_bases
+            .insert("marc".to_owned(), "Benoît".to_owned());
+        let emitted = assign(&seed(0), &mut dict, source, &canonical(source), &plan).unwrap();
+        // The saved base is kept: only the value confused with the name of the
+        // document is refused, and the numbered one still shows that base.
+        assert_eq!(emitted[&span], "Benoît-1");
+        assert_eq!(dict.lexical_bases["marc"], "Benoît");
+    }
 
     #[test]
     fn a_name_detected_alone_never_appears_in_its_base() {

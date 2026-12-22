@@ -1,6 +1,6 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
-use super::{Category, Dictionary, Key, TxtError, canonical, random, style};
+use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
@@ -291,6 +291,8 @@ pub(super) fn assign(
     plan: &NominalStaging,
 ) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
     let mut emitted = BTreeMap::new();
+    // Fictitious values are compared without case nor accents.
+    let unaccented = fold_name(original);
     for slot in &plan.values {
         let surface = slot.span.slice(text)?;
         let category = slot.kind.category();
@@ -312,8 +314,8 @@ pub(super) fn assign(
             let shared = random(seed, category, &owner, 0);
             // A fictitious name never repeats a word of the real one.
             if fixed.is_none() && matches!(slot.kind, ValueKind::Street | ValueKind::Organization) {
-                let real = surface.to_lowercase();
-                if words.split(' ').any(|w| real.contains(&w.to_lowercase())) {
+                let real = fold_name(surface);
+                if words.split(' ').any(|w| real.contains(&fold_name(w))) {
                     continue;
                 }
             }
@@ -338,9 +340,9 @@ pub(super) fn assign(
             if fixed.is_some() && attempt > 0 {
                 candidate = format!("{candidate} {}", attempt + 1);
             }
-            let folded = canonical(&candidate);
-            if folded != canonical(surface)
-                && !original.contains(&folded)
+            let folded = fold_name(&candidate);
+            if folded != fold_name(surface)
+                && !unaccented.contains(&folded)
                 && !dict.reverse.contains_key(&candidate)
             {
                 chosen = Some((candidate, words));
@@ -354,4 +356,100 @@ pub(super) fn assign(
         emitted.insert(slot.span, candidate);
     }
     Ok(emitted)
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::*;
+    use crate::txt::pseudonyms::{canonical, fold_name};
+
+    fn value(seed: u16, surface: &str, kind: ValueKind, original: &str) -> String {
+        let mut bytes = [0; 32];
+        bytes[..2].copy_from_slice(&seed.to_le_bytes());
+        let span = ByteSpan {
+            start: 0,
+            end: surface.len(),
+        };
+        let plan = NominalStaging {
+            slots: Vec::new(),
+            roles: BTreeMap::new(),
+            attached: BTreeMap::new(),
+            residual: BTreeMap::new(),
+            decisions: Vec::new(),
+            values: vec![crate::txt::nominal_dictionary::ValueSlot {
+                span,
+                kind,
+                key: fold_name(surface),
+            }],
+            asked: Vec::new(),
+        };
+        let mut emitted = assign(
+            &bytes,
+            &mut Dictionary::default(),
+            surface,
+            &canonical(original),
+            &plan,
+        )
+        .unwrap();
+        emitted.remove(&span).unwrap()
+    }
+
+    /// The words of a fictitious value which carry an accent.
+    fn accented_words(value: &str) -> Vec<String> {
+        value
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| word.chars().count() > 3 && fold_name(word) != word.to_lowercase())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn a_fictitious_value_is_compared_without_accents() {
+        for (kind, surface) in [
+            (ValueKind::Place, "Xanville"),
+            (ValueKind::Street, "rue Xanou"),
+            (ValueKind::Organization, "association Xanou"),
+        ] {
+            let mut tried = 0;
+            for seed in 0..256 {
+                let neutral = value(seed, surface, kind, surface);
+                if accented_words(&neutral).is_empty() {
+                    continue;
+                }
+                tried += 1;
+                // The document holds the unaccented form of the whole value.
+                let plain = fold_name(&neutral);
+                let original = format!("{surface}, puis {plain}.");
+                let other = value(seed, surface, kind, &original);
+                assert!(
+                    !fold_name(&original).contains(&fold_name(&other)),
+                    "{plain} -> {other}"
+                );
+            }
+            assert!(tried > 0, "no accented value for {kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_fictitious_value_never_repeats_an_unaccented_word_of_the_real_one() {
+        for (kind, head) in [
+            (ValueKind::Street, "rue"),
+            (ValueKind::Organization, "association"),
+        ] {
+            let mut tried = 0;
+            for seed in 0..256 {
+                let neutral = value(seed, &format!("{head} Xanou"), kind, "");
+                for word in accented_words(&neutral) {
+                    tried += 1;
+                    let surface = format!("{head} {}", fold_name(&word));
+                    let other = value(seed, &surface, kind, &surface);
+                    assert!(
+                        !fold_name(&other).contains(&fold_name(&word)),
+                        "{surface} -> {other}"
+                    );
+                }
+            }
+            assert!(tried > 0, "no accented value for {kind:?}");
+        }
+    }
 }
