@@ -2487,7 +2487,7 @@ mod names_dictionary {
     }
 
     const NAMES_DOSSIER: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n\
-        Le cabinet Solvaret conseille.\r\nLa société Brumelle Conseil facture.\r\n";
+        Le bureau Solvaret conseille.\r\nLa société Brumelle Conseil facture vers Zorvany.\r\n";
 
     fn begin(
         workspace: &mut Workspace,
@@ -2525,8 +2525,9 @@ mod names_dictionary {
         let mut engine = Injected(
             &[
                 ("Armand Solvaret", "person_name", "full_name"),
-                ("cabinet Solvaret", "organization_name", ""),
+                ("bureau Solvaret", "city", ""),
                 ("Brumelle Conseil", "organization_name", ""),
+                ("Zorvany", "city", ""),
             ],
             None,
         );
@@ -2590,7 +2591,8 @@ mod names_dictionary {
                 &opened.token,
                 ReviewEdits {
                     name_decisions: actions,
-                    ..masks(2)
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2630,8 +2632,9 @@ mod names_dictionary {
         let mut engine = Injected(
             &[
                 ("Armand Solvaret", "person_name", "full_name"),
-                ("cabinet Solvaret", "organization_name", ""),
+                ("bureau Solvaret", "city", ""),
                 ("Brumelle Conseil", "organization_name", ""),
+                ("Zorvany", "city", ""),
             ],
             None,
         );
@@ -2665,7 +2668,7 @@ mod names_dictionary {
         );
         // The first question accepts only a substitution.
         let answered = ReviewEdits {
-            decisions: vec![ReviewDecision::Substitute, ReviewDecision::Mask],
+            decisions: vec![ReviewDecision::Substitute, ReviewDecision::Substitute],
             ..Default::default()
         };
         assert!(matches!(
@@ -2678,8 +2681,8 @@ mod names_dictionary {
     #[test]
     fn a_prepared_names_review_gives_the_automatic_phone_its_replacement() {
         let text = "M. Armand Solvaret signe.\r\nTel : 09.12.34.56.78.\r\n\
-            Le cabinet Solvaret conseille.\r\nLa societe Brumelle Conseil facture.\r\n\
-            Dossier 4521 ouvert a Lyon.\r\n";
+            Le bureau Solvaret conseille.\r\nLa societe Brumelle Conseil facture.\r\n\
+            Dossier 4521 ouvert vers Zorvany.\r\n";
         let root = tempfile::tempdir().unwrap();
         let mut workspace = open(&root.path().join("cases.sqlite3"));
         let selection = workspace.create("Dossier fictif").unwrap().selection;
@@ -2688,10 +2691,10 @@ mod names_dictionary {
         let mut engine = Injected(
             &[
                 ("Armand Solvaret", "person_name", "full_name"),
-                ("cabinet Solvaret", "organization_name", ""),
+                ("bureau Solvaret", "city", ""),
                 ("Brumelle Conseil", "organization_name", ""),
                 ("4521", "employee_id", ""),
-                ("Lyon", "city", ""),
+                ("Zorvany", "city", ""),
             ],
             None,
         );
