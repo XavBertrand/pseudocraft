@@ -4,7 +4,7 @@ use super::{Category, Dictionary, Key, TxtError, canonical, random, style};
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
-    nominal_dictionary::{NominalStaging, ValueKind, accented, listed_place},
+    nominal_dictionary::{NominalStaging, ValueKind, accented, listed_place, way_end},
 };
 use std::collections::BTreeMap;
 use time::{Date, Duration, Month};
@@ -122,20 +122,8 @@ fn organization(surface: &str, base: &str, number: u64) -> String {
 /// The number changes with the surface's own, the way word stays.
 fn street(surface: &str, base: &str, number: u64) -> Result<String, TxtError> {
     let digits = surface.len() - surface.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let way = surface[digits..]
-        .split_inclusive(|c: char| !c.is_alphabetic())
-        .find(|word| {
-            matches!(
-                word.trim_end_matches(|c: char| !c.is_alphabetic())
-                    .to_lowercase()
-                    .as_str(),
-                "rue" | "avenue" | "boulevard" | "bd" | "impasse" | "allée" | "chemin" | "route"
-                    | "place" | "quai" | "passage" | "cours" | "square" | "sentier" | "lotissement"
-            )
-        })
-        .ok_or(TxtError::InvalidPseudonymSurface)?;
-    let way = way.trim_end_matches(|c: char| !c.is_alphabetic());
-    let end = surface.find(way).ok_or(TxtError::Integrity)? + way.len();
+    let way = way_end(surface).ok_or(TxtError::InvalidPseudonymSurface)?;
+    let end = way;
     let mut lead = surface[..end].to_owned();
     if digits > 0 {
         let original: u64 = surface[..digits].parse().unwrap_or(0);
@@ -207,6 +195,24 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
             .replace('û', "u")
             .replace('É', "E")
             .replace('Û', "U"));
+    }
+    // An abbreviated month keeps its short form.
+    let months = super::super::nominal_dictionary::MONTH_ABBREVIATIONS;
+    let word = surface
+        .split(|c: char| !c.is_alphabetic())
+        .find(|w| w.chars().count() > 1 && !matches!(*w, "er"));
+    if let Some(word) = word {
+        let new = months[usize::from(u8::from(shifted.month())) - 1];
+        let day = surface.len() - surface.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let month_at = surface.find(word).ok_or(TxtError::Integrity)?;
+        let rest = &surface[month_at + word.len()..];
+        return Ok(format!(
+            "{:0width$}{}{new}{}",
+            shifted.day(),
+            &surface[day..month_at],
+            rest.strip_prefix('.').unwrap_or(rest),
+            width = day
+        ));
     }
     // A two-digit year keeps its writing.
     let mut runs = surface.split(|c: char| !c.is_ascii_digit()).filter(|r| !r.is_empty());

@@ -276,8 +276,25 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         .retain(|span, _| !split.contains(span));
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
-    let policy =
+    let mut policy =
         standard_policy::apply(text, &mut standard, &independent, &occurrences, &split_rows);
+    // A birth label without any birth word stays in clear, and says so.
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    for proof in report.nemo_product_observations().iter().filter(|row| {
+        row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
+            && row.raw.label == "date_of_birth"
+    }) {
+        let span = ByteSpan {
+            start: proof.raw.start,
+            end: proof.raw.end,
+        };
+        if !policy.slots.iter().map(|s| s.span).chain(policy.asked_dates.iter().copied())
+            .chain(policy.kept.iter().map(|k| k.0))
+            .any(|other| overlaps(other, span))
+        {
+            policy.kept.push((span, super::clear::ClearReason::ModelBirthLabel));
+        }
+    }
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -738,6 +755,7 @@ pub fn prepare_export(
             .slots
             .iter()
             .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
+            || computed.policy.asked_dates.iter().any(|&s| overlaps(s, span))
         {
             continue;
         }

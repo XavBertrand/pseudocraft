@@ -582,7 +582,8 @@ fn residual_dates(text: &str) -> Vec<(usize, String)> {
         regex::Regex::new(concat!(
             r"(?i)(?:(?P<y>[0-9]{4})-(?P<m>[0-9]{2})-(?P<d>[0-9]{2})|(?P<day>[0-9]{1,2})(?:",
             r"[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}(?P<month>[0-9]{1,2})[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}|",
-            r"(?:er|ᵉʳ)?[\p{Zs}]+(?P<name>[a-zéûô]+)[\p{Zs}]+)(?P<year>[0-9]{4}))",
+            r"(?:er|ᵉʳ)?[\p{Zs}]+(?P<name>[a-zéûô]+)\.?[\p{Zs}]+|",
+            r"[\p{Zs}](?P<spaced>[0-9]{2})[\p{Zs}])(?P<year>[0-9]{4}))",
         ))
         .expect("fixed pattern")
     });
@@ -593,10 +594,17 @@ fn residual_dates(text: &str) -> Vec<(usize, String)> {
     FULL.captures_iter(text)
         .filter_map(|c| {
             let number = |name: &str| c.name(name).and_then(|v| v.as_str().parse::<u32>().ok());
-            let month = number("m").or_else(|| number("month")).or_else(|| {
+            let month = number("m").or_else(|| number("month")).or_else(|| number("spaced")).or_else(|| {
                 let name = c.name("name")?.as_str().to_lowercase();
                 let name = match name.as_str() {
-                    "fevrier" => "février",
+                    "fevrier" | "févr" | "fevr" => "février",
+                    "janv" => "janvier",
+                    "avr" => "avril",
+                    "juil" => "juillet",
+                    "sept" => "septembre",
+                    "oct" => "octobre",
+                    "nov" => "novembre",
+                    "déc" | "dec" => "décembre",
                     "aout" => "août",
                     "decembre" => "décembre",
                     other => other,

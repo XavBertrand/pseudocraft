@@ -24,7 +24,7 @@ mod variants;
 pub(in crate::txt) use admission::Status;
 pub use admission::addable_occurrence;
 pub use clear::ClearReason;
-pub(in crate::txt) use standard_policy::accented;
+pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};
 pub use standard_policy::{ValueKind, ValueSlot};
 pub use decisions::{Decision, KeyId, NameDecision};
 pub(in crate::txt) use occurrences::find;

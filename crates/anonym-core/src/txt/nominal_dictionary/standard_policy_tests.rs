@@ -461,3 +461,137 @@ fn an_address_survives_line_breaks_and_abbreviated_titles() {
         gone(&export(&mut session(), text, &[]).output, &[hidden]);
     }
 }
+
+/// Questions, and replaced birth dates as written.
+fn born(text: &str) -> (usize, Vec<String>) {
+    let session = session();
+    let report = inspected(&session, text, &[]);
+    let (standard, _) =
+        super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+    let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+    let replaced = plan
+        .values
+        .iter()
+        .filter(|v| v.kind == crate::txt::nominal_dictionary::ValueKind::BirthDate)
+        .map(|v| text[v.span.start..v.span.end].to_owned())
+        .collect();
+    (standard.identifier_reviews().len(), replaced)
+}
+
+#[test]
+fn a_date_after_a_birth_word_is_never_left_in_silence() {
+    for text in [
+        "Enfant né prématurément le 3 mars 1981.\n",
+        "Il est né de cette union le 3 mars 1981.\n",
+        "Elle est née de parents divorcés le 3 mars 1981.\n",
+        "Elle est née sous X le 3 mars 1981.\n",
+        "Il est né courant mars 1981.\n",
+        "Il est né dans la nuit du 3 mars 1981.\n",
+        "Il est venu au monde le 3 mars 1981.\n",
+        "Il a vu le jour le 3 mars 1981.\n",
+        "La naissance de Lou, le 3 mars 1981.\n",
+        "Natif de Quimper, le 3 mars 1981.\n",
+        "Son anniversaire tombe le 3 mars 1981.\n",
+    ] {
+        assert_eq!(born(text), (1, vec![]), "{text}");
+    }
+    let twice = "Née sous X le 3 mars 1981. Née sous X le 3 mars 1981.\n";
+    let session = session();
+    let report = inspected(&session, twice, &[]);
+    let plan = inspect_names(twice.as_bytes(), &report, &[]).unwrap();
+    assert_eq!(plan.value_questions, 1);
+    let out = export(&mut self::session(), "Il a vu le jour le 3 mars 1981.\n", &[]);
+    gone(&out.output, &["le 3 mars 1981"]);
+}
+
+#[test]
+fn a_questioned_date_with_a_model_label_can_still_be_exported() {
+    let out = export(
+        &mut session(),
+        "Il a vu le jour le 3 mars 1981.\n",
+        &[("3 mars 1981", "date_of_birth")],
+    );
+    assert_eq!(out.questions, 1);
+    gone(&out.output, &["le 3 mars 1981"]);
+}
+
+#[test]
+fn another_verb_or_a_non_human_subject_sets_a_date_aside_unchanged() {
+    for text in [
+        "Alice Daubrel, née Quermel, mariée le 12/06/2005.\n",
+        "Le premier-né fêté le 9 avril 2018.\n",
+        "Un litige né le 12 mars 2019 oppose les parties.\n",
+        "La dette est née le 12 mars 2019.\n",
+        "Née à Quimper, elle travaille depuis 2019.\n",
+        "Il est né à Quimper et a déménagé en 2019.\n",
+    ] {
+        assert_eq!(born(text), (0, vec![]), "{text}");
+        let out = export(&mut session(), text, &[]).output;
+        let date = text.trim_end().trim_end_matches('.');
+        let date = &date[date.rfind("20").unwrap() - 6..];
+        kept(&out, &[date]);
+    }
+}
+
+#[test]
+fn a_date_born_of_an_unknown_subject_is_asked_not_changed() {
+    for text in [
+        "Une association née à Quimper le 3 mars 2019.\n",
+        "Le projet, une structure née le 3 mars 2019.\n",
+        "Une relation née le 3 mars 2019.\n",
+    ] {
+        assert_eq!(born(text), (1, vec![]), "{text}");
+    }
+    for text in [
+        "Lou Daubrel né le 3 mars 1981.\n",
+        "Mme Rose, née le 3 mars 1981.\n",
+        "Elle est née le 3 mars 1981.\n",
+        "Son fils né le 3 mars 1981.\n",
+        "L'enfant qui est né le 3 mars 1981.\n",
+        "Le mineur (né le 3 mars 1981).\n",
+        "- né le 3 mars 1981\n",
+    ] {
+        assert_eq!(born(text), (0, vec!["3 mars 1981".to_owned()]), "{text}");
+    }
+}
+
+#[test]
+fn abbreviated_short_and_spaced_birth_dates_are_replaced_when_unambiguous() {
+    for (text, date) in [
+        ("Né le 3 sept. 1981.\n", "3 sept. 1981"),
+        ("Né le 3 janv 1981.\n", "3 janv 1981"),
+        ("Né le 03 03 1981.\n", "03 03 1981"),
+        ("Né le 3/3/81.\n", "3/3/81"),
+    ] {
+        assert_eq!(born(text), (0, vec![date.to_owned()]), "{text}");
+        gone(&export(&mut session(), text, &[]).output, &[date]);
+    }
+    assert_eq!(born("Né le 3/3/12.\n"), (1, vec![]));
+    assert_eq!(born("Né en mars 1981.\n"), (1, vec![]));
+}
+
+#[test]
+fn abbreviated_ways_spaced_postcodes_and_residences_are_addresses() {
+    for (text, hidden) in [
+        ("Demeurant 12 r. des Peupliers 29000 Quimper.\n", "Peupliers"),
+        ("Demeurant 12 av. Varnel 29000 Quimper.\n", "Varnel"),
+        ("Demeurant 12 ch. des Peupliers 29000 Quimper.\n", "Peupliers"),
+        ("Adresse : 12 ZA des Peupliers 29000 Quimper.\n", "Peupliers"),
+        ("Demeurant lieu-dit Kerzello 29000 Quimper.\n", "Kerzello"),
+        ("Demeurant hameau de Kerzello, 29000 Quimper.\n", "Kerzello"),
+        ("Résidence Les Peupliers, bât. B, 29000 Quimper.\n", "Peupliers"),
+        ("Demeurant 12 rue des Peupliers 29 000 Quimper.\n", "29 000"),
+        ("Elle habite Quimper.\n", "Quimper"),
+        ("Ils vivent à Quimper.\n", "Quimper"),
+        ("Il réside à Quimper.\n", "Quimper"),
+        ("Un appartement situé à Quimper.\n", "Quimper"),
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &[hidden]);
+    }
+    for text in [
+        "Selon l'article R. 142 du code, la demande suit.\n",
+        "La résidence habituelle est fixée chez la mère.\n",
+    ] {
+        kept(&export(&mut session(), text, &[]).output, &[text.trim_end()]);
+    }
+}

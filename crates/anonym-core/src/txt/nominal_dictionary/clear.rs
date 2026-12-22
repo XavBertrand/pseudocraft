@@ -17,6 +17,10 @@ pub enum ClearReason {
     OrdinaryWords,
     PublicNumber,
     Geography,
+    /// A date the model calls a birth date, after no birth word.
+    ModelBirthLabel,
+    /// A date after a birth word which explicitly belongs to something else.
+    NotABirthDate,
 }
 
 const ABBREVIATIONS: &str = include_str!("../../../data/places/abbreviations.tsv");
