@@ -1,18 +1,35 @@
+alsace
+aquitaine
+auvergne
 auvergne-rhône-alpes
+basse-normandie
+bourgogne
 bourgogne-franche-comté
 bretagne
+centre
 centre-val de loire
+champagne-ardenne
 corse
+franche-comté
 grand est
 guadeloupe
 guyane
+haute-normandie
 hauts-de-france
 la réunion
+languedoc-roussillon
+limousin
+lorraine
 martinique
 mayotte
+midi-pyrénées
+nord-pas-de-calais
 normandie
 nouvelle-aquitaine
 occitanie
 pays de la loire
+picardie
+poitou-charentes
 provence-alpes-côte d'azur
+rhône-alpes
 île-de-france

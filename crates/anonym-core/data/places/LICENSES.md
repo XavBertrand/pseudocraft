@@ -8,6 +8,10 @@ Source : **Insee, Code officiel géographique au 1er janvier 2026**.
 <https://www.insee.fr/fr/information/8740222>
 
 Licence : **Licence Ouverte / Open Licence 2.0** (Etalab).
+
+Les anciennes régions (avant les fusions de 2016), ajoutées à `regions.txt`,
+viennent du **Code officiel géographique au 1er janvier 2015** (Insee, même
+statut de réutilisation des données publiques de l'Insee).
 <https://www.etalab.gouv.fr/licence-ouverte-open-licence/>
 
 Modifications : seuls les libellés sont conservés (et le code pour les
