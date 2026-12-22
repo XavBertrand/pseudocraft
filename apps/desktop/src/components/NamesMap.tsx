@@ -56,11 +56,18 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
   const bases = names.names.filter(entry => entry.attachedTo === undefined && !entry.added);
   // One decision per name: a new one replaces the earlier one, which the native
   // side would refuse to stack. A rejected name keeps no attachment to it.
-  const subject = (action: NameAction) => action.action === "add_name" ? undefined
-    : action.action === "attach" ? action.variant : action.key;
+  const subject = (action: NameAction) => action.action === "attach" ? action.variant
+    : "key" in action ? action.key : undefined;
   const decide = (action: NameAction) => onDecide([...actions.filter(earlier => subject(action) === undefined
     || subject(earlier) !== subject(action)
       && !(action.action === "not_a_name" && earlier.action === "attach" && earlier.base === action.key)), action]);
+  /** The value a choice was taken on, as one of the lists still shows it. */
+  const valueAt = (start: number) => [...names.replaced ?? [], ...names.kept ?? []]
+    .find(value => value.occurrences.some(span => span.start === start))?.original;
+  const valueChoice = (start: number, fr: string, en: string) => {
+    const value = valueAt(start);
+    return value === undefined ? tr(fr, en) : tr(`« ${value} » : ${fr.toLowerCase()}`, `“${value}”: ${en.toLowerCase()}`);
+  };
   const describe = (action: NameAction) => {
     switch (action.action) {
       case "is_name": return tr(`« ${label(action.key)} » est un nom`, `“${label(action.key)}” is a name`);
@@ -69,6 +76,10 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
       case "attach": return tr(`« ${action.variant} » rattaché à « ${label(action.base)} »`,
         `“${action.variant}” attached to “${label(action.base)}”`);
       case "add_name": return tr("Nom ajouté dans le texte", "Name added in the text");
+      case "keep_value": return valueChoice(action.start, "Laissé en clair", "Left in clear");
+      case "replace_kept": return valueChoice(action.start, "Remplacé", "Replaced");
+      case "declare_place": return valueChoice(action.start, "Déclaré comme lieu", "Declared a place");
+      case "declare_organization": return valueChoice(action.start, "Déclaré comme organisme", "Declared an organization");
     }
   };
   const sorted = sortCandidates(names.candidates);
@@ -82,7 +93,11 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
             {" · "}{candidate.occurrences.length} occurrence(s)</span>{" "}
           {(candidate.attach !== false || candidate.add) && <button type="button" className="button" disabled={busy}
             onClick={() => decide(candidate.attach === false ? { action: "add_name", ...candidate.add! }
-              : { action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>}
+              : { action: "is_name", key: candidate.key })}>{tr("C’est une personne", "It is a person")}</button>}{" "}
+          <button type="button" className="button" disabled={busy}
+            onClick={() => decide({ action: "declare_place", ...candidate.occurrences[0] })}>{tr("C’est un lieu", "It is a place")}</button>{" "}
+          <button type="button" className="button" disabled={busy}
+            onClick={() => decide({ action: "declare_organization", ...candidate.occurrences[0] })}>{tr("C’est un organisme", "It is an organization")}</button>
           {candidate.attach !== false && bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}
             <select value={base} disabled={busy} aria-label={tr(`Rattacher « ${candidate.surface} » à`, `Attach “${candidate.surface}” to`)}
               onChange={event => setAttaching({ ...attaching, [candidate.key]: event.currentTarget.value })}>
@@ -140,7 +155,7 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
       <tbody>{names.names.map(row)}</tbody>
     </table>}
     {actions.length > 0 && <div aria-label={tr("Décisions sur les noms", "Name decisions")}>
-      <h3>{tr("Décisions sur les noms", "Name decisions")}</h3>
+      <h3>{tr("Décisions", "Decisions")}</h3>
       <ol>{actions.map((action, index) => <li key={index}>{describe(action)}{" "}
         <button type="button" className="text-button" disabled={busy}
           onClick={() => onDecide(actions.filter((_, i) => i !== index))}>{tr("Annuler", "Undo")}</button></li>)}</ol>

@@ -7,6 +7,7 @@ import { eligibleReviewEffort } from "./reviewEffort";
 import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGroupBlock } from "./groupEligibility";
 import { ReviewSplit } from "./ReviewSplit";
 import { NamesMap } from "./NamesMap";
+import { ValueSections, type ValueQuestion } from "./ValueSections";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import { useReviewAssistance } from "../hooks/useReviewAssistance";
@@ -258,6 +259,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [namesBusy, setNamesBusy] = useState(false);
   const [droppedDecisions, setDroppedDecisions] = useState(0);
   const [namesError, setNamesError] = useState<string | null>(null);
+  const [namesErrorFrom, setNamesErrorFrom] = useState<"names" | "values">("names");
   const busy = workBusy || suggesting || namesBusy;
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
@@ -306,6 +308,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
   const hybridReview = draft.lexicalScopes !== undefined;
   const namesReview = draft.names !== undefined;
+  const shownToken = useRef(draft.token);
+  shownToken.current = draft.token;
   /** Hybrid and names reviews answer each question where it stands: no identity-map actions. */
   const localReview = hybridReview || namesReview;
   const lexicalScopes = draft.lexicalScopes ?? [];
@@ -474,14 +478,35 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setIndex(undefined);
     setGroupConfirm(null);
   }
-  async function decideNames(nameDecisions: NameAction[]) {
+  /** Questions about other information, as the grouped sections show them. */
+  const valueQuestions: ValueQuestion[] = namesReview ? occurrences.map(item => ({
+    index: item.index, category: item.category, start: item.start, end: item.end, canKeep: keepable(item),
+    original: draft.text.slice(offsets.units[item.start], offsets.units[item.end]),
+    answer: !decisions[item.index] ? undefined : decisions[item.index]!.action === "keep" ? "keep" : "replace",
+  })) : [];
+  /** One local update for every question of a line. */
+  function answerQuestions(indices: number[], answer: "replace" | "keep" | null) {
+    if (busy) return;
+    const next = { ...explicitDecisions };
+    for (const item of occurrences.filter(item => indices.includes(item.index))) {
+      if (answer === null) delete next[item.index];
+      else next[item.index] = answer === "keep" ? { action: "keep" } : proposal(item);
+    }
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  async function decideNames(nameDecisions: NameAction[], from: "names" | "values" = "names") {
     if (!onDecideNames || namesBusy) return;
+    setNamesErrorFrom(from);
+    const asked = draft.token;
     setNamesBusy(true);
     setNamesError(null);
     setAliasError(null);
     try {
       const result = await onDecideNames(nameDecisions,
         (draft.identifierReviews ?? []).map((_, i) => decisions[i] ?? { action: "automatic" as const }));
+      // A reply about a review which is no longer shown is dropped.
+      if (shownToken.current !== asked) return;
       // The reply is the whole truth: answers are replaced, never merged.
       setDecisions(Object.fromEntries(result.decisions.flatMap((decision, i) =>
         decision.action === "automatic" ? [] : [[i, decision as ReviewDecision]])));
@@ -1858,8 +1883,14 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           </li>)}</ul>
         </section>}
         {!approved && draft.names && <NamesMap names={draft.names} actions={draft.nameDecisions ?? []}
-          droppedDecisions={droppedDecisions} busy={busy} english={language === "en"} error={namesError}
+          droppedDecisions={droppedDecisions} busy={busy} english={language === "en"}
+          error={namesErrorFrom === "names" ? namesError : null}
           onDecide={actions => void decideNames(actions)} />}
+        {!approved && draft.names && <ValueSections names={draft.names} actions={draft.nameDecisions ?? []}
+          questions={valueQuestions} busy={busy} english={language === "en"} categories={copy.categories}
+          error={namesErrorFrom === "values" ? namesError : null}
+          onAnswer={answerQuestions} onDecide={actions => void decideNames(actions, "values")}
+          excerpt={span => <Excerpt text={draft.text} start={offsets.units[span.start]} end={offsets.units[span.end]} />} />}
         {!approved && lexicalScopes.length > 0 && <section className="review-frame review-meta" aria-label={tr("Groupes lexicaux CP4", "CP4 lexical groups")}>
           <h2>{tr("Groupes lexicaux CP4", "CP4 lexical groups")}</h2>
           <p>{tr("Ces choix n’attribuent aucun titulaire. Les protections sont vérifiées avant tout export.",

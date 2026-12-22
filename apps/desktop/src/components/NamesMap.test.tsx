@@ -85,7 +85,7 @@ it("shows the model's people and close spellings first and folds the rest behind
   const others = within(screen.getByRole("list", { name: "Autres mots" })).getAllByRole("listitem");
   expect(others.map(item => item.querySelector("strong")?.textContent)).toEqual(["Procureur", "Brumelle", "Cormin"]);
   expect(screen.getByRole("button", { name: "Masquer les autres mots" }).getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(within(others[0]).getByRole("button", { name: "C’est un nom" }));
+  fireEvent.click(within(others[0]).getByRole("button", { name: "C’est une personne" }));
   expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "is_name", key: "procureur" }]);
   fireEvent.click(screen.getByRole("button", { name: "Masquer les autres mots" }));
   expect(screen.queryByText("Brumelle")).toBeNull();
@@ -356,9 +356,11 @@ it("offers on a candidate only what the native flags declare", () => {
   ] } });
   const [brumelle, preneur] = screen.getAllByRole("listitem");
   expect(within(brumelle).queryByRole("combobox")).toBeNull();
-  expect(within(preneur).queryByRole("button")).toBeNull();
+  expect(within(preneur).queryByRole("button", { name: "C’est une personne" })).toBeNull();
+  // A place or an organization is declared on the written word itself.
+  expect(within(preneur).getByRole("button", { name: "C’est un lieu" })).toBeTruthy();
   expect(within(preneur).queryByRole("combobox")).toBeNull();
-  fireEvent.click(within(brumelle).getByRole("button", { name: "C’est un nom" }));
+  fireEvent.click(within(brumelle).getByRole("button", { name: "C’est une personne" }));
   expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "add_name", start: 10, end: 15 }]);
 });
 

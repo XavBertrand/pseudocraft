@@ -335,3 +335,10 @@ dialog p { margin: 7px 0 17px; overflow-wrap: anywhere; }
 .names-map .names-ask, .names-map .names-error { font-weight: 650; color: var(--review-warning, #8a4b00); }
 .names-map .names-gaps { padding-left: 1.1rem; }
 .names-map .names-attach-note { display: block; }
+
+.value-sections details { margin: .35rem 0; }
+.value-sections summary { font-weight: 650; cursor: pointer; }
+.value-sections ul { padding-left: 1.1rem; }
+.value-sections li { margin: .25rem 0; }
+.value-sections .value-original { text-align: left; }
+.value-sections .value-excerpt { display: block; }

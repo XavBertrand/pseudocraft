@@ -207,7 +207,8 @@ export interface LexicalChoice { scope: number; action: "given" | "surname" | "p
 export type NameAction =
   | { action: "is_name" | "not_a_name" | "detach"; key: string }
   | { action: "add_name"; start: number; end: number }
-  | { action: "attach"; variant: string; base: string };
+  | { action: "attach"; variant: string; base: string }
+  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number };
 
 export interface NameEntry {
   key: string;
@@ -237,7 +238,34 @@ export interface NameCandidate {
   add?: { start: number; end: number };
 }
 
-export interface NameMap { names: NameEntry[]; candidates: NameCandidate[]; revision: string; }
+/** An information other than a name which the export replaces. */
+export interface ReplacedValue {
+  kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
+    | "department" | "department_code" | "organization" | "masked";
+  original: string;
+  replacement: string;
+  occurrences: { start: number; end: number }[];
+  canKeep: boolean;
+}
+
+/** A value left in clear without a question, with its reason. */
+export interface KeptValue {
+  original: string;
+  reason: "model_birth_label" | "not_a_birth_date" | "temporal" | "ordinary_words"
+    | "public_number" | "geography" | "user_kept";
+  occurrences: { start: number; end: number }[];
+  canReplace: boolean;
+}
+
+export interface NameMap {
+  names: NameEntry[];
+  candidates: NameCandidate[];
+  replaced?: ReplacedValue[];
+  kept?: KeptValue[];
+  /** Indices of standard questions about one same value: one answer each. */
+  questionGroups?: number[][];
+  revision: string;
+}
 
 /** Response of `decide_txt_names`: both views are recomputed together. */
 export interface NameDecisionResult {
