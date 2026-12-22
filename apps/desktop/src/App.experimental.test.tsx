@@ -2517,6 +2517,10 @@ describe("Rust-proposed identity groups in the production review map", () => {
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+    // The first preparation re-keys the proposal cards: a card opened before it
+    // lands closes again, so wait until it is applied.
+    await waitFor(() => expect(service.prepareReview).toHaveBeenCalled());
+    await act(async () => { await vi.mocked(service.prepareReview!).mock.results[0].value; });
     fireEvent.click(await map.findByRole("button", { name: /^Groupe à vérifier/ }));
     await map.findByText("Agnès Martin");
     fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
