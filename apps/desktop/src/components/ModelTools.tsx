@@ -131,6 +131,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
       <h3>{c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}</h3>
       {nemoSelected && usedDevice(model.nemo_inference_device)}
       <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
+      {!technical && c11Selected && model.nemo.state === "failed" && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>.</p>}
       {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
       {!c11Selected && <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
         onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>}

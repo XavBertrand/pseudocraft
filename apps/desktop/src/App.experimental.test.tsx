@@ -1306,6 +1306,18 @@ describe("persistent TXT desktop workspace", () => {
     expect(button("Créer un dossier")).toBeTruthy();
   });
 
+  it("tells a first start where the C11 pack goes, which has no installation action", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
+        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } });
+    renderBackend(service);
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    expect(screen.getByText(".pseudocraft/models/gliner25-c11/v1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+  });
+
   it("does not replace existing cases or a pending recovery with the welcome screen", async () => {
     for (const startup of [{ cases: [first], issues: [] }, { cases: [], issues: [{ operationId: "x", error: "intervention_required" as const }] }]) {
       const service = backend();
