@@ -516,15 +516,17 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       : actual || !onPrepare && (proposal || target || status === "automatic") ? "active" : "unavailable";
     mapRows.push({ key, span: { start, end }, category, target, unassigned: detached,
       status: target && mappingBySpan.has(key) ? "confirmed" : status,
-      canLink: groupable(category) && status !== "excluded"
+      // A names review takes only standard answers and name actions: no row offers
+      // an identity attachment, reclassification, merge, exclusion or removal.
+      canLink: !namesReview && groupable(category) && status !== "excluded"
         && !(status === "pending" && "reason" in item && item.reason === "identifier"),
       mergedFragments: "fragments" in item,
-      canMergeFragments: editable && status !== "excluded" && category === "person",
-      canReclassify: editable && status !== "excluded",
-      canExclude: status === "automatic" && draft.entities.some(entity => spanKey(entity) === key && entity.mayExclude !== false),
-      canRestore: status === "excluded" && (draft.entities.some(entity => spanKey(entity) === key)
+      canMergeFragments: !namesReview && editable && status !== "excluded" && category === "person",
+      canReclassify: !namesReview && editable && status !== "excluded",
+      canExclude: !namesReview && status === "automatic" && draft.entities.some(entity => spanKey(entity) === key && entity.mayExclude !== false),
+      canRestore: !namesReview && status === "excluded" && (draft.entities.some(entity => spanKey(entity) === key)
         || occurrences.some(review => spanKey(review) === key && decisions[review.index]?.action === "exclude_false_positive")),
-      canRemove: added.some(entry => spanKey(entry) === key) || "fragments" in item,
+      canRemove: !namesReview && (added.some(entry => spanKey(entry) === key) || "fragments" in item),
       decision: "reason" in item,
       canMaskPending: "reason" in item && (item as PendingOccurrence).canMaskAmbiguousPerson === true,
       canExcludePending: "reason" in item && (item as PendingOccurrence).canExcludeAsFalsePositive === true,

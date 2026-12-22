@@ -235,3 +235,55 @@ it("moves focus to the decision shown in line by the identity map when « Décis
   expect(inline!.tagName).not.toBe("SECTION"); // the identity map's own in-line group, not the card
   await waitFor(() => expect(document.activeElement).toBe(inline));
 });
+
+/** A names draft with one automatic phone row and standard questions, as the desktop sends it. */
+function phoneDraft() {
+  const body = "Tél : 09.12.34.56.78. Service 3919. Service 4521.";
+  const at = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length });
+  const phone = { index: 0, ...at("09.12.34.56.78"), category: "phone_number" as const, source: "rule" as const, group: 0, pseudonym: "00.25.26.80.88" };
+  const questions = ["3919", "4521"].map(word => ({ ...at(word), category: "sensitive_data" as const, reason: "identifier" as const, candidates: [] }));
+  const replacement = { ...at("09.12.34.56.78"), category: "phone_number" as const, replacement: "00.25.26.80.88" };
+  // The preparation also returns the replacement of each answered question.
+  const answered = ["3919", "4521"].map((word, i) => ({ ...at(word), category: "sensitive_data" as const, replacement: `${7000 + i}` }));
+  const draft = { ...reviewWith({ ...map, names: [] }), text: body, entities: [phone], identifierReviews: questions };
+  return { draft, replacement, answered, questions };
+}
+
+it("never leaves an automatic row without a replacement once every question is answered through the screen", async () => {
+  const { draft, replacement, answered } = phoneDraft();
+  const onPrepare = vi.fn(async (edits: { decisions?: { action: string }[] }): Promise<{ prepared: { stamp: string; replacements: (typeof replacement | typeof answered[number])[] } }> => {
+    if (edits.decisions?.some(item => item.action === "automatic")) throw "review_required";
+    return { prepared: { stamp: "s", replacements: [replacement, ...answered] } };
+  });
+  render(<ReviewWorkspace {...props} draft={draft} onPrepare={onPrepare as never} />);
+  for (let left = 2; left > 0; left--) {
+    fireEvent.click(screen.getByRole("button", { name: `Décisions (${left})` }));
+    const card = document.getElementById("review-inline-decision")!;
+    const action = within(card).getAllByRole("button").find(button => /Remplacer/.test(button.textContent ?? ""))!;
+    fireEvent.click(action);
+    await waitFor(() => expect(onPrepare).toHaveBeenCalled());
+  }
+  await waitFor(() => expect(onPrepare.mock.lastCall![0].decisions).toEqual([{ action: "substitute" }, { action: "substitute" }]));
+  await waitFor(() => expect(screen.queryByText(/Aucune substitution disponible/)).toBeNull());
+  expect(screen.queryByText(/Remplacement non vérifié/)).toBeNull();
+  expect(screen.getAllByText("00.25.26.80.88").length).toBeGreaterThan(0);
+});
+
+it("offers no identity attachment, reclassification or exclusion on an automatic row of a names review", async () => {
+  const { draft, replacement } = phoneDraft();
+  render(<ReviewWorkspace {...props} draft={{ ...draft, identifierReviews: [] }}
+    onPrepare={vi.fn(async () => ({ prepared: { stamp: "s", replacements: [replacement] } })) as never} />);
+  const region = screen.getByRole("region", { name: "Carte des identités" });
+  const row = await waitFor(() => {
+    const found = region.querySelector<HTMLButtonElement>("button.identity-map-mention");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  // The row is not a selection target: nothing can be attached, merged or moved.
+  expect(row.getAttribute("aria-pressed")).toBeNull();
+  fireEvent.click(row);
+  for (const label of [/Associer à une identité existante/, /Créer une nouvelle identité/, /Modifier la catégorie/, /Écarter/, /Exclure/, /Fusionner/]) {
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: label })).toBeNull();
+  }
+});
