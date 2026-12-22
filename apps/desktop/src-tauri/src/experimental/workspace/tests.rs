@@ -2644,6 +2644,11 @@ mod names_dictionary {
                 .clone()
         };
         assert!(refused(&workspace).is_null());
+        let bytes = workspace
+            .review_diagnostic(&selection, &opened.token, false)
+            .unwrap();
+        let diagnostic: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(diagnostic["timings"]["namesPlanMs"].is_u64());
         let unanswered = ReviewEdits {
             decisions: vec![ReviewDecision::Automatic; 2],
             ..Default::default()

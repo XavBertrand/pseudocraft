@@ -497,6 +497,8 @@ struct ReviewOperation {
     // Geometry-free choices for the currently approved preview only.
     approved_diagnostic: Option<review_diagnostic::ApprovedDiagnostic>,
     last_refused_preparation: Option<RefusedPreparation>,
+    /// Duration of the name plan computed when the review opened.
+    names_plan_ms: Option<u64>,
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
     legacy_basis: Option<ReviewBasis>,
@@ -772,12 +774,16 @@ impl Workspace {
         } else { None };
         #[cfg(not(feature = "lexical-temporal-hybrid"))]
         let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+        let mut names_plan_ms = None;
         #[cfg(feature = "names-dictionary")]
         let (hybrid_review, name_map) = if draft.is_names() {
+            let started = std::time::Instant::now();
             let review = self
                 .store()?
                 .names_review(&draft, &[])
                 .map_err(|error| failed(ReviewStage::NamesReview, error))?;
+            names_plan_ms = u64::try_from(started.elapsed().as_millis()).ok();
             (Some((review.standard, review.plan)), Some(review.map))
         } else {
             (hybrid_review, None)
@@ -818,6 +824,7 @@ impl Workspace {
             approved: None,
             approved_diagnostic: None,
             last_refused_preparation: None,
+            names_plan_ms,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             legacy_basis,
@@ -973,6 +980,7 @@ impl Workspace {
             approved: None,
             approved_diagnostic: None,
             last_refused_preparation: None,
+            names_plan_ms: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),

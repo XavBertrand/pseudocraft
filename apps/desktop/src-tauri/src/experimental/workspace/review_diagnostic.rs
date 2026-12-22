@@ -360,8 +360,39 @@ impl Workspace {
                     serde_json::to_value(refused).map_err(|_| Error::Integrity)?,
                 );
         }
+        #[cfg(feature = "s2-portable")]
+        let c11_timings = operation
+            .draft
+            .c11_review_evidence()
+            .and_then(|ledger| ledger.timings)
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|_| Error::Integrity)?;
+        #[cfg(not(feature = "s2-portable"))]
+        let c11_timings = None;
+        if let Some(timings) = timings_view(c11_timings, operation.names_plan_ms) {
+            value
+                .as_object_mut()
+                .ok_or(Error::Integrity)?
+                .insert("timings".to_owned(), timings);
+        }
         serde_json::to_vec_pretty(&value).map_err(|_| Error::Integrity)
     }
+}
+
+/// Stage durations and the thread count: numbers only.
+fn timings_view(
+    c11: Option<serde_json::Value>,
+    names_plan_ms: Option<u64>,
+) -> Option<serde_json::Value> {
+    let mut view = match c11 {
+        Some(serde_json::Value::Object(fields)) => fields,
+        _ => serde_json::Map::new(),
+    };
+    if let Some(milliseconds) = names_plan_ms {
+        view.insert("namesPlanMs".to_owned(), milliseconds.into());
+    }
+    (!view.is_empty()).then(|| serde_json::Value::Object(view))
 }
 
 pub(in crate::experimental) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {

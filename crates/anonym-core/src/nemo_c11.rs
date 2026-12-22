@@ -2,7 +2,7 @@
 //! This feature has no LLM dependency and can be verified independently.
 use crate::{
     c11_trace::{
-        C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, NominalCollector, NominalProjectionCensus,
+        C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, C11Timings, NominalCollector, NominalProjectionCensus,
         NominalWindow, NominalWindowCardinality,
     },
     inference::{
@@ -21,6 +21,7 @@ use std::{
     ops::ControlFlow,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
 #[path = "nemo_c11_parallel.rs"]
@@ -50,9 +51,20 @@ pub(crate) fn analyze(
 ) -> Result<C11Result, C11Failure> {
     let (raw, nominal, total) =
         observe_decoded(source, graph_dir, ort_library, cancel, None, &mut progress)?;
-    let result = finalize_observed(source, &raw, total, Some(&nominal))?;
+    let started = Instant::now();
+    let mut result = finalize_observed(source, &raw, total, Some(&nominal))?;
+    if let Some(ledger) = &mut result.2 {
+        ledger.timings = Some(C11Timings {
+            s2_ms: milliseconds(started),
+            ..nominal.timings
+        });
+    }
     check_cancel(cancel)?;
     Ok(result)
+}
+
+fn milliseconds(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), C11Failure> {
@@ -84,11 +96,17 @@ pub(crate) fn observe_decoded(
         return Err(C11Failure::InvalidInput);
     }
     progress(event(NemoStage::Preparing, 0, None, None));
+    let started = Instant::now();
     initialize_pinned_runtime(ort_library).map_err(|_| C11Failure::OrtInitialization)?;
     let runtime = BoundaryRuntime::from_initialized_path(graph_dir)
         .map_err(|_| C11Failure::ModelUnavailable)?;
     let labels: Vec<String> = serde_json::from_str(include_str!("nemo_s2_labels.json"))
         .map_err(|_| C11Failure::InvalidInput)?;
+    let mut timings = C11Timings {
+        model_load_ms: milliseconds(started),
+        ..Default::default()
+    };
+    let started = Instant::now();
     let doc = [source.to_owned()];
     let available = parallel::available();
     let mut selected = None;
@@ -123,10 +141,14 @@ pub(crate) fn observe_decoded(
         return Err(C11Failure::CandidateContract);
     };
     let total = windows.len();
-    let (raw, nominal) = observe_windows(
+    timings.window_check_ms = milliseconds(started);
+    timings.windows = total;
+    timings.threads = parallel::thread_count(threads, available, total);
+    let started = Instant::now();
+    let (raw, mut nominal) = observe_windows(
         source,
         &windows,
-        parallel::thread_count(threads, available, total),
+        timings.threads,
         cancel,
         |done| {
             progress(event(
@@ -144,6 +166,8 @@ pub(crate) fn observe_decoded(
                 .map_err(|_| C11Failure::OrtExecution)
         },
     )?;
+    timings.inference_ms = milliseconds(started);
+    nominal.timings = timings;
     Ok((raw, nominal, total))
 }
 
@@ -608,6 +632,9 @@ mod tests {
                 .collect();
             (rows, nominal.finish(&EntityMap::new()))
         };
+        let result = analyze(&text, &graph, &ort, &AtomicBool::new(false), |_| {}).unwrap();
+        let timings = result.2.and_then(|ledger| ledger.timings).expect("stage durations");
+        println!("C11 {}", serde_json::to_string(&timings).unwrap());
         let one = run(Some(1));
         assert!(!one.0.is_empty());
         for threads in [None, Some(2), Some(8)] {

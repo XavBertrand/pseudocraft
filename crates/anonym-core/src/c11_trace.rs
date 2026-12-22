@@ -235,9 +235,24 @@ impl NominalProjectionCensus {
     }
 }
 
+/// Stage durations of one C11 analysis: numbers only, nothing from the document.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct C11Timings {
+    pub model_load_ms: u64,
+    pub window_check_ms: u64,
+    pub inference_ms: u64,
+    pub s2_ms: u64,
+    pub threads: usize,
+    pub windows: usize,
+}
+
 /// Opt-in local serialization only. Even offsets and scores may be sensitive.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct C11NominalLedger {
+    /// Set by a live analysis; a replayed or collected ledger has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<C11Timings>,
     pub schema: u8,
     pub window_count: usize,
     pub observations: usize,
@@ -281,6 +296,8 @@ pub(crate) struct NominalCollector {
     observations: usize,
     invalid: usize,
     truncated: bool,
+    /// Stages measured while collecting, for the live analysis to report.
+    pub(crate) timings: C11Timings,
 }
 
 impl NominalCollector {
@@ -292,6 +309,7 @@ impl NominalCollector {
             observations: 0,
             invalid: 0,
             truncated: false,
+            timings: C11Timings::default(),
         }
     }
 
@@ -382,6 +400,7 @@ impl NominalCollector {
             })
             .collect();
         C11NominalLedger {
+            timings: None,
             schema: 2,
             reconstruction_events: Vec::new(),
             reconstruction_events_truncated: false,
@@ -400,6 +419,25 @@ impl NominalCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ledger_carries_durations_only_when_a_live_analysis_sets_them() {
+        let mut ledger = NominalCollector::new(3).finish(&EntityMap::new());
+        assert!(!serde_json::to_string(&ledger).unwrap().contains("timings"));
+        ledger.timings = Some(C11Timings {
+            model_load_ms: 1,
+            window_check_ms: 2,
+            inference_ms: 3,
+            s2_ms: 4,
+            threads: 5,
+            windows: 6,
+        });
+        assert_eq!(
+            serde_json::to_value(&ledger).unwrap()["timings"],
+            serde_json::json!({"modelLoadMs": 1, "windowCheckMs": 2, "inferenceMs": 3,
+                "s2Ms": 4, "threads": 5, "windows": 6})
+        );
+    }
 
     #[test]
     fn uncapped_stage_censuses_partition_decoded_candidates_without_asserting_truth() {
