@@ -2,8 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import "../src/style.css";
 import "../src/desk.css";
-import { applyTheme, readTheme } from "../src/lib/theme";
-import type { BackendConnection, CaseReview, CaseView, DocumentRecord, NameAction, NameMap, ReviewDraft } from "../src/types/workspace";
+import type { BackendConnection, CaseReview, ImportProgress, CaseView, DocumentRecord, NameAction, NameMap, ReviewDraft } from "../src/types/workspace";
 
 const lastUsedAt = Date.parse("2026-12-03T14:30:00");
 const cases = ["Atelier Boréal", "Rivages · pièces sociales", "Dossier annuel fictif"].map((name,i)=>({name,id:String(i),activeRevision:"fixture",lastUsedAt}));
@@ -60,16 +59,23 @@ const namesDraft = (actions: NameAction[]): ReviewDraft => ({token:"preview", fi
   entities:[{...spot("Élise Martel"), index:0, category:"person", source:"rule"}], analysisRoute:"c11_names",
   names:namesMap(actions), nameDecisions:actions});
 const demoNames = new URLSearchParams(location.search).has("noms");
+// "?premier": no case and no detection model. "?lecture": a reading which never ends.
+const query = new URLSearchParams(location.search);
+let report: (event: ImportProgress) => void = () => {};
 const connect = async ():Promise<BackendConnection>=>({
   info:{mode:"native_experimental",local_only:true,real_document_processing:true,reveal_mock_file:false,copy_mock_file:false,copy_text:true},
   cases:{
-    initialize:async()=>({cases,issues:[]}),create:async()=>view("0"),open:async id=>id!==null?view(id):null,
+    initialize:async()=>({cases:query.has("premier")?[]:cases,issues:[]}),create:async()=>view("0"),open:async id=>id!==null?view(id):null,
     rename:async s=>view(s.caseId).case,delete:async()=>{},history:async s=>view(s.caseId),
-    modelStatus:async()=>({state:"ready",ocr:{state:"ready"},orientation:{state:"ready"}}),downloadModels:async()=>{},importModelPack:async()=>true,
-    pickDocument:async s=>new URLSearchParams(location.search).has("ocr")
+    modelStatus:async()=>query.has("premier")
+      ? {state:"failed",error:"model_missing",ocr:{state:"failed",error:"ocr_model_missing"}}
+      : {state:"ready",ocr:{state:"ready"},orientation:{state:"ready"}},downloadModels:async()=>{},importModelPack:async()=>true,
+    pickDocument:async s=>query.has("lecture")
+      ? new Promise<never>(()=>report({selection:s,importId:1,stage:"review",elapsedMs:12000}))
+      : new URLSearchParams(location.search).has("ocr")
       ? {kind:"ocr",page:{page:0,pageCount:1,image:scanImage,lines:[{text:"Pièce de démonstration",bounds:[0.09,0.13,0.59,0.2]},{text:"Cette page est un spécimen fictif.",bounds:[0.09,0.25,0.53,0.3]}]}}
       : {kind:"review",review:demoNames ? {...namesDraft([]), selection:s, revisionId:"fixture"} : review(s)},
-    cancelImport:async()=>false,onImportProgress:async()=>()=>{},
+    cancelImport:async()=>false,onImportProgress:async handler=>{report=handler;return()=>{}},
     closeOcrPreview:async()=>{},review:async s=>review(s),
     decideNames:async (_s,_t,_revision,actions)=>({review:namesDraft(actions), decisions:[], droppedDecisions:0}),
     approve:async()=>({token:"preview",filename:"Contrat de travail.anon.txt",substitutions:4,text:source.replace("Élise Martel","Sarah Lenoir").replace("Atelier Boréal","Groupe des Lisières").replace("elise@example.invalid","contact@courrier.invalid").replace("Belrive","Bellecombe")}),
@@ -78,5 +84,4 @@ const connect = async ():Promise<BackendConnection>=>({
     restore:async(_s,_t,text)=>({plain_text:text.replace("Sarah Lenoir","Élise Martel"),segments:[{text:text.replace("Sarah Lenoir","Élise Martel"),is_restored:true,original_pseudonym:"Sarah Lenoir"}],restored_count:1}),
   },
 });
-applyTheme(readTheme());
 createRoot(document.getElementById("root")!).render(<App connect={connect} />);
