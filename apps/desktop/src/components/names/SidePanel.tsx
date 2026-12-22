@@ -57,7 +57,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     const fold = item.closest("details");
     if (fold) fold.open = true;
     item.scrollIntoView?.({ block: "nearest" });
-    item.querySelector<HTMLElement>("button:not([aria-disabled=true])")?.[target.focus ? "focus" : "blur"]();
+    item.querySelector<HTMLElement>("button:not([aria-disabled=true], .names-quote)")?.[target.focus ? "focus" : "blur"]();
   }, [target?.seq, tab]);
 
   const name = (word: Word) => <>
@@ -94,14 +94,13 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     const question = texts.question(word.text, word.category ?? "autre");
     return <li key={word.id} data-word={word.id} className={`names-card${here}`} aria-label={question}>
       <strong>{question}</strong>
-      {quote && <blockquote>{quote.before}<mark>{quote.value}</mark>{quote.after}</blockquote>}
+      {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
+        onClick={() => onShow(word)}>{quote.before}<mark>{quote.value}</mark>{quote.after}</button>}
       <div className="names-card-actions">
         {!locked && word.actions.hide && <button type="button" className="button primary" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "hide" })}>{texts.hide}</button>}
         {!locked && word.actions.keep && <button type="button" className="button" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "keep" })}>{texts.keep}</button>}
-        {quote && <button type="button" className="text-button" data-opens="" onClick={() => onShow(word)}
-          aria-label={`${texts.conflictHere} : ${word.text}`}>{texts.conflictHere}</button>}
         {!locked && corrections(word) && <button type="button" className="text-button" aria-expanded={correcting === word.id}
           onClick={() => setCorrecting(correcting === word.id ? null : word.id)}>{texts.other}</button>}
       </div>

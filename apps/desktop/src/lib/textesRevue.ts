@@ -58,7 +58,7 @@ const fr = {
   refused: "Ce choix n’a pas pu être appliqué. Rien n’a changé.",
   notPrepared: "La copie exacte n’a pas pu être préparée.", retry: "Réessayer",
   conflict: (word: string) => `Le remplacement de « ${word} » n’est pas fiable. Changez votre choix sur ce passage ou annulez.`,
-  conflictHere: "Voir le passage", saveRefused: "La copie n’a pas pu être enregistrée.",
+  conflictHere: "Voir le passage", showPassage: "Voir dans le texte", saveRefused: "La copie n’a pas pu être enregistrée.",
   diagnostic: {
     title: "Diagnostic", json: "Exporter le diagnostic JSON", trace: "Exporter la trace détaillée locale",
     warning: "Trace confidentielle : positions et scores inclus, sans texte. Gardez-la sur cet appareil ; pour un partage, utilisez seulement le diagnostic agrégé.",
@@ -122,7 +122,7 @@ const en: typeof fr = {
   refused: "This choice could not be applied. Nothing changed.",
   notPrepared: "The exact copy could not be prepared.", retry: "Retry",
   conflict: word => `The replacement of “${word}” is not reliable. Change your choice about this passage or undo.`,
-  conflictHere: "Show the passage", saveRefused: "The copy could not be saved.",
+  conflictHere: "Show the passage", showPassage: "Show in the text", saveRefused: "The copy could not be saved.",
   diagnostic: {
     title: "Diagnostic", json: "Export JSON diagnostic", trace: "Export detailed local trace",
     warning: "Confidential trace: contains positions and scores, not source text. Keep it on this device; for sharing, use only the aggregate diagnostic.",

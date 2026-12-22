@@ -14,9 +14,11 @@ const Piece = memo(function Piece({ text, block, texts }: { text: string; block:
   for (const mark of block.marks) {
     const written = text.slice(mark.from, mark.to);
     content.push(text.slice(end, mark.from));
-    content.push(<span key={mark.from} data-from={mark.from} tabIndex={-1} role="button"
+    // Colour is never the only sign: the kind and the state are also said.
+    const said = [mark.category && texts.kinds[mark.category], texts.states[mark.state]].filter(Boolean).join(", ");
+    content.push(<span key={mark.from} data-from={mark.from} tabIndex={-1} role="button" title={said}
       className={`names-mark is-${mark.state}${mark.category ? ` of-${mark.category}` : ""}`}
-      aria-description={[mark.category && texts.kinds[mark.category], texts.states[mark.state]].filter(Boolean).join(", ")}>
+      aria-description={said}>
       {mark.replacement ?? written}
     </span>);
     end = mark.to;

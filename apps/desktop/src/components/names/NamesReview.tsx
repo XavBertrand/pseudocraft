@@ -197,7 +197,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     : canSave ? texts.ready
     : review.prepareError !== undefined || conflict ? texts.waiting : texts.checking;
   const shownWord = bubble && byId.get(bubble.id);
-  const used = new Set(words.map(word => word.category ?? "autre"));
+  const otherKind = words.some(word => word.state !== "visible" && word.state !== "oubli" && (word.category ?? "autre") === "autre");
 
   return <main ref={root} className="names-review" lang={language} aria-labelledby="names-title"
     onDragOver={event => event.preventDefault()} onDrop={event => event.preventDefault()}>
@@ -228,7 +228,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
               onClick={() => { setBubble(null); setView(id); }}>{texts[id]}</button>)}
           </div>
           <ul className="names-legend">
-            {legend.filter(category => category !== "autre" || used.has(category))
+            {legend.filter(category => category !== "autre" || otherKind)
               .map(category => <li key={category} className={`names-key of-${category}`}>{texts.legend[category]}</li>)}
             <li className="names-key is-question">{texts.toDecide}</li>
             <li className="names-key is-oubli">{texts.miss}</li>

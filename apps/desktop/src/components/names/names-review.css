@@ -56,8 +56,9 @@
 .names-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 12px; }
 .names-review ul.names-cards { display: flex; flex-direction: column; gap: 9px; }
 .names-card { display: flex; flex-direction: column; gap: 7px; border: 1px solid var(--trait); border-radius: 12px; padding: 11px 13px; content-visibility: auto; contain-intrinsic-block-size: auto 130px; }
-.names-card blockquote { margin: 0; color: var(--doux); }
-.names-card blockquote mark { background: var(--ambre); color: var(--ambre-encre); border-radius: 3px; padding: 0 2px; }
+.names-quote { border: 0; background: none; color: var(--doux); text-align: left; padding: 0; border-radius: 4px; }
+.names-quote:hover { color: var(--encre); }
+.names-quote mark { background: var(--ambre); color: var(--ambre-encre); border-radius: 3px; padding: 0 2px; }
 .names-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .names-review .names-card .button, .names-review .names-bubble .names-sorts .button { min-height: 30px; padding: 4px 11px; font-size: 13px; }
 .names-card.answered { flex-direction: row; align-items: center; gap: 9px; padding: 7px 13px; contain-intrinsic-block-size: auto 48px; }
