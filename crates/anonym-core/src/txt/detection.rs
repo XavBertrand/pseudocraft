@@ -641,6 +641,7 @@ pub(super) fn detect_with_policy(
         recovery_budget,
         identifier_reviews,
         homonym_reviews,
+        keepable_remainders: Default::default(),
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),

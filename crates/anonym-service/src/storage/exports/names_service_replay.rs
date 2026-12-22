@@ -951,3 +951,49 @@ fn a_later_replacement_may_rewrite_text_an_earlier_export_left_in_clear() {
         "Mme Odile Varnel. Réunion du 3 mars 1981.\n"
     );
 }
+
+/// Ordinary words left of a line cut around a name are asked, and may stay. The
+/// same place holding a number may not.
+#[test]
+fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
+    const WORDS: &[(&str, &str, &str)] = &[
+        ("Odile Vernet", "person_name", "full_name"),
+        ("cf Petit Vernet", "organization_name", ""),
+    ];
+    const NUMBER: &[(&str, &str, &str)] = &[
+        ("Odile Vernet", "person_name", "full_name"),
+        ("cf 7348 Vernet", "organization_name", ""),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let mut store = open(&folder.join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    for (name, written, seen, keepable) in [
+        ("chiffre.txt", "cf 7348", NUMBER, false),
+        ("mots.txt", "cf Petit", WORDS, true),
+    ] {
+        let text = format!("Mme Odile Vernet signe. Vu {written} Vernet ce jour.\n");
+        let mut draft = names_draft(&mut store, &case, folder, name, &text, seen);
+        let review = store.names_review(&draft, &[]).unwrap();
+        let flags: Vec<_> = review
+            .plan
+            .pending
+            .iter()
+            .map(|p| serde_json::to_value(p).unwrap()["canKeepInClear"] == true)
+            .collect();
+        assert_eq!(flags, [keepable], "{written}");
+        let prepared = store.prepare_names_actions(&draft, &[], &[ReviewDecision::Keep]);
+        if !keepable {
+            assert!(prepared.is_err(), "{written} was kept");
+            continue;
+        }
+        *draft.report_mut() = prepared.unwrap();
+        let revision = store.case(&case).unwrap().active_revision;
+        store.preview_txt(&case, &revision, &mut draft).unwrap();
+        let target = folder.join("sortie.txt");
+        store.export_txt(&case, &revision, draft, &target).unwrap();
+        let output = fs::read_to_string(target).unwrap();
+        assert!(output.contains(written) && !output.contains("Vernet"), "{output}");
+        assert_eq!(restored(&mut store, &case, &output), text);
+    }
+}

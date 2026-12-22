@@ -429,7 +429,8 @@ impl TxtSession {
                     can_exclude_as_false_positive,
                     can_reclassify_identity: identity_category(item.category)
                         && complete_person_surface(text, item.span, surface),
-                    can_keep_in_clear: !item.category.requires_masking(),
+                    can_keep_in_clear: !item.category.requires_masking()
+                        || report.keepable_remainders.contains(&item.span),
                 })
             })
             .collect::<Result<_, TxtError>>()?;

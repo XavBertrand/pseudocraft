@@ -59,6 +59,15 @@ const DATED: [&str; 10] = [
     "séance",
 ];
 
+/// Words of correspondence: beside a name they are what was sent, not who.
+const CORRESPONDENCE: [&str; 11] = [
+    "mail", "email", "e-mail", "mél", "courriel", "courrier", "lettre", "sms", "texto", "message",
+    "appel",
+];
+
+/// "cf", "voir": what introduces a reference.
+const REFERRALS: [&str; 2] = ["cf", "voir"];
+
 const LINKS: [&str; 34] = [
     "le", "la", "les", "l", "de", "d", "du", "des", "au", "aux", "à", "en", "et", "ou", "depuis",
     "pendant", "durant", "vers", "environ", "début", "fin", "mi", "courant", "dernier",
@@ -107,7 +116,22 @@ fn temporal(surface: &str) -> bool {
     marked || counts && numbers > 0
 }
 
-fn ordinary(text: &str, start: usize, surface: &str) -> bool {
+fn listed(folded: &str) -> bool {
+    folded
+        .split(crate::txt::surface::name_hyphen)
+        .all(|p| super::lexicon::is_common_word(p) || super::lexicon::is_function_word(p))
+}
+
+fn correspondence(folded: &str) -> bool {
+    CORRESPONDENCE.contains(&folded)
+        || folded.strip_suffix('s').is_some_and(|one| CORRESPONDENCE.contains(&one))
+        || REFERRALS.contains(&folded)
+}
+
+/// Every written word of `surface` passes `accepted`, which gets where it starts
+/// in `surface`, how it is written and its folded form. A number or an address
+/// never does.
+fn every_word(surface: &str, accepted: impl Fn(usize, &str, &str) -> bool) -> bool {
     if surface.chars().any(|c| c.is_numeric() || c == '@') {
         return false;
     }
@@ -115,20 +139,35 @@ fn ordinary(text: &str, start: usize, surface: &str) -> bool {
     !words.is_empty()
         && words.iter().all(|word| {
             let written = &surface[word.start..word.end];
-            let folded = lexical_canonical(written);
-            if GENERAL.contains(folded.as_str()) {
-                return true;
-            }
-            let listed = folded
-                .split(crate::txt::surface::name_hyphen)
-                .all(|p| {
-                    super::lexicon::is_common_word(p) || super::lexicon::is_function_word(p)
-                });
-            // A capital in the middle of a sentence may be a proper name.
-            listed
-                && (!tokens::upper_initial(written)
-                    || super::admission::sentence_initial(text, start + word.start))
+            accepted(word.start, written, &lexical_canonical(written))
         })
+}
+
+/// An ordinary word where it stands.
+fn plain(text: &str, at: usize, written: &str, folded: &str) -> bool {
+    GENERAL.contains(folded)
+        // A capital in the middle of a sentence may be a proper name.
+        || listed(folded)
+            && (!tokens::upper_initial(written) || super::admission::sentence_initial(text, at))
+}
+
+fn ordinary(text: &str, start: usize, surface: &str) -> bool {
+    every_word(surface, |at, written, folded| plain(text, start + at, written, folded))
+}
+
+/// What is left of a line beside a name and needs no question: words of
+/// correspondence, however written, and ordinary words.
+pub(super) fn beside_a_name(text: &str, start: usize, end: usize) -> bool {
+    every_word(&text[start..end], |at, written, folded| {
+        correspondence(folded) || plain(text, start + at, written, folded)
+    })
+}
+
+/// Ordinary words whatever their capitals: possibly a name, never an identifier.
+pub(super) fn common_words(surface: &str) -> bool {
+    every_word(surface, |_, _, folded| {
+        correspondence(folded) || GENERAL.contains(folded) || listed(folded)
+    })
 }
 
 fn isolated(text: &str, start: usize, end: usize) -> bool {

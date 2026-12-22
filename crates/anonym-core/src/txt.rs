@@ -223,6 +223,9 @@ pub struct DetectionReport {
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
+    /// Ordinary words left of a cut line, which the user may keep in clear.
+    #[serde(skip)]
+    keepable_remainders: std::collections::BTreeSet<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]

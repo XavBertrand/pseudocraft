@@ -1889,6 +1889,7 @@ pub(super) fn integrate(
         nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,
         homonym_reviews,
+        keepable_remainders: Default::default(),
         reviewed_aliases: Vec::new(),
         identity_claims: Default::default(),
         review_choices: Default::default(),

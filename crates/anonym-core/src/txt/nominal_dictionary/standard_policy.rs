@@ -985,6 +985,7 @@ pub(super) fn apply(
     };
     let mut asked = BTreeMap::<String, Vec<(ByteSpan, Category)>>::new();
     let mut kept = BTreeSet::new();
+    let mut keepable = BTreeSet::new();
     // A date set aside for an explicit reason is not replaced by the birth
     // rule of the other routes either.
     let set_aside = |d: &Detection| d.category == Category::Date && aside.iter().any(|&s| overlaps(s, d.span));
@@ -1005,12 +1006,21 @@ pub(super) fn apply(
             for span in parts {
                 // Beside a name, only ordinary words may stay.
                 let beside = split.iter().any(|&s| overlaps(s, row.span));
+                if model_only(&row) && beside && clear::beside_a_name(text, span.start, span.end) {
+                    kept.insert((span, ClearReason::OrdinaryWords));
+                    continue;
+                }
                 if model_only(&row)
                     && let Some(reason) = clear::reason(text, span.start, span.end)
                     && (!beside || reason == ClearReason::OrdinaryWords)
                 {
                     kept.insert((span, reason));
                     continue;
+                }
+                // Ordinary words left of a cut line may still be a name: they
+                // are asked, and the user may answer that they stay.
+                if model_only(&row) && (beside || cut) && clear::common_words(&text[span.start..span.end]) {
+                    keepable.insert(span);
                 }
                 let part = Detection {
                     span,
@@ -1030,6 +1040,7 @@ pub(super) fn apply(
         }
         *list = remaining;
     }
+    standard.keepable_remainders = keepable;
     for span in organizations.asked {
         if !decided.iter().any(|&d| overlaps(d, span)) {
             asked

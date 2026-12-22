@@ -445,6 +445,7 @@ impl ReviewBasis {
             recovery_budget: Default::default(),
             identifier_reviews,
             homonym_reviews,
+            keepable_remainders: Default::default(),
             identity_claims,
             reviewed_aliases: Vec::new(),
             review_choices: BTreeMap::new(),

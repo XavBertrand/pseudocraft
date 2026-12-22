@@ -312,6 +312,12 @@ impl DetectionReport {
             .filter(|item| item.category().requires_masking() && !protected.overlaps(item.span()))
             .map(Detection::span)
             .collect();
+        // Only the model's ordinary words left of a cut line, and only when
+        // the user kept them. No rule's own finding is concerned.
+        let ruled: BTreeSet<_> = verified.iter().chain(&suspicious).map(Detection::span).collect();
+        required.retain(|span| {
+            !(self.keepable_remainders.contains(span) && kept.contains(span) && !ruled.contains(span))
+        });
         if required.iter().any(|&span| !covers(&staged.entities, span)) {
             return Err(TxtError::UnmaskedCritical);
         }

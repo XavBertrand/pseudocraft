@@ -743,3 +743,39 @@ mod choices {
         )));
     }
 }
+
+/// Findings of the Windows trial: line remainders, broken organizations and
+/// partial dates. Every value is invented.
+mod trial {
+    use super::*;
+    use crate::txt::ByteSpan;
+
+    fn around_a_name(written: &str) -> (Vec<String>, Vec<String>) {
+        let text = format!("Mme Odile Vernet signe. Vu {written} Vernet ce jour.\n");
+        let row = format!("{written} Vernet");
+        let session = session();
+        let report = inspected(
+            &session,
+            &text,
+            &[("Odile Vernet", "full_name"), (&row, "organization_name")],
+        );
+        let (standard, _) =
+            super::super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+        let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        let shown = |span: ByteSpan| text[span.start..span.end].to_owned();
+        (
+            standard.identifier_reviews().iter().map(|d| shown(d.span)).collect(),
+            plan.kept_clear.iter().map(|k| shown(k.0)).collect(),
+        )
+    }
+
+    #[test]
+    fn words_of_correspondence_beside_a_name_stay_in_clear_without_a_question() {
+        for written in ["cf Mails", "cf Courriel", "cf SMS", "cf Appels", "voir Lettres", "cf Courriels"] {
+            let (asked, _) = around_a_name(written);
+            assert!(asked.is_empty(), "{written}: {asked:?}");
+        }
+        // Another ordinary word may still be a name: it is asked.
+        assert_eq!(around_a_name("cf Petit").0, ["cf Petit"]);
+    }
+}

@@ -102,6 +102,7 @@ impl TxtSession {
             nemo_native_evidence: Default::default(),
             entities,
             homonym_reviews,
+            keepable_remainders: Default::default(),
             observations: Default::default(),
             recovery_budget: Default::default(),
             identifier_reviews,
