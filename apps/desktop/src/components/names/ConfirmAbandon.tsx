@@ -12,9 +12,11 @@ export function ConfirmAbandon({ texts, busy, onStay, onAbandon }: {
 
   useEffect(() => {
     const element = dialog.current!;
+    const opener = document.activeElement as HTMLElement | null;
     element.showModal();
     stay.current?.focus();
-    return () => element.close();
+    // The dialog leaves the document with its component: the focus has to be given back.
+    return () => { element.close(); opener?.focus(); };
   }, []);
 
   return <dialog ref={dialog} aria-labelledby="names-abandon-title" aria-describedby="names-abandon-text"

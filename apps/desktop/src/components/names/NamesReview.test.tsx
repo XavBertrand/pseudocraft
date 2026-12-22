@@ -248,12 +248,14 @@ it("asks before abandoning after a choice, even one undone since", async () => {
   show({ onClose });
   await click(card("Zorvane").getByRole("button", { name: "Cacher" }));
   await click(head().getByRole("button", { name: "Annuler" }));
+  button("Abandonner la vérification").focus();
   await click(button("Abandonner la vérification"));
   expect(onClose).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog", { name: "Abandonner la vérification ?" })).toBeTruthy();
   expect(document.activeElement).toBe(button("Continuer la vérification"));
   await click(button("Continuer la vérification"));
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button("Abandonner la vérification"));
   expect(onClose).not.toHaveBeenCalled();
   await click(button("Abandonner la vérification"));
   await click(button("Abandonner"));
