@@ -57,6 +57,10 @@ fn saved_detector<'de, D: serde::Deserializer<'de>>(
 ) -> Result<NemoDetector, D::Error> {
     use serde::de::value::{Error as NameError, StringDeserializer};
     let name = String::deserialize(deserializer)?;
+    // The lexical review was removed: its saved choice is the default again.
+    if name == "gliner25_c11_hybrid" {
+        return Ok(default_detector());
+    }
     Ok(
         NemoDetector::deserialize(StringDeserializer::<NameError>::new(name))
             .unwrap_or(NemoDetector::Unavailable),
@@ -358,6 +362,20 @@ mod tests {
             .for_distribution();
         assert_eq!(saved.nemo_detector, NemoDetector::Unavailable);
         assert!(!saved.uses_c11() && !saved.uses_hybrid() && !saved.uses_names());
+    }
+
+    #[test]
+    fn the_removed_lexical_review_choice_reads_as_the_default_detector() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("models.json"),
+            br#"{"contextual_enabled":false,"automatic_downloads":false,"nemo_detector":"gliner25_c11_hybrid"}"#,
+        )
+        .unwrap();
+        let saved = ModelPreferences::read_at(dir.path())
+            .unwrap()
+            .for_distribution();
+        assert_eq!(saved.nemo_detector, ModelPreferences::default().nemo_detector);
     }
 
     #[cfg(not(feature = "s2-portable"))]
