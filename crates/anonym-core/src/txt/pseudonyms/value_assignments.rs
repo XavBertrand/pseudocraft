@@ -149,7 +149,7 @@ fn case_number(seed: &[u8; 32], surface: &str, key: &str) -> String {
         .map(|c| {
             // A leading letter names the kind of reference; letters after
             // the number belong to it.
-            if !c.is_ascii_digit() && !(numbered && c.is_ascii_alphabetic()) {
+            if !(c.is_ascii_digit() || numbered && c.is_ascii_alphabetic()) {
                 return c;
             }
             let draw = random(seed, Category::CaseId, key, index);

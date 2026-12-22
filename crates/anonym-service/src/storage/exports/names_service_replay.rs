@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     Store,
-    document::{self, Loaded},
+    document::{self, Loaded, ReviewInput},
     storage::tests::open,
 };
 use anonym_core::{
@@ -57,13 +57,21 @@ fn capture(input: &str, seen: &[(&str, &str)]) -> Vec<u8> {
     .unwrap()
 }
 
+fn text_input(source: &Path) -> ReviewInput {
+    let loaded = document::load(source).unwrap();
+    // Without OCR the loader has no other outcome.
+    #[cfg(not(feature = "ocr-preview"))]
+    let Loaded::Review(input) = loaded;
+    #[cfg(feature = "ocr-preview")]
+    let Loaded::Review(input) = loaded else {
+        panic!("a text file is reviewed directly")
+    };
+    input
+}
+
 fn import(store: &Store, case: &str, source: &Path, archive: &[u8]) -> TxtDraft {
     let expected = store.case(case).unwrap().active_revision;
-    let input = match document::load(source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(source);
     let bytes = fs::read(source).unwrap();
     store
         .txt_inspection(case, &expected)
@@ -584,11 +592,7 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
     let source = temp.path().join("un.txt");
     fs::write(&source, DOSSIER).unwrap();
     let revision = store.case(&case).unwrap().active_revision;
-    let input = match document::load(&source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(&source);
     let mut engine = Injected(
         &[
             ("Armand Solvaret", "person_name", "full_name"),
@@ -681,11 +685,7 @@ fn an_open_name_question_blocks_the_export() {
     let source = temp.path().join("un.txt");
     fs::write(&source, "Rose signe le bail.\r\n").unwrap();
     let revision = store.case(&case).unwrap().active_revision;
-    let input = match document::load(&source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(&source);
     let draft = store
         .txt_inspection(&case, &revision)
         .unwrap()
@@ -714,11 +714,7 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
     let source = temp.path().join("un.txt");
     fs::write(&source, TEXT).unwrap();
     let revision = store.case(&case).unwrap().active_revision;
-    let input = match document::load(&source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(&source);
     let draft = store
         .txt_inspection(&case, &revision)
         .unwrap()
@@ -809,11 +805,7 @@ fn a_value_only_a_mask_can_replace_stays_listed() {
     let source = temp.path().join("un.txt");
     fs::write(&source, TEXT).unwrap();
     let revision = store.case(&case).unwrap().active_revision;
-    let input = match document::load(&source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(&source);
     let draft = store
         .txt_inspection(&case, &revision)
         .unwrap()
@@ -847,11 +839,7 @@ fn names_draft(
     let source = folder.join(name);
     fs::write(&source, text).unwrap();
     let revision = store.case(case).unwrap().active_revision;
-    let input = match document::load(&source).unwrap() {
-        Loaded::Review(input) => input,
-        #[cfg(feature = "ocr-preview")]
-        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
-    };
+    let input = text_input(&source);
     store
         .txt_inspection(case, &revision)
         .unwrap()

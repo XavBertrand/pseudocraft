@@ -354,7 +354,7 @@ fn timings_view(
     if let Some(milliseconds) = names_plan_ms {
         view.insert("namesPlanMs".to_owned(), milliseconds.into());
     }
-    (!view.is_empty()).then(|| serde_json::Value::Object(view))
+    (!view.is_empty()).then_some(serde_json::Value::Object(view))
 }
 
 pub(in crate::experimental) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {

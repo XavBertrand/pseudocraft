@@ -758,9 +758,9 @@ impl<'a> DocumentNominalEvidence<'a> {
             // A validated, still-pending full-name row contributes documentary
             // role and may be a competitor, but it does not supply an owner.
             if identity.is_none()
-                && !rows
+                && rows
                     .get(&item.span)
-                    .is_some_and(|(_, _, label)| *label == "person_name")
+                    .is_none_or(|(_, _, label)| *label != "person_name")
             {
                 continue;
             }
@@ -952,7 +952,7 @@ impl<'a> DocumentNominalEvidence<'a> {
             && !(title.is_some() && anchor_title.is_some() && title != anchor_title)
             && (field == Some(Form::Surname)
                 || (title.is_some() && title == anchor_title))
-            && !structured_component_form(text, title_start).is_some_and(|form| form != Form::Surname)
+            && structured_component_form(text, title_start).is_none_or(|form| form == Form::Surname)
         {
             return Some(Form::Surname);
         }

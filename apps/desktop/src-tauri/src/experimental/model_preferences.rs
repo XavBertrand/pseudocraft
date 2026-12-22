@@ -371,8 +371,10 @@ mod tests {
     #[cfg(not(feature = "s2-portable"))]
     #[test]
     fn a_build_without_a_detector_selector_never_blocks_on_a_saved_name() {
-        let mut saved = ModelPreferences::default();
-        saved.nemo_detector = NemoDetector::Unavailable;
+        let saved = ModelPreferences {
+            nemo_detector: NemoDetector::Unavailable,
+            ..ModelPreferences::default()
+        };
         assert_eq!(saved.for_distribution().nemo_detector, NemoDetector::N0);
     }
 
@@ -441,8 +443,10 @@ mod tests {
     #[cfg(feature = "s2-portable")]
     #[test]
     fn an_explicit_n0_choice_is_written_and_read_back_whatever_the_default() {
-        let mut chosen = ModelPreferences::default();
-        chosen.nemo_detector = NemoDetector::N0;
+        let chosen = ModelPreferences {
+            nemo_detector: NemoDetector::N0,
+            ..ModelPreferences::default()
+        };
         let bytes = serde_json::to_vec(&chosen).unwrap();
         let reopened: ModelPreferences = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(reopened.nemo_detector, NemoDetector::N0);

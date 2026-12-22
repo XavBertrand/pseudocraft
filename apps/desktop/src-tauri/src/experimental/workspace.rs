@@ -985,7 +985,7 @@ impl Workspace {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
             {
-                review_view_with_report(
+                let mut view = review_view_with_report(
                     selection,
                     &operation.revision_id,
                     &operation.draft,
@@ -994,20 +994,18 @@ impl Workspace {
                         .hybrid_display_report
                         .as_ref()
                         .unwrap_or(operation.draft.report()),
-                )
-                .and_then(|mut view| {
-                    view.historical_edits = operation.historical_edits.clone();
-                    #[cfg(feature = "names-dictionary")]
-                    if operation.draft.is_names() {
-                        view.name_decisions = operation.name_decisions.clone();
-                        view.names = Some(
-                            self.store()?
-                                .names_review(&operation.draft, &operation.name_decisions)?
-                                .map,
-                        );
-                    }
-                    Ok(Some(view))
-                })
+                )?;
+                view.historical_edits = operation.historical_edits.clone();
+                #[cfg(feature = "names-dictionary")]
+                if operation.draft.is_names() {
+                    view.name_decisions = operation.name_decisions.clone();
+                    view.names = Some(
+                        self.store()?
+                            .names_review(&operation.draft, &operation.name_decisions)?
+                            .map,
+                    );
+                }
+                Ok(Some(view))
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),

@@ -472,6 +472,8 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
     .await
 }
 
+// Each argument is a field of the command the interface sends.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn suggest_group_alias(
     app: AppHandle,

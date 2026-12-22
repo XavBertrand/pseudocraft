@@ -1395,9 +1395,9 @@ pub fn draft_identity_groups(
         furthest = furthest.max(span.end);
         if item.category != Category::Person
             || item.source != DetectionSource::Nemo
-            || !raw
+            || raw
                 .get(&span)
-                .is_some_and(|(_, _, label)| *label == "person_name")
+                .is_none_or(|(_, _, label)| *label != "person_name")
         {
             continue;
         }
@@ -1530,7 +1530,7 @@ pub fn draft_identity_groups(
             let overlap = span.start < furthest || pending.get(index + 1).is_some_and(|next| next.span.start < span.end);
             furthest = furthest.max(span.end);
             if item.category != Category::Person || item.source != DetectionSource::Nemo
-                || !raw.get(&span).is_some_and(|(_, _, label)| *label == "person_name")
+                || raw.get(&span).is_none_or(|(_, _, label)| *label != "person_name")
                 || overlap || incompatible.contains(&span) || report.homonym_reviews.contains(&span)
                 || !matches!(row.reason, ReviewReason::AmbiguousIdentity) || !row.candidates.is_empty()
                 || protected.overlaps(span) || unresolved_given_family_context(text, span)
@@ -1611,7 +1611,7 @@ pub fn draft_identity_groups(
         };
         let surface = anchor.slice(text)?;
         if !bounded_full_name(surface)
-            || !raw.get(&anchor).is_some_and(|(_, _, label)| *label == "person_name")
+            || raw.get(&anchor).is_none_or(|(_, _, label)| *label != "person_name")
             || pending[ai].category != Category::Person || pending[ai].source != DetectionSource::Nemo
             || !matches!(decisions[ai], ReviewDecision::Separate)
             || !matches!(plan.pending[ai].reason, ReviewReason::AmbiguousIdentity)

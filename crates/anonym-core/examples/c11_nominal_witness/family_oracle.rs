@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 enum Expect {
-    MustLink(usize),
-    MustAbstain,
-    MustProtect,
-    MustPreserve,
+    Link(usize),
+    Abstain,
+    Protect,
+    Preserve,
 }
 use Expect::*;
 
@@ -38,13 +38,13 @@ impl Fixture {
                 start,
                 end: start + title.len(),
             },
-            MustPreserve,
+            Preserve,
         ));
         let span = self.observation(
             &format!("{context}{title} {name} signe le document."),
             name,
             "person_name",
-            MustLink(owner),
+            Link(owner),
         );
         self.anchors.entry(owner).or_insert(span);
     }
@@ -56,7 +56,7 @@ impl Fixture {
                 start,
                 end: start + title.len(),
             },
-            MustPreserve,
+            Preserve,
         ));
         self.observation(
             &format!("{context}{title} Valmont confirme le dépôt."),
@@ -71,13 +71,13 @@ impl Fixture {
             "Matricule : FICT-4728.",
             "FICT-4728",
             "employee_id",
-            MustProtect,
+            Protect,
         );
         self.observation(
             "Le Juge aux affaires familiales statue.",
             "familiales",
             "person_name",
-            MustPreserve,
+            Preserve,
         );
         self.case.rows.sort_by_key(|r| (r.start, r.end));
         let input = self.case.text.as_bytes();
@@ -125,7 +125,7 @@ impl Fixture {
         let mut abstain_total = 0;
         for &(span, expected) in &self.oracle {
             match expected {
-                MustLink(owner) => match automatic.get(&span) {
+                Link(owner) => match automatic.get(&span) {
                     None => missing += 1,
                     Some(p) => {
                         linked.push((owner, p.group));
@@ -152,12 +152,12 @@ impl Fixture {
                         }
                     }
                 },
-                MustAbstain => {
+                Abstain => {
                     abstain_total += 1;
                     forbidden += usize::from(automatic.keys().any(|&s| overlap(s, span)));
                     forbidden_not_pending += usize::from(!pending.contains(&span));
                 }
-                MustProtect | MustPreserve => {}
+                Protect | Preserve => {}
             }
         }
         let mut incorrect_fusions = 0;
@@ -195,7 +195,7 @@ impl Fixture {
                 .as_ref()
                 .map(|r| r.replacement_spans())
                 .unwrap_or_default();
-            if matches!(expected, MustPreserve) {
+            if matches!(expected, Preserve) {
                 invariants_touched +=
                     usize::from(replacements.iter().any(|r| overlap(r.source, span)));
             } else {
@@ -258,72 +258,72 @@ fn cases() -> Vec<(&'static str, Fixture)> {
     add("unknown_son", |f| {
         father(f);
         daughter(f);
-        f.short("Fils : ", "M.", MustAbstain);
+        f.short("Fils : ", "M.", Abstain);
     });
     add("unknown_mother", |f| {
         father(f);
         daughter(f);
-        f.short("Mère : ", "Mme", MustAbstain);
+        f.short("Mère : ", "Mme", Abstain);
     });
     add("legacy_owner_unknown_son", |f| {
         father(f);
-        f.short("Fils : ", "M.", MustAbstain);
+        f.short("Fils : ", "M.", Abstain);
     });
     add("father_son_same_title", |f| {
         father(f);
         son(f);
-        f.short("Père : ", "M.", MustAbstain);
+        f.short("Père : ", "M.", Abstain);
     });
     add("mother_daughter_same_title", |f| {
         mother(f);
         daughter(f);
-        f.short("Fille : ", "Mme", MustAbstain);
+        f.short("Fille : ", "Mme", Abstain);
     });
     add("same_owner_in_two_family_relationships", |f| {
         f.case.line("Relation : foyer de l’enfant", &[]);
         father(f);
-        f.short("Père : ", "M.", MustLink(1));
+        f.short("Père : ", "M.", Link(1));
         f.case.line("Relation : filiation de l’adulte", &[]);
         f.full("Fils : ", "Monsieur", "Abel Valmont", 1);
-        f.short("Fils : ", "M.", MustLink(1));
+        f.short("Fils : ", "M.", Link(1));
         f.case.line("Relation : relation non documentée", &[]);
-        f.short("Fils : ", "M.", MustAbstain);
+        f.short("Fils : ", "M.", Abstain);
     });
     add("same_role_distinct_explicit_foyers", |f| {
         f.case.line("Foyer : premier", &[]);
         father(f);
         f.case.line("Foyer : second", &[]);
-        f.short("Père : ", "M.", MustAbstain);
+        f.short("Père : ", "M.", Abstain);
     });
     add("matching_explicit_role", |f| {
         father(f);
         daughter(f);
-        f.short("Père : ", "M.", MustLink(1));
+        f.short("Père : ", "M.", Link(1));
     });
     add("matching_explicit_daughter", |f| {
         father(f);
         daughter(f);
-        f.short("Fille : ", "Mme", MustLink(2));
+        f.short("Fille : ", "Mme", Link(2));
     });
     add("possessive_role_without_resolved_referent", |f| {
         father(f);
-        f.short("Son fils, ", "M.", MustAbstain);
+        f.short("Son fils, ", "M.", Abstain);
     });
     add("no_anchored_role", |f| {
         f.full("", "Monsieur", "Abel Valmont", 1);
-        f.short("Père : ", "M.", MustAbstain);
+        f.short("Père : ", "M.", Abstain);
     });
     add("hundred_valid_reuses_one_local_conflict", |f| {
         father(f);
         daughter(f);
         for i in 0..100 {
             if i == 51 {
-                f.short("Fils : ", "M.", MustAbstain);
+                f.short("Fils : ", "M.", Abstain);
             }
             f.short(
                 "Père : ",
                 if i % 2 == 0 { "M." } else { "Monsieur" },
-                MustLink(1),
+                Link(1),
             );
         }
     });

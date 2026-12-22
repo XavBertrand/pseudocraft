@@ -864,21 +864,23 @@ fn c11_name_partition(
 
     // Do not reinterpret a competing admitted observation in material that
     // would be removed. Independent, wholly preserved inner components stay.
-    (!index.overlapping(outer.utf8).any(|row| {
+    // Each overlap must be one of the harmless cases.
+    index.overlapping(outer.utf8).all(|row| {
         let [left, right] = row.utf8;
-        !(row.utf8 == outer.utf8 && matches!(row.label.as_str(), "person" | "full_name"))
-            && !spans.iter().any(|span| includes(*span, row.utf8))
-            && !(includes(outer.utf8, row.utf8)
-                && matches!(row.label.as_str(), "person" | "full_name")
+        let person = matches!(row.label.as_str(), "person" | "full_name");
+        (row.utf8 == outer.utf8 && person)
+            || spans.iter().any(|span| includes(*span, row.utf8))
+            || (includes(outer.utf8, row.utf8)
+                && person
                 && spans.iter().any(|span| {
                     let [a, b] = *span;
                     b == right && left < a && source.get(left..a).is_some_and(title_only)
                 }))
-            && !(matches!(row.label.as_str(), "person" | "full_name" | "first_name")
+            || ((person || row.label == "first_name")
                 && spans.iter().any(|span| {
                     c11_title_before(source, span[0]).is_some_and(|t| t == (left, right))
                 }))
-    }))
+    })
     .then_some(spans)
 }
 

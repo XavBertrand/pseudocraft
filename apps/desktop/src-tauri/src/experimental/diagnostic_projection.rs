@@ -119,21 +119,20 @@ impl FrontendGroupProjection {
         {
             return None;
         }
-        if let Some(workload) = &self.workload {
-            if !self.review_editing_view
-                || workload.pending_distinct > MAX_COUNT
-                || workload.pending_in_usable_group > self.covered_distinct
-                || workload.pending_proposed_but_unavailable > self.not_covered_distinct
-                || u64::from(workload.pending_in_usable_group)
-                    + u64::from(workload.pending_proposed_but_unavailable)
-                    + u64::from(workload.pending_never_proposed)
-                    != u64::from(workload.pending_distinct)
-                || u64::from(workload.collective_groups) + u64::from(workload.selection_groups)
-                    > u64::from(self.actionable_groups)
-                || workload.overlapping_groups > self.actionable_groups
-            {
-                return None;
-            }
+        if let Some(workload) = &self.workload
+            && (!self.review_editing_view
+            || workload.pending_distinct > MAX_COUNT
+            || workload.pending_in_usable_group > self.covered_distinct
+            || workload.pending_proposed_but_unavailable > self.not_covered_distinct
+            || u64::from(workload.pending_in_usable_group)
+                + u64::from(workload.pending_proposed_but_unavailable)
+                + u64::from(workload.pending_never_proposed)
+                != u64::from(workload.pending_distinct)
+            || u64::from(workload.collective_groups) + u64::from(workload.selection_groups)
+                > u64::from(self.actionable_groups)
+            || workload.overlapping_groups > self.actionable_groups)
+        {
+            return None;
         }
         let exclusive: BTreeMap<_, _> = EXCLUSIVE.into_iter().zip(self.exclusive).collect();
         let cumulative: BTreeMap<_, _> = CUMULATIVE
