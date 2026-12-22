@@ -218,33 +218,54 @@ fn replaced_values(
             })
         })
         .collect::<Result<Vec<_>, ExportError>>()?;
+    let mut masked = BTreeMap::<&str, Vec<ByteSpan>>::new();
+    for &span in &plan.masked {
+        masked.entry(written(text, span)?).or_default().push(span);
+    }
+    values.extend(masked.into_iter().map(|(original, occurrences)| ReplacedValue {
+        kind: "masked",
+        original: original.to_owned(),
+        // The token depends on the session: the list only says it is neutral.
+        replacement: String::new(),
+        can_keep: false,
+        occurrences,
+    }));
     values.sort_by_key(|v| v.occurrences[0]);
     Ok(values)
 }
 
-fn kept_values(text: &str, plan: &NamePlan) -> Result<Vec<KeptValue>, ExportError> {
-    let mut grouped = BTreeMap::<(bool, &str, &'static str), Vec<ByteSpan>>::new();
+/// `base` is the plan without decisions: it knows which value a kept writing is.
+fn kept_values(
+    text: &str,
+    base: &NamePlan,
+    plan: &NamePlan,
+) -> Result<Vec<KeptValue>, ExportError> {
+    let mut grouped = BTreeMap::<(bool, String, &'static str), Vec<ByteSpan>>::new();
     for &(span, reason) in &plan.kept_clear {
         let first = reason != ClearReason::ModelBirthLabel;
+        let value = match base.values.iter().find(|v| v.span == span) {
+            Some(v) if reason == ClearReason::UserKept => format!("{:?}:{}", v.kind, v.key),
+            _ => written(text, span)?.to_owned(),
+        };
         grouped
-            .entry((first, written(text, span)?, reason_code(reason)))
+            .entry((first, value, reason_code(reason)))
             .or_default()
             .push(span);
     }
     let mut values: Vec<(bool, KeptValue)> = grouped
         .into_iter()
-        .map(|((other, original, reason), occurrences)| {
-            (
+        .map(|((other, _, reason), occurrences)| {
+            Ok((
                 other,
                 KeptValue {
-                    original: original.to_owned(),
+                    original: written(text, occurrences[0])?.to_owned(),
                     reason,
                     can_replace: reason != "user_kept",
                     occurrences,
                 },
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<_, ExportError>>()?;
     values.sort_by_key(|(other, v)| (*other, v.occurrences[0]));
     Ok(values.into_iter().map(|(_, v)| v).collect())
 }
@@ -338,7 +359,7 @@ fn map(
         names,
         candidates,
         replaced: Vec::new(),
-        kept: kept_values(text, plan)?,
+        kept: kept_values(text, base, plan)?,
         question_groups: Vec::new(),
         revision,
     })

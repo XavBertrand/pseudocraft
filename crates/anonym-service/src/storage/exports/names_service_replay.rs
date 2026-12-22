@@ -771,6 +771,15 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
     assert!(next.map.replaced.iter().all(|v| v.original != "Quimper"));
     assert!(next.map.kept.iter().any(|v| v.original == "Quimper" && !v.can_replace));
 
+    // A kept value stays listed once, with the writing its undo was taken on,
+    // and what only a mask can replace is listed too.
+    assert_eq!(next.map.kept.iter().filter(|v| v.reason == "user_kept").count(), 1);
+    let (start, end) = span("3 mars 1981");
+    let kept_date = store
+        .names_review(&draft, &[NameAction::KeepValue { start, end }])
+        .unwrap();
+    assert!(kept_date.map.kept.iter().any(|v| v.original == "3 mars 1981" && v.reason == "user_kept"));
+
     let answers = vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
     let prepared = store.prepare_names_actions(&draft, &actions, &answers).unwrap();
     let mut draft = draft;
@@ -791,4 +800,39 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
         .dictionary
         .restore(&output);
     assert_eq!(restored.plain_text, TEXT);
+}
+
+#[test]
+fn a_value_only_a_mask_can_replace_stays_listed() {
+    const TEXT: &str = "Appel au 115. Rappel au 115.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("un.txt");
+    fs::write(&source, TEXT).unwrap();
+    let revision = store.case(&case).unwrap().active_revision;
+    let input = match document::load(&source).unwrap() {
+        Loaded::Review(input) => input,
+        #[cfg(feature = "ocr-preview")]
+        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
+    };
+    let draft = store
+        .txt_inspection(&case, &revision)
+        .unwrap()
+        .inspect_loaded_names(input, &mut Injected(&[("115", "phone_number", "")], None))
+        .unwrap();
+    let first = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(first.map.kept[0].reason, "public_number");
+    let start = TEXT.find("115").unwrap();
+    let replace = NameAction::ReplaceKept {
+        start,
+        end: start + 3,
+    };
+    let next = store.names_review(&draft, &[replace]).unwrap();
+    let wire = serde_json::to_value(&next.map).unwrap();
+    assert_eq!(wire["replaced"][0]["kind"], "masked");
+    assert_eq!(wire["replaced"][0]["original"], "115");
+    assert_eq!(wire["replaced"][0]["canKeep"], false);
+    assert_eq!(wire["replaced"][0]["occurrences"].as_array().unwrap().len(), 2);
+    assert!(next.map.kept.is_empty());
 }

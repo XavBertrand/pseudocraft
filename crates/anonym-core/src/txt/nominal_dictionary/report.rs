@@ -297,6 +297,7 @@ fn replace_kept(
         policy.kept.retain(|k| !chosen.iter().any(|&s| overlaps(s, k.0)));
         for span in chosen {
             policy.uncertified.push(span);
+            policy.masked.push(span);
             standard.entities.push(Detection {
                 span,
                 category: Category::SensitiveData,
@@ -665,6 +666,8 @@ pub struct NamePlan {
     pub values: Vec<ValueSlot>,
     /// Model rows left in clear without a question, with the reason.
     pub kept_clear: Vec<(ByteSpan, super::clear::ClearReason)>,
+    /// Occurrences the user had replaced by a neutral mask.
+    pub masked: Vec<ByteSpan>,
     /// Distinct non-name values asked by this policy.
     pub value_questions: usize,
 }
@@ -711,6 +714,7 @@ pub fn inspect_names(
         pending: spans(true),
         values: computed.policy.slots.clone(),
         kept_clear: computed.policy.kept.clone(),
+        masked: computed.policy.masked.clone(),
         value_questions: computed.policy.questions,
     })
 }

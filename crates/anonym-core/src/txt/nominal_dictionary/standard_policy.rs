@@ -77,6 +77,8 @@ pub(super) struct Policy {
     pub uncertified: Vec<ByteSpan>,
     /// A choice of the user names nothing in this plan.
     pub unmatched: bool,
+    /// What the user asked to replace and only a neutral mask can.
+    pub masked: Vec<ByteSpan>,
 }
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
