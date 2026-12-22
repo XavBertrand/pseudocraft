@@ -151,7 +151,14 @@ pub fn capture_c11_before_s2(
 ) -> Result<Vec<u8>, ReplayError> {
     let (source, _) = decode(input).map_err(|_| ReplayError::Source)?;
     let (raw, _, windows) =
-        crate::nemo_c11::observe_decoded(source, graph_dir, ort, &AtomicBool::new(false), |_| {})
+        crate::nemo_c11::observe_decoded(
+            source,
+            graph_dir,
+            ort,
+            &AtomicBool::new(false),
+            None,
+            |_| {},
+        )
             .map_err(|_| ReplayError::Native)?;
     encode_archival_input(input, raw, windows)
 }

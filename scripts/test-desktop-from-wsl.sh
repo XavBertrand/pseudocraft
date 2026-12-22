@@ -4,11 +4,13 @@
 set -euo pipefail
 
 fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
-usage() { fail "Usage : ${0##*/} [--features <liste>] [filtre de test]"; }
+usage() { fail "Usage : ${0##*/} [--package <crate>] [--features <liste>] [--ignored] [filtre de test]"; }
 
 features=lexical-temporal-hybrid
 features_seen=false
 filter=
+package=anonymapp
+ignored=false
 while (($#)); do
     case "$1" in
         --features)
@@ -16,6 +18,15 @@ while (($#)); do
             features=$2
             features_seen=true
             shift 2
+            ;;
+        --package)
+            (( $# >= 2 )) && [[ $2 =~ ^[a-z][a-z0-9-]*$ ]] || usage
+            package=$2
+            shift 2
+            ;;
+        --ignored)
+            ignored=true
+            shift
             ;;
         -*) usage ;;
         *)
@@ -61,7 +72,8 @@ status=0
 (
     cd -- "$snapshot"
     helper=$(wslpath -w "$PWD/scripts/test-desktop-windows.ps1")
-    arguments=(-Features "$features")
+    arguments=(-Package "$package" -Features "$features")
+    ! "$ignored" || arguments+=(-Ignored)
     [[ -z $filter ]] || arguments+=(-Filter "$filter")
     pwsh.exe -NoProfile -NonInteractive -File "$helper" "${arguments[@]}"
 ) || status=$?

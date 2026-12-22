@@ -1,6 +1,9 @@
 param(
     [ValidatePattern('^[a-z0-9,-]+$')] [string] $Features = 'lexical-temporal-hybrid',
-    [string] $Filter
+    [string] $Filter,
+    [ValidatePattern('^[a-z][a-z0-9-]*$')] [string] $Package = 'anonymapp',
+    # Runs only the ignored tests matching the filter, showing their output.
+    [switch] $Ignored
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -28,8 +31,9 @@ if (!(Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) {
     Set-Content -LiteralPath (Join-Path $dist 'index.html') -Value '<!doctype html><title>test</title>'
 }
 
-$arguments = @('test', '--locked', '-p', 'anonymapp', '--features', $Features, '--target', $target)
+$arguments = @('test', '--locked', '-p', $Package, '--features', $Features, '--target', $target)
 if ($Filter) { $arguments += $Filter }
+if ($Ignored) { $arguments += @('--', '--ignored', '--nocapture') }
 $log = [Collections.Generic.List[string]]::new()
 & cargo @arguments 2>&1 | ForEach-Object {
     Write-Host "$_"

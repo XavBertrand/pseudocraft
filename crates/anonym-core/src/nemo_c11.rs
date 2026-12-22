@@ -14,13 +14,17 @@ use nemo_gliner2_qualification::{
     c11_boundary::BoundaryRuntime,
     infer::EntityMap,
     native::{self, Backend as NemoBackend, NativeResult, NemoProgress, NemoStage},
-    prepare::windows_with_width,
+    prepare::{Window, windows_with_width},
 };
 use std::cell::Cell;
 use std::{
+    ops::ControlFlow,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[path = "nemo_c11_parallel.rs"]
+mod parallel;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum C11Failure {
@@ -45,7 +49,7 @@ pub(crate) fn analyze(
     mut progress: impl FnMut(NemoProgress),
 ) -> Result<C11Result, C11Failure> {
     let (raw, nominal, total) =
-        observe_decoded(source, graph_dir, ort_library, cancel, &mut progress)?;
+        observe_decoded(source, graph_dir, ort_library, cancel, None, &mut progress)?;
     let result = finalize_observed(source, &raw, total, Some(&nominal))?;
     check_cancel(cancel)?;
     Ok(result)
@@ -64,6 +68,7 @@ pub(crate) fn observe_decoded(
     graph_dir: &Path,
     ort_library: &Path,
     cancel: &AtomicBool,
+    threads: Option<usize>,
     mut progress: impl FnMut(NemoProgress),
 ) -> Result<(EntityMap, NominalCollector, usize), C11Failure> {
     let event = |stage, completed, total, backend| NemoProgress {
@@ -85,23 +90,30 @@ pub(crate) fn observe_decoded(
     let labels: Vec<String> = serde_json::from_str(include_str!("nemo_s2_labels.json"))
         .map_err(|_| C11Failure::InvalidInput)?;
     let doc = [source.to_owned()];
+    let available = parallel::available();
     let mut selected = None;
     for width in [128, 96, 64, 32] {
         let windows = windows_with_width(&doc, width);
         let mut fits = true;
-        for window in &windows {
-            check_cancel(cancel)?;
-            let piece = source
-                .get(window.byte[0]..window.byte[1])
-                .ok_or(C11Failure::InvalidInput)?;
-            if !runtime
-                .window_fits(piece, &labels)
-                .map_err(|_| C11Failure::CandidateContract)?
-            {
-                fits = false;
-                break;
-            }
-        }
+        parallel::in_order(
+            windows.len(),
+            parallel::thread_count(threads, available, windows.len()),
+            cancel,
+            |i| {
+                runtime
+                    .window_fits(piece(source, &windows[i])?, &labels)
+                    .map_err(|_| C11Failure::CandidateContract)
+            },
+            |_| {},
+            |_, window_fits| {
+                if window_fits {
+                    ControlFlow::Continue(())
+                } else {
+                    fits = false;
+                    ControlFlow::Break(())
+                }
+            },
+        )?;
         if fits {
             selected = Some(windows);
             break;
@@ -111,48 +123,82 @@ pub(crate) fn observe_decoded(
         return Err(C11Failure::CandidateContract);
     };
     let total = windows.len();
-    let mut raw = EntityMap::new();
-    let mut nominal = NominalCollector::new(total);
-    for (i, window) in windows.iter().enumerate() {
-        check_cancel(cancel)?;
-        progress(event(
-            NemoStage::Detection,
-            i,
-            Some(total),
-            Some(NemoBackend::Cpu),
-        ));
-        let piece = source
-            .get(window.byte[0]..window.byte[1])
-            .ok_or(C11Failure::InvalidInput)?;
+    let (raw, nominal) = observe_windows(
+        source,
+        &windows,
+        parallel::thread_count(threads, available, total),
+        cancel,
+        |done| {
+            progress(event(
+                NemoStage::Detection,
+                done,
+                Some(total),
+                Some(NemoBackend::Cpu),
+            ));
+        },
         // C11's native floor for the first experimental arm. S2 still applies
         // its own unchanged label/geometry rules to the complete candidate map.
-        for (_, mut item) in runtime
-            .extract(piece, &labels, C11_OBSERVATION_FLOOR)
-            .map_err(|_| C11Failure::OrtExecution)?
-        {
-            for b in &mut item.utf8 {
-                *b += window.byte[0];
-            }
-            for c in &mut item.char {
-                *c += window.char[0];
-            }
-            nominal.observe(
-                source,
-                NominalWindow {
-                    ordinal: i,
-                    start: window.byte[0],
-                    end: window.byte[1],
-                },
-                &item,
-            );
-            let key = (item.char, item.label.clone());
-            if raw.get(&key).is_none_or(|old| item.score > old.score) {
-                raw.insert(key, item);
-            }
-        }
-    }
-    check_cancel(cancel)?;
+        |_, piece| {
+            runtime
+                .extract(piece, &labels, C11_OBSERVATION_FLOOR)
+                .map_err(|_| C11Failure::OrtExecution)
+        },
+    )?;
     Ok((raw, nominal, total))
+}
+
+fn piece<'a>(source: &'a str, window: &Window) -> Result<&'a str, C11Failure> {
+    source
+        .get(window.byte[0]..window.byte[1])
+        .ok_or(C11Failure::InvalidInput)
+}
+
+/// Extract every window and merge in window order: ties keep the first window.
+fn observe_windows(
+    source: &str,
+    windows: &[Window],
+    threads: usize,
+    cancel: &AtomicBool,
+    mut completed: impl FnMut(usize),
+    extract: impl Fn(usize, &str) -> Result<EntityMap, C11Failure> + Sync,
+) -> Result<(EntityMap, NominalCollector), C11Failure> {
+    let total = windows.len();
+    let mut raw = EntityMap::new();
+    let mut nominal = NominalCollector::new(total);
+    completed(0);
+    parallel::in_order(
+        total,
+        threads,
+        cancel,
+        |i| extract(i, piece(source, &windows[i])?),
+        completed,
+        |i, found: EntityMap| {
+            let window = &windows[i];
+            for (_, mut item) in found {
+                for b in &mut item.utf8 {
+                    *b += window.byte[0];
+                }
+                for c in &mut item.char {
+                    *c += window.char[0];
+                }
+                nominal.observe(
+                    source,
+                    NominalWindow {
+                        ordinal: i,
+                        start: window.byte[0],
+                        end: window.byte[1],
+                    },
+                    &item,
+                );
+                let key = (item.char, item.label.clone());
+                if raw.get(&key).is_none_or(|old| item.score > old.score) {
+                    raw.insert(key, item);
+                }
+            }
+            ControlFlow::Continue(())
+        },
+    )?;
+    Ok((raw, nominal))
 }
 
 pub(crate) fn finalize_observed(
@@ -349,6 +395,226 @@ mod tests {
                 .any(|r| r.label == NominalLabel::Person
                     && r.projection == NominalProjection::PersonNameAtSameSpan)
         );
+    }
+
+    /// A fake engine: every window reports its own first word, and a word the
+    /// next window reports too, at the same score.
+    fn fake(
+        windows: &[Window],
+        i: usize,
+        piece: &str,
+    ) -> Result<EntityMap, C11Failure> {
+        use nemo_gliner2_qualification::infer::Entity;
+        // Later windows finish first.
+        std::thread::sleep(std::time::Duration::from_millis(
+            ((windows.len() - i) * 7 % 11) as u64,
+        ));
+        let mut found = EntityMap::new();
+        let shared = windows.get(i + 1).map(|next| next.byte[0] - windows[i].byte[0]);
+        for start in [Some(0), shared].into_iter().flatten() {
+            let end = start + piece[start..].find(' ').unwrap_or(piece.len() - start);
+            let char = [piece[..start].chars().count(), piece[..end].chars().count()];
+            found.insert(
+                (char, "last_name".to_owned()),
+                Entity {
+                    label: "last_name".to_owned(),
+                    utf8: [start, end],
+                    char,
+                    score: 0.5,
+                },
+            );
+        }
+        Ok(found)
+    }
+
+    fn long_text() -> String {
+        (0..900).map(|i| format!("Quermel{i} signe. ")).collect()
+    }
+
+    #[test]
+    fn the_merged_observations_do_not_depend_on_the_thread_count() {
+        let text = long_text();
+        let windows = windows_with_width(std::slice::from_ref(&text), 128);
+        assert!(windows.len() > 16);
+        let run = |threads| {
+            let mut seen = Vec::new();
+            let (raw, nominal) = observe_windows(
+                &text,
+                &windows,
+                threads,
+                &AtomicBool::new(false),
+                |done| seen.push(done),
+                |i, piece| fake(&windows, i, piece),
+            )
+            .unwrap();
+            assert_eq!(seen, (0..=windows.len()).collect::<Vec<_>>());
+            let rows: Vec<_> = raw
+                .into_iter()
+                .map(|(key, e)| (key, e.utf8, e.score.to_bits()))
+                .collect();
+            // The ledger keeps the first and best window of every hypothesis.
+            (rows, nominal.finish(&EntityMap::new()))
+        };
+        let one = run(1);
+        assert_eq!(one, run(2));
+        assert_eq!(one, run(8));
+    }
+
+    #[test]
+    fn cancellation_error_or_panic_in_one_window_returns_nothing() {
+        let text = long_text();
+        let windows = windows_with_width(std::slice::from_ref(&text), 128);
+        for threads in [1, 2, 8] {
+            let run = |cancel_after: Option<usize>, broken: Option<(usize, bool)>| {
+                let cancel = AtomicBool::new(false);
+                let mut last = 0;
+                let result = observe_windows(
+                    &text,
+                    &windows,
+                    threads,
+                    &cancel,
+                    |done| {
+                        assert!(done >= last, "progress went back");
+                        last = done;
+                        if cancel_after == Some(done) {
+                            cancel.store(true, Ordering::Release);
+                        }
+                    },
+                    |i, piece| match broken {
+                        Some((at, true)) if at == i => panic!("synthetic window panic"),
+                        Some((at, false)) if at == i => Err(C11Failure::OrtExecution),
+                        _ => fake(&windows, i, piece),
+                    },
+                );
+                result.err()
+            };
+            assert_eq!(run(Some(3), None), Some(C11Failure::Cancelled));
+            assert_eq!(run(Some(windows.len()), None), Some(C11Failure::Cancelled));
+            for panics in [false, true] {
+                for at in [0, windows.len() / 2, windows.len() - 1] {
+                    assert_eq!(run(None, Some((at, panics))), Some(C11Failure::OrtExecution));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn results_are_merged_in_window_order_however_they_finish() {
+        let (mut merged, count) = (Vec::new(), 24);
+        parallel::in_order(
+            count,
+            8,
+            &AtomicBool::new(false),
+            |i| {
+                std::thread::sleep(std::time::Duration::from_millis(((count - i) % 8) as u64 * 3));
+                Ok(i)
+            },
+            |_| {},
+            |i, value| {
+                assert_eq!(i, value);
+                merged.push(value);
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+        assert_eq!(merged, (0..count).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_window_that_does_not_fit_wins_over_a_later_failure() {
+        let mut seen = Vec::new();
+        parallel::in_order(
+            40,
+            8,
+            &AtomicBool::new(false),
+            |i| match i {
+                5 => Ok(false),
+                6.. => Err(C11Failure::CandidateContract),
+                _ => Ok(true),
+            },
+            |_| {},
+            |i, fits| {
+                seen.push(i);
+                if fits {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn half_the_processors_at_most_eight_and_never_more_than_the_windows() {
+        let count = parallel::thread_count;
+        assert_eq!(count(None, 20, 122), 8);
+        assert_eq!(count(None, 6, 122), 3);
+        assert_eq!(count(None, 1, 122), 1);
+        assert_eq!(count(None, 20, 3), 3);
+        assert_eq!(count(None, 20, 0), 1);
+        assert_eq!(count(Some(1), 20, 122), 1);
+        assert_eq!(count(Some(12), 20, 122), 12);
+    }
+
+    /// Real pinned model: one thread against several, on an invented text.
+    /// Run with `scripts/test-desktop-from-wsl.sh --package anonym-core
+    /// --features nemo-c11 --ignored real_model`.
+    #[test]
+    #[ignore = "needs the local C11 pack and onnxruntime.dll"]
+    fn one_and_several_threads_agree_bit_for_bit_with_the_real_model() {
+        use std::path::PathBuf;
+        let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let graph = variable("PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR").unwrap_or_else(|| {
+            variable("USERPROFILE")
+                .or_else(|| variable("HOME"))
+                .expect("a home directory")
+                .join(".pseudocraft")
+                .join("models")
+                .join("gliner25-c11")
+                .join("v1")
+        });
+        let ort = variable("PSEUDOCRAFT_NEMO_TEST_ORT_DLL")
+            .expect("set PSEUDOCRAFT_NEMO_TEST_ORT_DLL to assets\\onnxruntime.dll");
+        let text: String = (0..220)
+            .map(|i| {
+                format!(
+                    "Article {i}. Mme Solène Quermel, domiciliée 12 allée des Fougères à Valbrume, \
+                     écrit à M. Gaspard Vernet. Téléphone 09.12.34.56.78, courriel \
+                     solene.quermel@exemple.invalid. La société Azuline Services facture {i} euros.\n"
+                )
+            })
+            .collect();
+        let run = |threads: Option<usize>| {
+            let started = std::time::Instant::now();
+            let (raw, nominal, windows) = observe_decoded(
+                &text,
+                &graph,
+                &ort,
+                &AtomicBool::new(false),
+                threads,
+                |_| {},
+            )
+            .unwrap();
+            println!(
+                "C11 windows={windows} threads={} seconds={:.1}",
+                parallel::thread_count(threads, parallel::available(), windows),
+                started.elapsed().as_secs_f32()
+            );
+            let rows: Vec<_> = raw
+                .into_iter()
+                .map(|(key, e)| (key, e.utf8, e.score.to_bits()))
+                .collect();
+            (rows, nominal.finish(&EntityMap::new()))
+        };
+        let one = run(Some(1));
+        assert!(!one.0.is_empty());
+        for threads in [None, Some(2), Some(8)] {
+            let several = run(threads);
+            assert!(one.0 == several.0, "observations differ with {threads:?} threads");
+            assert!(one.1 == several.1, "nominal ledger differs with {threads:?} threads");
+        }
     }
 
     #[test]
