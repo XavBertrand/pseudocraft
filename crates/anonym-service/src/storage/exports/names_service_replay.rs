@@ -909,6 +909,111 @@ fn informations_are_listed_kept_replaced_exported_and_restored() {
     assert_eq!(restored.plain_text, TEXT);
 }
 
+/// Every word of a compound name has its own places, a kept value keeps its
+/// kind and a rejected name stays reachable, on the writings which shift byte
+/// offsets or cut words: accents, hyphens, apostrophes, "œ", non-breaking
+/// spaces, Windows line ends, repeated names and initials.
+#[test]
+fn the_review_places_each_word_and_remembers_kept_and_rejected_values() {
+    const TEXT: &str = "M.\u{a0}Armand\u{a0}Solvaret, né le 3 mars 1981, demeurant à Quimper (29).\r\n\
+        Mme Élise Martel-Durand signe. É. Martel confirme.\r\n\
+        La note d'Hervé Vœrman cite l’avis d’Hervé et Armand Solvaret.\r\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("un.txt");
+    fs::write(&source, TEXT).unwrap();
+    let seen = [
+        ("person", "Armand\u{a0}Solvaret"),
+        ("person", "Armand Solvaret"),
+        ("person", "Élise Martel-Durand"),
+        ("person", "Hervé Vœrman"),
+        ("date_of_birth", "3 mars 1981"),
+        ("city", "Quimper"),
+    ];
+    let draft = import(&store, &case, &source, &capture(TEXT, &seen));
+    let written =
+        |spans: &[ByteSpan]| -> Vec<&str> { spans.iter().map(|s| &TEXT[s.start..s.end]).collect() };
+    let first = store.names_review(&draft, &[]).unwrap();
+    let name = |key: &str| first.map.names.iter().find(|n| n.key == key).unwrap();
+    for (key, words) in [
+        ("armand", &["Armand", "Armand"][..]),
+        ("solvaret", &["Solvaret", "Solvaret"]),
+        ("élise", &["Élise"]),
+        ("martel", &["Martel", "Martel"]),
+        ("durand", &["Durand"]),
+        ("hervé", &["Hervé", "Hervé"]),
+        ("vœrman", &["Vœrman"]),
+    ] {
+        assert_eq!(written(&name(key).parts), words, "{key}");
+    }
+    // The former field still gives the whole writing.
+    assert_eq!(written(&name("durand").occurrences), ["Martel-Durand"]);
+    assert!(first.map.rejected.is_empty());
+    assert!(first.map.kept.iter().all(|v| v.kind.is_none()));
+
+    let span = |value: &str| {
+        let start = TEXT.find(value).unwrap();
+        (start, start + value.len())
+    };
+    let keep = |value: &str| {
+        let (start, end) = span(value);
+        NameAction::KeepValue { start, end }
+    };
+    let reject = |key: &str| NameAction::NotAName { key: key.into() };
+    let actions = [
+        keep("Quimper"),
+        keep("3 mars 1981"),
+        reject("élise"),
+        reject("hervé"),
+    ];
+    let next = store.names_review(&draft, &actions).unwrap();
+    let kinds: Vec<_> = next
+        .map
+        .kept
+        .iter()
+        .filter(|v| v.reason == "user_kept")
+        .map(|v| (v.original.as_str(), v.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("3 mars 1981", Some("birth_date")),
+            ("Quimper", Some("place")),
+            ("29", Some("department_code"))
+        ]
+    );
+    let rejected: Vec<_> = next
+        .map
+        .rejected
+        .iter()
+        .map(|r| (r.original.as_str(), written(&r.occurrences)))
+        .collect();
+    assert_eq!(
+        rejected,
+        [("Élise", vec!["Élise"]), ("Hervé", vec!["Hervé", "Hervé"])]
+    );
+
+    // A position another row of the review covers belongs to that row.
+    let next = store.names_review(&draft, &[reject("solvaret")]).unwrap();
+    let covered: Vec<_> = next
+        .standard
+        .entities
+        .iter()
+        .map(|d| d.span())
+        .chain(next.standard.identifier_reviews().iter().map(|d| d.span()))
+        .collect();
+    let [solvaret] = &next.map.rejected[..] else {
+        panic!("one rejected name")
+    };
+    assert_eq!(solvaret.original, "Solvaret");
+    for (start, _) in TEXT.match_indices("Solvaret") {
+        let own = solvaret.occurrences.iter().any(|s| s.start == start);
+        let row = covered.iter().any(|s| s.start <= start && start < s.end);
+        assert!(own != row, "each writing is in exactly one place");
+    }
+}
+
 #[test]
 fn a_value_only_a_mask_can_replace_stays_listed() {
     const TEXT: &str = "Appel au 115. Rappel au 115.\n";

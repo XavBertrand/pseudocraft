@@ -59,6 +59,8 @@ pub struct NameMap {
     pub replaced: Vec<ReplacedValue>,
     /// What stays in clear without a question, birth labels first.
     pub kept: Vec<KeptValue>,
+    /// Every name the user rejected, listed elsewhere or not.
+    pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
     /// Changes with every accepted set of decisions.
@@ -84,6 +86,18 @@ pub struct KeptValue {
     pub occurrences: Vec<ByteSpan>,
     /// The user's own choice is undone instead.
     pub can_replace: bool,
+    /// What the value is, for one the user chose to keep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct RejectedName {
+    pub key: String,
+    /// Its most frequent written form before it was rejected.
+    pub original: String,
+    /// Where the word is written and nothing else of the review covers it.
+    pub occurrences: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Serialize)]
@@ -97,6 +111,8 @@ pub struct NameEntry {
     /// `auto`, or `ask` while the question is open.
     pub status: &'static str,
     pub occurrences: Vec<ByteSpan>,
+    /// Where this word itself is written, inside `occurrences`.
+    pub parts: Vec<ByteSpan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<String>,
     pub attached_automatically: bool,
@@ -289,6 +305,11 @@ fn kept_values(
                     original: written(text, occurrences[0])?.to_owned(),
                     reason,
                     can_replace: reason != "user_kept",
+                    kind: plan
+                        .user_kept
+                        .iter()
+                        .find(|k| reason == "user_kept" && k.0 == occurrences[0])
+                        .map(|k| kind_code(k.1)),
                     occurrences,
                 },
             ))
@@ -296,6 +317,42 @@ fn kept_values(
         .collect::<Result<_, ExportError>>()?;
     values.sort_by_key(|(other, v)| (*other, v.occurrences[0]));
     Ok(values.into_iter().map(|(_, v)| v).collect())
+}
+
+/// The rejected names, from the plan without decisions: their written form and
+/// the places which the current review leaves to nothing else.
+fn rejected_names(
+    base: &NamePlan,
+    plan: &NamePlan,
+    standard: &DetectionReport,
+    actions: &[NameAction],
+) -> Vec<RejectedName> {
+    let covered: Vec<ByteSpan> = plan
+        .keys
+        .iter()
+        .flat_map(|k| k.parts.iter().copied())
+        .chain(plan.values.iter().map(|v| v.span))
+        .chain(plan.masked.iter().copied())
+        .chain(standard.entities.iter().map(|d| d.span()))
+        .chain(standard.identifier_reviews().iter().map(|d| d.span()))
+        .collect();
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            NameAction::NotAName { key } => base.keys.iter().find(|k| k.key == *key),
+            _ => None,
+        })
+        .map(|name| RejectedName {
+            key: name.key.clone(),
+            original: name.original.clone(),
+            occurrences: name
+                .parts
+                .iter()
+                .copied()
+                .filter(|s| !covered.iter().any(|c| c.start < s.end && s.start < c.end))
+                .collect(),
+        })
+        .collect()
 }
 
 /// Questions about one same place, organization or date.
@@ -339,6 +396,7 @@ fn map(
                 role: k.role,
                 status: if k.question { "ask" } else { "auto" },
                 occurrences: k.occurrences.clone(),
+                parts: k.parts.clone(),
                 attached_to: k.attached_to.and_then(key),
                 attached_automatically: k.attached_automatically,
                 added: !known(&k.key),
@@ -389,6 +447,7 @@ fn map(
         candidates,
         replaced: Vec::new(),
         kept: kept_values(text, base, plan)?,
+        rejected: Vec::new(),
         question_groups: Vec::new(),
         revision,
     })
@@ -422,6 +481,7 @@ impl Store {
         )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
+        names.rejected = rejected_names(&base, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,
             standard,

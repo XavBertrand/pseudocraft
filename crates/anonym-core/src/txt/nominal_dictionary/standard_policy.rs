@@ -70,6 +70,8 @@ pub struct ValueSlot {
 pub(super) struct Policy {
     pub slots: Vec<ValueSlot>,
     pub kept: Vec<(ByteSpan, ClearReason)>,
+    /// The kind of each value left in clear at the user's request.
+    pub user_kept: Vec<(ByteSpan, ValueKind)>,
     /// Distinct questions this policy adds: values, not occurrences.
     pub questions: usize,
     /// Writings of a replaced organization left to the possible misses.
@@ -1045,6 +1047,7 @@ pub(super) fn apply(
         .chain(&choices.organizations)
         .any(|&span| !slots.taken.values().any(|s| overlaps(s.span, span)));
     let mut user_kept = Vec::new();
+    let mut user_kept_kinds = Vec::new();
     for &span in &choices.keep {
         let Some((kind, key)) = slots
             .taken
@@ -1064,6 +1067,7 @@ pub(super) fn apply(
         for span in same {
             slots.taken.remove(&span.start);
             user_kept.push(span);
+            user_kept_kinds.push((span, kind));
             // The code written after a kept place stays with it.
             let code = slots
                 .taken
@@ -1077,12 +1081,15 @@ pub(super) fn apply(
             if let Some((at, code)) = code {
                 slots.taken.remove(&at);
                 user_kept.push(code);
+                user_kept_kinds.push((code, ValueKind::DepartmentCode));
             }
         }
     }
     user_kept.sort_unstable();
+    user_kept_kinds.sort_unstable_by_key(|&(span, _)| span);
     let mut policy = Policy {
         unmatched,
+        user_kept: user_kept_kinds,
         unwritten: organizations
             .unwritten
             .iter()

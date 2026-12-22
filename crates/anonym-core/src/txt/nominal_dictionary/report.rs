@@ -70,6 +70,9 @@ pub struct PlanKey {
     /// "Is this a person's name here?" must be answered before export.
     pub question: bool,
     pub occurrences: Vec<ByteSpan>,
+    /// Where this word itself is written; an occurrence may be a whole compound.
+    #[serde(skip)]
+    pub parts: Vec<ByteSpan>,
     /// Which kinds of seed proposed the key.
     pub origins: Vec<&'static str>,
     pub common_word: bool,
@@ -641,6 +644,13 @@ impl Computed {
                         .filter(holds)
                         .map(|o| o.span)
                         .collect(),
+                    parts: self
+                        .occurrences
+                        .iter()
+                        .flat_map(|o| &o.parts)
+                        .filter(|p| p.key == *k)
+                        .map(|p| p.span)
+                        .collect(),
                     origins: self.origins.get(k).into_iter().flatten().copied().collect(),
                     common_word: super::lexicon::is_common_word(k),
                     listed_given_name: super::lexicon::female_share(k).is_some(),
@@ -696,6 +706,8 @@ pub struct NamePlan {
     pub values: Vec<ValueSlot>,
     /// Model rows left in clear without a question, with the reason.
     pub kept_clear: Vec<(ByteSpan, super::clear::ClearReason)>,
+    /// What each value the user chose to keep in clear is.
+    pub user_kept: Vec<(ByteSpan, ValueKind)>,
     /// Occurrences the user had replaced by a neutral mask.
     pub masked: Vec<ByteSpan>,
     /// Distinct non-name values asked by this policy.
@@ -744,6 +756,7 @@ pub fn inspect_names(
         pending: spans(true),
         values: computed.policy.slots.clone(),
         kept_clear: computed.policy.kept.clone(),
+        user_kept: computed.policy.user_kept.clone(),
         masked: computed.policy.masked.clone(),
         value_questions: computed.policy.questions,
     })
