@@ -5,6 +5,7 @@ import icone from "./assets/icone.svg";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { CaseWorkspace } from "./CaseWorkspace";
 import { Sidebar } from "./components/Sidebar";
+import { ThemeChoice } from "./components/ThemeChoice";
 import { useRestoration } from "./hooks/useRestoration";
 import { connectBackend, messageFor } from "./lib/backend";
 import type { BackendConnection, NativeDropEvent, SessionSummary, WorkspaceBackend } from "./types/workspace";
@@ -254,6 +255,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
           <AlertTriangle aria-hidden="true" size={15} />
           Mode démonstration — aucune anonymisation réelle
         </div>}
+        <ThemeChoice />
 
         <section className="document-panel" aria-labelledby="protect">
           <h1 id="protect">1. Protéger un document</h1>

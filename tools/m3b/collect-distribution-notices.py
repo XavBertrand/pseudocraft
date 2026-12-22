@@ -26,7 +26,7 @@ WINDOWS_GRAPHS = [
     ),
 ]
 NPM_SHIPPED = {
-    "@tauri-apps/api", "lucide-react", "react", "react-dom", "scheduler", "tailwindcss"
+    "@fontsource-variable/inter", "@tauri-apps/api", "lucide-react", "react", "react-dom", "scheduler", "tailwindcss"
 }
 NOTICE = re.compile(r"^(?:licen[cs]e|copying|notice|copyright|unlicense|legal|authors)(?:$|[_. -])", re.I)
 

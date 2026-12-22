@@ -1,0 +1,66 @@
+/* Couleurs et polices de PseudoCraft. Les autres feuilles n'utilisent que ces variables.
+   Chaque couleur donne sa valeur Clair puis Nuit ; sans data-theme, l'application suit Windows. */
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light dark;
+  --police: Inter, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --police-document: Calibri, Carlito, Arial, "Liberation Sans", sans-serif;
+
+  --papier: light-dark(#f5f6f8, #1e1f22);
+  --carte: light-dark(#ffffff, #2b2d30);
+  --champ: light-dark(#ffffff, #1e1f22);
+  --actif: light-dark(#ffffff, #4a4d54);
+  --encre: light-dark(#16181d, #dfe1e5);
+  --doux: light-dark(#5b616e, #b0b5bf);
+  --trait: light-dark(#e4e6eb, #3b3e44);
+  --bord: light-dark(#cdd1d9, #555962);
+  --survol: light-dark(#eef3ff, #33415f);
+  --gris: light-dark(#e9ebf0, #393b40);
+  --gris-2: light-dark(#f3f5f8, #323438);
+
+  --accent: light-dark(#2558e5, #3a6fe0);
+  --accent-survol: light-dark(#1b45bd, #2f5fc8);
+  --sur-accent: #ffffff;
+  --lien: light-dark(#1f4fd1, #8db2ff);
+  --focus: light-dark(#2558e5, #8db2ff);
+  --cache: light-dark(#e8efff, #283756);
+  --cache-bord: light-dark(#a9c0f7, #45629f);
+  --marque: light-dark(#d3e0ff, #3c5590);
+
+  --barre: light-dark(#fbfbfc, #26282b);
+  --barre-encre: light-dark(#23262d, #dfe1e5);
+  --barre-doux: light-dark(#5b616e, #b0b5bf);
+  --barre-ici: light-dark(#e6edff, #2e436e);
+  --barre-survol: light-dark(#eff1f5, #34363b);
+  --barre-trait: light-dark(#e4e6eb, #1b1c1e);
+
+  --ambre: light-dark(#ffe7b0, #5a4312);
+  --ambre-encre: light-dark(#6b4300, #ffd98a);
+  --danger: light-dark(#992e30, #ffaaa6);
+  --danger-fond: light-dark(#9c2828, #b3393b);
+  --danger-doux: light-dark(#fdece8, #4a2627);
+  --ok: light-dark(#205939, #93d6ae);
+  --ok-fond: light-dark(#e1f2e5, #1f3a2b);
+  --ok-bord: light-dark(#bedbc6, #3b6a4d);
+  --voile: light-dark(#26374c60, #00000099);
+  --ombre: light-dark(#00000022, #00000066);
+}
+:root[data-theme="clair"] { color-scheme: light; }
+:root[data-theme="nuit"] { color-scheme: dark; }

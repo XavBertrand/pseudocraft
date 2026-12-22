@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import "../src/style.css";
 import "../src/desk.css";
+import { applyTheme, readTheme } from "../src/lib/theme";
 import type { BackendConnection, CaseReview, CaseView, DocumentRecord, NameAction, NameMap, ReviewDraft } from "../src/types/workspace";
 
 const lastUsedAt = Date.parse("2026-12-03T14:30:00");
@@ -77,4 +78,5 @@ const connect = async ():Promise<BackendConnection>=>({
     restore:async(_s,_t,text)=>({plain_text:text.replace("Sarah Lenoir","Élise Martel"),segments:[{text:text.replace("Sarah Lenoir","Élise Martel"),is_restored:true,original_pseudonym:"Sarah Lenoir"}],restored_count:1}),
   },
 });
+applyTheme(readTheme());
 createRoot(document.getElementById("root")!).render(<App connect={connect} />);

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
+import { ThemeChoice } from "./components/ThemeChoice";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
@@ -724,6 +725,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                   <option value="fr">Français</option><option value="en">English</option>
                 </select>
               </label>
+              <ThemeChoice language={reviewLanguage} />
               <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
               {storageReady && <ModelTools model={model} disabled={blocked} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined}
                 onDownload={(kind) => void provision(kind, "download")}
