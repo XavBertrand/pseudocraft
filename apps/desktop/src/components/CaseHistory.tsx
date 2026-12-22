@@ -41,17 +41,15 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
   const records = visible.filter((entry) => entry.error !== null || entry.state !== "published"
     || entry.sourceName.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
   return <section className="document-panel history-panel" aria-labelledby="history">
-    <p className="eyebrow">02 / Retrouver les exports</p>
-    <div className="section-title"><h2 id="history">Historique des documents</h2>
+    <div className="section-title"><h2 id="history">Documents prêts</h2>
       {visible.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
         <input type="search" aria-label="Rechercher un document" placeholder="Rechercher un fichier…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>}
     </div>
-    <p className="panel-lead">Retrouvez vos copies pseudonymisées et leurs mappings. Pour rétablir les noms dans une réponse IA, utilisez l’onglet « Restaurer une réponse ».</p>
     <button type="button" className="button primary" disabled={disabled || importDisabled} onClick={onImport}>Nouveau document</button>
     {hidden.length > 0 && <details>
       <summary>Afficher les exports retirés ({hidden.length})</summary>
-      <p>Les fichiers restent sur le disque et leurs correspondances sont disponibles dans l’onglet « Restaurer une réponse ».</p>
+      <p>Les fichiers restent sur le disque et leurs correspondances restent disponibles dans « Retrouver les vrais noms ».</p>
       <ul className="case-history">
         {hidden.map((entry) => <li key={entry.id} className="result-card">
           <strong>{entry.sourceName}</strong>

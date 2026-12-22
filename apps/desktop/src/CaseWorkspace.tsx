@@ -1,10 +1,10 @@
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { ThemeChoice } from "./components/ThemeChoice";
-import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
+import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
 import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
@@ -12,6 +12,7 @@ import { ReviewWorkspace } from "./components/ReviewWorkspace";
 import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
 import { useRestoration } from "./hooks/useRestoration";
+import { textes } from "./lib/textes";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
@@ -19,6 +20,7 @@ import type {
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
+type Page = "case" | "restore" | "settings";
 type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "ocrApprove" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
@@ -60,7 +62,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
   const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
-  const [destination, setDestination] = useState<Destination>("protect");
+  const [page, setPage] = useState<Page>("case");
+  const [welcomeSkipped, setWelcomeSkipped] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const shownPage = useRef(page);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<NameForm | null>(null);
   const [deleting, setDeleting] = useState<CaseSummary | null>(null);
@@ -77,7 +82,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
-  const options = useRef<HTMLDetailsElement>(null);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const caseSelectionBlocked = !storageReady || blocked || Boolean(deleting || caseSwitch);
@@ -121,7 +125,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setCaseSwitch(null);
     setCaseSwitchError(null);
     setHistoricalId(null);
-    setDestination("protect");
+    setPage("case");
     setChecks({});
     if (view) updateSummary(view.case, true);
   }
@@ -167,10 +171,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   function showImported(result: ImportedDocument, scope: CaseSelection) {
     if (!sameSelection(selectionRef.current, scope)) return;
+    // A file dropped on the settings or the restoration comes back to the case.
+    setPage("case");
     if (result.kind === "review") showReview(result.review);
     else {
       setNameForm(null);
-      setDestination("protect");
+      setPage("case");
       setOcr(result.page);
     }
   }
@@ -417,7 +423,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   function startNewDocument() {
     if (!storageReady || !active || blocked || draft || approved || ocr || deleting || hasInterrupted) return;
-    setDestination("protect");
+    setPage("case");
     void pick();
   }
 
@@ -539,7 +545,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       setApproved(null);
       setDraft(null);
       if (record.state !== "published") throw "recovery_required";
-      setDestination("history");
+      setPage("case");
       const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
       setNotice({ text: `Fichier ${format} exporté.` });
       try {
@@ -575,7 +581,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const reopened = await backend.reopenMappings!(selection, id);
         if (!sameSelection(selectionRef.current, reopened.selection)) return;
         showReview(reopened);
-        setDestination("protect");
+        setPage("case");
       } catch (error) {
         failure(error, "Impossible de rouvrir cette revue enregistrée.");
       }
@@ -642,6 +648,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  // The button which changed the page is gone: the new title takes the focus.
+  useEffect(() => {
+    if (shownPage.current === page) return;
+    shownPage.current = page;
+    [...main.current?.querySelectorAll("h1") ?? []].find((title) => !title.closest("[hidden]"))?.focus();
+  }, [page]);
+
+  const labels = textes[reviewLanguage];
   const importInProgress = dropping || work === "import";
   const nemoStage = importStage?.stage === "nemo" || importStage?.stage === "nemo_detect"
     || importStage?.stage === "nemo_validate" || importStage?.stage === "nemo_augment";
@@ -673,16 +687,38 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     : importStage?.stage === "review" ? "Préparation de la revue…"
     : "Ouverture et identification du document…";
 
+  const reading = importInProgress && importStage !== null;
+  const progress: ReadingProgressProps | null = importStage && {
+    label: stageLabel, value: progressValue,
+    unit: importStage.stage === "nemo_detect" ? "fenêtres" : "lots",
+    device: importStage.backend && (importStage.backend === "cuda" ? "GPU (CUDA)" : "CPU"),
+    elapsed: importStage.elapsedMs === undefined ? undefined : elapsedSeconds,
+    retry: retryLabel && `${importStage.retries ? `Relance ${importStage.retries} · ` : ""}${retryLabel}`,
+    cancel: labels.cancel, cancelling: cancellingImport,
+    onCancel: () => void cancelDocumentImport(),
+  };
+  // Nothing can be read before the detection model is installed. Restoring needs
+  // no model, so the first start can be left for later.
+  const required = model.contextual?.detection_engine === "nemo" ? model.nemo : model;
+  const firstStart = storageReady && !active && !welcomeSkipped && startup?.cases.length === 0 && startup.issues.length === 0
+    && (required?.state === "failed" || required?.state === "downloading");
+  const published = active ? publishedDocuments(active.documents) : [];
+  const tools = { model, disabled: blocked, language: reviewLanguage,
+    onDownload: (kind: ModelKind) => void provision(kind, "download"),
+    onImport: (kind: ModelKind) => void provision(kind, "local") };
+
   return (
     <div className="shell case-shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
       <Sidebar entries={(startup?.cases ?? []).map((item) => ({
         id: item.id, name: item.name, date: item.lastUsedAt, kind: "folder",
-      }))} selectedId={active?.case.id ?? ""} info={info}
+      }))} selectedId={active?.case.id ?? ""} info={info} language={reviewLanguage}
         disabled={caseSelectionBlocked} mutationsDisabled={caseNavigationBlocked} pinSelected
-        onSelect={(id) => void open(id)} onDelete={(id) => {
+        onSelect={(id) => { if (!blocked && !draft && !ocr) setPage("case"); void open(id); }} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
-        }} canCreate={storageReady} onCreate={() => setNameForm({ mode: "create", value: "" })} />
+        }} canCreate={storageReady} onCreate={() => { setPage("case"); setNameForm({ mode: "create", value: "" }); }}
+        onSettings={() => setPage("settings")} settingsOpen={page === "settings" && !draft}
+        settingsDisabled={Boolean(draft || ocr || dropping || (work && work !== "model"))} />
       {draft ?
         <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
     sourceRaster={reviewRaster?.token === draft.token ? reviewRaster : null}
@@ -715,46 +751,59 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onConfirmDraftIdentityGroup={backend.confirmDraftIdentityGroup && backend.prepareReview ?
       (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
-      <main className="workspace">
-        <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
-          <details className="desk-settings" ref={options}>
-            <summary><Settings2 size={16} aria-hidden="true" /> Options</summary>
-            <div className="desk-settings-content">
-              <label className="review-language">{reviewStrings[reviewLanguage].language}
-                <select value={reviewLanguage} onChange={(event) => setReviewLanguage(event.target.value as ReviewLanguage)}>
-                  <option value="fr">Français</option><option value="en">English</option>
-                </select>
-              </label>
-              <ThemeChoice language={reviewLanguage} />
-              <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
-              {storageReady && <ModelTools model={model} disabled={blocked} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined}
-                onDownload={(kind) => void provision(kind, "download")}
-                onImport={(kind) => void provision(kind, "local")} />}
-              <button className="button" disabled={caseNavigationBlocked}
-                onClick={() => void initialize(true)}>Vérifier les exports interrompus</button>
-            </div>
-          </details>
-        </div>
+      <main className="workspace" ref={main}>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
-        {storageReady && <ModelPreparation model={model} />}
-        {storageReady && model.state === "failed" && <p className="feedback">
-          Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
-          <button type="button" className="text-button" onClick={() => {
-            if (options.current) { options.current.open = true; options.current.querySelector("summary")?.focus(); }
-          }}>Gérer les modèles locaux</button>
-        </p>}
-        <section className="case-masthead" aria-labelledby="case-heading">
-          <div className="case-heading-row"><div>
-            <p className="eyebrow">{active ? "Dossier de pseudonymisation" : "Votre espace de travail"}</p>
-            <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
-            {active && <p className="case-meta">{(() => { const count = active.documents.filter((entry) => entry.state === "published").length; return `${count} ${count === 1 ? "document exporté" : "documents exportés"}`; })()}
-              <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
+        <Feedback notice={notice} />
+        {reading && progress && <div className="reading-screen">
+          <h1>{labels.reading}</h1>
+          <ReadingProgress {...progress} />
+          <p className="case-meta">{labels.local}</p>
+        </div>}
+        <div hidden={reading}>
+          {page === "settings" ? <div className="settings-page">
+            <h1 tabIndex={-1}>{labels.settings}</h1>
+            <ThemeChoice language={reviewLanguage} />
+            <label className="review-language">{reviewStrings[reviewLanguage].language}
+              <select value={reviewLanguage} onChange={(event) => setReviewLanguage(event.target.value as ReviewLanguage)}>
+                <option value="fr">Français</option><option value="en">English</option>
+              </select>
+            </label>
+            <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
+            {storageReady && <ModelPreparation model={model} />}
+            {storageReady && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}
+            <div className="result-actions">
+              <button className="button" disabled={caseNavigationBlocked}
+                onClick={() => { setPage("case"); void initialize(true); }}>Vérifier les exports interrompus</button>
+              <button className="button" onClick={() => setPage("case")}>{labels.back}</button>
+            </div>
           </div>
-          {active && <div className="result-actions">
-            <button className="button" disabled={caseNavigationBlocked} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
-            <button className="button" disabled={caseSelectionBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
-          </div>}</div>
-          {nameForm && !ocr && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+          : firstStart ? <div className="settings-page first-start">
+            <h1>{labels.welcome}</h1>
+            <p>{labels.welcomeNote}</p>
+            <ModelTools {...tools} technical={false} />
+            <div className="result-actions">
+              <button className="button" onClick={() => setWelcomeSkipped(true)}>{labels.later}</button>
+            </div>
+          </div>
+          : <>
+            {storageReady && <ModelPreparation model={model} />}
+            {storageReady && model.state === "failed" && <p className="feedback">
+              Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
+              <button type="button" className="text-button" disabled={Boolean(ocr || dropping)}
+                onClick={() => setPage("settings")}>Gérer les modèles locaux</button>
+            </p>}
+            <section className="case-masthead" aria-labelledby="case-heading">
+              <div className="case-heading-row"><div>
+                <h1 id="case-heading" tabIndex={-1}>{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
+                {active && <p className="case-meta">{(() => { const count = active.documents.filter((entry) => entry.state === "published").length; return `${count} ${count === 1 ? "document exporté" : "documents exportés"}`; })()}
+                  <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
+              </div>
+              {active && <div className="result-actions">
+                {page === "restore" && <button className="button" onClick={() => setPage("case")}>{labels.back}</button>}
+                <button className="button" disabled={caseNavigationBlocked} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
+                <button className="button" disabled={caseSelectionBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
+              </div>}</div>
+              {nameForm && !ocr && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
             <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
               value={nameForm.value} onChange={(event) => setNameForm({ ...nameForm, value: event.target.value })} /></label>
             <button type="submit" className="button primary" disabled={!nameForm.value.trim() || blocked || !storageReady}>{nameForm.mode === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
@@ -781,28 +830,19 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         </section>
 
         {active && <>
-          <WorkspaceNavigation current={destination} disabled={Boolean(work || dropping || deleting || ocr)} onSelect={setDestination} />
-          <Feedback notice={notice} />
-          <div id="section-protect" hidden={destination !== "protect"}>
-            <section className="document-panel protect-panel" aria-labelledby={ocr ? undefined : "protect"}>
-              {!ocr && <>
-              <p className="eyebrow">01 / Préparer le document</p>
-              <h2 id="protect">Pseudonymiser un document</h2>
-              <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie pseudonymisée. L’original ne change pas.</p>
-              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted)}
-                onClick={() => void pick()}>
-                {importInProgress ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> {stageLabel}</>
-                  : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
-              </button></>}
-              {(importInProgress || (work === "ocrApprove" && nemoStage)) && importStage && <div role="status" className="feedback">
-                <progress aria-label={stageLabel} {...progressValue} /> {stageLabel}
-                {progressValue && <span> {progressValue.value}/{progressValue.max} {importStage.stage === "nemo_detect" ? "fenêtres" : "lots"}</span>}
-                {importStage.backend && <span> · {importStage.backend === "cuda" ? "GPU (CUDA)" : "CPU"}</span>}
-                {importStage.elapsedMs !== undefined && <span> · {Math.floor(elapsedSeconds / 60)} min {elapsedSeconds % 60} s</span>}
-                {retryLabel && <span> · {importStage.retries ? `Relance ${importStage.retries} · ` : ""}{retryLabel}</span>}
-                {" "}<button type="button" className="text-button" disabled={cancellingImport}
-                  onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
+          <div id="section-protect" hidden={page !== "case"}>
+            <section className="protect-panel" aria-label="Nouveau document à pseudonymiser">
+              {!ocr && <div className="depot">
+                <strong>{labels.drop}</strong>
+                <p id="drop-note">{labels.dropNote}</p>
+                <button className="button primary drop-zone" aria-describedby="drop-note"
+                  disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted)}
+                  onClick={() => void pick()}>
+                  {importInProgress ? <><LoaderCircle className="spinner" size={18} aria-hidden="true" /> {stageLabel}</>
+                    : <><FileUp size={18} aria-hidden="true" /> {labels.choose}</>}
+                </button>
               </div>}
+              {work === "ocrApprove" && nemoStage && progress && <ReadingProgress {...progress} />}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
               {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked} preparing={work === "ocrApprove"}
@@ -815,19 +855,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope, ocr.sessionId); return null; })} />}
             </section>
           </div>
-          <div id="section-history" hidden={destination !== "history"}>
+          {(active.case.activeRevision || published.length > 0) && <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
+            <div><h2>{labels.answerTitle}</h2><p>{labels.answerNote}</p></div>
+            <button className="button" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("restore")}>{labels.realNames}</button>
+          </section>}
+          <div id="section-history" hidden={page !== "case" || Boolean(ocr)}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)}
               onReopen={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined}
               onVisibility={backend.setExportHistoryHidden ? (id, hidden) => void changeHistoryVisibility(id, hidden) : undefined}
               onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
-          <div id="section-restore" hidden={destination !== "restore"}>
+          <div id="section-restore" hidden={page !== "restore"}>
             <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
               onSelectExport={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
           </div>
         </>}
-        {!active && <Feedback notice={notice} />}
+          </>}
+        </div>
       </main>}
       {caseSwitch && <ConfirmCaseSwitch name={caseSwitch.name} busy={blocked} error={caseSwitchError}
         onStay={() => setCaseSwitch(null)} onDiscard={() => void discardAndSwitch()} />}
@@ -878,8 +923,7 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
   }
 
   return <section className="restore-panel" aria-labelledby="restore">
-    <p className="eyebrow">03 / Rétablir les correspondances</p>
-    <h2 id="restore">Restaurer une réponse IA</h2>
+    <h2 id="restore">Retrouver les vrais noms</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
     {(published.length > 0 || historicalId !== null) && <div className="restoration-context">
