@@ -404,3 +404,12 @@ it("says an automatic row waits for the remaining answers, without any alert", a
   expect(screen.queryByText(/choisissez une action/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("points a row to the alert when the preparation fails, instead of asking for an action", async () => {
+  const { draft } = phoneDraft();
+  const onPrepare = vi.fn(async (): Promise<never> => { throw "integrity"; });
+  render(<ReviewWorkspace {...props} draft={{ ...draft, identifierReviews: [] }} onPrepare={onPrepare} />);
+  await screen.findByRole("alert");
+  expect(screen.getAllByText("Préparation refusée : voir l’alerte.").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/choisissez une action/)).toBeNull();
+});

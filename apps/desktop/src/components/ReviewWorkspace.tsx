@@ -556,6 +556,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               : tr("Remplacement calculé après la réponse restante", "Replacement computed after the remaining answer")
           : awaitingGuard
             ? tr("Vérification de l’association en cours.", "Checking this assignment.")
+          : !actual && status !== "excluded" && (preparationError != null || conflict)
+            ? tr("Préparation refusée : voir l’alerte.", "Preparation refused: see the alert.")
           : !actual && status !== "excluded" ? (currentPreparation
             ? tr("Remplacement non vérifié : choisissez une action.", "Replacement not verified: choose an action.")
             : tr("Vérification du remplacement…", "Checking the replacement…")) : undefined,
