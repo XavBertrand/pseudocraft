@@ -836,3 +836,118 @@ fn a_value_only_a_mask_can_replace_stays_listed() {
     assert_eq!(wire["replaced"][0]["occurrences"].as_array().unwrap().len(), 2);
     assert!(next.map.kept.is_empty());
 }
+
+/// Inspects `text` as one more document of the case, ready for a names review.
+fn names_draft(
+    store: &mut Store,
+    case: &str,
+    folder: &std::path::Path,
+    name: &str,
+    text: &str,
+    seen: &'static [(&'static str, &'static str, &'static str)],
+) -> TxtDraft {
+    let source = folder.join(name);
+    fs::write(&source, text).unwrap();
+    let revision = store.case(case).unwrap().active_revision;
+    let input = match document::load(&source).unwrap() {
+        Loaded::Review(input) => input,
+        #[cfg(feature = "ocr-preview")]
+        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
+    };
+    store
+        .txt_inspection(case, &revision)
+        .unwrap()
+        .inspect_loaded_names(input, &mut Injected(seen, None))
+        .unwrap()
+}
+
+fn names_export(
+    store: &mut Store,
+    case: &str,
+    folder: &std::path::Path,
+    mut draft: TxtDraft,
+    actions: &[NameAction],
+) -> String {
+    let review = store.names_review(&draft, actions).unwrap();
+    let answers = vec![ReviewDecision::Substitute; review.standard.identifier_reviews().len()];
+    *draft.report_mut() = store
+        .prepare_names_actions(&draft, actions, &answers)
+        .unwrap();
+    let revision = store.case(case).unwrap().active_revision;
+    store.preview_txt(case, &revision, &mut draft).unwrap();
+    let target = folder.join(format!("{}.sortie.txt", revision));
+    store.export_txt(case, &revision, draft, &target).unwrap();
+    fs::read_to_string(target).unwrap()
+}
+
+fn restored(store: &mut Store, case: &str, output: &str) -> String {
+    store
+        .open_case(case)
+        .unwrap()
+        .revision
+        .dictionary
+        .restore(output)
+        .plain_text
+}
+
+/// The folder's dictionary only grows, so every earlier pseudonym stays known.
+#[test]
+fn the_current_dictionary_restores_earlier_exports_of_several_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let mut store = open(&folder.join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    const PERSON: &[(&str, &str, &str)] = &[("Armand Solvaret", "person_name", "full_name")];
+    const BOTH: &[(&str, &str, &str)] = &[
+        ("Armand Solvaret", "person_name", "full_name"),
+        ("Odile Varnel", "person_name", "full_name"),
+    ];
+    const UPPER: &[(&str, &str, &str)] = &[("ARMAND SOLVARET", "person_name", "full_name")];
+    const ONE: &str = "M. Armand Solvaret, né le 3 mars 1981, demeurant à Quimper.\n";
+    const TWO: &str = "M. ARMAND SOLVARET, demeurant à Quimper le 4 mai 2020.\n";
+    const THREE: &str = "Armand Solvaret signe avec Mme Odile Varnel à Quimper.\n";
+    let draft = names_draft(&mut store, &case, folder, "un.txt", ONE, PERSON);
+    let one = names_export(&mut store, &case, folder, draft, &[]);
+    // Another decision than in the first document: the town stays in clear.
+    let draft = names_draft(&mut store, &case, folder, "deux.txt", TWO, UPPER);
+    let start = TWO.find("Quimper").unwrap();
+    let keep = NameAction::KeepValue {
+        start,
+        end: start + "Quimper".len(),
+    };
+    let two = names_export(&mut store, &case, folder, draft, &[keep]);
+    let draft = names_draft(&mut store, &case, folder, "trois.txt", THREE, BOTH);
+    let three = names_export(&mut store, &case, folder, draft, &[]);
+    for (output, source) in [(one, ONE), (two, TWO), (three, THREE)] {
+        assert_eq!(restored(&mut store, &case, &output), source);
+    }
+}
+
+/// What it cannot promise: a replacement chosen later may already be written,
+/// in clear, in an earlier export.
+#[test]
+fn a_later_replacement_may_rewrite_text_an_earlier_export_left_in_clear() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let mut store = open(&folder.join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    const BORN: &str = "M. Armand Solvaret, né le 3 mars 1981.\n";
+    const PERSON: &[(&str, &str, &str)] = &[("Armand Solvaret", "person_name", "full_name")];
+    let draft = names_draft(&mut store, &case, folder, "apres.txt", BORN, PERSON);
+    let coming = store.names_review(&draft, &[]).unwrap().map.replaced[0]
+        .replacement
+        .clone();
+    // The first document needs a replacement of its own to be exported.
+    const OTHER: &[(&str, &str, &str)] = &[("Odile Varnel", "person_name", "full_name")];
+    let earlier = format!("Mme Odile Varnel. Réunion du {coming}.\n");
+    let draft = names_draft(&mut store, &case, folder, "avant.txt", &earlier, OTHER);
+    let first = names_export(&mut store, &case, folder, draft, &[]);
+    assert!(first.contains(&format!("du {coming}.")), "{first}");
+    assert_eq!(restored(&mut store, &case, &first), earlier);
+    let draft = names_draft(&mut store, &case, folder, "apres.txt", BORN, PERSON);
+    names_export(&mut store, &case, folder, draft, &[]);
+    assert_eq!(
+        restored(&mut store, &case, &first),
+        "Mme Odile Varnel. Réunion du 3 mars 1981.\n"
+    );
+}
