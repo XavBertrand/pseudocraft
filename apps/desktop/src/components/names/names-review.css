@@ -5,6 +5,8 @@
 .names-review [aria-disabled="true"] { opacity: .45; cursor: default; }
 .names-review .text-button { color: var(--lien); background: none; border: 0; padding: 4px 2px; white-space: nowrap; }
 
+.names-review .text-button.names-abandon { color: var(--doux); font-weight: 400; }
+
 .names-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 24px; background: var(--carte); border-bottom: 1px solid var(--trait); }
 .names-title { flex: 1 1 14rem; min-width: 0; }
 .names-title h1 { font-size: 15px; font-weight: 700; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

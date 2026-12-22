@@ -219,7 +219,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         {questions ? <button type="button" className="button names-ask" data-opens="" onClick={answerNext}>{texts.answer(questions)}</button>
           : <button type="button" className="button primary" aria-disabled={!canSave}
             onClick={() => { if (canSave) void review.save(); }}>{texts.save}</button>}
-        <button type="button" className="text-button" disabled={busy || pending}
+        <button type="button" className="text-button names-abandon" disabled={busy || pending}
           onClick={() => review.chose ? setAbandoning(true) : onClose()}>{texts.abandon}</button>
       </>}
     </header>
