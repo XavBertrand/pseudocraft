@@ -193,7 +193,7 @@ impl NemoProductObservation {
     /// code only; it is not an edit, authority, or identity proposal.
     pub fn semantic_meaning(&self, source: &str) -> Option<NemoObservationMeaning> {
         let span = interval(&self.raw);
-        if cfg!(feature = "lexical-review-cp4-v5") && standalone_public_date_label(source, span, &self.raw.label) {
+        if cfg!(any(feature = "lexical-review-cp4-v5", feature = "nominal-dictionary")) && standalone_public_date_label(source, span, &self.raw.label) {
             Some(NemoObservationMeaning::ProceduralDateInProse)
         } else {
             semantic_meaning(source, span, &self.raw.label)
@@ -1352,7 +1352,7 @@ pub(super) fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&N
         && restoration_boundary(text, next.start, next.end)
 }
 
-#[cfg(feature = "lexical-temporal-hybrid")]
+#[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
 fn temporal_query(label: &str) -> bool {
     matches!(
         label,
@@ -1361,7 +1361,7 @@ fn temporal_query(label: &str) -> bool {
     )
 }
 
-#[cfg(feature = "lexical-temporal-hybrid")]
+#[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
 pub(in crate::txt) fn hybrid_temporal_proof(text: &str, span: ByteSpan, label: &str) -> bool {
     temporal_query(label)
         && restoration_boundary(text, span.start, span.end)
@@ -1395,7 +1395,7 @@ pub(super) fn integrate(
         hybrid_temporal,
     } = reviews;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
-    #[cfg(feature = "lexical-temporal-hybrid")]
+    #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
     let original_protections = if hybrid_temporal {
         rules.iter().filter(|row| row.category != Category::Date)
             .map(Detection::span).collect::<Vec<_>>()
@@ -1435,13 +1435,13 @@ pub(super) fn integrate(
     // A temporal label is not evidence that the actual source is a date.
     // The feature AND explicit runtime route are required. Independent
     // protections win, including a partial date/identity or date/ID overlap.
-    #[cfg(feature = "lexical-temporal-hybrid")]
+    #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
     let temporal: std::collections::BTreeSet<_> = if hybrid_temporal && checked_c11_source
         && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
     {
         output.entities.iter().filter_map(|raw| {
             let span = interval(raw);
-            #[cfg(feature = "identity-diagnostics")]
+            #[cfg(all(feature = "lexical-temporal-hybrid", feature = "identity-diagnostics"))]
             if temporal_query(&raw.label) {
                 let reason = if !hybrid_temporal_proof(text, span, &raw.label) {
                     span.slice(text).ok().filter(|_| restoration_boundary(text, span.start, span.end))
@@ -1472,7 +1472,7 @@ pub(super) fn integrate(
                 .then_some(span)
         }).collect()
     } else { Default::default() };
-    #[cfg(not(feature = "lexical-temporal-hybrid"))]
+    #[cfg(not(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary")))]
     let temporal = {
         let _ = hybrid_temporal;
         std::collections::BTreeSet::<ByteSpan>::new()
@@ -1619,9 +1619,9 @@ pub(super) fn integrate(
         .peekable();
     while let Some((index, (raw, mapped_category))) = final_rows.next() {
         let span = interval(&raw);
-        #[cfg(feature = "lexical-temporal-hybrid")]
+        #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
         let checked_temporal_label = hybrid_temporal && temporal_query(&raw.label);
-        #[cfg(not(feature = "lexical-temporal-hybrid"))]
+        #[cfg(not(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary")))]
         let checked_temporal_label = false;
         macro_rules! audit_rule {
             ($rule:literal) => {
@@ -1884,7 +1884,7 @@ pub(super) fn integrate(
         nemo_product_observations: product_observations.into(),
         c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
-        #[cfg(feature = "lexical-components-v1")]
+        #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
         lexical_staging: None,
         nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,

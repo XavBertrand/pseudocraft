@@ -711,9 +711,7 @@ pub use plan::{
 
 mod export;
 pub use export::{inspect_standard_review,prepare_export,prepare_export_with_protections};
-pub(super) use export::{ExportStaging, seal as export_state_seal};
-#[cfg(feature = "nominal-dictionary")]
-pub(super) use export::standard_unprepared;
+
 pub(super) use plan::key as component_key;
 
 mod residual_audit;
@@ -727,7 +725,8 @@ pub(super) fn guard_generic_proofs(
     input: &[u8],
     report: &DetectionReport,
 ) -> Result<BTreeSet<ByteSpan>, TxtError> {
-    if !matches!(report.lexical_staging,Some(ExportStaging::Unprepared(state)) if state==export_state_seal(report)?)
+    use super::staging::{ExportStaging, seal};
+    if !matches!(report.lexical_staging,Some(ExportStaging::Unprepared(state)) if state==seal(report)?)
     {
         return Err(TxtError::StaleReport);
     }

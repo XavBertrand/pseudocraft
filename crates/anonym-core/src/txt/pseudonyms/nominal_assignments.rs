@@ -3,9 +3,7 @@
 use super::{
     Category, Dictionary, FEMININE_NAMES, Key, MASCULINE_NAMES, PERSON_SURNAMES, TxtError,
     canonical,
-    lexical_assignments::{
-        AMBIVALENT_NAMES, EPICENE, LIGATURE_NAMES, can_emit, generator_surface, matches_base,
-    },
+    pools::{AMBIVALENT_NAMES, EPICENE, LIGATURE_NAMES, can_emit, generator_surface, matches_base},
     random, style,
 };
 use crate::txt::{

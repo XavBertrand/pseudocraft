@@ -166,7 +166,7 @@ impl From<&Detection> for Item {
 
 impl ReviewBasis {
     pub fn capture(report: &DetectionReport) -> Result<Self, TxtError> {
-        #[cfg(feature = "lexical-components-v1")]
+        #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
         if report.lexical_staging.is_some() {
             // The desktop lexical draft format and migration are CP6 work.
             // Never reopen an unapproved lexical report as a legacy draft.
@@ -425,7 +425,7 @@ impl ReviewBasis {
             nemo_llm_enabled: self.nemo_llm_enabled,
             nemo_product_observations,
             family_attribution_proofs,
-            #[cfg(feature = "lexical-components-v1")]
+            #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
             lexical_staging: None,
             c11_functional_nominal: match self.checked_nominal(body) {
                 SavedEvidence::Complete(rows) => rows,

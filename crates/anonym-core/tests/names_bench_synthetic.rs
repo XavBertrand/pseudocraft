@@ -1,7 +1,7 @@
 //! Fictitious documents for the name dictionary bench. Every name below is
 //! invented. The captures imitate a detector with deliberate omissions.
 #![cfg(all(
-    feature = "lexical-temporal-hybrid",
+    any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"),
     feature = "nemo-replay",
     feature = "identity-diagnostics"
 ))]
@@ -137,6 +137,7 @@ fn capture(fixture: &Fixture) -> Vec<u8> {
     .unwrap()
 }
 
+#[cfg(feature = "lexical-components-v1")]
 #[test]
 fn current_cp4_arm_is_measurable_on_every_fixture() {
     let mut all = Vec::new();

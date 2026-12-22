@@ -126,6 +126,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let (report, detail) = match selected.as_deref() {
+        #[cfg(feature = "lexical-components-v1")]
         Some("cp4") => arm::cp4(&input, &archive, &gold)?,
         Some("names") => {
             let roles = roles_path

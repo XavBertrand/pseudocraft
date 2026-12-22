@@ -30,6 +30,8 @@ pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
 #[cfg(feature = "lexical-components-v1")]
 mod lexical_assignments;
+#[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
+mod pools;
 #[cfg(feature = "nominal-dictionary")]
 mod nominal_assignments;
 #[cfg(feature = "nominal-dictionary")]
@@ -300,7 +302,7 @@ impl TxtSession {
 
     /// Explicit opt-in; C11 hybrid preserves independently certified temporal
     /// spans (including birthdays). No other profile takes this route.
-    #[cfg(feature = "lexical-temporal-hybrid")]
+    #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
     pub fn detect_c11_hybrid(
         &self,
         input: &[u8],
@@ -310,7 +312,7 @@ impl TxtSession {
         self.detect_c11_lexical_with_temporal_policy(input, model, fields, true)
     }
 
-    #[cfg(feature = "lexical-components-v1")]
+    #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
     fn detect_c11_lexical_with_temporal_policy(
         &self,
         input: &[u8],
@@ -322,8 +324,8 @@ impl TxtSession {
             input, model, Some(&self.revision.dictionary), fields, true, hybrid_temporal,
         )?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
-        report.lexical_staging = Some(super::lexical_components::ExportStaging::Unprepared(
-            super::lexical_components::export_state_seal(&report)?));
+        report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
+            super::staging::seal(&report)?));
         Ok(report)
     }
 
@@ -390,8 +392,8 @@ impl TxtSession {
         if report.dictionary_digest.is_some() {
             self.check_inspection(&report)?;
         }
-        #[cfg(feature = "lexical-components-v1")]
-        if matches!(report.lexical_staging.as_ref(), Some(super::lexical_components::ExportStaging::Unprepared(_))) {
+        #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
+        if matches!(report.lexical_staging.as_ref(), Some(super::staging::ExportStaging::Unprepared(_))) {
             return Err(TxtError::ReviewRequired);
         }
         if !report.identifier_reviews().is_empty() {
@@ -408,8 +410,8 @@ impl TxtSession {
         }
 
         #[cfg(feature = "lexical-components-v1")]
-        if let Some(super::lexical_components::ExportStaging::Ready{slots,state}) = &report.lexical_staging
-            && (*state!=super::lexical_components::export_state_seal(&report)? || slots.keys().any(|span| !report.entities.iter().any(|entity| entity.span == *span
+        if let Some(super::staging::ExportStaging::Ready{slots,state}) = &report.lexical_staging
+            && (*state!=super::staging::seal(&report)? || slots.keys().any(|span| !report.entities.iter().any(|entity| entity.span == *span
                 && entity.category == Category::Person && entity.identity.is_none()
                 && !report.review_choices.contains_key(span))))
         {
@@ -417,7 +419,7 @@ impl TxtSession {
         }
 
         #[cfg(feature = "nominal-dictionary")]
-        if let Some(super::lexical_components::ExportStaging::Nominal { plan, state }) =
+        if let Some(super::staging::ExportStaging::Nominal { plan, state }) =
             &report.lexical_staging
         {
             if *state != super::nominal_dictionary::staging_seal(&report, plan)?
@@ -525,7 +527,7 @@ impl TxtSession {
         // A replaced birth date does not use the session date shift.
         #[cfg(feature = "nominal-dictionary")]
         let values: BTreeSet<ByteSpan> = match &report.lexical_staging {
-            Some(super::lexical_components::ExportStaging::Nominal { plan, .. }) => {
+            Some(super::staging::ExportStaging::Nominal { plan, .. }) => {
                 plan.values.iter().map(|value| value.span).collect()
             }
             _ => BTreeSet::new(),
@@ -579,7 +581,7 @@ impl TxtSession {
                     }
                     output.push_str(&text[start..]);
                     #[cfg(feature = "nominal-dictionary")]
-                    if let Some(super::lexical_components::ExportStaging::Nominal {
+                    if let Some(super::staging::ExportStaging::Nominal {
                         plan, ..
                     }) = &report.lexical_staging
                     {
@@ -733,14 +735,14 @@ fn assign_report(
 ) -> Result<Vec<String>, TxtError> {
     #[cfg(feature = "lexical-components-v1")]
     let lexical = match report.lexical_staging.as_ref() {
-        Some(super::lexical_components::ExportStaging::Ready{slots,..}) => Some(slots),
+        Some(super::staging::ExportStaging::Ready{slots,..}) => Some(slots),
         _ => None,
     };
     #[cfg(not(feature = "lexical-components-v1"))]
     let lexical: Option<&BTreeMap<super::ByteSpan, ()>> = None;
     #[cfg(feature = "nominal-dictionary")]
     let nominal = match report.lexical_staging.as_ref() {
-        Some(super::lexical_components::ExportStaging::Nominal { plan, .. }) => Some(plan),
+        Some(super::staging::ExportStaging::Nominal { plan, .. }) => Some(plan),
         _ => None,
     };
     #[cfg(not(feature = "nominal-dictionary"))]
@@ -777,13 +779,13 @@ fn assign_report(
         .collect();
     let replacements = assign(seed, dictionary, text, original, &automatic, conflicts)?;
     let mut automatic = replacements.into_iter();
-    #[cfg(feature = "lexical-components-v1")]
+    #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
     #[cfg_attr(not(feature = "nominal-dictionary"), allow(unused_mut))]
-    let mut lexical_emitted = if let Some(slots) = lexical {
-        lexical_assignments::assign(seed,dictionary,text,original,slots)?
-    } else {
-        BTreeMap::new()
-    };
+    let mut lexical_emitted: BTreeMap<super::ByteSpan, String> = BTreeMap::new();
+    #[cfg(feature = "lexical-components-v1")]
+    if let Some(slots) = lexical {
+        lexical_emitted = lexical_assignments::assign(seed,dictionary,text,original,slots)?;
+    }
     #[cfg(feature = "nominal-dictionary")]
     if let Some(plan) = nominal {
         lexical_emitted.extend(nominal_assignments::assign(
@@ -852,7 +854,7 @@ fn assign_report(
                 assign_choice(item, choice)
             }
             None => {
-                #[cfg(feature = "lexical-components-v1")]
+                #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
                 if let Some(emitted) = lexical_emitted.get(&item.span) {
                     return Ok(emitted.clone());
                 }

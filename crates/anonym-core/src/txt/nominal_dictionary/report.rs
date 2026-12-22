@@ -5,7 +5,7 @@ use super::{
     super::{
         ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource,
         ReviewDecision, ReviewPlan, TxtError, TxtSession, decode,
-        lexical_components::{ExportStaging, export_state_seal, standard_unprepared},
+        staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
     },
     admission::{Status, admit},
     decisions::{Applied, Decision, KeyId, resolve},
@@ -229,7 +229,6 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
 
 /// Lists the dates the model saw which stay in clear: those a temporal
 /// certificate covers, and the incomplete ones the profile preserves.
-#[cfg(feature = "lexical-temporal-hybrid")]
 fn list_dates_left_in_clear(
     report: &DetectionReport,
     standard: &DetectionReport,
@@ -424,7 +423,6 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
             &applied.values,
         );
     // What a temporal certificate leaves in clear is listed too.
-    #[cfg(feature = "lexical-temporal-hybrid")]
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
     if policy.unmatched {
@@ -748,6 +746,20 @@ pub fn inspect_names(
     })
 }
 
+/// The standard review of the inspection with no name plan: what a bench
+/// compares protections against.
+#[cfg(feature = "identity-diagnostics")]
+pub fn reference_review(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+    check(session, report)?;
+    let mut standard = standard_unprepared(report);
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok((standard, review))
+}
+
 /// The non-name review as it stands under the name `decisions`: rows are cut
 /// around the accepted names, so the list to answer depends on them.
 pub fn inspect_standard_review(
@@ -850,7 +862,6 @@ pub fn prepare_export(
     other: &[ReviewDecision],
 ) -> Result<DetectionReport, TxtError> {
     check(session, report)?;
-    #[cfg(feature = "lexical-temporal-hybrid")]
     let (text, _) = decode(input)?;
     let (computed, _) = decided(input, report, decisions)?;
     if computed.occurrences.iter().any(|o| computed.pending(o)) {
@@ -891,7 +902,6 @@ pub fn prepare_export(
     source.entities.sort_by_key(Detection::span);
     staged.resolve_export_review(input, &normal_plan, other, &source)?;
     // A temporal certificate is not an export-guard exemption.
-    #[cfg(feature = "lexical-temporal-hybrid")]
     for proof in report.nemo_product_observations().iter().filter(|row| {
         row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
     }) {
@@ -927,7 +937,6 @@ pub fn prepare_export(
 
 #[cfg(all(
     test,
-    feature = "lexical-temporal-hybrid",
     feature = "nemo-replay",
     feature = "identity-diagnostics"
 ))]

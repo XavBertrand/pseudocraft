@@ -13,7 +13,6 @@ mod seeds;
 mod standard_policy;
 #[cfg(all(
     test,
-    feature = "lexical-temporal-hybrid",
     feature = "nemo-replay",
     feature = "identity-diagnostics"
 ))]
@@ -29,6 +28,8 @@ pub use standard_policy::{ValueKind, ValueSlot};
 pub use decisions::{Decision, KeyId, NameDecision};
 pub(in crate::txt) use occurrences::find;
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
+#[cfg(feature = "identity-diagnostics")]
+pub use report::reference_review;
 pub use report::{
     Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
     inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,

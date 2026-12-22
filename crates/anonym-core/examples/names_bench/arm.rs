@@ -6,10 +6,11 @@ use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
         ByteSpan, Category, DetectionReport, DetectionSource, ReviewDecision, TxtError, TxtSession,
-        lexical_components::{
-            inspect_revision, inspect_standard_review, prepare_export_with_protections,
-        },
     },
+};
+#[cfg(feature = "lexical-components-v1")]
+use anonym_core::txt::lexical_components::{
+    inspect_revision, inspect_standard_review, prepare_export_with_protections,
 };
 
 #[derive(Debug, serde::Serialize)]
@@ -305,6 +306,7 @@ fn refusal(step: &str, error: TxtError) -> String {
     format!("{step}:{error:?}")
 }
 
+#[cfg(feature = "lexical-components-v1")]
 pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
     let session = TxtSession::with_seed([42; 32]);
     let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
@@ -379,7 +381,7 @@ pub fn names(
     roles_reference: Option<&str>,
 ) -> Result<(Report, Detail), String> {
     use anonym_core::txt::nominal_dictionary::{
-        Decision, KeyId, NameDecision, inspect, lexicon, prepare_export,
+        Decision, KeyId, NameDecision, inspect, lexicon, prepare_export, reference_review,
     };
     let session = TxtSession::with_seed([42; 32]);
     let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
@@ -411,7 +413,7 @@ pub fn names(
         .copied()
         .chain(plan.standard.identifier_reviews().iter().map(|d| d.span()))
         .collect();
-    let (reference, _) = inspect_standard_review(&session, input, &report)
+    let (reference, _) = reference_review(&session, input, &report)
         .map_err(|e| refusal("standard_review", e))?;
     let protections = compare_protections(&reference, &plan.standard, &plan.split);
     let others = plan

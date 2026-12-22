@@ -661,9 +661,9 @@ impl TxtInspection {
         #[cfg(not(feature = "ocr-preview"))]
         let fields = [];
         let mut report = if route != Route::Standard {
-            #[cfg(feature = "lexical-temporal-hybrid")]
+            #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
             { self.revision.dictionary.detect_c11_hybrid(&bytes, model, &fields)? }
-            #[cfg(not(feature = "lexical-temporal-hybrid"))]
+            #[cfg(not(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary")))]
             { return Err(TxtError::StaleReport.into()); }
         } else if fields.is_empty() {
             self.revision.dictionary.detect(&bytes, model)?

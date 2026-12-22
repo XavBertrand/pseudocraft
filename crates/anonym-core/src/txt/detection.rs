@@ -297,8 +297,8 @@ pub(super) fn detect_with_policy(
                 pending: identifier_reviews,
                 malformed_ibans: &iban.malformed,
                 checked_c11_source,
-                lexical_temporal: lexical && cfg!(feature = "lexical-review-cp4-v5"),
-                hybrid_temporal: hybrid_temporal && lexical && cfg!(feature = "lexical-temporal-hybrid"),
+                lexical_temporal: lexical && cfg!(any(feature = "lexical-review-cp4-v5", feature = "nominal-dictionary")),
+                hybrid_temporal: hybrid_temporal && lexical && cfg!(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary")),
             },
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
@@ -633,7 +633,7 @@ pub(super) fn detect_with_policy(
         nemo_product_observations: Default::default(),
         c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
-        #[cfg(feature = "lexical-components-v1")]
+        #[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
         lexical_staging: None,
         nemo_native_evidence: Default::default(),
         entities,

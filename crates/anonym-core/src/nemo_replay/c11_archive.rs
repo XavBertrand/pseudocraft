@@ -233,7 +233,7 @@ pub fn replay_c11_lexical_before_s2(
 }
 
 /// Run the new temporal policy on the same immutable C11 archive.
-#[cfg(feature = "lexical-temporal-hybrid")]
+#[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
 pub fn replay_c11_hybrid_before_s2(
     input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
 ) -> Result<crate::txt::DetectionReport, ReplayError> {

@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [features]
 lexical-temporal-hybrid = ["anonym-core/lexical-temporal-hybrid"]
-nominal-dictionary = ["lexical-temporal-hybrid", "anonym-core/nominal-dictionary"]
+nominal-dictionary = ["anonym-core/nominal-dictionary"]
 s2-storage = []
 c11-review-evidence = ["anonym-core/nemo-c11"]
 pdf-compat-research = ["ocr-preview"]

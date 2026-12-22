@@ -289,6 +289,7 @@ fn only_an_explicit_current_decision_on_an_unchanged_source_is_exported() {
     // Nothing is exportable before the decisions are sealed.
     assert!(store.preview_txt(&case, &revision, &mut draft).is_err());
     // The hybrid route refuses a names draft.
+    #[cfg(feature = "lexical-temporal-hybrid")]
     assert!(store.inspect_hybrid_standard_review(&draft).is_err());
     let stale = Decision {
         revision: [0; 32],

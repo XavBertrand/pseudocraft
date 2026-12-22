@@ -1,7 +1,6 @@
 //! End-to-end behaviour of the nominal dictionary on invented documents.
 #![cfg(all(
     feature = "nominal-dictionary",
-    feature = "lexical-temporal-hybrid",
     feature = "nemo-replay",
     feature = "identity-diagnostics"
 ))]
