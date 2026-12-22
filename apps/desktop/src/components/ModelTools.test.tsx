@@ -214,7 +214,7 @@ it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
     contextual: {
       cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
       detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_llm_enabled: false,
-      s2_portable: true, lexicalHybridAvailable: true,
+      s2_portable: true,
     },
   };
   const { rerender } = render(<ModelTools {...props} model={model} />);
@@ -226,10 +226,6 @@ it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
   })));
   rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_detector: "c11" } }} />);
   expect(screen.getByText(/Aucun repli automatique sur N0/)).toBeTruthy();
-  fireEvent.change(detector, { target: { value: "gliner25_c11_hybrid" } });
-  await waitFor(() => expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({
-    nemo_detector: "gliner25_c11_hybrid", nemo_profile: "experimental_s2",
-  })));
 
   expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
   rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_profile: "legal_fr" } }} />);

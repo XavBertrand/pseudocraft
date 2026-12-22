@@ -5,18 +5,11 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 
 backend=cpu
 backend_seen=false
-hybrid=false
 python_args=(-PythonExe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe' -AllowPythonLauncherFallback)
-usage() { fail "Usage : ${0##*/} [--hybrid|--names] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
+usage() { fail "Usage : ${0##*/} [--names] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
 python_seen=false
 names=false
 while (($#)); do
-    if [[ $1 == --hybrid ]]; then
-        ! "$hybrid" || usage
-        hybrid=true
-        shift
-        continue
-    fi
     if [[ $1 == --names ]]; then
         ! "$names" || usage
         names=true
@@ -40,12 +33,7 @@ while (($#)); do
     shift 2
 done
 profile_args=(-S2)
-if "$hybrid"; then
-    [[ $backend == cpu ]] || fail "Le profil hybride expérimental nécessite le backend CPU."
-    profile_args=(-S2 -Hybrid)
-fi
 if "$names"; then
-    ! "$hybrid" || fail "--names et --hybrid sont exclusifs."
     [[ $backend == cpu ]] || fail "Le dictionnaire des noms nécessite le backend CPU."
     profile_args=(-S2 -Names)
 fi
@@ -104,6 +92,5 @@ cp -- "$source_zip" "$run/.zip-en-cours" &&
 size=$(stat -c %s -- "$zip") || fail "Impossible de lire la taille du ZIP."
 hash=$(sha256sum < "$zip") || fail "Impossible de calculer le SHA-256 du ZIP."
 profile=S2
-"$hybrid" && profile='S2 + hybride CP4 (lexical-temporal-hybrid)'
 "$names" && profile='S2 + dictionnaire des noms (names-dictionary)'
 printf '\nVariante : %s\nProfil : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$profile" "$zip" "$size" "${hash%% *}"

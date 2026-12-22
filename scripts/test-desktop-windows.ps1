@@ -1,5 +1,5 @@
 param(
-    [ValidatePattern('^[a-z0-9,-]+$')] [string] $Features = 'lexical-temporal-hybrid',
+    [ValidatePattern('^[a-z0-9,-]+$')] [string] $Features = 'names-dictionary',
     [string] $Filter,
     [ValidatePattern('^[a-z][a-z0-9-]*$')] [string] $Package = 'anonymapp',
     # Runs only the ignored tests matching the filter, showing their output.

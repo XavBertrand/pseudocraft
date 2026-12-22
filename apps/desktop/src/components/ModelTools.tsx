@@ -66,7 +66,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const portableS2 = contextual?.s2_portable === true;
   const nemoSelected = contextual?.detection_engine === "nemo";
   const c11Selected = portableS2 && contextual?.nemo_profile === "experimental_s2"
-    && (contextual.nemo_detector === "c11" || contextual.nemo_detector === "gliner25_c11_hybrid" || contextual.nemo_detector === "gliner25_c11_names");
+    && (contextual.nemo_detector === "c11" || contextual.nemo_detector === "gliner25_c11_names");
   const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
   const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
@@ -136,7 +136,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <label>Modèle de détection
             <select value={contextual.nemo_detector ?? "n0"} onChange={(event) => {
               const detector = event.currentTarget.value;
-              if (detector === "n0" || detector === "c11" || detector === "gliner25_c11_hybrid"
+              if (detector === "n0" || detector === "c11"
                 || (detector === "gliner25_c11_names" && contextual.namesDictionaryAvailable === true))
                 void changePreferences({ nemo_detector: detector });
             }}>
@@ -144,10 +144,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
               <option value="n0">GLiNER2 N0 (par défaut)</option>
               <option value="c11">GLiNER2.5 C11 (expérimental)</option>
               {contextual.namesDictionaryAvailable && <option value="gliner25_c11_names">GLiNER2.5 C11 + dictionnaire des noms (expérimental)</option>}
-              {contextual.lexicalHybridAvailable && <option value="gliner25_c11_hybrid">GLiNER2.5 C11 hybride CP4 (expérimental)</option>}
             </select>
           </label>
-          {contextual.nemo_detector === "gliner25_c11_hybrid" && <p>Mode hybride expérimental : documents TXT uniquement.</p>}
           {contextual.nemo_detector === "gliner25_c11_names" && <p>Dictionnaire des noms expérimental : documents TXT uniquement. Les noms sont revus dans la « Carte des noms ».</p>}
           {c11Selected && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>. Aucun repli automatique sur N0.</p>}
         </>}

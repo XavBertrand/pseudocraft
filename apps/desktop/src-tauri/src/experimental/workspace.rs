@@ -1,8 +1,6 @@
 use super::Error;
 use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
-#[cfg(feature = "lexical-temporal-hybrid")]
-mod lexical_hybrid;
 #[cfg(feature = "names-dictionary")]
 pub(super) mod names;
 pub(super) mod review_diagnostic;
@@ -136,12 +134,6 @@ pub struct Review {
     name_decisions: Vec<anonym_service::NameAction>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     grouped_review: Vec<GroupedReview>,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lexical_scopes: Option<Vec<lexical_hybrid::Scope>>,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lexical_automatic: Option<usize>,
     filename: String,
     format: &'static str,
     ocr_reviewed: bool,
@@ -338,9 +330,6 @@ pub struct ReviewEdits {
     // any of these flags, so no successful historical export needs them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unassigned: Vec<ByteSpan>,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    #[serde(default, rename = "lexicalChoices", skip_serializing_if = "Vec::is_empty")]
-    lexical_choices: Vec<lexical_hybrid::Choice>,
     #[cfg(feature = "names-dictionary")]
     #[serde(default, rename = "nameDecisions", skip_serializing_if = "Vec::is_empty")]
     name_decisions: Vec<anonym_service::NameAction>,
@@ -502,7 +491,7 @@ struct ReviewOperation {
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
     legacy_basis: Option<ReviewBasis>,
-    /// The non-lexical projection a sealed hybrid or names review shows.
+    /// The non-lexical projection a sealed names review shows.
     hybrid_display_report: Option<DetectionReport>,
     /// The name decisions that projection was computed with.
     #[cfg(feature = "names-dictionary")]
@@ -754,9 +743,9 @@ impl Workspace {
             let cause = export_cause(&error);
             review_step_error(is_nemo, stage, cause, error.into())
         };
-        // Hybrid and names drafts carry their own sealed report. The legacy
-        // snapshot rejects it and is only needed for historical reopen.
-        let legacy_basis = if draft.is_hybrid() || draft.is_names() {
+        // A names draft carries its own sealed report. The legacy snapshot
+        // rejects it and is only needed for historical reopen.
+        let legacy_basis = if draft.is_names() {
             None
         } else {
             Some(
@@ -764,16 +753,6 @@ impl Workspace {
                     .map_err(|error| failed(ReviewStage::StandardReview, error.into()))?,
             )
         };
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        let hybrid_review = if draft.is_hybrid() {
-            Some(
-                self.store()?
-                    .inspect_hybrid_standard_review(&draft)
-                    .map_err(|error| failed(ReviewStage::HybridStandardReview, error))?,
-            )
-        } else { None };
-        #[cfg(not(feature = "lexical-temporal-hybrid"))]
-        let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
         #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
         let mut names_plan_ms = None;
         #[cfg(feature = "names-dictionary")]
@@ -786,8 +765,10 @@ impl Workspace {
             names_plan_ms = u64::try_from(started.elapsed().as_millis()).ok();
             (Some((review.standard, review.plan)), Some(review.map))
         } else {
-            (hybrid_review, None)
+            (None, None)
         };
+        #[cfg(not(feature = "names-dictionary"))]
+        let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
         let (plan, display_report) = match hybrid_review {
             Some((report,plan)) => (plan,Some(report)),
             None => (
@@ -1364,11 +1345,6 @@ impl Workspace {
             {
                 return Err(Error::InvalidReview);
             }
-        } else if draft.is_hybrid() {
-            #[cfg(feature = "lexical-temporal-hybrid")]
-            { (lexical_hybrid::prepare(self.store()?, &draft, edits)?, 0) }
-            #[cfg(not(feature = "lexical-temporal-hybrid"))]
-            { return Err(Error::InvalidReview); }
         } else {
             apply_edits(&draft, &operation.plan, edits)?
         };
@@ -1377,8 +1353,8 @@ impl Workspace {
             if !unassigned.is_empty() {
                 return Err(Error::ReviewPending);
             }
-            // Historical map reopen lacks a sealed lexical inspection; do not record a potentially unusable legacy snapshot.
-            if !draft.is_hybrid() && !draft.is_names() {
+            // Historical map reopen lacks a sealed names inspection; do not record a potentially unusable legacy snapshot.
+            if !draft.is_names() {
                 draft.record_review(
                     operation.legacy_basis.clone().ok_or(Error::Integrity)?,
                     zeroize::Zeroizing::new(
@@ -1485,7 +1461,7 @@ impl Workspace {
                 return Ok(Approval::Prepared {
                     prepared: PreparedReview {
                         stamp,
-                        grouped_review: (!operation.draft.is_hybrid() && !operation.draft.is_names() && operation.draft.report().c11_functional_nominal()
+                        grouped_review: (!operation.draft.is_names() && operation.draft.report().c11_functional_nominal()
                             .is_available())
                             .then(|| grouped_review_with_edits(&operation.draft, &operation.plan, Some(&saved.edits)))
                             .transpose()?,
@@ -1795,8 +1771,6 @@ fn review_view_with_report(
             neutral_fragments_to_review,
         }
     });
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    let (lexical_scopes, lexical_automatic) = lexical_hybrid::scopes(draft)?;
     Ok(Review {
         token: draft.operation_id().to_owned(),
         selection: selection.clone(),
@@ -1810,15 +1784,11 @@ fn review_view_with_report(
         names: None,
         #[cfg(feature = "names-dictionary")]
         name_decisions: Vec::new(),
-        grouped_review: if draft.is_hybrid() || draft.is_names() {
+        grouped_review: if draft.is_names() {
             Vec::new()
         } else {
             grouped_review(draft, plan)?
         },
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        lexical_scopes,
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        lexical_automatic,
         filename,
         format: if page_starts.is_some() { "pdf" } else { "txt" },
         ocr_reviewed: draft.is_ocr(),
@@ -1851,8 +1821,6 @@ fn analysis_route(draft: &TxtDraft) -> Option<&'static str> {
     draft.report().nemo_profile()?;
     Some(if draft.is_names() {
         "c11_names"
-    } else if draft.is_hybrid() {
-        "c11_hybrid_cp4"
     } else if draft.report().c11_functional_nominal().is_available() {
         "c11_standard"
     } else {
@@ -2060,9 +2028,7 @@ fn apply_edits(
     plan: &ReviewPlan,
     mut edits: ReviewEdits,
 ) -> Result<(DetectionReport, usize), Error> {
-    if draft.is_hybrid() || draft.is_names() { return Err(Error::InvalidReview); }
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    if !edits.lexical_choices.is_empty() { return Err(Error::InvalidReview); }
+    if draft.is_names() { return Err(Error::InvalidReview); }
     let c11_links = edits.iteration_proofs.clone();
     if !edits.iteration_proofs.is_empty() {
         if iteration_has_structural_edits(&edits) { return Err(Error::InvalidReview); }

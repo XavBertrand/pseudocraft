@@ -252,8 +252,8 @@ fn open_review(
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
     let loaded = document::load(path)?;
-    // These routes accept admitted TXT content only, whatever the name says.
-    if (state.model_preferences().uses_hybrid() || state.model_preferences().uses_names())
+    // This route accepts admitted TXT content only, whatever the name says.
+    if state.model_preferences().uses_names()
         && !matches!(&loaded, document::Loaded::Review(input) if input.is_txt())
     {
         return Err(Error::NemoAnalysisIncomplete);
@@ -261,7 +261,7 @@ fn open_review(
     match loaded {
         document::Loaded::Review(input) => {
             #[cfg_attr(
-                not(any(feature = "lexical-temporal-hybrid", feature = "names-dictionary")),
+                not(feature = "names-dictionary"),
                 allow(unused_variables)
             )]
             let is_txt = input.is_txt();
@@ -271,13 +271,6 @@ fn open_review(
                 super::nemo_engine::inspect(state, window, Some(&job), &revision, |model, route| {
                     match route {
                         InspectRoute::Standard => inspection.inspect_loaded(input, model),
-                        InspectRoute::Hybrid => {
-                            #[cfg(feature = "lexical-temporal-hybrid")]
-                            if is_txt {
-                                return inspection.inspect_loaded_hybrid(input, model);
-                            }
-                            Err(anonym_service::ExportError::InterventionRequired)
-                        }
                         InspectRoute::Names => {
                             #[cfg(feature = "names-dictionary")]
                             if is_txt {

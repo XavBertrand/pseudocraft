@@ -40,9 +40,6 @@ pub(super) enum NemoDetector {
     #[default]
     N0,
     C11,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    #[serde(rename = "gliner25_c11_hybrid")]
-    Gliner25C11Hybrid,
     #[cfg(feature = "names-dictionary")]
     #[serde(rename = "gliner25_c11_names")]
     Gliner25C11Names,
@@ -180,7 +177,7 @@ impl ModelPreferences {
     }
 
     pub(super) fn uses_c11(self) -> bool {
-        self.nemo_detector == NemoDetector::C11 || self.uses_hybrid() || self.uses_names()
+        self.nemo_detector == NemoDetector::C11 || self.uses_names()
     }
 
     pub(super) fn uses_names(self) -> bool {
@@ -193,13 +190,6 @@ impl ModelPreferences {
         {
             false
         }
-    }
-
-    pub(super) fn uses_hybrid(self) -> bool {
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        { self.nemo_detector == NemoDetector::Gliner25C11Hybrid && self.nemo_profile == NemoProfile::ExperimentalS2 }
-        #[cfg(not(feature = "lexical-temporal-hybrid"))]
-        { false }
     }
 
     const SETTINGS: &str = if cfg!(feature = "s2-portable") {
@@ -361,7 +351,7 @@ mod tests {
             .unwrap()
             .for_distribution();
         assert_eq!(saved.nemo_detector, NemoDetector::Unavailable);
-        assert!(!saved.uses_c11() && !saved.uses_hybrid() && !saved.uses_names());
+        assert!(!saved.uses_c11() && !saved.uses_names());
     }
 
     #[test]
@@ -399,7 +389,7 @@ mod tests {
         let saved = ModelPreferences::read_at(dir.path())
             .unwrap()
             .for_distribution();
-        assert!(saved.uses_names() && saved.uses_c11() && !saved.uses_hybrid());
+        assert!(saved.uses_names() && saved.uses_c11());
         let other = ModelPreferences {
             nemo_profile: NemoProfile::LegalFr,
             ..saved

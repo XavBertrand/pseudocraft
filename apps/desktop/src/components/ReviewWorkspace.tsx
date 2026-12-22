@@ -1,4 +1,3 @@
-import type { LexicalChoice } from "../types/workspace";
 import type { FrontendGroupProjection } from "../types/workspace";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
@@ -20,7 +19,6 @@ type Copy = typeof reviewStrings[ReviewLanguage];
 type Occurrence = PendingOccurrence & { index: number; line: number; page?: number; value: string };
 const preservesSource = (decision?: ReviewDecision) => decision?.action === "keep" || decision?.action === "exclude_false_positive";
 type MapSnapshot = {
-  lexicalChoices: LexicalChoice[];
   excluded: number[]; added: ReviewEdits["added"]; separated: number[];
   decisions: Record<number, ReviewDecision>; mapping: MappingEdit[]; iterationProofs: MappingEdit[];
   reclassified: ManualSpan[]; merged: MergedReviewMention[]; canonicalLabels: CanonicalLabel[];
@@ -306,15 +304,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
   const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
   const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
-  const hybridReview = draft.lexicalScopes !== undefined;
   const namesReview = draft.names !== undefined;
   const shownToken = useRef(draft.token);
   shownToken.current = draft.token;
-  /** Hybrid and names reviews answer each question where it stands: no identity-map actions. */
-  const localReview = hybridReview || namesReview;
-  const lexicalScopes = draft.lexicalScopes ?? [];
-  const lexicalAutomatic = draft.lexicalAutomatic ?? 0;
-  const [lexicalChoices, setLexicalChoices] = useState<LexicalChoice[]>(() => draft.historicalEdits?.lexicalChoices ?? []);
+  /** A names review answers each question where it stands: no identity-map actions. */
+  const localReview = namesReview;
   const [iterationProofs, setIterationProofs] = useState<MappingEdit[]>(() => draft.historicalEdits?.iterationProofs ?? []);
   const [explicitDecisions, setDecisions] = useState<Record<number, ReviewDecision>>(() => {
     const proved = new Set((draft.historicalEdits?.iterationProofs ?? []).map(edit => spanKey(edit.span)));
@@ -387,7 +381,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       const after = before && retained.find(edit => spanKey(edit.span) === spanKey(before.span));
       return after ? [{ ...entry, target: after.target }] : [];
     });
-    return { excluded, added, ...(lexicalChoices.length > 0 && { lexicalChoices }), ...(separated.length > 0 && { separated }),
+    return { excluded, added, ...(separated.length > 0 && { separated }),
       ...(reclassified.length > 0 && { reclassified }),
       ...(merged.length > 0 && { merged }),
       ...(labels.length > 0 && { canonical_labels: labels }),
@@ -398,7 +392,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
       }),
       ...((draft.nameDecisions?.length ?? 0) > 0 && { nameDecisions: draft.nameDecisions }) };
-  }, [draft.nameDecisions, draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural, iterationProofs, lexicalChoices]);
+  }, [draft.nameDecisions, draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural, iterationProofs]);
   // The token is validated by Rust; this scope also detects edits made locally
   // while a proposal was awaiting its asynchronous reply.
   const proposalScope = useRef<{ token: string; edits: ReviewEdits; open: boolean } | null>(null);
@@ -411,7 +405,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }>();
   const [preparationRetry, setPreparationRetry] = useState(0);
   useEffect(() => {
-    if (!onPrepare || approved || active.length + unresolved.length + lexicalScopes.length + lexicalAutomatic === 0) return;
+    if (!onPrepare || approved || active.length + unresolved.length === 0) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     function fetchMap(attempt = 0) {
@@ -428,7 +422,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     }
     fetchMap();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [onPrepare, edits, approved, active.length, unresolved.length, lexicalScopes.length, lexicalAutomatic, preparationRetry]);
+  }, [onPrepare, edits, approved, active.length, unresolved.length, preparationRetry]);
   const currentPreparation = preparation?.edits === edits ? preparation : undefined;
   const result = currentPreparation?.result;
   const prepared = result && "prepared" in result ? result.prepared : undefined;
@@ -640,7 +634,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     mapRows.sort((a, b) => a.span.start - b.span.start);
   }
   function snapshot(): MapSnapshot {
-    return { lexicalChoices, excluded, added, separated, decisions: explicitDecisions, mapping, iterationProofs, reclassified, merged, canonicalLabels, unassigned };
+    return { excluded, added, separated, decisions: explicitDecisions, mapping, iterationProofs, reclassified, merged, canonicalLabels, unassigned };
   }
   function saveMapEdit(keepIterationProofs = false) {
     setPast([...past.slice(-39), snapshot()]);
@@ -682,7 +676,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setDecisions(state.decisions); setMapping(state.mapping); setIterationProofs(state.iterationProofs);
     setReclassified(state.reclassified); setMerged(state.merged); setCanonicalLabels(state.canonicalLabels);
     setUnassigned(state.unassigned);
-    setLexicalChoices(state.lexicalChoices);
   }
   function updateLinks(rows: MapRow[], target: MappingTarget, preserveChoices = false) {
     if (namesRefuse()) return;
@@ -1131,11 +1124,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category)
       && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item)));
   const unmapped = unmappedSpans.length + unassigned.length;
-  const previewDisabled = busy || unmapped > 0 || namesToConfirm > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length + unresolved.length + lexicalScopes.length + lexicalAutomatic === 0);
+  const previewDisabled = busy || unmapped > 0 || namesToConfirm > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length + unresolved.length === 0);
   const waitingForChecks = onPrepare && !prepared
     ? occurrences.filter(item => decisions[item.index]).length : 0;
-  const remainingLexical = lexicalScopes.filter(scope => !lexicalChoices.some(choice => choice.scope === scope.index)).length;
-  const remaining = unresolved.length + unmapped + waitingForChecks + remainingLexical + namesToConfirm;
+  const remaining = unresolved.length + unmapped + waitingForChecks + namesToConfirm;
   const showEffort = !approved && !localReview && (draft.nemoProfile === "experimental_s2"
     || Boolean(currentGroups.length));
   const effort = showEffort ? eligibleReviewEffort(groupAssessment,
@@ -1526,8 +1518,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
             {!approved && namesReview && <span className={namesToConfirm > 0 ? "review-count-pending" : "review-decided"}>
               {tr(`Noms à confirmer : ${namesToConfirm}`, `Names to confirm: ${namesToConfirm}`)}</span>}
-            {!approved && hybridReview && <span>{tr(`Substitutions nominales automatiques prévues : ${lexicalAutomatic}`,
-                `Planned automatic name replacements: ${lexicalAutomatic}`)}</span>}
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && remaining > 0 ? "review-count-pending" : "review-decided"}>
               {effort ? tr(`Décisions restantes (estimation prudente) : ${effort.conservative}`, `Remaining decisions (conservative estimate): ${effort.conservative}`)
@@ -1891,35 +1881,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           error={namesErrorFrom === "values" ? namesError : null}
           onAnswer={answerQuestions} onDecide={actions => void decideNames(actions, "values")}
           excerpt={span => <Excerpt text={draft.text} start={offsets.units[span.start]} end={offsets.units[span.end]} />} />}
-        {!approved && lexicalScopes.length > 0 && <section className="review-frame review-meta" aria-label={tr("Groupes lexicaux CP4", "CP4 lexical groups")}>
-          <h2>{tr("Groupes lexicaux CP4", "CP4 lexical groups")}</h2>
-          <p>{tr("Ces choix n’attribuent aucun titulaire. Les protections sont vérifiées avant tout export.",
-            "These choices do not assign a holder. Protection is verified before any export.")}</p>
-          {lexicalScopes.map((scope, index) => <details key={scope.index}>
-            <summary>{tr(`Groupe ${index + 1} : ${scope.members.length} occurrence(s)`, `Group ${index + 1}: ${scope.members.length} occurrence(s)`)}</summary>
-            <ol>{scope.members.map(span => <li key={spanKey(span)}>
-              <Excerpt text={draft.text} start={offsets.units[span.start]} end={offsets.units[span.end]} />
-            </li>)}</ol>
-            {!scope.canConfirm && !scope.canProtect ? <p role="status">{tr("Aucune action groupée autorisée. La protection reste obligatoire.",
-              "No grouped action is allowed. Protection remains mandatory.")}</p> :
-              <label>{tr(`Décision pour le groupe ${index + 1}`, `Choice for group ${index + 1}`)}{" "}
-                <select disabled={busy} value={lexicalChoices.find(choice => choice.scope === scope.index)?.action ?? ""}
-                  onChange={event => {
-                    const action = event.currentTarget.value;
-                    if (action !== "" && !(scope.canConfirm && (action === "given" || action === "surname"))
-                      && !(scope.canProtect && action === "protect")) return;
-                    saveMapEdit();
-                    setLexicalChoices(current => [...current.filter(choice => choice.scope !== scope.index),
-                      ...(action ? [{ scope: scope.index, action } as LexicalChoice] : [])].sort((a, b) => a.scope - b.scope));
-                  }}>
-                  <option value="">{tr("Ne pas trancher", "Leave unresolved")}</option>
-                  {scope.canConfirm && <option value="given">{tr("Confirmer : prénom", "Confirm: given name")}</option>}
-                  {scope.canConfirm && <option value="surname">{tr("Confirmer : nom", "Confirm: surname")}</option>}
-                  {scope.canProtect && <option value="protect">{tr("Protéger sans attribuer", "Protect without assigning a holder")}</option>}
-                </select>
-              </label>}
-          </details>)}
-        </section>}
 
       </div>
     </div>

@@ -6,7 +6,7 @@ set -euo pipefail
 fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 usage() { fail "Usage : ${0##*/} [--package <crate>] [--features <liste>] [--ignored] [filtre de test]"; }
 
-features=lexical-temporal-hybrid
+features=names-dictionary
 features_seen=false
 filter=
 package=anonymapp

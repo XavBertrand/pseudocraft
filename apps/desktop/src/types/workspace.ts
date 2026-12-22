@@ -79,7 +79,7 @@ export interface ModelPreferences {
   inference_device?: "auto" | "cpu" | "cuda";
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
-  nemo_detector?: "n0" | "c11" | "gliner25_c11_hybrid" | "gliner25_c11_names" | "unavailable";
+  nemo_detector?: "n0" | "c11" | "gliner25_c11_names" | "unavailable";
   nemo_llm?: NemoLlm;
   nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
@@ -90,7 +90,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; lexicalHybridAvailable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -203,7 +203,6 @@ export interface GroupedReview {
   members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[]; candidate?: number }[];
 }
 
-export interface LexicalChoice { scope: number; action: "given" | "surname" | "protect"; }
 export type NameAction =
   | { action: "is_name" | "not_a_name" | "detach"; key: string }
   | { action: "add_name"; start: number; end: number }
@@ -275,11 +274,9 @@ export interface NameDecisionResult {
 }
 
 export interface ReviewDraft {
-  analysisRoute?: "n0_standard" | "c11_standard" | "c11_hybrid_cp4" | "c11_names";
+  analysisRoute?: "n0_standard" | "c11_standard" | "c11_names";
   names?: NameMap;
   nameDecisions?: NameAction[];
-  lexicalAutomatic?: number;
-  lexicalScopes?: { index: number; members: Pick<ManualSpan, "start" | "end">[]; canConfirm: boolean; canProtect: boolean }[];
   groupedReview?: GroupedReview[];
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
@@ -302,7 +299,6 @@ export interface ReviewDraft {
   entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual" | "nemo"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
   historicalEdits?: {
-    lexicalChoices?: LexicalChoice[];
     excluded: number[];
     added: ReviewEdits["added"];
     separated: number[];
@@ -338,7 +334,6 @@ export interface MergedReviewMention extends ManualSpan {
 
 export interface ReviewEdits {
   nameDecisions?: NameAction[];
-  lexicalChoices?: LexicalChoice[];
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];

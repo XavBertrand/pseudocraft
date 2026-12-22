@@ -1135,7 +1135,7 @@ mod tests {
             ),
             nemo: ModelStatus::Idle,
         };
-        #[cfg_attr(not(feature = "lexical-temporal-hybrid"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
         let mut expected = serde_json::json!({
                 "state": "downloading",
                 "received": 10,
@@ -1178,11 +1178,6 @@ mod tests {
         #[cfg(feature = "names-dictionary")]
         {
             expected["contextual"]["namesDictionaryAvailable"] = true.into();
-        }
-        // The hybrid build also reports that its review is available.
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        {
-            expected["contextual"]["lexicalHybridAvailable"] = true.into();
         }
         assert_eq!(serde_json::to_value(status).unwrap(), expected);
     }

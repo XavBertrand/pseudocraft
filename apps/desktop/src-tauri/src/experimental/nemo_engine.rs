@@ -18,7 +18,6 @@ use std::{cell::Cell, sync::atomic::AtomicBool};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InspectRoute {
     Standard,
-    Hybrid,
     Names,
 }
 
@@ -91,8 +90,6 @@ pub(super) fn inspect(
             diagnostic: &diagnostic,
         }, if preferences.uses_names() {
             InspectRoute::Names
-        } else if preferences.uses_hybrid() {
-            InspectRoute::Hybrid
         } else {
             InspectRoute::Standard
         })
@@ -332,8 +329,6 @@ pub(super) struct Diagnostic {
 #[allow(dead_code)]
 pub(super) enum ReviewStage {
     NamesReview,
-    HybridStandardReview,
-    LexicalPlan,
     StandardReview,
     ReviewView,
 }
@@ -488,7 +483,7 @@ mod diagnostic_tests {
         assert_eq!(review_error(false, Error::Integrity), Error::Integrity);
         let staged = review_step_error(
             true,
-            ReviewStage::LexicalPlan,
+            ReviewStage::NamesReview,
             "stale_report",
             Error::Integrity,
         );
@@ -498,7 +493,7 @@ mod diagnostic_tests {
             serde_json::to_value(relabeled).unwrap(),
             serde_json::json!({"nemo_failure":{
                 "phase":"review","reason":"review_preparation","progress":null,
-                "stage":"lexical_plan","cause":"stale_report"
+                "stage":"names_review","cause":"stale_report"
             }})
         );
     }

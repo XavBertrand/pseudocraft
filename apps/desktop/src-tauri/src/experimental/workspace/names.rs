@@ -95,9 +95,5 @@ pub(super) fn prepare(
     {
         return Err(Error::InvalidReview);
     }
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    if !edits.lexical_choices.is_empty() {
-        return Err(Error::InvalidReview);
-    }
     Ok(store.prepare_names_actions(draft, current, &edits.decisions)?)
 }

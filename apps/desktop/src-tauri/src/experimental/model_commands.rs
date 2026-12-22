@@ -385,9 +385,6 @@ impl Default for ContextualModel {
 pub(super) struct ContextualStatus {
     #[cfg(feature = "s2-portable")]
     s2_portable: bool,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    #[serde(rename = "lexicalHybridAvailable")]
-    lexical_hybrid_available: bool,
     #[cfg(feature = "names-dictionary")]
     #[serde(rename = "namesDictionaryAvailable")]
     names_dictionary_available: bool,
@@ -477,8 +474,6 @@ impl State {
         ContextualStatus {
             #[cfg(feature = "s2-portable")]
             s2_portable: true,
-            #[cfg(feature = "lexical-temporal-hybrid")]
-            lexical_hybrid_available: true,
             #[cfg(feature = "names-dictionary")]
             names_dictionary_available: true,
             detector_unavailable: model.preferences.nemo_detector
