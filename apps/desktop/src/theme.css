@@ -53,6 +53,18 @@
 
   --ambre: light-dark(#ffe7b0, #5a4312);
   --ambre-encre: light-dark(#6b4300, #ffd98a);
+  /* Categories of the names review: background, then text. */
+  --f-personne: light-dark(#cdf1de, #1f4a37);
+  --t-personne: light-dark(#0b5638, #a6ebc6);
+  --f-lieu: light-dark(#d3e6ff, #223f66);
+  --t-lieu: light-dark(#124a91, #b0d1ff);
+  --f-organisme: light-dark(#e8dcff, #46336b);
+  --t-organisme: light-dark(#55299e, #dac8ff);
+  --f-date: light-dark(#ffd9e0, #5c2a38);
+  --t-date: light-dark(#94203f, #ffc0cc);
+  --f-numero: light-dark(#e2e4e9, #45484f);
+  --t-numero: light-dark(#41454f, #e0e3e8);
+
   --danger: light-dark(#992e30, #ffaaa6);
   --danger-fond: light-dark(#9c2828, #b3393b);
   --danger-doux: light-dark(#fdece8, #4a2627);
