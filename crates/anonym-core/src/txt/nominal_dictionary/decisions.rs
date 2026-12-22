@@ -17,6 +17,14 @@ pub enum NameDecision {
     Attach { variant: KeyId, base: KeyId },
     /// Gives an attached spelling a pseudonym of its own.
     Detach { key: KeyId },
+    /// Leaves every writing of the replaced value at `span` in clear.
+    KeepValue { span: ByteSpan },
+    /// Replaces every writing of what was left in clear at `span`.
+    ReplaceKept { span: ByteSpan },
+    /// The word at `span` is a place, wherever it is written.
+    DeclarePlace { span: ByteSpan },
+    /// The word at `span` is an organization, wherever it is written.
+    DeclareOrganization { span: ByteSpan },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -32,6 +40,22 @@ pub(super) struct Applied {
     pub added: Vec<ByteSpan>,
     pub attached: BTreeMap<String, String>,
     pub detached: BTreeSet<String>,
+    pub values: Choices,
+}
+
+/// What the user decided about informations which are not names.
+#[derive(Default)]
+pub(super) struct Choices {
+    pub keep: Vec<ByteSpan>,
+    pub replace: Vec<ByteSpan>,
+    pub places: Vec<ByteSpan>,
+    pub organizations: Vec<ByteSpan>,
+}
+
+fn once(list: &mut Vec<ByteSpan>, span: ByteSpan) -> bool {
+    let fresh = !list.contains(&span);
+    list.push(span);
+    fresh
 }
 
 /// A stale revision is `StaleReport`; an unknown key, a second decision on the
@@ -71,6 +95,12 @@ pub(super) fn resolve(
             NameDecision::Detach { key: id } => {
                 applied.detached.insert(key(id)?.to_owned());
                 subjects.insert(id)
+            }
+            NameDecision::KeepValue { span } => once(&mut applied.values.keep, span),
+            NameDecision::ReplaceKept { span } => once(&mut applied.values.replace, span),
+            NameDecision::DeclarePlace { span } => once(&mut applied.values.places, span),
+            NameDecision::DeclareOrganization { span } => {
+                once(&mut applied.values.organizations, span)
             }
         };
         if !fresh {

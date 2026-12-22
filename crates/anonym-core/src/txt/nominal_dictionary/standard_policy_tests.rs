@@ -610,3 +610,120 @@ fn a_fictitious_name_never_repeats_the_real_one() {
         gone(&export(&mut session(), &text, &[]).output, &[name]);
     }
 }
+
+mod choices {
+    use super::*;
+    use crate::txt::nominal_dictionary::{ClearReason, Decision, NameDecision};
+    use crate::txt::{ByteSpan, TxtError};
+
+    /// Export under value choices, each named by the text of an occurrence.
+    pub(super) fn chosen(
+        text: &str,
+        seen: &[(&str, &str)],
+        choices: &[(&str, fn(ByteSpan) -> NameDecision)],
+    ) -> Result<String, TxtError> {
+        let mut session = session();
+        let report = inspected(&session, text, seen);
+        let revision = inspect_names(text.as_bytes(), &report, &[])?.revision;
+        let decisions: Vec<_> = choices
+            .iter()
+            .map(|(written, name)| {
+                let start = text.find(written).unwrap();
+                Decision {
+                    revision,
+                    name: name(ByteSpan {
+                        start,
+                        end: start + written.len(),
+                    }),
+                }
+            })
+            .collect();
+        let (standard, _) = super::super::inspect_standard_review(
+            &session,
+            text.as_bytes(),
+            &report,
+            &decisions,
+        )?;
+        let answers = vec![ReviewDecision::Substitute; standard.identifier_reviews().len()];
+        let ready = prepare_export(&session, text.as_bytes(), &report, &decisions, &answers)?;
+        let output = session.rewrite(text.as_bytes(), ready)?.bytes;
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(session.restore(&output).plain_text, text);
+        Ok(output)
+    }
+
+    fn keep(span: ByteSpan) -> NameDecision {
+        NameDecision::KeepValue { span }
+    }
+    fn replace(span: ByteSpan) -> NameDecision {
+        NameDecision::ReplaceKept { span }
+    }
+    fn place(span: ByteSpan) -> NameDecision {
+        NameDecision::DeclarePlace { span }
+    }
+    fn organization(span: ByteSpan) -> NameDecision {
+        NameDecision::DeclareOrganization { span }
+    }
+
+    #[test]
+    fn a_replaced_value_is_left_in_clear_everywhere() {
+        let text = "Né à Brest (29) le 3 mars 1981. Il revient à Brest le 3 mars 1981. \
+                    Dossier RG 23/04567 puis 23.04567. La société Orvane répond. Puis Orvane.\n";
+        for (written, kept_text) in [
+            ("Brest", &["à Brest (29)", "revient à Brest"][..]),
+            ("3 mars 1981", &["le 3 mars 1981. Il", "le 3 mars 1981. Dossier"][..]),
+            ("23/04567", &["RG 23/04567", "puis 23.04567"][..]),
+            ("Orvane", &["société Orvane répond. Puis Orvane"][..]),
+        ] {
+            let out = chosen(text, &[], &[(written, keep)]).unwrap_or_else(|e| panic!("{written}: {e:?}"));
+            kept(&out, kept_text);
+        }
+        let out = chosen(text, &[("3 mars 1981", "date_of_birth")], &[("3 mars 1981", keep)]).unwrap();
+        kept(&out, &["le 3 mars 1981. Il"]);
+    }
+
+    #[test]
+    fn a_value_left_in_clear_can_be_replaced_everywhere() {
+        let text = "Il est arrivé le 4 mai 2020. Revu le 4 mai 2020. Appel au 115.\n";
+        let seen = [("4 mai 2020", "date"), ("115", "phone_number")];
+        let out = chosen(text, &seen, &[]).unwrap();
+        kept(&out, &["le 4 mai 2020. Revu le 4 mai 2020"]);
+        let out = chosen(text, &seen, &[("4 mai 2020", replace)]).unwrap();
+        gone(&out, &["4 mai 2020"]);
+        kept(&out, &["au 115"]);
+    }
+
+    #[test]
+    fn an_unknown_name_is_declared_a_place_or_an_organization() {
+        let text = "Il a rejoint Zorvany hier. Zorvany confirme, zorvany aussi. Puis Pont.\n";
+        for declare in [place as fn(ByteSpan) -> NameDecision, organization] {
+            let out = chosen(&text.replace(", zorvany aussi", ""), &[], &[("Zorvany", declare)]).unwrap();
+            gone(&out, &["Zorvany"]);
+        }
+        let out = chosen(text, &[], &[("Pont", organization)]).unwrap();
+        gone(&out, &["Pont"]);
+    }
+
+    #[test]
+    fn a_choice_which_names_nothing_is_refused() {
+        let text = "Le bureau ouvre à huit heures.\n";
+        for choice in [keep as fn(ByteSpan) -> NameDecision, replace] {
+            assert_eq!(chosen(text, &[], &[("bureau", choice)]), Err(TxtError::InvalidSpan));
+        }
+        let text = "Demeurant 12 rue des Lilas 68000 Colmar.\n";
+        // A street is not offered to be left in clear.
+        assert_eq!(chosen(text, &[], &[("12 rue des Lilas", keep)]), Err(TxtError::InvalidSpan));
+    }
+
+    #[test]
+    fn a_reason_is_given_for_what_stays() {
+        let text = "Revu le 4 mai 2020. Il est né un jour.\n";
+        let session = session();
+        let report = inspected(&session, text, &[("4 mai 2020", "date_of_birth")]);
+        let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        assert!(plan.kept_clear.iter().any(|k| matches!(
+            k.1,
+            ClearReason::ModelBirthLabel | ClearReason::Temporal
+        )));
+    }
+}

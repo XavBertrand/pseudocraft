@@ -31,7 +31,7 @@ pub(in crate::txt) use occurrences::find;
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
 pub use report::{
     Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
-    inspect_standard_review, prepare_export, preview_pseudonyms,
+    inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,
 };
 
 /// Whether an official place already bears this name.

@@ -227,6 +227,58 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
     parts.map(|p| p.span.end - p.span.start).sum::<usize>() > 0
 }
 
+/// Masks every writing of what the user no longer wants in clear.
+fn replace_kept(
+    text: &str,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    requested: &[ByteSpan],
+) {
+    for &span in requested {
+        let Some(written) = policy
+            .kept
+            .iter()
+            .find(|k| k.0 == span && k.1 != super::clear::ClearReason::UserKept)
+            .map(|k| &text[k.0.start..k.0.end])
+        else {
+            policy.unmatched = true;
+            continue;
+        };
+        // Every writing of it, listed or not, outside what is already decided.
+        let chosen: Vec<ByteSpan> = text
+            .match_indices(written)
+            .map(|(start, found)| ByteSpan {
+                start,
+                end: start + found.len(),
+            })
+            .filter(|s| {
+                let glued = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                !glued(text[..s.start].chars().next_back())
+                    && !glued(text[s.end..].chars().next())
+                    && !standard
+                        .entities
+                        .iter()
+                        .chain(&standard.identifier_reviews)
+                        .map(|d| d.span)
+                        .chain(policy.slots.iter().map(|v| v.span))
+                        .any(|other| overlaps(other, *s))
+            })
+            .collect();
+        policy.kept.retain(|k| !chosen.iter().any(|&s| overlaps(s, k.0)));
+        for span in chosen {
+            policy.uncertified.push(span);
+            standard.entities.push(Detection {
+                span,
+                category: Category::SensitiveData,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Nemo,
+                identity: None,
+            });
+        }
+    }
+    standard.entities.sort_by_key(Detection::span);
+}
+
 fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<Computed, TxtError> {
     let (text, _) = decode(input)?;
     let evidence = report.c11_functional_nominal();
@@ -277,23 +329,46 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
     let mut policy =
-        standard_policy::apply(text, &mut standard, &independent, &occurrences, &split_rows);
-    // A birth label without any birth word stays in clear, and says so.
+        standard_policy::apply(
+            text,
+            &mut standard,
+            &independent,
+            &occurrences,
+            &split_rows,
+            &applied.values,
+        );
+    // What a temporal certificate leaves in clear is listed too.
     #[cfg(feature = "lexical-temporal-hybrid")]
     for proof in report.nemo_product_observations().iter().filter(|row| {
         row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
-            && row.raw.label == "date_of_birth"
     }) {
         let span = ByteSpan {
             start: proof.raw.start,
             end: proof.raw.end,
         };
-        if !policy.slots.iter().map(|s| s.span).chain(policy.asked_dates.iter().copied())
+        let listed = policy
+            .slots
+            .iter()
+            .map(|s| s.span)
+            .chain(policy.uncertified.iter().copied())
             .chain(policy.kept.iter().map(|k| k.0))
             .any(|other| overlaps(other, span))
-        {
-            policy.kept.push((span, super::clear::ClearReason::ModelBirthLabel));
+            || standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .any(|d| overlaps(d.span, span));
+        if !listed {
+            let reason = match proof.raw.label.as_str() {
+                "date_of_birth" => super::clear::ClearReason::ModelBirthLabel,
+                _ => super::clear::ClearReason::Temporal,
+            };
+            policy.kept.push((span, reason));
         }
+    }
+    replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
+    if policy.unmatched {
+        return Err(TxtError::InvalidSpan);
     }
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
@@ -638,6 +713,19 @@ pub fn preview_pseudonyms(
     session.nominal_preview(text, &plan)
 }
 
+/// The pseudonym each replaced value would get now, for a preview.
+pub fn preview_values(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let plan = decided(input, report, decisions)?.0.staging(decisions);
+    session.value_preview(text, &plan)
+}
+
 /// The plan under `decisions`, refused when they belong to another plan.
 fn decided(
     input: &[u8],
@@ -755,7 +843,7 @@ pub fn prepare_export(
             .slots
             .iter()
             .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
-            || computed.policy.asked_dates.iter().any(|&s| overlaps(s, span))
+            || computed.policy.uncertified.iter().any(|&s| overlaps(s, span))
         {
             continue;
         }

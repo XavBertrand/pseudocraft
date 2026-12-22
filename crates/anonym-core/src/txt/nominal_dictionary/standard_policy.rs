@@ -5,6 +5,7 @@
 use super::{
     super::{ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource},
     clear::{self, ClearReason},
+    decisions::Choices,
     lexicon,
     occurrences::Occurrence,
     organizations, places, tokens,
@@ -34,6 +35,14 @@ pub enum ValueKind {
 }
 
 impl ValueKind {
+    /// Whether the user may leave such a value in clear.
+    pub fn keepable(self) -> bool {
+        matches!(
+            self,
+            Self::BirthDate | Self::CaseId | Self::Place | Self::Department | Self::Organization
+        )
+    }
+
     pub(in crate::txt) fn category(self) -> Category {
         match self {
             Self::BirthDate => Category::Date,
@@ -61,8 +70,11 @@ pub(super) struct Policy {
     pub questions: usize,
     /// Writings of a replaced organization left to the possible misses.
     pub unwritten: Vec<ByteSpan>,
-    /// Dates waiting for an answer.
-    pub asked_dates: Vec<ByteSpan>,
+    /// Ranges a temporal certificate no longer covers: asked dates, and what
+    /// the user chose to keep or to replace.
+    pub uncertified: Vec<ByteSpan>,
+    /// A choice of the user names nothing in this plan.
+    pub unmatched: bool,
 }
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
@@ -820,6 +832,7 @@ pub(super) fn apply(
     independent: &[ByteSpan],
     names: &[Occurrence],
     split: &[ByteSpan],
+    choices: &Choices,
 ) -> Policy {
     let words = tokens::words(text);
     // Identifier rules of other categories are never cut or replaced here.
@@ -868,13 +881,25 @@ pub(super) fn apply(
     case_numbers(&mut slots, &doubts);
     let mut towns = BTreeSet::new();
     addresses(&mut slots, &words, &mut towns);
+    towns.extend(
+        choices
+            .places
+            .iter()
+            .filter_map(|&span| text.get(span.start..span.end))
+            .map(places::key),
+    );
     // A dictionary name wins over a town or an organization name.
     blocked.extend(names.iter().map(|o| o.span));
     blocked.sort_unstable();
     slots.blocked = blocked.clone();
     place_values(&mut slots, &words, &places_proposed, towns);
 
-    let organizations = organizations::find(text, &words, &organizations_proposed);
+    let organizations = organizations::find(
+        text,
+        &words,
+        &organizations_proposed,
+        &choices.organizations,
+    );
     let mut cuts: Vec<ByteSpan> = slots.taken.values().map(|s| s.span).chain(blocked.iter().copied()).collect();
     cuts.sort_unstable();
     for (span, key) in &organizations.found {
@@ -886,7 +911,50 @@ pub(super) fn apply(
         }
     }
 
+    let mut unmatched = choices
+        .places
+        .iter()
+        .chain(&choices.organizations)
+        .any(|&span| !slots.taken.values().any(|s| overlaps(s.span, span)));
+    let mut user_kept = Vec::new();
+    for &span in &choices.keep {
+        let Some((kind, key)) = slots
+            .taken
+            .get(&span.start)
+            .filter(|s| s.span == span && s.kind.keepable())
+            .map(|s| (s.kind, s.key.clone()))
+        else {
+            unmatched = true;
+            continue;
+        };
+        let same: Vec<ByteSpan> = slots
+            .taken
+            .values()
+            .filter(|s| s.kind == kind && s.key == key)
+            .map(|s| s.span)
+            .collect();
+        for span in same {
+            slots.taken.remove(&span.start);
+            user_kept.push(span);
+            // The code written after a kept place stays with it.
+            let code = slots
+                .taken
+                .range(span.end..)
+                .next()
+                .filter(|(_, s)| {
+                    s.kind == ValueKind::DepartmentCode
+                        && text[span.end..s.span.start].trim() == "("
+                })
+                .map(|(&at, s)| (at, s.span));
+            if let Some((at, code)) = code {
+                slots.taken.remove(&at);
+                user_kept.push(code);
+            }
+        }
+    }
+    user_kept.sort_unstable();
     let mut policy = Policy {
+        unmatched,
         unwritten: organizations
             .unwritten
             .iter()
@@ -896,7 +964,14 @@ pub(super) fn apply(
         slots: slots.taken.values().cloned().collect(),
         ..Policy::default()
     };
-    let decided: Vec<ByteSpan> = policy.slots.iter().map(|s| s.span).collect();
+    // A kept value is cut out of the other rows like a replaced one.
+    let mut decided: Vec<ByteSpan> = policy
+        .slots
+        .iter()
+        .map(|s| s.span)
+        .chain(user_kept.iter().copied())
+        .collect();
+    decided.sort_unstable();
     let model_only = |d: &Detection| {
         d.source == DetectionSource::Nemo && !independent.iter().any(|&s| overlaps(s, d.span))
     };
@@ -909,6 +984,7 @@ pub(super) fn apply(
         list.retain(|d| !set_aside(d));
     }
     kept.extend(aside.iter().map(|&span| (span, ClearReason::NotABirthDate)));
+    kept.extend(user_kept.iter().map(|&span| (span, ClearReason::UserKept)));
     for (reviews, list) in [
         (false, &mut standard.entities),
         (true, &mut standard.identifier_reviews),
@@ -961,11 +1037,12 @@ pub(super) fn apply(
             .push((span, Category::Date));
     }
     policy.questions = asked.len();
-    policy.asked_dates = asked
+    policy.uncertified = asked
         .values()
         .flatten()
         .filter(|(_, category)| *category == Category::Date)
         .map(|(span, _)| *span)
+        .chain(user_kept.iter().copied())
         .collect();
     let questioned: Vec<(ByteSpan, Category)> = asked.into_values().flatten().collect();
     // A question replaces any other row on the same bytes.

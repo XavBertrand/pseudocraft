@@ -21,6 +21,7 @@ pub enum ClearReason {
     ModelBirthLabel,
     /// A date after a birth word which explicitly belongs to something else.
     NotABirthDate,
+    UserKept,
 }
 
 const ABBREVIATIONS: &str = include_str!("../../../data/places/abbreviations.tsv");

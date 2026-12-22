@@ -117,7 +117,12 @@ fn capitals_after(text: &str, words: &[ByteSpan], kind: usize) -> Option<ByteSpa
 }
 
 /// `proposed` are the ranges the model calls organizations.
-pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Organizations {
+pub(super) fn find(
+    text: &str,
+    words: &[ByteSpan],
+    proposed: &[ByteSpan],
+    declared: &[ByteSpan],
+) -> Organizations {
     let mut seeds = BTreeMap::<String, ByteSpan>::new();
     let mut add = |span: ByteSpan| {
         let key = places::key(&text[span.start..span.end]);
@@ -162,6 +167,15 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
             });
         }
     }
+    // What the user declared is one, whatever the word lists say.
+    let declared: BTreeSet<String> = declared
+        .iter()
+        .filter_map(|&span| text.get(span.start..span.end).map(|s| (places::key(s), span)))
+        .map(|(key, span)| {
+            seeds.entry(key.clone()).or_insert(span);
+            key
+        })
+        .collect();
     let mut result = Organizations {
         found: Vec::new(),
         asked: Vec::new(),
@@ -175,7 +189,9 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
     let heads: Vec<String> = words.iter().map(|w| places::key(&text[w.start..w.end])).collect();
     for key in keys {
         let count = key.split(' ').count();
-        let ambiguous = count == 1 && lexicon::is_common_word(&lexical_canonical(&key));
+        let asserted = declared.contains(&key);
+        let ambiguous =
+            !asserted && count == 1 && lexicon::is_common_word(&lexical_canonical(&key));
         for at in 0..words.len() {
             if heads[at].is_empty() || !key.starts_with(heads[at].as_str()) {
                 continue;
@@ -203,7 +219,7 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
                 && is_type(&text[words[at - 1].start..words[at - 1].end])
                 && introduces(&text[words[at - 1].end..span.start]);
             if !tokens::upper_initial(&text[span.start..span.end]) {
-                if typed {
+                if typed || asserted {
                     result.found.push((span, key.clone()));
                 } else {
                     result.unwritten.push(span);
@@ -224,7 +240,7 @@ mod tests {
     use super::*;
 
     fn found(text: &str) -> Vec<&str> {
-        let mut spans = find(text, &tokens::words(text), &[]).found;
+        let mut spans = find(text, &tokens::words(text), &[], &[]).found;
         spans.sort();
         spans
             .into_iter()
