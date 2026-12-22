@@ -2,9 +2,10 @@
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, Decision, KeyId, NameDecision, NamePlan, addable_occurrence, lexicon, name_key,
-    preview_pseudonyms,
+    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, ValueKind,
+    addable_occurrence, lexicon, name_key, preview_pseudonyms, preview_values,
 };
+use anonym_core::txt::Category;
 use std::collections::BTreeMap;
 
 /// One explicit choice of the user about names.
@@ -16,6 +17,12 @@ pub enum NameAction {
     AddName { start: usize, end: usize },
     Attach { variant: String, base: String },
     Detach { key: String },
+    /// Every writing of the replaced value at this range stays in clear.
+    KeepValue { start: usize, end: usize },
+    /// Every writing of what stayed in clear at this range is replaced.
+    ReplaceKept { start: usize, end: usize },
+    DeclarePlace { start: usize, end: usize },
+    DeclareOrganization { start: usize, end: usize },
 }
 
 /// Holds document text: for local display, never to be logged or stored.
@@ -24,8 +31,35 @@ pub enum NameAction {
 pub struct NameMap {
     pub names: Vec<NameEntry>,
     pub candidates: Vec<NameCandidate>,
+    /// Informations other than names which the export replaces.
+    pub replaced: Vec<ReplacedValue>,
+    /// What stays in clear without a question, birth labels first.
+    pub kept: Vec<KeptValue>,
+    /// Indices of standard questions about one same value: one answer each.
+    pub question_groups: Vec<Vec<usize>>,
     /// Changes with every accepted set of decisions.
     pub revision: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacedValue {
+    pub kind: &'static str,
+    pub original: String,
+    /// Preview; the export allocates it.
+    pub replacement: String,
+    pub occurrences: Vec<ByteSpan>,
+    pub can_keep: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptValue {
+    pub original: String,
+    pub reason: &'static str,
+    pub occurrences: Vec<ByteSpan>,
+    /// The user's own choice is undone instead.
+    pub can_replace: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -96,6 +130,20 @@ fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, E
                     base: id(base)?,
                 },
                 NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
+                &NameAction::KeepValue { start, end } => NameDecision::KeepValue {
+                    span: ByteSpan { start, end },
+                },
+                &NameAction::ReplaceKept { start, end } => NameDecision::ReplaceKept {
+                    span: ByteSpan { start, end },
+                },
+                &NameAction::DeclarePlace { start, end } => NameDecision::DeclarePlace {
+                    span: ByteSpan { start, end },
+                },
+                &NameAction::DeclareOrganization { start, end } => {
+                    NameDecision::DeclareOrganization {
+                        span: ByteSpan { start, end },
+                    }
+                }
             };
             Ok(Decision {
                 revision: base.revision,
@@ -115,6 +163,109 @@ fn revision(base: &NamePlan, actions: &[NameAction]) -> Result<String, ExportErr
 fn written(text: &str, span: ByteSpan) -> Result<&str, ExportError> {
     text.get(span.start..span.end)
         .ok_or_else(|| TxtError::InvalidSpan.into())
+}
+
+fn kind_code(kind: ValueKind) -> &'static str {
+    match kind {
+        ValueKind::BirthDate => "birth_date",
+        ValueKind::CaseId => "case_number",
+        ValueKind::PostalCode => "postal_code",
+        ValueKind::Street => "street",
+        ValueKind::Place => "place",
+        ValueKind::Department => "department",
+        ValueKind::DepartmentCode => "department_code",
+        ValueKind::Organization => "organization",
+    }
+}
+
+fn reason_code(reason: ClearReason) -> &'static str {
+    match reason {
+        ClearReason::ModelBirthLabel => "model_birth_label",
+        ClearReason::NotABirthDate => "not_a_birth_date",
+        ClearReason::Temporal => "temporal",
+        ClearReason::OrdinaryWords => "ordinary_words",
+        ClearReason::PublicNumber => "public_number",
+        ClearReason::Geography => "geography",
+        ClearReason::UserKept => "user_kept",
+    }
+}
+
+fn replaced_values(
+    text: &str,
+    plan: &NamePlan,
+    previews: &BTreeMap<ByteSpan, String>,
+) -> Result<Vec<ReplacedValue>, ExportError> {
+    let mut grouped = BTreeMap::<(ValueKind, &str), Vec<ByteSpan>>::new();
+    for slot in &plan.values {
+        grouped
+            .entry((slot.kind, slot.key.as_str()))
+            .or_default()
+            .push(slot.span);
+    }
+    let mut values = grouped
+        .into_iter()
+        .map(|((kind, _), occurrences)| {
+            Ok(ReplacedValue {
+                kind: kind_code(kind),
+                original: written(text, occurrences[0])?.to_owned(),
+                replacement: previews
+                    .get(&occurrences[0])
+                    .cloned()
+                    .ok_or(TxtError::Integrity)?,
+                can_keep: kind.keepable(),
+                occurrences,
+            })
+        })
+        .collect::<Result<Vec<_>, ExportError>>()?;
+    values.sort_by_key(|v| v.occurrences[0]);
+    Ok(values)
+}
+
+fn kept_values(text: &str, plan: &NamePlan) -> Result<Vec<KeptValue>, ExportError> {
+    let mut grouped = BTreeMap::<(bool, &str, &'static str), Vec<ByteSpan>>::new();
+    for &(span, reason) in &plan.kept_clear {
+        let first = reason != ClearReason::ModelBirthLabel;
+        grouped
+            .entry((first, written(text, span)?, reason_code(reason)))
+            .or_default()
+            .push(span);
+    }
+    let mut values: Vec<(bool, KeptValue)> = grouped
+        .into_iter()
+        .map(|((other, original, reason), occurrences)| {
+            (
+                other,
+                KeptValue {
+                    original: original.to_owned(),
+                    reason,
+                    can_replace: reason != "user_kept",
+                    occurrences,
+                },
+            )
+        })
+        .collect();
+    values.sort_by_key(|(other, v)| (*other, v.occurrences[0]));
+    Ok(values.into_iter().map(|(_, v)| v).collect())
+}
+
+/// Questions about one same place, organization or date.
+fn question_groups(text: &str, standard: &DetectionReport) -> Result<Vec<Vec<usize>>, ExportError> {
+    let mut grouped = BTreeMap::<(String, &str), Vec<usize>>::new();
+    for (at, row) in standard.identifier_reviews().iter().enumerate() {
+        let category = row.category();
+        if matches!(
+            category,
+            Category::Location | Category::Organization | Category::Date
+        ) {
+            grouped
+                .entry((format!("{category:?}"), written(text, row.span())?))
+                .or_default()
+                .push(at);
+        }
+    }
+    let mut groups: Vec<_> = grouped.into_values().filter(|g| g.len() > 1).collect();
+    groups.sort();
+    Ok(groups)
 }
 
 fn map(
@@ -185,6 +336,9 @@ fn map(
     Ok(NameMap {
         names,
         candidates,
+        replaced: Vec::new(),
+        kept: kept_values(text, plan)?,
+        question_groups: Vec::new(),
         revision,
     })
 }
@@ -208,8 +362,12 @@ impl Store {
         let pseudonyms =
             preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
         let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
+        let previews = preview_values(&dictionary, &draft.input, &draft.report, &decisions)?;
+        let mut names = map(draft.text(), &base, &plan, &pseudonyms, revision(&base, actions)?)?;
+        names.replaced = replaced_values(draft.text(), &plan, &previews)?;
+        names.question_groups = question_groups(draft.text(), &standard)?;
         Ok(NamesReview {
-            map: map(draft.text(), &base, &plan, &pseudonyms, revision(&base, actions)?)?,
+            map: names,
             standard,
             plan: review,
         })

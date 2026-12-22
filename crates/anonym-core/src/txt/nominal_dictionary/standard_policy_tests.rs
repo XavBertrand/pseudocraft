@@ -616,11 +616,13 @@ mod choices {
     use crate::txt::nominal_dictionary::{ClearReason, Decision, NameDecision};
     use crate::txt::{ByteSpan, TxtError};
 
+    type Choice = fn(ByteSpan) -> NameDecision;
+
     /// Export under value choices, each named by the text of an occurrence.
     pub(super) fn chosen(
         text: &str,
         seen: &[(&str, &str)],
-        choices: &[(&str, fn(ByteSpan) -> NameDecision)],
+        choices: &[(&str, Choice)],
     ) -> Result<String, TxtError> {
         let mut session = session();
         let report = inspected(&session, text, seen);

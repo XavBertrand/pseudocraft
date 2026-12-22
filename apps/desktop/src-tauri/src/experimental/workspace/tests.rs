@@ -2623,6 +2623,44 @@ mod names_dictionary {
     }
 
     #[test]
+    fn a_names_review_keeps_a_listed_value_in_clear_until_undone() {
+        let text = "M. Armand Solvaret demeurant \u{e0} Quimper.\r\nIl revient \u{e0} Quimper.\r\n";
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, text).unwrap();
+        let mut engine = Injected(&[("Armand Solvaret", "person_name", "full_name")], None);
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let map = opened.names.as_ref().unwrap();
+        assert_eq!(map.replaced.len(), 1);
+        assert_eq!(map.replaced[0].occurrences.len(), 2);
+        let start = text.find("Quimper").unwrap();
+        let actions = vec![NameAction::KeepValue {
+            start,
+            end: start + "Quimper".len(),
+        }];
+        let decided = workspace
+            .decide_names(&selection, &opened.token, &map.revision, actions.clone(), &[])
+            .unwrap();
+        let kept = decided.review.names.as_ref().unwrap();
+        assert!(kept.replaced.is_empty());
+        assert!(kept.kept.iter().any(|v| v.original == "Quimper"));
+        let approved = workspace
+            .approve(
+                &selection,
+                &opened.token,
+                ReviewEdits {
+                    name_decisions: actions,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(approved.text.contains("revient \u{e0} Quimper"));
+        assert!(!approved.text.contains("Armand"));
+    }
+
+    #[test]
     fn the_diagnostic_names_the_last_refused_preparation_and_its_stage() {
         let root = tempfile::tempdir().unwrap();
         let mut workspace = open(&root.path().join("cases.sqlite3"));

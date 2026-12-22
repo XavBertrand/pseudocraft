@@ -705,3 +705,90 @@ fn an_open_name_question_blocks_the_export() {
     let yes = [NameAction::IsName { key: "rose".into() }];
     store.prepare_names_actions(&draft, &yes, &[]).unwrap();
 }
+
+#[test]
+fn informations_are_listed_kept_replaced_exported_and_restored() {
+    const TEXT: &str = "M. Armand Solvaret, né le 3 mars 1981, demeurant à Quimper.\r\n\
+        Il revient à Quimper le 4 mai 2020. Puis Zorvany signe.\r\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("un.txt");
+    fs::write(&source, TEXT).unwrap();
+    let revision = store.case(&case).unwrap().active_revision;
+    let input = match document::load(&source).unwrap() {
+        Loaded::Review(input) => input,
+        #[cfg(feature = "ocr-preview")]
+        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
+    };
+    let draft = store
+        .txt_inspection(&case, &revision)
+        .unwrap()
+        .inspect_loaded_names(
+            input,
+            &mut Injected(
+                &[
+                    ("Armand Solvaret", "person_name", "full_name"),
+                    ("4 mai 2020", "date_of_birth", ""),
+                ],
+                None,
+            ),
+        )
+        .unwrap();
+    let span = |written: &str| {
+        let start = TEXT.find(written).unwrap();
+        (start, start + written.len())
+    };
+
+    let first = store.names_review(&draft, &[]).unwrap();
+    let wire = serde_json::to_value(&first.map).unwrap();
+    let kinds: Vec<_> = wire["replaced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["kind"].as_str().unwrap(), v["original"].as_str().unwrap(), v["canKeep"] == true))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("birth_date", "3 mars 1981", true), ("place", "Quimper", true)]
+    );
+    assert_eq!(wire["replaced"][1]["occurrences"].as_array().unwrap().len(), 2);
+    assert_ne!(wire["replaced"][1]["replacement"], "Quimper");
+    assert_eq!(wire["kept"][0]["original"], "4 mai 2020");
+    assert_eq!(wire["kept"][0]["reason"], "model_birth_label");
+    assert!(first.map.candidates.iter().any(|c| c.surface == "Zorvany"));
+
+    let (start, end) = span("Quimper");
+    let keep = NameAction::KeepValue { start, end };
+    let (start, end) = span("4 mai 2020");
+    let replace = NameAction::ReplaceKept { start, end };
+    let (start, end) = span("Zorvany");
+    let declare = NameAction::DeclareOrganization { start, end };
+    let actions = [keep, replace, declare];
+    let next = store.names_review(&draft, &actions).unwrap();
+    assert_ne!(next.map.revision, first.map.revision);
+    assert!(next.map.replaced.iter().any(|v| v.original == "Zorvany"));
+    assert!(next.map.replaced.iter().all(|v| v.original != "Quimper"));
+    assert!(next.map.kept.iter().any(|v| v.original == "Quimper" && !v.can_replace));
+
+    let answers = vec![ReviewDecision::Substitute; next.standard.identifier_reviews().len()];
+    let prepared = store.prepare_names_actions(&draft, &actions, &answers).unwrap();
+    let mut draft = draft;
+    *draft.report_mut() = prepared;
+    store.preview_txt(&case, &revision, &mut draft).unwrap();
+    store
+        .export_txt(&case, &revision, draft, &temp.path().join("safe.txt"))
+        .unwrap();
+    let output = fs::read_to_string(temp.path().join("safe.txt")).unwrap();
+    assert!(output.contains("demeurant à Quimper"), "{output}");
+    for gone in ["3 mars 1981", "4 mai 2020", "Zorvany", "Armand"] {
+        assert!(!output.contains(gone), "{gone} in {output}");
+    }
+    let restored = store
+        .open_case(&case)
+        .unwrap()
+        .revision
+        .dictionary
+        .restore(&output);
+    assert_eq!(restored.plain_text, TEXT);
+}
