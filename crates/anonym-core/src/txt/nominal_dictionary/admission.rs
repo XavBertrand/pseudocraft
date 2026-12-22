@@ -166,7 +166,7 @@ fn adjacent(text: &str, words: &[ByteSpan], keys: &BTreeMap<String, Status>) -> 
     seeds
 }
 
-fn sentence_initial(text: &str, at: usize) -> bool {
+pub(super) fn sentence_initial(text: &str, at: usize) -> bool {
     text[..at]
         .trim_end_matches(|c: char| {
             (c.is_whitespace() && c != '\n') || matches!(c, '"' | '«' | '(' | '-' | '•')

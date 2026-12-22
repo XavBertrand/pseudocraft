@@ -32,6 +32,8 @@ use review_assignments::assign_reviewed;
 mod lexical_assignments;
 #[cfg(feature = "nominal-dictionary")]
 mod nominal_assignments;
+#[cfg(feature = "nominal-dictionary")]
+mod value_assignments;
 pub use snapshot::DictionarySnapshot;
 
 pub(super) type Key = (Category, String);
@@ -49,6 +51,10 @@ pub(super) struct Dictionary {
     person_surnames: BTreeSet<String>,
     /// Separate lexical namespace. No key is interpreted as a person.
     lexical_bases: BTreeMap<String, String>,
+    /// Surfaces replaced by the names route's value dictionaries, and the
+    /// pseudonym base of each of their keys.
+    values: BTreeMap<Key, String>,
+    value_bases: BTreeMap<String, String>,
     date_shift: Option<i64>,
 }
 
@@ -408,6 +414,11 @@ impl TxtSession {
                             && !report.review_choices.contains_key(span)
                     })
                 })
+                || plan.values.iter().any(|value| {
+                    !report.entities.iter().any(|entity| {
+                        entity.span == value.span && entity.category == value.kind.category()
+                    })
+                })
             {
                 return Err(TxtError::UnmaskedSensitive);
             }
@@ -496,10 +507,20 @@ impl TxtSession {
         if collides {
             return Err(TxtError::PseudonymCollision);
         }
+        // A replaced birth date does not use the session date shift.
+        #[cfg(feature = "nominal-dictionary")]
+        let values: BTreeSet<ByteSpan> = match &report.lexical_staging {
+            Some(super::lexical_components::ExportStaging::Nominal { plan, .. }) => {
+                plan.values.iter().map(|value| value.span).collect()
+            }
+            _ => BTreeSet::new(),
+        };
+        #[cfg(not(feature = "nominal-dictionary"))]
+        let values: BTreeSet<ByteSpan> = BTreeSet::new();
         let has_dates = report
             .entities
             .iter()
-            .any(|entity| entity.category == Category::Date);
+            .any(|entity| entity.category == Category::Date && !values.contains(&entity.span));
         // Choose one session-wide offset. Retry it only before the first date is committed.
         let choices = if has_dates && dictionary.date_shift.is_none() {
             128
@@ -556,6 +577,13 @@ impl TxtSession {
                             &output,
                             &spans,
                             &plan.residual,
+                        )?;
+                        super::export_guard::verify_value_residual(
+                            text,
+                            &output,
+                            &spans,
+                            &plan.values,
+                            &plan.asked,
                         )?;
                     }
                     let matcher = if staged.reverse.is_empty() {
@@ -705,7 +733,12 @@ fn assign_report(
     #[cfg(feature = "nominal-dictionary")]
     let nominal_spans: BTreeSet<super::ByteSpan> = nominal
         .iter()
-        .flat_map(|plan| plan.slots.iter().map(|(span, _)| *span))
+        .flat_map(|plan| {
+            plan.slots
+                .iter()
+                .map(|(span, _)| *span)
+                .chain(plan.values.iter().map(|value| value.span))
+        })
         .collect();
     #[cfg(not(feature = "nominal-dictionary"))]
     let nominal_spans: BTreeSet<super::ByteSpan> = BTreeSet::new();
@@ -739,6 +772,9 @@ fn assign_report(
     #[cfg(feature = "nominal-dictionary")]
     if let Some(plan) = nominal {
         lexical_emitted.extend(nominal_assignments::assign(
+            seed, dictionary, text, original, plan,
+        )?);
+        lexical_emitted.extend(value_assignments::assign(
             seed, dictionary, text, original, plan,
         )?);
     }

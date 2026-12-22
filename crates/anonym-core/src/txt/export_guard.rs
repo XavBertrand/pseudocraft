@@ -470,6 +470,139 @@ pub(super) fn verify_name_residual(
     Ok(())
 }
 
+/// Last control of the replaced informations, on the emitted text. It reads
+/// it with its own folding and date forms, and ignores what was emitted or left
+/// to a question.
+#[cfg(feature = "nominal-dictionary")]
+pub(super) fn verify_value_residual(
+    source: &str,
+    output: &str,
+    replacements: &[(ByteSpan, ByteSpan)],
+    values: &[super::nominal_dictionary::ValueSlot],
+    asked: &[ByteSpan],
+) -> Result<(), TxtError> {
+    use super::nominal_dictionary::ValueKind;
+    if values.is_empty() {
+        return Ok(());
+    }
+    // Source offset of an output offset lying outside every replacement.
+    let origin = |at: usize| -> Option<usize> {
+        let index = replacements.partition_point(|(_, after)| after.end <= at);
+        if replacements.get(index).is_some_and(|(_, after)| after.start <= at) {
+            return None;
+        }
+        Some(match index.checked_sub(1) {
+            Some(previous) => {
+                let (before, after) = replacements[previous];
+                before.end + (at - after.end)
+            }
+            None => at,
+        })
+    };
+    let left = |at: usize| {
+        origin(at).is_some_and(|s| !asked.iter().any(|a| a.start <= s && s < a.end) && s < source.len())
+    };
+    let words: Vec<(usize, usize, String)> = residual_words(output);
+    let mut seen = BTreeSet::new();
+    for value in values {
+        if !seen.insert((value.kind, value.key.as_str())) {
+            continue;
+        }
+        let found = match value.kind {
+            ValueKind::Place
+            | ValueKind::Department
+            | ValueKind::Organization
+            | ValueKind::Street => {
+                let wanted: Vec<&str> = value.key.split(' ').collect();
+                words.windows(wanted.len()).any(|window| {
+                    window.iter().map(|w| w.2.as_str()).eq(wanted.iter().copied())
+                        && left(window[0].0)
+                        && (value.kind == ValueKind::Street
+                            || output[window[0].0..].starts_with(char::is_uppercase))
+                })
+            }
+            ValueKind::PostalCode => words
+                .iter()
+                .any(|w| w.2 == value.key && left(w.0)),
+            ValueKind::CaseId => {
+                let wanted: Vec<String> = value
+                    .key
+                    .split('/')
+                    .map(|part| part.to_lowercase())
+                    .collect();
+                words.windows(wanted.len()).any(|window| {
+                    window.iter().map(|w| &w.2).eq(wanted.iter()) && left(window[0].0)
+                })
+            }
+            ValueKind::BirthDate => residual_dates(output)
+                .into_iter()
+                .any(|(at, date)| date == value.key && left(at)),
+            // A code is only protected beside its place, checked by coverage.
+            ValueKind::DepartmentCode => false,
+        };
+        if found {
+            return Err(TxtError::ValueResidual);
+        }
+    }
+    Ok(())
+}
+
+/// Words of the emitted text, folded without the replacement finder.
+#[cfg(feature = "nominal-dictionary")]
+fn residual_words(text: &str) -> Vec<(usize, usize, String)> {
+    use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
+    let mut words = Vec::new();
+    let mut start = None;
+    let inside = |c: char| c.is_alphanumeric() || c == '&' || is_combining_mark(c);
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if inside(c) {
+            start.get_or_insert(at);
+        } else if let Some(from) = start.take() {
+            let folded: String = text[from..at]
+                .to_lowercase()
+                .nfd()
+                .filter_map(|(c, _)| (!is_combining_mark(c)).then_some(c))
+                .collect();
+            let folded = match folded.as_str() {
+                "st" => "saint".to_owned(),
+                "ste" => "sainte".to_owned(),
+                _ => folded,
+            };
+            words.push((from, at, folded));
+        }
+    }
+    words
+}
+
+/// Every full date written in `text`, as `YYYY-MM-DD`.
+#[cfg(feature = "nominal-dictionary")]
+fn residual_dates(text: &str) -> Vec<(usize, String)> {
+    static FULL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)(?:(?P<y>[0-9]{4})-(?P<m>[0-9]{2})-(?P<d>[0-9]{2})|(?P<day>[0-9]{1,2})(?:",
+            r"[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}(?P<month>[0-9]{1,2})[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}|",
+            r"(?:er|ᵉʳ)?[\p{Zs}]+(?P<name>[a-zéûô]+)[\p{Zs}]+)(?P<year>[0-9]{4}))",
+        ))
+        .expect("fixed pattern")
+    });
+    const MONTHS: [&str; 12] = [
+        "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
+        "octobre", "novembre", "décembre",
+    ];
+    FULL.captures_iter(text)
+        .filter_map(|c| {
+            let number = |name: &str| c.name(name).and_then(|v| v.as_str().parse::<u32>().ok());
+            let month = number("m").or_else(|| number("month")).or_else(|| {
+                let name = c.name("name")?.as_str().to_lowercase();
+                MONTHS.iter().position(|m| *m == name).map(|i| i as u32 + 1)
+            })?;
+            let day = number("d").or_else(|| number("day"))?;
+            let year = number("y").or_else(|| number("year"))?;
+            Some((c.get(0)?.start(), format!("{year:04}-{month:02}-{day:02}")))
+        })
+        .collect()
+}
+
 // Lets a test prove that the second control stands on its own.
 #[cfg(all(test, feature = "nominal-dictionary"))]
 std::thread_local! {

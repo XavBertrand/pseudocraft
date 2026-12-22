@@ -22,6 +22,8 @@ const IDENTITY_FORM_VERSION: u32 = 4;
 const REVIEWED_IDENTITY_VERSION: u32 = 5;
 const NEUTRAL_IDENTITY_VERSION: u32 = 6;
 const LEXICAL_VERSION: u32 = 7;
+/// Adds the value dictionaries; older revisions keep their exact encoding.
+const VALUE_VERSION: u32 = 8;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -39,6 +41,10 @@ pub struct DictionarySnapshot {
     reviewed: Vec<ReviewedAssignment>,
     #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
     lexical_bases: BTreeMap<String,String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    values: Vec<Assignment>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    value_bases: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -96,7 +102,8 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if !dictionary.lexical_bases.is_empty() { LEXICAL_VERSION }
+            version: if !dictionary.values.is_empty() { VALUE_VERSION }
+            else if !dictionary.lexical_bases.is_empty() { LEXICAL_VERSION }
             else if dictionary
                 .reviewed
                 .values()
@@ -117,6 +124,8 @@ impl TxtSession {
             seed: self.seed,
             date_shift: dictionary.date_shift,
             lexical_bases: dictionary.lexical_bases.clone(),
+            values: Assignment::from_map(&dictionary.values),
+            value_bases: dictionary.value_bases.clone(),
             substitutions: Assignment::from_map(&dictionary.forward),
             name_bases: Assignment::from_map(&dictionary.names),
             alias_owners: dictionary
@@ -157,6 +166,8 @@ impl TxtSession {
             alias_owners,
             reviewed,
             lexical_bases,
+            values,
+            value_bases,
         } = snapshot;
         if !matches!(
             version,
@@ -167,9 +178,21 @@ impl TxtSession {
                 | REVIEWED_IDENTITY_VERSION
                 | NEUTRAL_IDENTITY_VERSION
                 | LEXICAL_VERSION
+                | VALUE_VERSION
         ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
+        if (version == VALUE_VERSION) == values.is_empty() || values.is_empty() && !value_bases.is_empty() {
+            return Err(TxtError::Integrity);
+        }
+        // Under the value version, the rest is checked as what it would be alone.
+        let version = if version != VALUE_VERSION { version }
+            else if !lexical_bases.is_empty() { LEXICAL_VERSION }
+            else if reviewed.iter().any(|entry| masked_owner_id(&entry.owner).is_some()) { NEUTRAL_IDENTITY_VERSION }
+            else if !reviewed.is_empty() { REVIEWED_IDENTITY_VERSION }
+            else if alias_owners.iter().any(|entry| entry.form.is_some()) { IDENTITY_FORM_VERSION }
+            else if !alias_owners.is_empty() { ALIAS_OWNER_VERSION }
+            else { STRUCTURAL_SUFFIX_VERSION };
         if (version==LEXICAL_VERSION)==lexical_bases.is_empty() {
             return Err(TxtError::Integrity);
         }
@@ -360,6 +383,26 @@ impl TxtSession {
             }
         }
         dictionary.lexical_bases=lexical_bases;
+        for Assignment {
+            category,
+            original,
+            pseudonym,
+        } in values
+        {
+            let key = (category, original);
+            if !valid_surface(&key.1)
+                || !valid_surface(&pseudonym)
+                || canonical(&pseudonym) == canonical(&key.1)
+                || dictionary.values.insert(key.clone(), pseudonym.clone()).is_some()
+                || dictionary.reverse.insert(pseudonym, key).is_some()
+            {
+                return Err(TxtError::Integrity);
+            }
+        }
+        if value_bases.values().any(|base| !valid_surface(base)) {
+            return Err(TxtError::Integrity);
+        }
+        dictionary.value_bases = value_bases;
         let matcher = if dictionary.reverse.is_empty() {
             None
         } else {
@@ -402,6 +445,8 @@ impl TxtSession {
                         .all(|(owner, entry)| new.get(owner) == Some(entry))
                 })
             })
+            && prior_dictionary.values.iter().all(|(key, value)| dictionary.values.get(key) == Some(value))
+            && prior_dictionary.value_bases.iter().all(|(key, value)| dictionary.value_bases.get(key) == Some(value))
             && prior_dictionary.lexical_bases.iter().all(|(key,value)|dictionary.lexical_bases.get(key)==Some(value))
             && prior_dictionary
                 .names

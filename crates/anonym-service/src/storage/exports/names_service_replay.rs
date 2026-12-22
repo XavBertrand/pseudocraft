@@ -158,13 +158,13 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
 /// by the guard, which the flag never replaces.
 #[test]
 fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
-    let text = "M. Xyzor Qorvex habite a Lyon. Dossier 4521 ouvert. Service 7348.\n";
+    let text = "M. Xyzor Qorvex passe vers Zorvany. Dossier 4521 ouvert. Service 7348.\n";
     let temp = tempfile::tempdir().unwrap();
     let mut store = open(&temp.path().join("cases.db"));
     let case = store.create_case("synthetique").unwrap().id;
     let path = temp.path().join("un.txt");
     fs::write(&path, text).unwrap();
-    let seen = [("person", "Xyzor Qorvex"), ("city", "Lyon"), ("employee_id", "4521"), ("employee_id", "7348")];
+    let seen = [("person", "Xyzor Qorvex"), ("city", "Zorvany"), ("employee_id", "4521"), ("employee_id", "7348")];
     let draft = import(&store, &case, &path, &capture(text, &seen));
     let review = store.names_review(&draft, &[]).unwrap();
     let declared: Vec<bool> = review
@@ -576,7 +576,7 @@ impl InferenceEngine for Injected {
 }
 
 const DOSSIER: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n\
-    Le cabinet Solvaret conseille.\r\nLa société Brumelle Conseil facture.\r\n";
+    Le bureau Solvaret conseille.\r\nLa société Brumelle Conseil facture vers Zorvany.\r\n";
 
 #[test]
 fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
@@ -594,8 +594,9 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
     let mut engine = Injected(
         &[
             ("Armand Solvaret", "person_name", "full_name"),
-            ("cabinet Solvaret", "organization_name", ""),
+            ("bureau Solvaret", "city", ""),
             ("Brumelle Conseil", "organization_name", ""),
+            ("Zorvany", "city", ""),
         ],
         None,
     );
@@ -624,7 +625,7 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
         .unwrap();
     assert!(armand["occurrences"][0]["start"].is_u64() && armand["occurrences"][0]["end"].is_u64());
     assert_eq!(armand["status"], "auto");
-    assert_eq!(asked(&first), ["cabinet", "Brumelle Conseil"]);
+    assert_eq!(asked(&first), ["bureau", "Zorvany"]);
     assert!(first.map.names.iter().all(|n| n.status == "auto"));
     let surname = first.map.names.iter().find(|n| n.key == "solvaret").unwrap();
     assert_eq!((surname.original.as_str(), surname.role), ("Solvaret", "surname"));
@@ -633,7 +634,7 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
         key: "solvaret".into(),
     }];
     let next = store.names_review(&draft, &actions).unwrap();
-    assert_eq!(asked(&next), ["cabinet Solvaret", "Brumelle Conseil"]);
+    assert_eq!(asked(&next), ["bureau Solvaret", "Zorvany"]);
     assert_ne!(first.map.revision, next.map.revision);
     assert!(next.map.names.iter().all(|n| n.key != "solvaret"));
 
@@ -664,7 +665,7 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
         Some(TxtError::ReviewRequired.into())
     );
     let prepared = store
-        .prepare_names_actions(&draft, &actions, &[ReviewDecision::Mask; 2])
+        .prepare_names_actions(&draft, &actions, &[ReviewDecision::Substitute; 2])
         .unwrap();
     *draft.report_mut() = prepared;
     let output = store.preview_txt(&case, &revision, &mut draft).unwrap().text;

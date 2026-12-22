@@ -11,6 +11,7 @@ use super::{
     decisions::{Applied, Decision, KeyId, resolve},
     occurrences::{Occurrence, find},
     roles::{Role, roles},
+    standard_policy::{self, Policy, ValueKind, ValueSlot},
     tokens,
     variants,
 };
@@ -29,6 +30,10 @@ pub(in crate::txt) struct NominalStaging {
     /// Keys that must not remain anywhere in the output.
     pub residual: BTreeMap<String, Status>,
     pub decisions: Vec<Decision>,
+    /// Replaced informations which are not names, one key per value.
+    pub values: Vec<ValueSlot>,
+    /// Source ranges left to a question, which may repeat a replaced value.
+    pub asked: Vec<ByteSpan>,
 }
 
 pub(in crate::txt) fn staging_seal(
@@ -97,6 +102,7 @@ pub struct NominalPlan {
 }
 
 struct Computed {
+    policy: Policy,
     originals: BTreeMap<String, String>,
     attached: BTreeMap<String, String>,
     automatic_attachments: BTreeSet<String>,
@@ -258,6 +264,10 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         .identity_claims
         .retain(|span, _| !split.contains(span));
 
+    let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
+    let policy =
+        standard_policy::apply(text, &mut standard, &independent, &occurrences, &split_rows);
+
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
         written.entry(part.key.clone()).or_default().push(part.span);
@@ -307,9 +317,37 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
     // Nothing the model called a person disappears without a trace.
     let words = tokens::words(text);
     let mut candidates = BTreeMap::new();
+    let decided: Vec<ByteSpan> = policy
+        .slots
+        .iter()
+        .map(|s| s.span)
+        .chain(policy.kept.iter().map(|k| k.0))
+        .collect();
     let outside = |word: ByteSpan| {
-        !replaced(&occurrences, word) && !protected.iter().any(|&p| overlaps(p, word))
+        !replaced(&occurrences, word)
+            && !protected.iter().any(|&p| overlaps(p, word))
+            && !decided.iter().any(|&d| overlaps(d, word))
     };
+    // An unknown proper name is shown, never missed in silence: it may be an
+    // organization or a place written without any announcing word.
+    for &word in &words {
+        let surface = &text[word.start..word.end];
+        let key = tokens::key(surface);
+        if tokens::upper_initial(surface)
+            && surface.chars().count() > 1
+            && surface.chars().any(char::is_alphabetic)
+            && !super::lexicon::is_common_word(&key)
+            && !super::lexicon::is_function_word(&key)
+            && !super::lexicon::is_civil_title(&key)
+            && !super::lexicon::is_legal_stopword(&key)
+            && super::lexicon::female_share(&key).is_none()
+            && !super::clear::is_general(&key)
+            && !admission.keys.contains_key(&key)
+            && outside(word)
+        {
+            candidates.insert(word, CandidateReason::Unlisted);
+        }
+    }
     for &span in &admission.candidates {
         if outside(span) {
             candidates.insert(span, CandidateReason::Unlisted);
@@ -353,6 +391,7 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         occurrences,
         roles,
         standard,
+        policy,
         split: split.into_iter().collect(),
         candidates: candidates
             .into_iter()
@@ -437,6 +476,13 @@ impl Computed {
             attached: self.attached.clone(),
             residual: self.statuses.clone(),
             decisions: decisions.to_vec(),
+            values: self.policy.slots.clone(),
+            asked: self
+                .standard
+                .identifier_reviews
+                .iter()
+                .map(Detection::span)
+                .collect(),
         }
     }
 
@@ -456,6 +502,12 @@ pub struct NamePlan {
     pub automatic: Vec<ByteSpan>,
     /// Occurrences blocked until a name question is answered.
     pub pending: Vec<ByteSpan>,
+    /// Replaced informations which are not names.
+    pub values: Vec<ValueSlot>,
+    /// Model rows left in clear without a question, with the reason.
+    pub kept_clear: Vec<(ByteSpan, super::clear::ClearReason)>,
+    /// Distinct non-name values asked by this policy.
+    pub value_questions: usize,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -498,6 +550,9 @@ pub fn inspect_names(
         near_variants: computed.near_ids(),
         automatic: spans(false),
         pending: spans(true),
+        values: computed.policy.slots.clone(),
+        kept_clear: computed.policy.kept.clone(),
+        value_questions: computed.policy.questions,
     })
 }
 
@@ -606,21 +661,27 @@ pub fn prepare_export(
     let mut staged = computed.standard.clone();
     let mut source = staged.clone();
     let normal_plan = session.prepare_review(input, &mut staged)?;
-    for occurrence in &computed.occurrences {
-        let span = occurrence.span;
+    let replaced: Vec<Detection> = computed
+        .occurrences
+        .iter()
+        .map(|o| slot(o.span))
+        .chain(computed.policy.slots.iter().map(|s| Detection {
+            category: s.kind.category(),
+            ..slot(s.span)
+        }))
+        .collect();
+    for row in &replaced {
         if staged
             .entities
             .iter()
             .chain(&staged.identifier_reviews)
-            .any(|r| overlaps(r.span, span))
+            .any(|r| overlaps(r.span, row.span))
         {
             return Err(TxtError::UnmaskedCritical);
         }
-        source.entities.push(slot(span));
+        source.entities.push(row.clone());
     }
-    staged
-        .entities
-        .extend(computed.occurrences.iter().map(|o| slot(o.span)));
+    staged.entities.extend(replaced);
     staged.entities.sort_by_key(Detection::span);
     source.entities.sort_by_key(Detection::span);
     staged.resolve_export_review(input, &normal_plan, other, &source)?;
@@ -633,6 +694,16 @@ pub fn prepare_export(
             start: proof.raw.start,
             end: proof.raw.end,
         };
+        // The certificate only covers dates left in clear: a birth date is
+        // replaced whatever it says.
+        if computed
+            .policy
+            .slots
+            .iter()
+            .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
+        {
+            continue;
+        }
         if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
             || staged.entities.iter().any(|d| overlaps(span, d.span))
         {
