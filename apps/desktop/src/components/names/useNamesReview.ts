@@ -8,7 +8,7 @@ import type { TextesRevue } from "../../lib/textesRevue";
 import type { Language } from "../../lib/textes";
 import { initialHistory, needsNative, record, redo, settle, undo, type History } from "../../review/history";
 import { decisionsFor, reviewModel, type Gesture } from "../../review/model";
-import { exactMarks } from "../../review/view";
+import { exactMarks, uncovered } from "../../review/view";
 import type {
   NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
 } from "../../types/workspace";
@@ -124,6 +124,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
   const exact = useMemo(() => prepared ? exactMarks(review.text, model.words, prepared.replacements) : null,
     [review.text, model, prepared]);
 
+  const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements) : null,
+    [review.text, model, prepared, exact]);
   async function save() {
     if (!prepared || !exact || locked || pending) return;
     const refreshed = await onApprove(edits, true, prepared.stamp);
@@ -133,7 +135,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
   return {
     review, model, pending, refusal, dropped, done, edits, answered, prepared, exact,
     conflict: current?.result && "conflict" in current.result ? current.result : null,
-    prepareError: current?.error ?? (prepared && !exact ? "integrity" : undefined),
+    prepareError: current?.error ?? (prepared && !exact && !readable ? "integrity" : undefined),
+    readable,
     retry: () => { setPreparation(undefined); setAttempts(count => count + 1); },
     canUndo: history.past.length > 0, canRedo: history.future.length > 0,
     undo: () => move(undo(history), texts.done.undone),

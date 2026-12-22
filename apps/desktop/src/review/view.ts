@@ -47,8 +47,31 @@ function separate(length: number, all: Mark[], taken = new Uint8Array(length)) {
 }
 
 /**
+ * The first hidden occurrence whose letters or digits the native replacements
+ * do not all cover: the copy would show in clear what the screen calls hidden.
+ * Spaces and punctuation may be left between them.
+ */
+export function uncovered(text: string, words: Word[], replacements: Replacements) {
+  const offsets = positions(text);
+  const covered = new Uint8Array(text.length);
+  for (const { start, end } of replacements) covered.fill(1, offsets.units[start], offsets.units[end]);
+  for (const word of words) {
+    for (const [occurrence, at] of word.occurrences.entries()) {
+      if (at.state !== "hidden") continue;
+      let unit = at.from;
+      for (const character of text.slice(at.from, at.to)) {
+        if (!covered[unit] && /[\p{L}\p{M}\p{N}]/u.test(character)) return { word, occurrence };
+        unit += character.length;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * The marks of the exact copy: only the native replacements change the text.
- * `null` when they do not fit it, so nothing is shown as exact.
+ * `null` when they do not fit it or leave a hidden word readable, so nothing is
+ * shown as exact.
  */
 export function exactMarks(text: string, words: Word[], replacements: Replacements): Mark[] | null {
   const offsets = positions(text);
@@ -79,6 +102,7 @@ export function exactMarks(text: string, words: Word[], replacements: Replacemen
     replaced.push({ from, to, word: owner?.word, occurrence: owner?.occurrence ?? 0, state: "hidden",
       category: owner?.word.category ?? categoryOf(item.category), replacement: item.replacement });
   }
+  if (uncovered(text, words, replacements)) return null;
   // What stays in clear keeps its mark, and can still be hidden.
   const clear = marks(text, words).filter(mark => mark.state !== "hidden");
   return [...replaced, ...separate(text.length, clear, taken)].sort((a, b) => a.from - b.from);

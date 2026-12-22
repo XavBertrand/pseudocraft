@@ -195,7 +195,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     : pending ? texts.working
     : questions ? texts.questionsLeft(questions)
     : canSave ? texts.ready
-    : review.prepareError !== undefined || conflict ? texts.waiting : texts.checking;
+    : review.prepareError !== undefined || review.readable || conflict ? texts.waiting : texts.checking;
   const shownWord = bubble && byId.get(bubble.id);
   const otherKind = words.some(word => word.state !== "visible" && word.state !== "oubli" && (word.category ?? "autre") === "autre");
 
@@ -245,6 +245,14 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           {texts.conflict(conflictUnit ? conflictUnit.word.text : "…")}
           {conflictUnit && <button type="button" className="text-button" data-opens=""
             onClick={() => { reveal(conflictUnit.word, false); open(conflictUnit.word, conflictUnit.occurrence); }}>{texts.conflictHere}</button>}
+        </div>}
+        {!approved && review.readable && <div className="names-banner danger" role="alert">
+          {texts.readable(review.readable.word.text)}
+          <button type="button" className="text-button" data-opens="" onClick={() => {
+            const { word, occurrence } = review.readable!;
+            reveal(word, false);
+            open(word, occurrence);
+          }}>{texts.conflictHere}</button>
         </div>}
         {!approved && !conflict && review.answered && review.prepareError !== undefined && <div className="names-banner danger" role="alert">
           {texts.notPrepared} {messageFor(review.prepareError, "", true, language)}

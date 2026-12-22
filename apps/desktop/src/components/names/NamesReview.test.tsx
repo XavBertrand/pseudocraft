@@ -211,3 +211,21 @@ it("changes nothing once the copy is approved, and can go back or save", async (
   expect(onExport).toHaveBeenCalledOnce();
   expect(onBack).toHaveBeenCalledOnce();
 });
+
+it("refuses to save a copy which would leave a hidden word readable, and leads to it", async () => {
+  const onApprove = vi.fn();
+  show({ onApprove, onPrepare: vi.fn(async (): Promise<ReviewPreparation> => ({ prepared: { stamp: prepared.stamp,
+    replacements: replaced([["Élise", "Nora"], ["Solvaret", "Marbier"]]) } })) });
+  await click(button("Tout cacher (2)"));
+  const alert = await screen.findByRole("alert", undefined, { timeout: 2000 });
+  expect(alert.textContent).toContain("« Zorvane » doit être caché");
+  expect(screen.queryByText(/n’a pas pu être préparée/)).toBeNull();
+  expect(button("Enregistrer la copie").getAttribute("aria-disabled")).toBe("true");
+  await click(button("Enregistrer la copie"));
+  expect(onApprove).not.toHaveBeenCalled();
+  await click(button("Copie anonymisée"));
+  expect(screen.getByText("Copie provisoire.")).toBeTruthy();
+  await click(within(alert).getByRole("button", { name: "Voir le passage" }));
+  expect(document.querySelector("[data-here]")!.getAttribute("data-from")).toBe(String(text.indexOf("Zorvane")));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Laisser visible" })).toBeTruthy();
+});

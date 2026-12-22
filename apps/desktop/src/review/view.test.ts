@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { candidate, draft, name, question, spans } from "./fixtures";
 import { reviewModel } from "./model";
-import { blocks, exactMarks, excerpt, marks, unknownReplacement, written } from "./view";
+import { blocks, exactMarks, excerpt, marks, uncovered, unknownReplacement, written } from "./view";
 
 const text = "Élise Zorvane écrit à Quillon.\r\nÉlise attend l’avis de Solvaret.";
 const bytes = (value: string) => spans(text, value);
@@ -53,4 +53,48 @@ test("cuts blocks after lines and never inside a mark", () => {
 test("quotes the sentence of a question", () => {
   const at = text.indexOf("Solvaret");
   expect(excerpt(text, at, at + 8)).toEqual({ before: "Élise attend l’avis de ", value: "Solvaret", after: "." });
+});
+
+const said = (values: string[]) => values.flatMap(value => bytes(value))
+  .map(span => ({ ...span, category: "person" as const, replacement: "R" }));
+const twoNames = () => reviewModel(draft(text, { names: [name(text, "Élise"), name(text, "Zorvane")] }),
+  { actions: [], answers: [] }).words;
+
+test("accepts a copy whose replacements cover every hidden occurrence", () => {
+  expect(uncovered(text, twoNames(), said(["Élise", "Zorvane"]))).toBeNull();
+});
+
+test("refuses a hidden word which is not replaced at all", () => {
+  expect(uncovered(text, twoNames(), said(["Élise"]))).toMatchObject({ word: { text: "Zorvane" }, occurrence: 0 });
+  expect(exactMarks(text, twoNames(), said(["Élise"]))).toBeNull();
+});
+
+test("refuses one occurrence left out of two", () => {
+  const list = [said(["Élise"])[0]!, ...said(["Zorvane"])];
+  expect(uncovered(text, twoNames(), list)).toMatchObject({ word: { text: "Élise" }, occurrence: 1 });
+  expect(exactMarks(text, twoNames(), list)).toBeNull();
+});
+
+test("refuses a partial replacement", () => {
+  const [first, ...rest] = said(["Élise", "Zorvane"]);
+  // "Él" only: É takes two bytes.
+  expect(uncovered(text, twoNames(), [{ ...first!, end: first!.start + 3 }, ...rest]))
+    .toMatchObject({ word: { text: "Élise" }, occurrence: 0 });
+});
+
+test("accepts a compound name replaced in one piece", () => {
+  expect(uncovered(text, twoNames(), said(["Élise Zorvane", "Élise attend"]))).toBeNull();
+  expect(written(text, exactMarks(text, twoNames(), said(["Élise Zorvane", "Élise attend"]))!))
+    .toBe("R écrit à Quillon.\r\nR l’avis de Solvaret.");
+});
+
+test("accepts punctuation left between the replacements of an address", () => {
+  const address = "Siège : 8, allée des Cormins (99410).";
+  const whole = spans(address, "8, allée des Cormins (99410)")[0]!;
+  const words = reviewModel(draft(address, { replaced: [{ kind: "street", original: address.slice(8, -1),
+    replacement: "X", occurrences: [whole], canKeep: true }] }), { actions: [], answers: [] }).words;
+  const pieces = ["8", "allée des Cormins", "99410"].map(value =>
+    ({ ...spans(address, value)[0]!, category: "address" as const, replacement: "R" }));
+  expect(uncovered(address, words, pieces)).toBeNull();
+  expect(uncovered(address, words, pieces.slice(0, 2))).not.toBeNull();
 });
