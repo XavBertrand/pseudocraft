@@ -217,7 +217,7 @@ it("answers a whole category in one confirmed action with a single native check,
   fireEvent.click(screen.getByRole("button", { name: "Laisser en clair toutes (2)" }));
   expect(screen.getByRole("alertdialog").textContent).toContain("2 valeur(s)");
   expect(screen.getByRole("alertdialog").textContent).toContain("en clair");
-  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  fireEvent.click(screen.getByRole("button", { name: "Annuler l’action" }));
   expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy();
 });
 
@@ -307,4 +307,31 @@ it("always explains a refused preparation and offers to undo the last action", a
     await waitFor(() => expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy());
     cleanup();
   }
+});
+
+/** Two questions of one category, with the native "leave in clear" flags given. */
+function groupDraft(flags: boolean[]) {
+  const { draft, questions } = phoneDraft();
+  return { ...draft, identifierReviews: questions.map((question, i) => ({ ...question, canKeepInClear: flags[i] })) };
+}
+const preparing = () => vi.fn(async (_edits: { decisions?: { action: string }[] }) => ({ prepared: { stamp: "s", replacements: [] } }));
+const card = () => within(document.getElementById("review-inline-decision")!);
+
+it("offers to leave in clear only the questions that accept it", () => {
+  for (const flag of [false, true]) {
+    render(<ReviewWorkspace {...props} draft={groupDraft([flag, flag])} onPrepare={preparing() as never} />);
+    fireEvent.click(screen.getByRole("button", { name: "Décisions (2)" }));
+    expect(card().queryByRole("button", { name: /Conserver en clair/ }) !== null).toBe(flag);
+    expect(screen.queryByRole("button", { name: "Laisser en clair toutes (2)" }) !== null).toBe(flag);
+    cleanup();
+  }
+});
+
+it("leaves in clear only the accepting questions of a mixed category and says what remains", async () => {
+  const onPrepare = preparing();
+  render(<ReviewWorkspace {...props} draft={groupDraft([false, true])} onPrepare={onPrepare as never} />);
+  fireEvent.click(screen.getByRole("button", { name: "Laisser en clair toutes (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirmer (1)" }));
+  expect(screen.getByText("1 appliquée, 1 à traiter une par une.")).toBeTruthy();
+  await waitFor(() => expect(onPrepare.mock.lastCall?.[0].decisions).toEqual([{ action: "automatic" }, { action: "keep" }]));
 });

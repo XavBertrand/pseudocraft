@@ -122,6 +122,8 @@ export interface PendingOccurrence extends ManualSpan {
   canMaskAmbiguousPerson?: boolean;
   canExcludeAsFalsePositive?: boolean;
   canReclassifyIdentity?: boolean;
+  /** Native rule: false when the export refuses to leave this passage in clear. */
+  canKeepInClear?: boolean;
 }
 
 export type ReviewDecision =

@@ -199,7 +199,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
           onClick={() => onLinkAll(candidate.id)}>{copy.applyAll(candidate.original, choices.length + 1)}</button>)}
       </div>
     </details>}
-    <div className="review-disclosure">
+    {item.canKeepInClear !== false && <div className="review-disclosure">
       <p className="review-privacy" id="review-keep-warning">
         <ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}
       </p>
@@ -207,7 +207,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
         aria-describedby="review-keep-warning" onClick={() => onChoose({ action: "keep" })}>
         {copy.keepClear}
       </button>}
-    </div>
+    </div>}
   </section>;
 }
 
@@ -253,6 +253,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const title = useRef<HTMLHeadingElement>(null);
   const suggestActive = useRef(false);
   const [suggesting, setSuggesting] = useState(false);
+  const [groupNotice, setGroupNotice] = useState<{ applied: number; left: number } | null>(null);
   const [groupConfirm, setGroupConfirm] = useState<{ category: ManualSpan["category"]; kind: "propose" | "keep" } | null>(null);
   const [namesBusy, setNamesBusy] = useState(false);
   const [droppedDecisions, setDroppedDecisions] = useState(0);
@@ -448,6 +449,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     if (item.reason === "identifier") return { action: "substitute" };
     return item.canMaskAmbiguousPerson === true ? { action: "mask_ambiguous_person" } : { action: "separate" };
   }
+  const keepable = (item: Occurrence) => item.canKeepInClear !== false;
   const groupedQuestions: [ManualSpan["category"], Occurrence[]][] = [];
   if (namesReview) {
     const byCategory = new Map<ManualSpan["category"], Occurrence[]>();
@@ -456,8 +458,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
   /** One local update, hence one native check: nothing is answered across categories. */
   function answerGroup(category: ManualSpan["category"], kind: "propose" | "keep") {
-    const items = unresolved.filter(item => item.category === category);
-    if (busy || items.length < 2) return;
+    const open = unresolved.filter(item => item.category === category);
+    const items = kind === "keep" ? open.filter(keepable) : open;
+    if (busy || open.length < 2 || items.length === 0) return;
+    setGroupNotice(items.length < open.length ? { applied: items.length, left: open.length - items.length } : null);
     const next = { ...explicitDecisions };
     for (const item of items) next[item.index] = kind === "keep" ? { action: "keep" } : proposal(item);
     setDecisions(next);
@@ -625,6 +629,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       "This combination of answers could not be verified. Undo the last action or retry.");
   }
   function restoreMap(state: MapSnapshot) {
+    setGroupNotice(null);
     setExcluded(state.excluded); setAdded(state.added); setSeparated(state.separated);
     setDecisions(state.decisions); setMapping(state.mapping); setIterationProofs(state.iterationProofs);
     setReclassified(state.reclassified); setMerged(state.merged); setCanonicalLabels(state.canonicalLabels);
@@ -1803,24 +1808,27 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }} />}</>} />
           </div>
         </ReviewSplit>}
-        {!approved && groupedQuestions.length > 0 && <section className="review-frame review-meta names-groups" aria-label={tr("Réponses groupées", "Grouped answers")}>
+        {!approved && (groupedQuestions.length > 0 || groupNotice !== null) && <section className="review-frame review-meta names-groups" aria-label={tr("Réponses groupées", "Grouped answers")}>
           <h2>{tr("Réponses groupées par catégorie", "Answers grouped by category")}</h2>
           <p>{tr("Chaque action ne concerne que les questions encore ouvertes d’une seule catégorie. Chaque question reste modifiable ensuite.",
             "Each action only covers the still-open questions of a single category. Each question stays editable afterwards.")}</p>
+          {groupNotice && <p role="status">{tr(
+            `${groupNotice.applied} appliquée${groupNotice.applied > 1 ? "s" : ""}, ${groupNotice.left} à traiter une par une.`,
+            `${groupNotice.applied} applied, ${groupNotice.left} to handle one by one.`)}</p>}
           <ul>{groupedQuestions.map(([category, items]) => <li key={category}>
             <strong>{copy.categories[category]}</strong> ({items.length}){" "}
             <button type="button" className="button" disabled={busy}
               onClick={() => setGroupConfirm({ category, kind: "propose" })}>{tr(`Appliquer la proposition à toutes (${items.length})`, `Apply the proposal to all (${items.length})`)}</button>{" "}
-            <button type="button" className="button" disabled={busy}
-              onClick={() => setGroupConfirm({ category, kind: "keep" })}>{tr(`Laisser en clair toutes (${items.length})`, `Leave all in clear (${items.length})`)}</button>
+            {items.some(keepable) && <button type="button" className="button" disabled={busy}
+              onClick={() => setGroupConfirm({ category, kind: "keep" })}>{tr(`Laisser en clair toutes (${items.filter(keepable).length})`, `Leave all in clear (${items.filter(keepable).length})`)}</button>}
             {groupConfirm !== null && groupConfirm.category === category && <div role="alertdialog" aria-label={tr("Confirmer l’action groupée", "Confirm the grouped action")}>
               <p>{groupConfirm.kind === "keep"
-                ? tr(`${items.length} valeur(s) de la catégorie « ${copy.categories[category]} » resteront en clair dans le document exporté.`,
-                  `${items.length} value(s) of the “${copy.categories[category]}” category will stay in clear in the exported document.`)
+                ? tr(`${items.filter(keepable).length} valeur(s) de la catégorie « ${copy.categories[category]} » resteront en clair dans le document exporté.`,
+                  `${items.filter(keepable).length} value(s) of the “${copy.categories[category]}” category will stay in clear in the exported document.`)
                 : tr(`Appliquer la proposition à ${items.length} question(s) de la catégorie « ${copy.categories[category]} » : remplacement par un pseudonyme, ou masque neutre quand il est autorisé.`,
                   `Apply the proposal to ${items.length} question(s) of the “${copy.categories[category]}” category: replacement by a pseudonym, or neutral mask where allowed.`)}</p>
               <button type="button" className="button primary" disabled={busy}
-                onClick={() => answerGroup(category, groupConfirm.kind)}>{tr(`Confirmer (${items.length})`, `Confirm (${items.length})`)}</button>{" "}
+                onClick={() => answerGroup(category, groupConfirm.kind)}>{tr(`Confirmer (${groupConfirm.kind === "keep" ? items.filter(keepable).length : items.length})`, `Confirm (${groupConfirm.kind === "keep" ? items.filter(keepable).length : items.length})`)}</button>{" "}
               <button type="button" className="text-button" onClick={() => setGroupConfirm(null)}>{tr("Annuler", "Cancel")}</button>
             </div>}
           </li>)}</ul>
