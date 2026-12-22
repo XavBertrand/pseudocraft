@@ -363,14 +363,14 @@ mod tests {
 
     #[test]
     fn census_partitions_all_pending_and_distinguishes_hints_from_truth() {
-        let source = "Monsieur a signé. Elle a répondu. Père a participé.\n\nDate de naissance : 04 août 2022\nAdresse déclarée : note à Vervaine.\nMme Valérie Vernaud est entendue.";
+        let source = "Monsieur a signé. Elle a répondu. Père a participé.\n\nDate de naissance : 07 février 2019\nAdresse déclarée : note à Vervaine.\nMme Valérie Vernaud est entendue.";
         let mut engine = canned(
             source,
             &[
                 ("Monsieur", "person_name"),
                 ("Elle", "person_name"),
                 ("Père", "person_name"),
-                ("04 août 2022", "date_of_birth"),
+                ("07 février 2019", "date_of_birth"),
                 ("note à Vervaine", "email"),
                 ("Mme Valérie Vernaud", "person_name"),
             ],
