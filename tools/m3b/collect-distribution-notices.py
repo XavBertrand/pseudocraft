@@ -234,6 +234,7 @@ def main():
         shutil.copyfile(ROOT / "tools/m3b/licenses" / name, out / name)
     # Open-data name lists embedded by the name dictionary feature.
     shutil.copyfile(ROOT / "crates/anonym-core/data/names/LICENSES.md", out / "NAME-LISTS-LICENSES.md")
+    shutil.copyfile(ROOT / "crates/anonym-core/data/places/LICENSES.md", out / "PLACE-LISTS-LICENSES.md")
     (out / "index.json").write_text(json.dumps({"packages": rows, "without_notice_file": missing},
                                               indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Collected {len(rows)} dependency records; {len(missing)} require separate review")

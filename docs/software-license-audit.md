@@ -759,5 +759,12 @@ Le partage à l’identique porte sur `common_words.txt`, `function_words.txt` e
 leurs adaptations. Ils sont distribués comme fichiers de données distincts dans le dépôt ; leur inclusion
 dans l’exécutable n’a pas fait l’objet d’un avis juridique, à obtenir avant une
 diffusion officielle. Le collecteur de notices copie `LICENSES.md` dans la
-distribution sous `NAME-LISTS-LICENSES.md`. Ce point complète l’audit ci-dessus,
+distribution sous `NAME-LISTS-LICENSES.md`.
+
+Les listes de lieux sont décrites dans
+[leur notice](../crates/anonym-core/data/places/LICENSES.md) : communes,
+départements, régions et pays viennent du Code officiel géographique de l’Insee
+(Licence Ouverte 2.0, mentionner la source et le millésime) ; les abréviations,
+institutions et numéros publics sont rédigés pour PseudoCraft. Le collecteur la
+copie sous `PLACE-LISTS-LICENSES.md`. Ce point complète l’audit ci-dessus,
 qui ne couvrait pas ces données.
