@@ -252,7 +252,7 @@ fn import_decide_export_restore_then_reuse_the_pseudonyms_of_the_case() {
         let source = temp.path().join(name);
         fs::write(&source, text).unwrap();
         let draft = import(store, &case, &source, &capture(text, seen));
-        assert!(draft.is_names() && !draft.is_hybrid());
+        assert!(draft.is_names());
         export(store, draft, &temp.path().join(format!("out-{name}")))
     };
     let first = run(&mut store, "un.txt", FIRST, &[("person", "Xyzor Qorvex")]);
@@ -288,9 +288,6 @@ fn only_an_explicit_current_decision_on_an_unchanged_source_is_exported() {
 
     // Nothing is exportable before the decisions are sealed.
     assert!(store.preview_txt(&case, &revision, &mut draft).is_err());
-    // The hybrid route refuses a names draft.
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    assert!(store.inspect_hybrid_standard_review(&draft).is_err());
     let stale = Decision {
         revision: [0; 32],
         name: NameDecision::NotAName { key: KeyId(0) },

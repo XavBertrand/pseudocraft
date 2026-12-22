@@ -172,7 +172,6 @@ const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE
 #[allow(dead_code)]
 enum Route {
     Standard,
-    Hybrid,
     Names,
 }
 
@@ -186,8 +185,6 @@ pub struct TxtDraft {
     digest: [u8; 32],
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    hybrid: bool,
     /// Inspected for the name dictionary: its own review and export route.
     #[cfg(feature = "nominal-dictionary")]
     names: bool,
@@ -280,19 +277,6 @@ impl TxtDraft {
         )?)
     }
 
-    pub fn is_hybrid(&self) -> bool {
-        #[cfg(feature = "lexical-temporal-hybrid")]
-        { self.hybrid }
-        #[cfg(not(feature = "lexical-temporal-hybrid"))]
-        { false }
-    }
-
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    pub fn hybrid_lexical_plan(&self) -> Result<(anonym_core::txt::lexical_components::LexicalPlan, anonym_core::txt::lexical_components::LexicalRevision), ExportError> {
-        if !self.hybrid { return Err(TxtError::StaleReport.into()); }
-        Ok(anonym_core::txt::lexical_components::inspect_revision(&self.input, &self.report)?)
-    }
-
     /// Reconcile local suggestions without editing the report or dictionary.
     pub fn advise_local_augmentation(
         &self,
@@ -368,12 +352,7 @@ impl TxtInspection {
         self.inspect_loaded_mode(input, model, Route::Standard)
     }
 
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    pub fn inspect_loaded_hybrid(self, input: ReviewInput, model: &mut dyn InferenceEngine) -> Result<TxtDraft, ExportError> {
-        self.inspect_loaded_mode(input, model, Route::Hybrid)
-    }
-
-    /// The same C11 detection as the hybrid route, reviewed as a name map.
+    /// C11 detection with its temporal policy, reviewed as a name map.
     #[cfg(feature = "nominal-dictionary")]
     pub fn inspect_loaded_names(
         self,
@@ -661,9 +640,9 @@ impl TxtInspection {
         #[cfg(not(feature = "ocr-preview"))]
         let fields = [];
         let mut report = if route != Route::Standard {
-            #[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
+            #[cfg(feature = "nominal-dictionary")]
             { self.revision.dictionary.detect_c11_hybrid(&bytes, model, &fields)? }
-            #[cfg(not(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary")))]
+            #[cfg(not(feature = "nominal-dictionary"))]
             { return Err(TxtError::StaleReport.into()); }
         } else if fields.is_empty() {
             self.revision.dictionary.detect(&bytes, model)?
@@ -700,8 +679,6 @@ impl TxtInspection {
             digest,
             input: Arc::new(bytes),
             report,
-            #[cfg(feature = "lexical-temporal-hybrid")]
-            hybrid: route == Route::Hybrid,
             #[cfg(feature = "nominal-dictionary")]
             names: route == Route::Names,
             preview_digest: None,
@@ -845,30 +822,6 @@ impl Store {
             draft.verify_source()?;
         }
         Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
-    }
-
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    pub fn inspect_hybrid_standard_review(&self, draft: &TxtDraft) -> Result<(DetectionReport, ReviewPlan), ExportError> {
-        if !draft.hybrid { return Err(TxtError::StaleReport.into()); }
-        let dictionary = self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
-        draft.verify_source()?;
-        Ok(anonym_core::txt::lexical_components::inspect_standard_review(&dictionary, &draft.input, &draft.report)?)
-    }
-
-    #[cfg(feature = "lexical-temporal-hybrid")]
-    pub fn prepare_hybrid_export(
-        &self, draft: &TxtDraft,
-        approvals: &[anonym_core::txt::lexical_components::LexicalApproval],
-        protections: &[anonym_core::txt::lexical_components::LexicalProtection],
-        decisions: &[ReviewDecision],
-    ) -> Result<DetectionReport, ExportError> {
-        if !draft.hybrid || decisions.iter().any(|d| matches!(d, ReviewDecision::Automatic)) {
-            return Err(TxtError::ReviewRequired.into());
-        }
-        let dictionary = self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
-        draft.verify_source()?;
-        Ok(anonym_core::txt::lexical_components::prepare_export_with_protections(
-            &dictionary, &draft.input, &draft.report, approvals, protections, decisions)?)
     }
 
     /// The review of everything but names, under the current name decisions.
