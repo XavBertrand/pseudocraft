@@ -747,6 +747,7 @@ mod choices {
 /// Findings of the Windows trial: line remainders, broken organizations and
 /// partial dates. Every value is invented.
 mod trial {
+    use super::choices::chosen;
     use super::*;
     use crate::txt::ByteSpan;
 
@@ -777,5 +778,23 @@ mod trial {
         }
         // Another ordinary word may still be a name: it is asked.
         assert_eq!(around_a_name("cf Petit").0, ["cf Petit"]);
+    }
+
+    #[test]
+    fn a_type_and_its_name_may_be_on_two_lines() {
+        let text = "Le programme Zorvane ouvre.\nAu programme\nzorvane. Au lycée\r\nZarvil.\n";
+        let out = chosen(text, &[], &[]).unwrap();
+        gone(&out, &["Zorvane", "zorvane", "Zarvil"]);
+        kept(&out, &["Au programme\n", "Au lycée\r\n"]);
+    }
+
+    #[test]
+    fn a_blank_line_or_a_heading_word_does_not_make_an_organization() {
+        let text = "Visite du lycée\n\nZarvil parle. Il quitte l'école\nRéunion demain.\n";
+        let spans = |text: &str| {
+            let words = super::super::tokens::words(text);
+            super::super::organizations::find(text, &words, &[], &[]).found
+        };
+        assert!(spans(text).is_empty(), "{:?}", spans(text));
     }
 }

@@ -81,6 +81,12 @@ fn introduces(gap: &str) -> bool {
             .all(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}' | '"' | '«' | '“'))
 }
 
+/// Between a type and its name, one line break is allowed, never a blank line.
+fn reaches(gap: &str) -> bool {
+    gap.matches('\n').count() <= 1
+        && introduces(&gap.replace("\r\n", " ").replace('\n', " "))
+}
+
 pub(super) struct Organizations {
     /// Proper names to replace, one key per organization.
     pub found: Vec<(ByteSpan, String)>,
@@ -135,8 +141,11 @@ pub(super) fn find(
             continue;
         }
         if let Some(next) = words.get(at + 1)
-            && introduces(&text[word.end..next.start])
+            && reaches(&text[word.end..next.start])
             && let Some(span) = name_from(text, words, at + 1)
+            // A common word opening a line may simply open a sentence.
+            && !(text[word.end..next.start].contains('\n')
+                && lexicon::is_common_word(&lexical_canonical(&text[next.start..next.end])))
         {
             add(span);
         } else if let Some(span) = capitals_after(text, words, at) {
@@ -217,7 +226,7 @@ pub(super) fn find(
             }
             let typed = at > 0
                 && is_type(&text[words[at - 1].start..words[at - 1].end])
-                && introduces(&text[words[at - 1].end..span.start]);
+                && reaches(&text[words[at - 1].end..span.start]);
             if !tokens::upper_initial(&text[span.start..span.end]) {
                 if typed || asserted {
                     result.found.push((span, key.clone()));
