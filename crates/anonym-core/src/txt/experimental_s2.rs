@@ -1540,7 +1540,7 @@ mod tests {
         use crate::nemo_replay::{ProductPhase, replay};
         use crate::txt::{ReviewDecision, TxtSession};
 
-        let source = "Mr Derval n’obtiendra pas les réponses à ses questions.\r\n";
+        let source = "Mr Derval n’arrosera pas les plantes du balcon.\r\n";
         let native = c11_native(
             source,
             &[
@@ -1580,7 +1580,7 @@ mod tests {
         let masked = std::str::from_utf8(&output.bytes).unwrap();
         assert!(!masked.contains("Derval"));
         assert!(masked.starts_with("Mr "));
-        assert!(masked.ends_with(" n’obtiendra pas les réponses à ses questions.\r\n"));
+        assert!(masked.ends_with(" n’arrosera pas les plantes du balcon.\r\n"));
         assert_eq!(
             output.restore(masked).plain_text.as_bytes(),
             source.as_bytes()

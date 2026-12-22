@@ -21,19 +21,19 @@ impl InferenceEngine for Inject {
 #[test]
 fn group_confirmation_keeps_distinct_surname_peer_and_unattributed_surname_protected() {
     let source = concat!(
-        "Pauline Ducobu signe la première note. Pauline Ducobu paraphe la seconde. ",
-        "Anne Ducobu dépose un autre courrier. Une signature de Ducobu demeure sans prénom.\r\n",
+        "Solène Quermel signe la première note. Solène Quermel paraphe la seconde. ",
+        "Maud Quermel dépose un autre courrier. Une signature de Quermel demeure sans prénom.\r\n",
     );
-    let lone = source.rfind("Ducobu").unwrap();
+    let lone = source.rfind("Quermel").unwrap();
     let mut entities = Vec::new();
-    for (name, label) in [("Pauline Ducobu", "person_name"), ("Anne Ducobu", "person_name")] {
+    for (name, label) in [("Solène Quermel", "person_name"), ("Maud Quermel", "person_name")] {
         entities.extend(source.match_indices(name).map(|(start, _)| NemoEntity {
             start, end: start + name.len(), label: label.into(),
             source: "fallback".into(), score: Some(0.0),
         }));
     }
     entities.push(NemoEntity {
-        start: lone, end: lone + "Ducobu".len(), label: "last_name".into(),
+        start: lone, end: lone + "Quermel".len(), label: "last_name".into(),
         source: "fallback".into(), score: Some(0.0),
     });
     entities.sort_by_key(|row| row.start);
@@ -49,7 +49,7 @@ fn group_confirmation_keeps_distinct_surname_peer_and_unattributed_surname_prote
     assert_eq!(group.members.len(),2);
     assert_eq!(report.identifier_reviews().len(),4);
     let selected = [group.members[0].span,group.members[1].span];
-    for span in selected { assert_eq!(&source[span.start..span.end],"Pauline Ducobu"); }
+    for span in selected { assert_eq!(&source[span.start..span.end],"Solène Quermel"); }
     assert!(matches!(confirm_exact_person_group(
         &mut session,input,&report,group,&selected,&[None,None,Some(ReviewDecision::Separate),None],
     ),Err(TxtError::ReviewRequired)));
@@ -63,7 +63,7 @@ fn group_confirmation_keeps_distinct_surname_peer_and_unattributed_surname_prote
     assert_eq!(aliases[0],aliases[1]);
     assert_ne!(aliases[0],aliases[2]);
     assert_ne!(aliases[0],aliases[3]);
-    assert!(!rendered.contains("Ducobu"));
+    assert!(!rendered.contains("Quermel"));
     assert_eq!(out.restore(rendered).plain_text.as_bytes(),input);
 }
 

@@ -238,13 +238,13 @@ it("moves focus to the decision shown in line by the identity map when « Décis
 
 /** A names draft with one automatic phone row and standard questions, as the desktop sends it. */
 function phoneDraft() {
-  const body = "Tél : 09.12.34.56.78. Service 3919. Service 4521.";
+  const body = "Tél : 09.12.34.56.78. Service 7348. Service 4521.";
   const at = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length });
   const phone = { index: 0, ...at("09.12.34.56.78"), category: "phone_number" as const, source: "rule" as const, group: 0, pseudonym: "00.25.26.80.88" };
-  const questions = ["3919", "4521"].map(word => ({ ...at(word), category: "sensitive_data" as const, reason: "identifier" as const, candidates: [] }));
+  const questions = ["7348", "4521"].map(word => ({ ...at(word), category: "sensitive_data" as const, reason: "identifier" as const, candidates: [] }));
   const replacement = { ...at("09.12.34.56.78"), category: "phone_number" as const, replacement: "00.25.26.80.88" };
   // The preparation also returns the replacement of each answered question.
-  const answered = ["3919", "4521"].map((word, i) => ({ ...at(word), category: "sensitive_data" as const, replacement: `${7000 + i}` }));
+  const answered = ["7348", "4521"].map((word, i) => ({ ...at(word), category: "sensitive_data" as const, replacement: `${7000 + i}` }));
   const draft = { ...reviewWith({ ...map, names: [] }), text: body, entities: [phone], identifierReviews: questions };
   return { draft, replacement, answered, questions };
 }

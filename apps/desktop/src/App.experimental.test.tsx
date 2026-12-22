@@ -1785,16 +1785,16 @@ it("resolves several ambiguities from the map without requiring a recommended id
 
 it("creates an identity for just one selected short name and can re-attach it immediately after undo", async () => {
   const service = backend();
-  const text = "Pauline Ducobu signe. Ducobu précise. Anne Ducobu écrit. Ducobu reçoit.";
+  const text = "Solène Quermel signe. Quermel précise. Maud Quermel écrit. Quermel reçoit.";
   const span = (value: string, last = false) => {
     const index = last ? text.lastIndexOf(value) : text.indexOf(value);
     const start = new TextEncoder().encode(text.slice(0, index)).length;
     return { start, end: start + new TextEncoder().encode(value).length, category: "person" as const };
   };
-  const full = [span("Pauline Ducobu"), span("Anne Ducobu")];
+  const full = [span("Solène Quermel"), span("Maud Quermel")];
   const short = [
-    { ...span("Ducobu précise"), end: span("Ducobu précise").start + "Ducobu".length },
-    span("Ducobu", true),
+    { ...span("Quermel précise"), end: span("Quermel précise").start + "Quermel".length },
+    span("Quermel", true),
   ];
   const aliases = ["Micheline Durand", "Françoise Rivet"];
   vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
@@ -1839,7 +1839,7 @@ it("creates an identity for just one selected short name and can re-attach it im
   fireEvent.click(mention(0));
   expect(mention(0).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
-  fireEvent.click(map.getByRole("button", { name: /Pauline Ducobu.*Micheline Durand/ }));
+  fireEvent.click(map.getByRole("button", { name: /Solène Quermel.*Micheline Durand/ }));
   await waitFor(() => expect(edits()?.mapping).toEqual([
     { span: { start: short[0].start, end: short[0].end }, target: { kind: "existing", group: 0 } },
   ]));

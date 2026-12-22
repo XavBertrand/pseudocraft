@@ -158,13 +158,13 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
 /// by the guard, which the flag never replaces.
 #[test]
 fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
-    let text = "M. Xyzor Qorvex habite a Lyon. Dossier 4521 ouvert. Service 3919.\n";
+    let text = "M. Xyzor Qorvex habite a Lyon. Dossier 4521 ouvert. Service 7348.\n";
     let temp = tempfile::tempdir().unwrap();
     let mut store = open(&temp.path().join("cases.db"));
     let case = store.create_case("synthetique").unwrap().id;
     let path = temp.path().join("un.txt");
     fs::write(&path, text).unwrap();
-    let seen = [("person", "Xyzor Qorvex"), ("city", "Lyon"), ("employee_id", "4521"), ("employee_id", "3919")];
+    let seen = [("person", "Xyzor Qorvex"), ("city", "Lyon"), ("employee_id", "4521"), ("employee_id", "7348")];
     let draft = import(&store, &case, &path, &capture(text, &seen));
     let review = store.names_review(&draft, &[]).unwrap();
     let declared: Vec<bool> = review

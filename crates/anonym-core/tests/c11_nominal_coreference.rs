@@ -13,8 +13,8 @@ use anonym_core::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-const HENRI: &str = include_str!("fixtures/c11-coreference/henri-synth.txt");
-const DUCOBU: &str = include_str!("fixtures/c11-coreference/ducobu-synth.txt");
+const VERNET: &str = include_str!("fixtures/c11-coreference/vernet-synth.txt");
+const QUERMEL: &str = include_str!("fixtures/c11-coreference/quermel-synth.txt");
 const PERSON_SCORE: f64 = 0.96;
 
 fn prepare(source: &str, observed: &[(&str, &str)], session: &TxtSession) -> ProductPhase {
@@ -130,89 +130,89 @@ fn require_single_owner_and_exact_rewrite(
 }
 
 #[test]
-fn henri_full_titled_and_bare_forms_share_one_alias_on_open() {
+fn vernet_full_titled_and_bare_forms_share_one_alias_on_open() {
     require_single_owner_and_exact_rewrite(
-        HENRI,
-        "Bertrand",
-        "Henri",
+        VERNET,
+        "Gaspard",
+        "Vernet",
         8,
         &[
-            ("Henri", "last_name"),
-            ("Bertrand Henri", "full_name"),
-            ("M. Henri", "person"),
-            ("Mr Henri", "person"),
-            ("Bertrand Henri", "person"),
-            ("Monsieur Henri", "person"),
-            ("Bertrand", "first_name"),
-            ("Henri", "last_name"),
+            ("Vernet", "last_name"),
+            ("Gaspard Vernet", "full_name"),
+            ("M. Vernet", "person"),
+            ("Mr Vernet", "person"),
+            ("Gaspard Vernet", "person"),
+            ("Monsieur Vernet", "person"),
+            ("Gaspard", "first_name"),
+            ("Vernet", "last_name"),
         ],
     );
 }
 
 #[test]
-fn henri_disjoint_c11_components_rebuild_the_single_full_name_anchor() {
-    let source = HENRI.replace(
-        "Monsieur Bertrand Henri",
-        "Nom complet : Monsieur Bertrand Henri",
+fn vernet_disjoint_c11_components_rebuild_the_single_full_name_anchor() {
+    let source = VERNET.replace(
+        "Monsieur Gaspard Vernet",
+        "Nom complet : Monsieur Gaspard Vernet",
     );
     require_single_owner_and_exact_rewrite(
         &source,
-        "Bertrand",
-        "Henri",
+        "Gaspard",
+        "Vernet",
         8,
         &[
-            ("Henri", "last_name"),
-            ("Bertrand", "first_name"),
-            ("Henri", "last_name"),
-            ("M. Henri", "person"),
-            ("Mr Henri", "person"),
-            ("Bertrand Henri", "person"),
-            ("Monsieur Henri", "person"),
-            ("Bertrand", "first_name"),
-            ("Henri", "last_name"),
+            ("Vernet", "last_name"),
+            ("Gaspard", "first_name"),
+            ("Vernet", "last_name"),
+            ("M. Vernet", "person"),
+            ("Mr Vernet", "person"),
+            ("Gaspard Vernet", "person"),
+            ("Monsieur Vernet", "person"),
+            ("Gaspard", "first_name"),
+            ("Vernet", "last_name"),
         ],
     );
 }
 
 #[test]
-fn ducobu_full_titled_and_bare_forms_share_one_alias_on_open() {
+fn quermel_full_titled_and_bare_forms_share_one_alias_on_open() {
     require_single_owner_and_exact_rewrite(
-        DUCOBU,
-        "Pauline",
-        "Ducobu",
+        QUERMEL,
+        "Solène",
+        "Quermel",
         7,
         &[
-            ("Ducobu", "last_name"),
-            ("Pauline Ducobu", "full_name"),
-            ("Mme Ducobu", "person"),
-            ("Madame Ducobu", "person"),
-            ("Pauline Ducobu", "person"),
-            ("Pauline", "first_name"),
-            ("Ducobu", "last_name"),
+            ("Quermel", "last_name"),
+            ("Solène Quermel", "full_name"),
+            ("Mme Quermel", "person"),
+            ("Madame Quermel", "person"),
+            ("Solène Quermel", "person"),
+            ("Solène", "first_name"),
+            ("Quermel", "last_name"),
         ],
     );
 }
 
 #[test]
-fn two_henri_holders_do_not_assign_the_ambiguous_short_form() {
+fn two_vernet_holders_do_not_assign_the_ambiguous_short_form() {
     let source =
-        "Monsieur Bertrand Henri expose sa demande.\nM. Alain Henri répond.\nMr Henri signe.\n";
+        "Monsieur Gaspard Vernet expose sa demande.\nM. Alain Vernet répond.\nMr Vernet signe.\n";
     let mut session = TxtSession::with_seed([42; 32]);
     let ProductPhase::Ready { report, review } = prepare(
         source,
         &[
-            ("Bertrand Henri", "full_name"),
-            ("Alain Henri", "full_name"),
-            ("Mr Henri", "person"),
+            ("Gaspard Vernet", "full_name"),
+            ("Alain Vernet", "full_name"),
+            ("Mr Vernet", "person"),
         ],
         &session,
     ) else {
         panic!("expected the guarded review");
     };
-    let short_start = source.rfind("Henri").unwrap();
+    let short_start = source.rfind("Vernet").unwrap();
     let short = ByteSpan {
         start: short_start,
-        end: short_start + "Henri".len(),
+        end: short_start + "Vernet".len(),
     };
     assert_eq!(review.proposed.len(), 2);
     assert_ne!(review.proposed[0].group, review.proposed[1].group);
@@ -230,14 +230,14 @@ fn two_henri_holders_do_not_assign_the_ambiguous_short_form() {
 
 #[test]
 fn same_surname_with_only_short_mentions_is_not_an_identity_proof() {
-    let source = "Monsieur Henri produit une note.\nM. Henri signe.\nMr Henri conteste.\n";
+    let source = "Monsieur Vernet produit une note.\nM. Vernet signe.\nMr Vernet conteste.\n";
     let mut session = TxtSession::with_seed([42; 32]);
     let ProductPhase::Ready { report, review } = prepare(
         source,
         &[
-            ("Monsieur Henri", "person"),
-            ("M. Henri", "person"),
-            ("Mr Henri", "person"),
+            ("Monsieur Vernet", "person"),
+            ("M. Vernet", "person"),
+            ("Mr Vernet", "person"),
         ],
         &session,
     ) else {
@@ -247,7 +247,7 @@ fn same_surname_with_only_short_mentions_is_not_an_identity_proof() {
     assert_eq!(review.pending.len(), 3);
     assert!(report.identifier_reviews().iter().all(|row| {
         let span = row.span();
-        &source[span.start..span.end] == "Henri"
+        &source[span.start..span.end] == "Vernet"
     }));
     assert!(matches!(
         session.rewrite(source.as_bytes(), *report),
