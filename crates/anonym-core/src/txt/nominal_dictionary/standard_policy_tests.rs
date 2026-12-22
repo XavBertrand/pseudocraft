@@ -696,6 +696,20 @@ mod choices {
     }
 
     #[test]
+    fn a_replaced_date_becomes_another_date_of_the_same_year_and_form() {
+        let text = "Revu le 4 mai 2020. Puis le 04/05/2020 et le 4/5/20. Appel au 115.\n";
+        let seen = [("4 mai 2020", "date"), ("115", "phone_number")];
+        let out = chosen(text, &seen, &[("4 mai 2020", replace)]).unwrap();
+        gone(&out, &["4 mai 2020", "04/05/2020", "4/5/20.", "DONNEE-PROTEGEE"]);
+        kept(&out, &[" 2020. Puis le ", "au 115"]);
+        let day = out.split("Revu le ").nth(1).unwrap().split(" 2020").next().unwrap();
+        assert!(day.split(' ').count() == 2, "{out}");
+        let out = chosen(text, &seen, &[("115", replace)]).unwrap();
+        gone(&out, &["au 115"]);
+        kept(&out, &["DONNEE-PROTEGEE", "4 mai 2020"]);
+    }
+
+    #[test]
     fn an_unknown_name_is_declared_a_place_or_an_organization() {
         let text = "Il a rejoint Zorvany hier. Zorvany confirme, zorvany aussi. Puis Pont.\n";
         for declare in [place as fn(ByteSpan) -> NameDecision, organization] {

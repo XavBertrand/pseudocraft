@@ -168,6 +168,7 @@ fn written(text: &str, span: ByteSpan) -> Result<&str, ExportError> {
 fn kind_code(kind: ValueKind) -> &'static str {
     match kind {
         ValueKind::BirthDate => "birth_date",
+        ValueKind::Date => "date",
         ValueKind::CaseId => "case_number",
         ValueKind::PostalCode => "postal_code",
         ValueKind::Street => "street",

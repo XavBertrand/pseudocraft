@@ -59,7 +59,7 @@ fn base(kind: ValueKind, number: u64) -> String {
         ValueKind::DepartmentCode => pick(DEPARTMENT_CODES, number).to_owned(),
         // No real postcode starts with 00.
         ValueKind::PostalCode => format!("00{:03}", number % 1000),
-        ValueKind::CaseId | ValueKind::BirthDate => number.to_string(),
+        ValueKind::CaseId | ValueKind::BirthDate | ValueKind::Date => number.to_string(),
     }
 }
 
@@ -274,7 +274,7 @@ pub(super) fn assign(
                 ValueKind::Organization => organization(surface, &words, shared),
                 ValueKind::DepartmentCode | ValueKind::PostalCode => words.clone(),
                 ValueKind::CaseId => case_number(seed, surface, &words),
-                ValueKind::BirthDate => {
+                ValueKind::BirthDate | ValueKind::Date => {
                     birth_date(surface, &slot.key, words.parse().map_err(|_| TxtError::Integrity)?)?
                 }
             };

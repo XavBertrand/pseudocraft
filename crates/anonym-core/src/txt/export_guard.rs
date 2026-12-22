@@ -534,7 +534,7 @@ pub(super) fn verify_value_residual(
                     window.iter().map(|w| &w.2).eq(wanted.iter()) && left(window[0].0)
                 })
             }
-            ValueKind::BirthDate => residual_dates(output)
+            ValueKind::BirthDate | ValueKind::Date => residual_dates(output)
                 .into_iter()
                 .any(|(at, date)| date == value.key && left(at)),
             // A code is only protected beside its place, checked by coverage.

@@ -227,7 +227,8 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
     parts.map(|p| p.span.end - p.span.start).sum::<usize>() > 0
 }
 
-/// Masks every writing of what the user no longer wants in clear.
+/// Replaces every writing of what the user no longer wants in clear: a date
+/// which can be read becomes another date, the rest a neutral mask.
 fn replace_kept(
     text: &str,
     standard: &mut DetectionReport,
@@ -244,6 +245,35 @@ fn replace_kept(
             policy.unmatched = true;
             continue;
         };
+        if let Some(date) = standard_policy::day_written(written) {
+            for span in standard_policy::writings(text, date) {
+                let taken = standard
+                    .entities
+                    .iter()
+                    .chain(&standard.identifier_reviews)
+                    .map(|d| d.span)
+                    .chain(policy.slots.iter().map(|v| v.span))
+                    .chain(
+                        policy
+                            .kept
+                            .iter()
+                            .filter(|k| k.1 == super::clear::ClearReason::UserKept)
+                            .map(|k| k.0),
+                    )
+                    .any(|other| overlaps(other, span));
+                if !taken {
+                    policy.kept.retain(|k| !overlaps(k.0, span));
+                    policy.uncertified.push(span);
+                    policy.slots.push(ValueSlot {
+                        span,
+                        kind: ValueKind::Date,
+                        key: date.to_string(),
+                    });
+                }
+            }
+            policy.slots.sort_by_key(|s| s.span);
+            continue;
+        }
         // Every writing of it, listed or not, outside what is already decided.
         let chosen: Vec<ByteSpan> = text
             .match_indices(written)

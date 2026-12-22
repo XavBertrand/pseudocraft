@@ -25,6 +25,8 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
     BirthDate,
+    /// A date the user asked to replace.
+    Date,
     CaseId,
     PostalCode,
     Street,
@@ -39,13 +41,13 @@ impl ValueKind {
     pub fn keepable(self) -> bool {
         matches!(
             self,
-            Self::BirthDate | Self::CaseId | Self::Place | Self::Department | Self::Organization
+            Self::BirthDate | Self::Date | Self::CaseId | Self::Place | Self::Department | Self::Organization
         )
     }
 
     pub(in crate::txt) fn category(self) -> Category {
         match self {
-            Self::BirthDate => Category::Date,
+            Self::BirthDate | Self::Date => Category::Date,
             Self::CaseId => Category::CaseId,
             Self::PostalCode | Self::Street => Category::Address,
             Self::Place | Self::Department | Self::DepartmentCode => Category::Location,
@@ -237,6 +239,35 @@ fn read_date(written: &str) -> Option<time::Date> {
     time::Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day.parse().ok()?).ok()
 }
 
+/// The day a writing names, when it can be read.
+pub(super) fn day_written(written: &str) -> Option<time::Date> {
+    read_date(written)
+}
+
+/// Every writing of one day, two-digit years included.
+pub(super) fn writings(text: &str, date: time::Date) -> Vec<ByteSpan> {
+    let full = DATE
+        .find_iter(text)
+        .filter(|found| read_date(found.as_str()) == Some(date))
+        .map(|found| (found.start(), found.end()));
+    let short = SHORT_DATE
+        .captures_iter(text)
+        .filter(|found| {
+            let number = |name: &str| found[name].parse::<i32>().unwrap_or(-1);
+            i32::from(date.day()) == number("d")
+                && i32::from(u8::from(date.month())) == number("m")
+                && date.year() % 100 == number("y")
+        })
+        .map(|found| {
+            let whole = found.get(0).expect("match");
+            (whole.start(), whole.end())
+        });
+    full.chain(short)
+        .filter(|&(start, end)| delimited(text, start, end))
+        .map(|(start, end)| ByteSpan { start, end })
+        .collect()
+}
+
 /// What stands before "né" says who was born.
 fn person_before(text: &str, at: usize, names: &[ByteSpan]) -> bool {
     const PERSONS: [&str; 56] = [
@@ -407,33 +438,8 @@ fn birth_dates(slots: &mut Slots, names: &[ByteSpan]) -> Vec<ByteSpan> {
             None => unclear.push(span),
         }
     }
-    for found in DATE.find_iter(text) {
-        if let Some(date) = read_date(found.as_str())
-            && born.contains(&date)
-            && delimited(text, found.start(), found.end())
-        {
-            let span = ByteSpan {
-                start: found.start(),
-                end: found.end(),
-            };
-            slots.add(span, ValueKind::BirthDate, date.to_string());
-        }
-    }
-    for found in SHORT_DATE.captures_iter(text) {
-        let whole = found.get(0).expect("match");
-        let number = |name: &str| found[name].parse::<i32>().unwrap_or(-1);
-        let same = born.iter().find(|date| {
-            i32::from(date.day()) == number("d")
-                && i32::from(u8::from(date.month())) == number("m")
-                && date.year() % 100 == number("y")
-        });
-        if let Some(date) = same
-            && delimited(text, whole.start(), whole.end())
-        {
-            let span = ByteSpan {
-                start: whole.start(),
-                end: whole.end(),
-            };
+    for date in born {
+        for span in writings(text, date) {
             slots.add(span, ValueKind::BirthDate, date.to_string());
         }
     }
