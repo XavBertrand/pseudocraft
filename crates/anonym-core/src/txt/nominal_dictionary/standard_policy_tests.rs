@@ -595,3 +595,18 @@ fn abbreviated_ways_spaced_postcodes_and_residences_are_addresses() {
         kept(&export(&mut session(), text, &[]).output, &[text.trim_end()]);
     }
 }
+
+#[test]
+fn a_fictitious_name_never_repeats_the_real_one() {
+    for name in [
+        "Aulnes", "Brumes", "Cèdres", "Dunes", "Érables", "Fougères", "Genêts", "Hêtres", "Iris",
+        "Jardins", "Lierres", "Mésanges", "Noyers", "Ormes", "Peupliers", "Saules", "Tilleuls",
+    ] {
+        let text = format!("Demeurant 12 rue des {name} 29000 Quimper.\n");
+        gone(&export(&mut session(), &text, &[]).output, &[name]);
+    }
+    for name in ["Alvéane", "Morvane", "Tervigne", "Pervenche", "Sylvarène"] {
+        let text = format!("La société {name} répond.\n");
+        gone(&export(&mut session(), &text, &[]).output, &[name]);
+    }
+}

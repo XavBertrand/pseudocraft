@@ -256,6 +256,13 @@ pub(super) fn assign(
             let fixed = dict.value_bases.get(&owner).cloned();
             let words = fixed.clone().unwrap_or_else(|| base(slot.kind, number));
             let shared = random(seed, category, &owner, 0);
+            // A fictitious name never repeats a word of the real one.
+            if fixed.is_none() && matches!(slot.kind, ValueKind::Street | ValueKind::Organization) {
+                let real = surface.to_lowercase();
+                if words.split(' ').any(|w| real.contains(&w.to_lowercase())) {
+                    continue;
+                }
+            }
             let mut candidate = match slot.kind {
                 ValueKind::Place | ValueKind::Department => {
                     if fixed.is_none() && listed_place(&words.replace(' ', "")) {
