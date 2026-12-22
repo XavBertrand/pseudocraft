@@ -114,6 +114,7 @@ const fromReason: Record<KeptValue["reason"], WordCategory | null> = {
   model_birth_label: "date", not_a_birth_date: "date", temporal: "date", public_number: "numero",
   geography: "lieu", ordinary_words: null, user_kept: null,
 };
+export const categoryOf = (native: string): WordCategory => fromNative[native] ?? "autre";
 const target = { person: "personne", place: "lieu", organization: "organisme" } as const;
 const isCategory = (kind: Kind): kind is keyof typeof target => kind in target;
 /** A question already in the wanted category is answered by hiding it. */
