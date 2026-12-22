@@ -566,6 +566,7 @@ fn residual_words(text: &str) -> Vec<(usize, usize, String)> {
             let folded = match folded.as_str() {
                 "st" => "saint".to_owned(),
                 "ste" => "sainte".to_owned(),
+                "&" => "et".to_owned(),
                 _ => folded,
             };
             words.push((from, at, folded));
@@ -594,6 +595,12 @@ fn residual_dates(text: &str) -> Vec<(usize, String)> {
             let number = |name: &str| c.name(name).and_then(|v| v.as_str().parse::<u32>().ok());
             let month = number("m").or_else(|| number("month")).or_else(|| {
                 let name = c.name("name")?.as_str().to_lowercase();
+                let name = match name.as_str() {
+                    "fevrier" => "février",
+                    "aout" => "août",
+                    "decembre" => "décembre",
+                    other => other,
+                };
                 MONTHS.iter().position(|m| *m == name).map(|i| i as u32 + 1)
             })?;
             let day = number("d").or_else(|| number("day"))?;

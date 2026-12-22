@@ -4,10 +4,11 @@ use super::{super::ByteSpan, clear, lexicon, places, tokens};
 use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
 
-const TYPES: [&str; 24] = [
+const TYPES: [&str; 26] = [
     "école", "collège", "lycée", "université", "crèche", "clinique", "hôpital", "cabinet",
     "étude", "société", "entreprise", "association", "club", "assurance", "mutuelle", "banque",
     "agence", "syndic", "ecole", "college", "foyer", "centre", "médiation", "régiment",
+    "programme", "dispositif",
 ];
 /// Legal forms are types only when written in capitals: "sa" is a possessive.
 const FORMS: [&str; 13] = [
@@ -85,6 +86,34 @@ pub(super) struct Organizations {
     pub found: Vec<(ByteSpan, String)>,
     /// Bare common-word names: one question for every occurrence.
     pub asked: Vec<ByteSpan>,
+    /// Written without capital and after no type word: possible misses.
+    pub unwritten: Vec<ByteSpan>,
+}
+
+/// The name in capitals a few lowercase words after its type, as in
+/// "cabinet dentaire ORVANE".
+fn capitals_after(text: &str, words: &[ByteSpan], kind: usize) -> Option<ByteSpan> {
+    for at in kind + 1..words.len().min(kind + 5) {
+        if !introduces(&text[words[at - 1].end..words[at].start]) {
+            return None;
+        }
+        let written = &text[words[at].start..words[at].end];
+        if written.chars().any(char::is_lowercase) {
+            if tokens::upper_initial(written)
+                || lexicon::is_function_word(&lexical_canonical(written))
+            {
+                return None;
+            }
+            continue;
+        }
+        let name = name_from(text, words, at)?;
+        let capitals = !text[name.start..name.end]
+            .split(' ')
+            .filter(|w| !PARTICLES.contains(w))
+            .any(|w| w.chars().any(char::is_lowercase));
+        return (at > kind + 1 && capitals).then_some(name);
+    }
+    None
 }
 
 /// `proposed` are the ranges the model calls organizations.
@@ -104,6 +133,8 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
             && introduces(&text[word.end..next.start])
             && let Some(span) = name_from(text, words, at + 1)
         {
+            add(span);
+        } else if let Some(span) = capitals_after(text, words, at) {
             add(span);
         }
     }
@@ -134,6 +165,7 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
     let mut result = Organizations {
         found: Vec::new(),
         asked: Vec::new(),
+        unwritten: Vec::new(),
     };
     let mut taken = BTreeSet::new();
     // The longest names first, so that a shorter one cannot cut them.
@@ -163,15 +195,20 @@ pub(super) fn find(text: &str, words: &[ByteSpan], proposed: &[ByteSpan]) -> Org
                 start: words[at].start,
                 end,
             };
-            if !tokens::upper_initial(&text[span.start..span.end])
-                || taken.iter().any(|t: &ByteSpan| t.start < span.end && span.start < t.end)
+            if taken.iter().any(|t: &ByteSpan| t.start < span.end && span.start < t.end)
             {
                 continue;
             }
             let typed = at > 0
                 && is_type(&text[words[at - 1].start..words[at - 1].end])
                 && introduces(&text[words[at - 1].end..span.start]);
-            if ambiguous && !typed {
+            if !tokens::upper_initial(&text[span.start..span.end]) {
+                if typed {
+                    result.found.push((span, key.clone()));
+                } else {
+                    result.unwritten.push(span);
+                }
+            } else if ambiguous && !typed {
                 result.asked.push(span);
             } else {
                 result.found.push((span, key.clone()));

@@ -21,6 +21,7 @@ pub(super) fn key(surface: &str) -> String {
         .map(|part| match part {
             "st" => "saint",
             "ste" => "sainte",
+            "&" => "et",
             _ => part,
         })
         .collect::<Vec<_>>()
@@ -69,7 +70,9 @@ pub(super) fn together(text: &str, previous: ByteSpan, next: usize) -> bool {
         lexical_canonical(&text[previous.start..previous.end]).as_str(),
         "st" | "ste"
     );
-    joined(gap.strip_prefix('.').filter(|_| abbreviated).unwrap_or(gap))
+    // "Lot & Garonne", even cut by one line break.
+    let ampersand = gap.trim() == "&" && gap.matches('\n').count() <= 1;
+    ampersand || joined(gap.strip_prefix('.').filter(|_| abbreviated).unwrap_or(gap))
 }
 
 pub(super) fn joined(inner: &str) -> bool {

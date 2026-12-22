@@ -471,7 +471,14 @@ fn a_model_row_that_is_no_identifier_is_cut_around_the_name() {
     let output = run.export(&[]).unwrap();
     let name = between(&output, "M. ", " signe");
     assert!(output.contains(&format!("Joindre {name} ")), "one rendering");
-    assert!(!output.contains("bureau"), "the remainder stays masked");
+    assert!(output.contains(" bureau pour suite"), "an ordinary remainder stays");
+
+    let mut run = Run::new(
+        "M. Varnel signe.\nJoindre Varnel poste7 pour suite.\n",
+        &[("person", "Varnel"), ("email", "Varnel poste7")],
+    );
+    let output = run.export(&[]).unwrap();
+    assert!(!output.contains("poste7"), "an identifier stays masked");
 }
 
 #[test]

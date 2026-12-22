@@ -117,6 +117,17 @@ struct Computed {
     filtered: usize,
 }
 
+/// Whether the line holding `at` is running text rather than a heading.
+fn lowercase_line(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    text[start..end]
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_lowercase()).count() > 1)
+        .count()
+        >= 2
+}
+
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -348,6 +359,31 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
             candidates.insert(word, CandidateReason::Unlisted);
         }
     }
+    // A word in capitals inside a lowercase sentence may name something,
+    // common word or not.
+    for &word in &words {
+        let surface = &text[word.start..word.end];
+        let key = tokens::key(surface);
+        if surface.chars().filter(|c| c.is_alphabetic()).count() > 1
+            && !surface.chars().any(char::is_lowercase)
+            && !super::admission::sentence_initial(text, word.start)
+            && lowercase_line(text, word.start)
+            && !super::lexicon::is_function_word(&key)
+            && !super::lexicon::is_civil_title(&key)
+            && !super::lexicon::is_legal_stopword(&key)
+            && super::lexicon::female_share(&key).is_none()
+            && !super::clear::is_general(&key)
+            && !admission.keys.contains_key(&key)
+            && outside(word)
+        {
+            candidates.insert(word, CandidateReason::Unlisted);
+        }
+    }
+    for &span in &policy.unwritten {
+        if outside(span) {
+            candidates.insert(span, CandidateReason::Unlisted);
+        }
+    }
     for &span in &admission.candidates {
         if outside(span) {
             candidates.insert(span, CandidateReason::Unlisted);
@@ -482,6 +518,7 @@ impl Computed {
                 .identifier_reviews
                 .iter()
                 .map(Detection::span)
+                .chain(self.policy.unwritten.iter().copied())
                 .collect(),
         }
     }

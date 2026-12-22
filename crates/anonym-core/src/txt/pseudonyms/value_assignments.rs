@@ -4,7 +4,7 @@ use super::{Category, Dictionary, Key, TxtError, canonical, random, style};
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
-    nominal_dictionary::{NominalStaging, ValueKind, listed_place},
+    nominal_dictionary::{NominalStaging, ValueKind, accented, listed_place},
 };
 use std::collections::BTreeMap;
 use time::{Date, Duration, Month};
@@ -145,7 +145,11 @@ fn street(surface: &str, base: &str, number: u64) -> Result<String, TxtError> {
         }
         lead.replace_range(..digits, &value.to_string());
     }
-    Ok(format!("{lead} {}", style(&surface[end..], &format!("des {base}"))))
+    // A line break before the name stays where it is.
+    let rest = &surface[end..];
+    let blank = &rest[..rest.len() - rest.trim_start().len()];
+    let blank = if blank.contains('\n') { blank } else { " " };
+    Ok(format!("{lead}{blank}{}", style(rest, &format!("des {base}"))))
 }
 
 /// Digits derived from the key alone, so every separator keeps the same number.
@@ -193,6 +197,16 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
     }
     if let Some(parsed) = ParsedDate::parse(surface) {
         return Ok(parsed.render(shifted, style));
+    }
+    let accented = accented(surface);
+    if let Some(parsed) = ParsedDate::parse(&accented) {
+        // Written without accents, as the original is.
+        return Ok(parsed
+            .render(shifted, style)
+            .replace('é', "e")
+            .replace('û', "u")
+            .replace('É', "E")
+            .replace('Û', "U"));
     }
     // A two-digit year keeps its writing.
     let mut runs = surface.split(|c: char| !c.is_ascii_digit()).filter(|r| !r.is_empty());

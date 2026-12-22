@@ -263,3 +263,201 @@ fn an_unknown_proper_name_is_listed_as_a_possible_miss() {
         .collect();
     assert_eq!(listed, ["Zorvex"]);
 }
+
+// Review of 8d-1: every sentence below is invented.
+
+#[test]
+fn a_birth_date_as_documents_write_it_is_replaced() {
+    for (text, date) in [
+        ("Il est né le 4 aout 2007.\n", "4 aout"),
+        ("Il est né le 4 fevrier 2007.\n", "4 fevrier"),
+        ("Elle est née le mardi 4 mai 2007.\n", "4 mai"),
+    ] {
+        let out = export(&mut session(), text, &[]);
+        gone(&out.output, &[date]);
+        kept(&out.output, &[" 2007."]);
+        assert_eq!(out.questions, 0, "{}", out.output);
+    }
+    let text = "Né le 4 aout 2007. Le 4 août 2007 reste noté.\n";
+    gone(&export(&mut session(), text, &[]).output, &["4 aout", "4 août"]);
+}
+
+#[test]
+fn a_birth_marker_before_something_unreadable_asks() {
+    for text in [
+        "Né le 4 brumaire 2007.\n",
+        "Date de naissance : 4.2007\n",
+        "Née le premier mai 2007.\n",
+    ] {
+        let session = session();
+        let report = inspected(&session, text, &[]);
+        let (standard, _) =
+            super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+        assert_eq!(standard.identifier_reviews().len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn a_date_which_is_no_birth_date_stays_as_written() {
+    for text in [
+        "Alice Daubrel, née Quermel, mariée le 12/06/2005.\n",
+        "Le premier-né fêté le 9 avril 2018.\n",
+        "Un litige né le 12 mars 2019 oppose les parties.\n",
+        "La dette est née le 12 mars 2019.\n",
+    ] {
+        let session = session();
+        let report = inspected(&session, text, &[]);
+        let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        assert!(plan.values.is_empty(), "{text}: {:?}", plan.values);
+        let (standard, _) =
+            super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+        assert!(
+            !standard.identifier_reviews().iter().any(|d| {
+                text[d.span().start..d.span().end].contains("20")
+            }),
+            "{text}"
+        );
+    }
+    for text in [
+        "Mme Alice Daubrel, née Vernet le 3 mars 1980.\n",
+        "Né à Brest (29) le 3 mars 1980.\n",
+        "Née au Havre, le 3 mars 1980.\n",
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &["le 3 mars"]);
+    }
+    let kept_name = export(&mut session(), "Elle est née Vernet le 3 mars 1980.\n", &[]).output;
+    kept(&kept_name, &["née ", " le "]);
+}
+
+#[test]
+fn a_seat_or_a_preposition_admits_a_listed_place() {
+    for (text, place) in [
+        ("Suivi au CHU de Quimper.\n", "Quimper"),
+        ("Vu à l'hôpital de Quimper.\n", "Quimper"),
+        ("La clinique de Quimper répond.\n", "Quimper"),
+        ("Scolarisé au lycée de Quimper.\n", "Quimper"),
+        ("Inscrite à l'université de Quimper.\n", "Quimper"),
+        ("Saisi, le rectorat de Bretagne répond.\n", "Bretagne"),
+        ("Selon l'académie du Finistère, tout va.\n", "Finistère"),
+        ("Il vit en Bretagne depuis peu.\n", "Bretagne"),
+        ("Il vit en région Bretagne.\n", "Bretagne"),
+        ("Il vit dans le Finistère.\n", "Finistère"),
+        ("Il vit en Aquitaine désormais.\n", "Aquitaine"),
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &[place]);
+    }
+}
+
+#[test]
+fn an_ampersand_department_reads_like_its_written_out_name() {
+    for text in [
+        "Il vit dans le Lot & Garonne.\n",
+        "Il vit dans le Lot &\nGaronne.\n",
+    ] {
+        let session = session();
+        let report = inspected(&session, text, &[]);
+        let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        let keys: Vec<_> = plan.values.iter().map(|v| v.key.as_str()).collect();
+        assert_eq!(keys, ["lot et garonne"], "{text}");
+        let (standard, _) =
+            super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+        assert!(standard.identifier_reviews().is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_street_cut_by_one_line_break_is_one_street() {
+    let text = "Demeurant 8 Impasse\nOrvane 68000 COLMAR\n";
+    let out = export(&mut session(), text, &[]);
+    gone(&out.output, &["Orvane", "COLMAR"]);
+    assert_eq!(out.questions, 0, "{}", out.output);
+}
+
+#[test]
+fn a_capital_name_is_found_a_few_words_after_its_type() {
+    for (text, name) in [
+        ("Suivi au cabinet dentaire ORVANE depuis.\n", "ORVANE"),
+        ("L'association multi sports ZEVRIA PLOMAK agit.\n", "ZEVRIA"),
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &[name]);
+    }
+}
+
+fn listed(text: &str) -> Vec<String> {
+    let session = session();
+    let report = inspected(&session, text, &[]);
+    let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+    plan.candidates
+        .iter()
+        .map(|c| text[c.span.start..c.span.end].to_owned())
+        .collect()
+}
+
+#[test]
+fn a_capital_word_inside_a_sentence_is_listed_even_when_common() {
+    assert_eq!(listed("Il a rejoint PONT depuis peu.\n"), ["PONT"]);
+    assert!(listed("JUGEMENT DU PONT\n").is_empty());
+    assert!(listed("PONT\n").is_empty());
+}
+
+#[test]
+fn an_admitted_organization_written_without_capital_is_not_lost() {
+    let out = export(
+        &mut session(),
+        "Le programme Orvane aide. Le programme orvane continue.\n",
+        &[],
+    );
+    gone(&out.output, &["Orvane", "orvane"]);
+    assert!(listed("La société Orvane répond. Chez orvane aussi.\n")
+        .contains(&"orvane".to_owned()));
+}
+
+#[test]
+fn an_ordinary_remainder_beside_a_name_stays_in_clear() {
+    let text = "M. Varnel signe.\nMails Varnel attendus.\n";
+    let out = export(&mut session(), text, &[("Mails Varnel", "username")]);
+    kept(&out.output, &["Mails ", " attendus."]);
+    let text = "M. Varnel signe.\nCompte 45127 Varnel ouvert.\n";
+    let out = export(&mut session(), text, &[("45127 Varnel", "username")]);
+    gone(&out.output, &["45127", "Varnel"]);
+}
+
+#[test]
+fn an_ordinary_word_written_like_a_replaced_place_does_not_block_the_export() {
+    let text = "Il vit dans la Somme. La somme de dix euros reste due.\n";
+    let out = export(&mut session(), text, &[]).output;
+    gone(&out, &["Somme"]);
+    kept(&out, &["La somme de dix euros"]);
+}
+
+#[test]
+fn common_forms_of_a_birth_marker_are_read() {
+    for text in [
+        "Né(e) le 3 mars 1981.\n",
+        "né(e) le : 3 mars 1981.\n",
+        "Naissance : le 3 mars 1981.\n",
+        "Date et lieu de naissance : Quimper, le 3 mars 1981.\n",
+        "DDN : 3 mars 1981.\n",
+        "Née dans le Finistère le 3 mars 1981.\n",
+        "Né à l'hôpital de Quimper le 3 mars 1981.\n",
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &["le 3 mars", ": 3 mars"]);
+    }
+    let session = session();
+    let report = inspected(&session, "Née le trois mars 1981.\n", &[]);
+    let (standard, _) =
+        super::inspect_standard_review(&session, "Née le trois mars 1981.\n".as_bytes(), &report, &[])
+            .unwrap();
+    assert_eq!(standard.identifier_reviews().len(), 1);
+}
+
+#[test]
+fn an_address_survives_line_breaks_and_abbreviated_titles() {
+    for (text, hidden) in [
+        ("Demeurant 12 rue des\nOrvane 68000 COLMAR.\n", "Orvane"),
+        ("Demeurant 12 rue des Orvanes\n68000\nColmar.\n", "Colmar"),
+        ("Domiciliée chez M. Varnel, 12 bis rue Haute à Quimper.\n", "Quimper"),
+    ] {
+        gone(&export(&mut session(), text, &[]).output, &[hidden]);
+    }
+}

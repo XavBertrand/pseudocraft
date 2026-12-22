@@ -9,7 +9,7 @@ use super::{
     organizations, places, tokens,
 };
 use crate::txt::{
-    date::{ParsedDate, date_value_pattern},
+    date::ParsedDate,
     surface::lexical_canonical,
 };
 use regex::Regex;
@@ -58,6 +58,8 @@ pub(super) struct Policy {
     pub kept: Vec<(ByteSpan, ClearReason)>,
     /// Distinct questions this policy adds: values, not occurrences.
     pub questions: usize,
+    /// Writings of a replaced organization left to the possible misses.
+    pub unwritten: Vec<ByteSpan>,
 }
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
@@ -93,24 +95,74 @@ fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("fixed pattern")
 }
 
+/// "né" and what may stand between it and its "le": a maiden or given name,
+/// then a place introduced by "à", "au" or "en". Any other word stops it.
 static BIRTH: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(concat!(
-        r"(?i)(?:\bn(?:é|e\x{301})(?:e|\(e\)|·e|\.e)?s?\b(?:(?:\bSt\.|[^.;:\n]){0,60}?\ble\b|[\p{Zs}]+en\b)",
-        r"|\bdate[\p{Zs}]+de[\p{Zs}]+naissance\b|\bnaissance[\p{Zs}]*:)",
-        r"[\p{Zs}\t]*:?[\p{Zs}\t]*(?:\r?\n[\p{Zs}\t]*)?",
+    let space = r"(?:[\p{Zs}\t]+|[\p{Zs}\t]*\r?\n[\p{Zs}\t]*)";
+    let proper = r"(?-i:\p{Lu}[\p{L}'’.\-]*)";
+    let name = format!(r"(?:,?{space}(?:(?:de|du|des|de{space}la|d['’]){space}?)?{proper}){{0,6}}");
+    let place = format!(
+        concat!(
+            r"(?:,?{space}(?:à|au|aux|en|dans){space}(?:(?:la|le|les|l['’]){space}?)?",
+            r"(?:(?:hôpital|clinique|maternité){space}(?:de{space}|d['’])(?:la{space}|l['’])?)?{proper}",
+            r"(?:(?:{space}|-)(?:(?:sur|sous|les|lès|lez|en|de|des|du|la|le|aux|d['’]|l['’])(?:{space}|-)?){{0,2}}{proper}){{0,5}}",
+            r"(?:{space}[0-9]{{1,2}}(?:er|e|ème|eme|ᵉ)(?:{space}arrondissement)?)?",
+            r"(?:{space}?\([^()\n]{{1,40}}\))?)?",
+        ),
+        space = space,
+        proper = proper,
+    );
+    pattern(&format!(
+        concat!(
+            r"(?i)(?:\bn(?:é|e\x{{301}})(?:\(e\)s?|(?:[·.]e)?e?s?\b){name}{place},?{space}(?:le|en)\b",
+            r"|\bdate(?:{space}et{space}lieu)?{space}de{space}naissance\b(?:[\p{{Zs}}]*:?[\p{{Zs}}]*{proper},{space}le\b)?",
+            r"|\bddn\b|\bnaissance[\p{{Zs}}]*:(?:[\p{{Zs}}]*le\b)?)",
+            r"[\p{{Zs}}\t]*:?[\p{{Zs}}\t]*(?:\r?\n[\p{{Zs}}\t]*)?",
+            r"(?:(?:le{space})?(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche),?{space}(?:le{space})?)?",
+        ),
+        name = name,
+        place = place,
+        space = space,
+        proper = proper,
     ))
 });
+/// What was born without being a person, right before its "né".
+static NOT_HUMAN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:litige|différend|conflit|créance|obligation|dette|droit|contentieux)s?",
+        r"(?-i:(?:[\p{Zs}]+(?:de|du|d['’]|entre)[\p{Zs}]*(?:la[\p{Zs}]+|les[\p{Zs}]+|l['’])?\p{Ll}+){0,2})",
+        r"(?:[\p{Zs}]+(?:est|sont|était|serait|a[\p{Zs}]+été))?[\p{Zs}]+$",
+    ))
+});
+macro_rules! months {
+    () => {
+        r"janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre"
+    };
+}
 /// What may follow a birth marker: a full date or an incomplete one.
 static BIRTH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"(?i)^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
         r"|[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{1,2}(?:[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{2,4})?",
-        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)(?:[\p{Zs}]+[0-9]{4})?",
-        r"|(?:(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)?(?:19|20)[0-9]{2})",
+        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:", months!(), r")\b(?:[\p{Zs}]+[0-9]{4})?",
+        r"|(?:(?:", months!(), r")[\p{Zs}]+)?(?:19|20)[0-9]{2})",
     ))
 });
-static DATE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(concat!(r"(?i)", date_value_pattern!())));
+/// Something like a date which nothing above reads.
+static UNREAD_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)^(?:(?:\p{L}+[\p{Zs}\-]){0,3}(?:", months!(), r")\b|[0-9]+)",
+        r"(?:(?:[\p{Zs}./\-]+\p{L}+)?[\p{Zs}./\-]+[0-9]{2,4})?",
+    ))
+});
+/// A full date, months with or without their accents.
+static DATE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
+        r"|[0-9]{1,2}(?:[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}[0-9]{1,2}[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}",
+        r"|(?:er|ᵉʳ)?[\p{Zs}]+(?:", months!(), r")[\p{Zs}]+)[0-9]{4})",
+    ))
+});
 static SHORT_DATE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?P<d>[0-9]{1,2})[/.\-](?P<m>[0-9]{1,2})[/.\-](?P<y>[0-9]{2})")
 });
@@ -125,6 +177,11 @@ fn delimited(text: &str, start: usize, end: usize) -> bool {
     !inner(before.next(), before.next()) && !inner(after.next(), after.next())
 }
 
+/// The day a writing names, accented or not.
+fn read_date(written: &str) -> Option<time::Date> {
+    ParsedDate::parse(&accented(written)).map(|parsed| parsed.date)
+}
+
 /// Birth dates, then every other writing of the same day. Returns the ranges
 /// too incomplete to be replaced, which are asked.
 fn birth_dates(slots: &mut Slots) -> Vec<ByteSpan> {
@@ -132,31 +189,46 @@ fn birth_dates(slots: &mut Slots) -> Vec<ByteSpan> {
     let mut born = BTreeSet::new();
     let mut unclear = Vec::new();
     for marker in BIRTH.find_iter(text) {
-        let Some(value) = BIRTH_VALUE.find(&text[marker.end()..]) else {
+        let before = &text[..marker.start()];
+        let born_word = marker.as_str().starts_with(['n', 'N'])
+            && !marker.as_str().to_lowercase().starts_with("naissance");
+        // "dernier-né", "nouveau-né" and a dispute born one day are no one.
+        if born_word && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before))
+        {
+            continue;
+        }
+        let rest = &text[marker.end()..];
+        let Some(value) = BIRTH_VALUE.find(rest) else {
+            if let Some(unread) = UNREAD_VALUE.find(rest) {
+                unclear.push(ByteSpan {
+                    start: marker.end(),
+                    end: marker.end() + unread.end(),
+                });
+            }
             continue;
         };
         let span = ByteSpan {
             start: marker.end(),
             end: marker.end() + value.end(),
         };
-        match ParsedDate::parse(value.as_str()).filter(|_| delimited(text, span.start, span.end)) {
-            Some(parsed) => {
-                born.insert(parsed.date);
-                slots.add(span, ValueKind::BirthDate, parsed.date.to_string());
+        match read_date(value.as_str()).filter(|_| delimited(text, span.start, span.end)) {
+            Some(date) => {
+                born.insert(date);
+                slots.add(span, ValueKind::BirthDate, date.to_string());
             }
             None => unclear.push(span),
         }
     }
     for found in DATE.find_iter(text) {
-        if let Some(parsed) = ParsedDate::parse(found.as_str())
-            && born.contains(&parsed.date)
+        if let Some(date) = read_date(found.as_str())
+            && born.contains(&date)
             && delimited(text, found.start(), found.end())
         {
             let span = ByteSpan {
                 start: found.start(),
                 end: found.end(),
             };
-            slots.add(span, ValueKind::BirthDate, parsed.date.to_string());
+            slots.add(span, ValueKind::BirthDate, date.to_string());
         }
     }
     for found in SHORT_DATE.captures_iter(text) {
@@ -179,6 +251,21 @@ fn birth_dates(slots: &mut Slots) -> Vec<ByteSpan> {
     }
     unclear.retain(|&span| slots.free(span));
     unclear
+}
+
+/// The months written without their accents, restored for the date reader of
+/// the other profiles, which stays as it is.
+pub(in crate::txt) fn accented(written: &str) -> std::borrow::Cow<'_, str> {
+    static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\b(?:fevrier|aout|decembre)\b"));
+    BARE.replace_all(written, |found: &regex::Captures| {
+        let month = &found[0];
+        let upper = month.chars().all(char::is_uppercase);
+        let letters = month.to_owned();
+        match letters.to_lowercase().as_str() {
+            "aout" => letters.replace('u', if upper { "Û" } else { "û" }),
+            _ => letters.replacen(['e', 'E'], if upper { "É" } else { "é" }, 1),
+        }
+    })
 }
 
 static CASE: LazyLock<Regex> = LazyLock::new(|| {
@@ -258,16 +345,25 @@ static DWELLING: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?i)\b(?:demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant)|adresse)\b[^.;\n]{0,30}$")
 });
 static POSTCODE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?P<code>[0-9]{5})[\p{Zs}]+"));
+    LazyLock::new(|| pattern(r"(?P<code>[0-9]{5})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)"));
 
 /// Capitalized words and particles following a way type.
-fn street_end(text: &str, words: &[ByteSpan], mut at: usize, from: usize) -> Option<(usize, bool)> {
+fn street_end(
+    text: &str,
+    words: &[ByteSpan],
+    mut at: usize,
+    from: usize,
+    gap: usize,
+) -> Option<(usize, bool)> {
     let (mut end, mut named) = (None, false);
     let mut previous = from;
     let mut content = 0;
     while let Some(word) = words.get(at) {
         let surface = &text[word.start..word.end];
-        if !places::joined(&text[previous..word.start]) || content > 5 {
+        let first = previous == from && word.start == from + gap;
+        let between = &text[previous..word.start];
+        let wrapped = content == 0 && between.trim().is_empty() && between.matches('\n').count() == 1;
+        if !(first || wrapped || places::joined(between)) || content > 5 {
             break;
         }
         let folded = lexical_canonical(surface);
@@ -301,11 +397,13 @@ fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>
         let whole = found.get(0).expect("match");
         let way = found.name("way").expect("way");
         let at = words.partition_point(|w| w.start < way.end());
-        let gap = text[way.end()..].len() - text[way.end()..].trim_start_matches([' ', '\u{a0}', '\u{202f}']).len();
+        let rest = &text[way.end()..];
+        let blank = &rest[..rest.len() - rest.trim_start().len()];
+        let gap = if blank.matches('\n').count() <= 1 { blank.len() } else { 0 };
         let closed = TO_POSTCODE.captures(&text[way.end() + gap..]).map(|c| {
             way.end() + gap + c.name("name").expect("name").as_str().trim_end().len()
         });
-        let walked = street_end(text, words, at, way.end());
+        let walked = (gap > 0).then(|| street_end(text, words, at, way.end(), gap)).flatten();
         let Some(end) = closed.or(walked.map(|(end, _)| end)) else {
             continue;
         };
@@ -382,15 +480,20 @@ fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>
 static BORN_OR_LIVING_AT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"(?i)\b(?:n(?:é|e\x{301})(?:e|\(e\))?s?|demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant))\b",
-        r"[^.;:\n]{0,60}?(?:\bà|\bau)[\p{Zs}]+",
+        r"(?:\b(?:M|MM|Me|Dr|St)\.|[^.;:\n]){0,60}?(?:\bà|\bau)[\p{Zs}]+",
     ))
 });
 static SEAT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"(?i)\b(?:tribunal(?:[\p{Zs}]+(?:judiciaire|de[\p{Zs}]+grande[\p{Zs}]+instance|de[\p{Zs}]+commerce|pour[\p{Zs}]+enfants))?",
         r"|cour[\p{Zs}]+d['’]appel|cour[\p{Zs}]+d['’]assises|barreau|conseil[\p{Zs}]+de[\p{Zs}]+prud['’]hommes",
-        r"|mairie|préfecture|commune|ville)[\p{Zs}]+(?:de[\p{Zs}]+|d['’])",
+        r"|mairie|préfecture|commune|ville|chu|hôpital|clinique|lycée|université|rectorat|académie)",
+        r"[\p{Zs}]+(?:de[\p{Zs}]+(?:la[\p{Zs}]+|l['’])?|d['’]|du[\p{Zs}]+|des[\p{Zs}]+)",
     ))
+});
+/// Regions and departments follow "en" or "dans le".
+static WITHIN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)\b(?:en(?:[\p{Zs}]+région)?[\p{Zs}]+|dans[\p{Zs}]+(?:(?:le|la|les)[\p{Zs}]+|l['’]))")
 });
 static CODE_AFTER: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[\p{Zs}]*\([\p{Zs}]*(?P<code>[0-9]{2,3}|2[ABab])[\p{Zs}]*\)"));
@@ -416,6 +519,14 @@ fn place_values(
     for found in SEAT.find_iter(text) {
         if let Some((span, _)) = word_at(found.end()).and_then(|at| places::listed_at(text, words, at)) {
             admitted.insert(places::key(&text[span.start..span.end]));
+        }
+    }
+    for found in WITHIN.find_iter(text) {
+        if let Some((span, _)) = word_at(found.end()).and_then(|at| places::listed_at(text, words, at)) {
+            let key = places::key(&text[span.start..span.end]);
+            if places::known(&key).is_some_and(|k| k.region || k.department) {
+                admitted.insert(key);
+            }
         }
     }
     for row in proposed {
@@ -573,7 +684,7 @@ pub(super) fn apply(
     cuts.sort_unstable();
     for (span, key) in &organizations.found {
         for part in around(text, *span, &cuts) {
-            if tokens::upper_initial(&text[part.start..part.end]) {
+            if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
                 let key = if part == *span { key.clone() } else { places::key(&text[part.start..part.end]) };
                 slots.add(part, ValueKind::Organization, key);
             }
@@ -581,6 +692,12 @@ pub(super) fn apply(
     }
 
     let mut policy = Policy {
+        unwritten: organizations
+            .unwritten
+            .iter()
+            .copied()
+            .filter(|&span| slots.free(span))
+            .collect(),
         slots: slots.taken.values().cloned().collect(),
         ..Policy::default()
     };
@@ -600,9 +717,11 @@ pub(super) fn apply(
             let cut = parts != [row.span] && decided.iter().any(|&d| overlaps(d, row.span));
             let parts = if cut { parts } else { vec![row.span] };
             for span in parts {
+                // Beside a name, only ordinary words may stay.
+                let beside = split.iter().any(|&s| overlaps(s, row.span));
                 if model_only(&row)
-                    && !split.iter().any(|&s| overlaps(s, row.span))
                     && let Some(reason) = clear::reason(text, span.start, span.end)
+                    && (!beside || reason == ClearReason::OrdinaryWords)
                 {
                     kept.insert((span, reason));
                     continue;
