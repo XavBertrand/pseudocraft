@@ -287,3 +287,24 @@ it("offers no identity attachment, reclassification or exclusion on an automatic
     expect(screen.queryByRole("combobox", { name: label })).toBeNull();
   }
 });
+
+it("always explains a refused preparation and offers to undo the last action", async () => {
+  const { draft } = phoneDraft();
+  for (const [code, text] of [
+    ["unmasked_critical", "Une donnée sensible ne peut pas rester en clair. Annulez la dernière action."],
+    ["a_code_nobody_translated", "Cette combinaison de réponses n’a pas pu être vérifiée."],
+  ] as const) {
+    const onPrepare = vi.fn(async (edits: { decisions?: { action: string }[] }): Promise<never> => {
+      throw edits.decisions?.every(item => item.action === "automatic") ? "review_required" : code;
+    });
+    render(<ReviewWorkspace {...props} draft={draft} onPrepare={onPrepare as never} />);
+    fireEvent.click(screen.getByRole("button", { name: "Décisions (2)" }));
+    const card = document.getElementById("review-inline-decision")!;
+    fireEvent.click(within(card).getAllByRole("button").find(button => /Conserver en clair/.test(button.textContent ?? ""))!);
+    const alert = await screen.findByText(new RegExp(text));
+    expect(alert.textContent).not.toMatch(/fiables\.\s*$/);
+    fireEvent.click(screen.getByRole("button", { name: "Annuler la dernière action" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy());
+    cleanup();
+  }
+});

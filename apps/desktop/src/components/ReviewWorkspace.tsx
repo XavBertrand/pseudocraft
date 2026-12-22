@@ -609,6 +609,21 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const next = unresolved[0] ?? occurrences[0];
     if (next) jumpTo(next.index);
   }
+  function undoLast() {
+    const state = past.at(-1);
+    if (!state) return;
+    setFuture([snapshot(), ...future]); setPast(past.slice(0, -1)); restoreMap(state);
+  }
+  /** Always a sentence: a refused preparation is never shown with an empty reason. */
+  function preparationText(code: unknown): string {
+    if (code === "unmasked_critical") {
+      return tr("Une donnée sensible ne peut pas rester en clair. Annulez la dernière action.",
+        "A sensitive item cannot stay in clear. Undo the last action.");
+    }
+    const known = language === "fr" ? messageFor(code, "", true) : englishReviewErrors[code as ServiceError] ?? "";
+    return known || tr("Cette combinaison de réponses n’a pas pu être vérifiée. Annulez la dernière action ou réessayez.",
+      "This combination of answers could not be verified. Undo the last action or retry.");
+  }
   function restoreMap(state: MapSnapshot) {
     setExcluded(state.excluded); setAdded(state.added); setSeparated(state.separated);
     setDecisions(state.decisions); setMapping(state.mapping); setIterationProofs(state.iterationProofs);
@@ -1508,10 +1523,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
               : copy.needSubstitution}</p>
           {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
-            <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
-              language === "fr" ? messageFor(preparationError, "", true)
-                : englishReviewErrors[preparationError as ServiceError] ?? ""
-            }</p>
+            <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {preparationText(preparationError)}</p>
+            {past.length > 0 && <button type="button" className="button" disabled={busy} onClick={undoLast}>
+              {tr("Annuler la dernière action", "Undo the last action")}
+            </button>}
             <button type="button" className="button" disabled={busy}
               onClick={() => { setPreparation(undefined); setPreparationRetry(attempt => attempt + 1); }}>
               {tr("Réessayer", "Retry")}
@@ -1718,11 +1733,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 proposalRevision: usesDynamicProposals ? prepared?.stamp : undefined,
               } : undefined}
               disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}
-              onUndo={() => {
-                const state = past.at(-1);
-                if (!state) return;
-                setFuture([snapshot(), ...future]); setPast(past.slice(0, -1)); restoreMap(state);
-              }}
+              onUndo={undoLast}
               onRedo={() => {
                 const state = future[0];
                 if (!state) return;
