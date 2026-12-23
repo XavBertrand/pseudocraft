@@ -106,3 +106,16 @@ fn a_real_h_follows_the_elision_the_text_writes() {
         assert!(vowel(&after("avis d'")), "{output}");
     }
 }
+
+/// A town the user was asked about keeps the elisions like any other.
+#[test]
+fn an_asked_town_keeps_its_family_of_first_letter() {
+    let text = "La réunion de Bordeaux et la visite à Bordeaux sont reportées.\n";
+    for seed in 0..64 {
+        let output = export(&mut TxtSession::with_seed([seed; 32]), text);
+        let rest = &output[output.find("réunion de ").expect("kept") + "réunion de ".len()..];
+        assert!(!rest.starts_with("Bordeaux"), "{output}");
+        let first = rest.chars().next().unwrap().to_string();
+        assert!(!vowel(&first) && first != "H", "{output}");
+    }
+}

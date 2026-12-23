@@ -1,3 +1,5 @@
+#[cfg(feature = "nominal-dictionary")]
+use super::nominal_dictionary::{elision_rank, heard};
 use super::{
     ByteSpan, Category, Detection, DetectionReport, OcrNirField, ProcessingResult,
     PseudonymMapping, ReplacementSpan, TxtError,
@@ -723,6 +725,9 @@ struct AssignmentConflicts {
     collect: bool,
     review: bool,
     s2_components: bool,
+    /// A names review: a new place or organization keeps the elisions written
+    /// before the real one.
+    families: bool,
     spans: Vec<ByteSpan>,
 }
 
@@ -764,6 +769,7 @@ fn assign_report(
         .collect();
     #[cfg(not(feature = "nominal-dictionary"))]
     let nominal_spans: BTreeSet<super::ByteSpan> = BTreeSet::new();
+    conflicts.families = nominal.is_some();
     if report.review_choices.is_empty() && nominal.is_none() {
         return assign(
             seed,
@@ -1166,6 +1172,20 @@ fn assign(
                             }
                         }
                     };
+                    // As long as the lists can: the other family of first
+                    // letter beats a failure.
+                    #[cfg(feature = "nominal-dictionary")]
+                    if existing.is_none()
+                        && conflicts.families
+                        && attempt < 256
+                        && matches!(
+                            detection.category,
+                            Category::Location | Category::Organization
+                        )
+                        && elision_rank(heard(original, surface), &base) > 0
+                    {
+                        continue;
+                    }
                     if existing.is_none() {
                         let folded = canonical(&base);
                         if original.contains(&folded) || dictionary.reserved_names.contains(&folded)

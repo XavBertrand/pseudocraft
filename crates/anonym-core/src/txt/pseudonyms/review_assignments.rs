@@ -38,6 +38,7 @@ impl TxtSession {
         let mut staged = prior.clone();
         let original = canonical(text);
         let mut conflicts = AssignmentConflicts {
+            families: false,
             collect: true,
             review: true,
             s2_components: component_policy(report),
