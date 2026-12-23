@@ -1524,6 +1524,18 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.queryByText("Vous avez la réponse de l’IA ?")).toBeNull();
   });
 
+  it("cites only TXT in the warning when the names dictionary reads the documents", async () => {
+    const service = backend();
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, contextual: {
+      contextual_enabled: false, automatic_downloads: false, detection_engine: "nemo",
+      nemo_detector: "gliner25_c11_names", cache: { state: "idle" },
+    } });
+    await openFirst(service);
+    const warning = await screen.findByText(/Import expérimental TXT —/);
+    expect(warning.textContent).toContain("sans données client");
+    expect(warning.textContent).not.toContain("PDF");
+  });
+
   it("discards a late restoration when switching dossiers", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });

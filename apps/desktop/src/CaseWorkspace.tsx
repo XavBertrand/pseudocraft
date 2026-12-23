@@ -704,6 +704,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const firstStart = storageReady && !active && !welcomeSkipped && startup?.cases.length === 0 && startup.issues.length === 0
     && (required?.state === "failed" || required?.state === "downloading");
   const published = active ? publishedDocuments(active.documents) : [];
+  const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
   const tools = { model, disabled: blocked, language: reviewLanguage,
     onDownload: (kind: ModelKind) => void provision(kind, "download"),
     onImport: (kind: ModelKind) => void provision(kind, "local") };
@@ -753,7 +754,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
-        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
+        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>
         <Feedback notice={notice} />
         {reading && progress && <div className="reading-screen">
           <h1>{labels.reading}</h1>
