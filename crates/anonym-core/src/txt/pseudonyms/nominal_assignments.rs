@@ -66,6 +66,16 @@ fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
     [pool, fallback, LIGATURE_NAMES]
 }
 
+/// A name glued to a number, as "BLANC-0042": the digits are copied, only
+/// the name changes, and the writing stays one entry of the dictionary.
+fn numbered_name(surface: &str) -> bool {
+    let words: Vec<_> = surface
+        .split(name_hyphen)
+        .filter(|segment| !segment.contains(char::is_numeric))
+        .collect();
+    !words.is_empty() && words.iter().all(|word| generator_surface(word))
+}
+
 /// Bases already bound in this session, parts of bound compounds included.
 fn known(dict: &Dictionary) -> BTreeMap<String, String> {
     let mut known = BTreeMap::new();
@@ -347,7 +357,7 @@ pub(super) fn assign(
         // pasted back writes: both are entries of the dictionary.
         let surface = unbroken(written);
         let surface = surface.as_ref();
-        if !generator_surface(surface) {
+        if !generator_surface(surface) && !numbered_name(surface) {
             return Err(TxtError::InvalidPseudonymSurface);
         }
         let dict_key: Key = (Category::Person, surface.to_owned());

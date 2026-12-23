@@ -219,6 +219,19 @@ fn an_asked_date_without_a_day_can_still_be_replaced() {
     }
 }
 
+/// A name glued to a number, as a reference writes it, is hidden and its
+/// digits stay: the export succeeds and restores exactly.
+#[test]
+fn a_name_glued_to_a_number_is_replaced_and_the_export_succeeds() {
+    let text = "M. Patrick Zorvil signe la pièce ZORVIL-0042, puis 12-Zorvil et Zorvil-B7.\n";
+    let mut session = session();
+    let out = export(&mut session, text, &[]);
+    gone(&out.output, &["ZORVIL", "Zorvil"]);
+    kept(&out.output, &["-0042", "12-", "-B7"]);
+    let reloaded = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(reloaded.restore(&out.output).plain_text, text);
+}
+
 #[test]
 fn ordinary_model_rows_stay_in_clear_and_an_identifier_stays_protected() {
     let text = "Le père envoie un sms et un mail du 4 août avant noël. Appeler le 119. \
