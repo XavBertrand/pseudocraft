@@ -222,6 +222,48 @@ impl ReviewBasis {
         })
     }
 
+    /// The basis of a names review: the sealed inspection the name plan is
+    /// computed from, before any choice. An edited report is refused.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn capture_names(report: &DetectionReport) -> Result<Self, TxtError> {
+        let seal = super::staging::seal(report)?;
+        if !matches!(
+            report.lexical_staging,
+            Some(super::staging::ExportStaging::Unprepared(state)) if state == seal
+        ) {
+            return Err(TxtError::StaleReport);
+        }
+        let mut plain = report.clone();
+        plain.lexical_staging = None;
+        Self::capture(&plain)
+    }
+
+    /// `restore` for a names review, sealed again so that the same plan can be
+    /// computed. The model's rows are all required: without them some names
+    /// would no longer be replaced.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn restore_names(
+        &self,
+        input: &[u8],
+        historical: &TxtSession,
+        current: &TxtSession,
+    ) -> Result<DetectionReport, TxtError> {
+        let complete = ReviewEvidenceAvailability::Complete;
+        if self.persisted_functional_availability() != complete
+            || self.persisted_functional_nominal_availability() != complete
+        {
+            return Err(TxtError::StaleReport);
+        }
+        let mut report = self.restore(input, historical, current)?;
+        if !report.c11_functional_nominal().is_available() {
+            return Err(TxtError::StaleReport);
+        }
+        report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
+            super::staging::seal(&report)?,
+        ));
+        Ok(report)
+    }
+
     pub fn record_c11_diagnostic_omission(&mut self) {
         self.c11_diagnostic_omitted = true;
     }

@@ -1,0 +1,118 @@
+/* The names review. Colours come from theme.css. */
+.names-review { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100%; background: var(--papier); }
+.names-review ul { list-style: none; margin: 0; padding: 0; }
+.names-review p { margin: 0; }
+.names-review [aria-disabled="true"] { opacity: .45; cursor: default; }
+.names-review .text-button { color: var(--lien); background: none; border: 0; padding: 4px 2px; white-space: nowrap; }
+
+.names-review .text-button.names-abandon { color: var(--doux); font-weight: 400; }
+
+.names-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 24px; background: var(--carte); border-bottom: 1px solid var(--trait); }
+.names-title { flex: 1 1 14rem; min-width: 0; }
+.names-title h1 { font-size: 15px; font-weight: 700; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.names-title p { font-size: 13px; color: var(--doux); }
+.names-review .button.names-ask { background: #ffb629; border-color: #ffb629; color: #2b1c00; font-weight: 650; }
+
+.names-body { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0; }
+/* Only the text frame scrolls: the switch, the legend and the banners stay. The
+   column itself scrolls only if banners leave the frame less than its minimum. */
+.names-reading { display: flex; flex-direction: column; overflow: auto; min-height: 0; padding: 18px 24px; }
+.names-reading > * { flex-shrink: 0; width: 100%; }
+.names-view, .names-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; max-width: 730px; margin: 0 auto 16px; }
+.names-review .names-banner { margin: 0 auto 16px; display: flex; padding: 10px 14px; border-radius: 10px; background: var(--survol); font-size: 14px; }
+.names-review .names-banner.ask { background: var(--ambre); color: var(--ambre-encre); }
+.names-review .names-banner.danger { background: var(--danger-doux); color: var(--danger); }
+.names-switch { display: inline-flex; background: var(--gris); border-radius: 10px; padding: 3px; }
+.names-switch button { border: 0; background: none; color: var(--doux); border-radius: 8px; padding: 7px 14px; font-weight: 600; }
+.names-switch button[aria-pressed="true"] { background: var(--actif); color: var(--encre); box-shadow: 0 1px 2px var(--ombre); }
+.names-review ul.names-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; font-size: 13px; color: var(--doux); }
+.names-key::before { content: ""; display: inline-block; width: 13px; height: 13px; border-radius: 3px; background: var(--fond, var(--gris)); box-shadow: inset 0 0 0 1px var(--ombre); margin-right: 6px; vertical-align: -2px; }
+.names-key.is-question::before { background: var(--ambre); }
+.names-key.is-oubli::before { background: none; box-shadow: none; border-bottom: 2px dotted var(--doux); border-radius: 0; }
+
+.of-personne { --fond: var(--f-personne); --fort: var(--t-personne); }
+.of-lieu { --fond: var(--f-lieu); --fort: var(--t-lieu); }
+.of-organisme { --fond: var(--f-organisme); --fort: var(--t-organisme); }
+.of-date { --fond: var(--f-date); --fort: var(--t-date); }
+.of-numero, .of-autre { --fond: var(--f-numero); --fort: var(--t-numero); }
+
+.names-reading > .names-text { flex: 0 1 auto; min-height: 12rem; overflow: auto; }
+.names-text { max-width: 730px; margin: 0 auto; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 36px 42px 90px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--police-document); font-size: 17px; font-size-adjust: .5; line-height: 1.85; }
+.names-text.provisional { user-select: none; border-style: dashed; }
+/* Off-screen pieces of a long document are not laid out. */
+.names-block { content-visibility: auto; contain-intrinsic-block-size: auto 600px; }
+.names-mark { border-radius: 4px; cursor: pointer; padding: 1px 0; }
+.names-mark:hover { box-shadow: 0 0 0 2px var(--cache-bord); }
+.names-mark.is-hidden { background: var(--fond); color: var(--fort); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; padding: 1px 3px; }
+.names-mark.is-question { background: var(--ambre); color: var(--ambre-encre); border: 1px dashed currentColor; padding: 0 3px; }
+.names-mark.is-question::after { content: "?"; font-weight: 700; font-size: .75em; vertical-align: super; line-height: 0; margin-left: 1px; }
+.names-mark.is-oubli { border-bottom: 2px dotted var(--doux); border-radius: 0; }
+.names-mark[data-here] { box-shadow: 0 0 0 3px var(--focus); }
+
+.names-side { display: flex; flex-direction: column; min-height: 0; background: var(--carte); border-left: 1px solid var(--trait); }
+.names-tabs { display: flex; padding: 0 10px; border-bottom: 1px solid var(--trait); }
+.names-tabs button { flex: 1; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--doux); padding: 14px 4px 11px; font-weight: 600; white-space: nowrap; }
+.names-tabs button[aria-selected="true"] { color: var(--encre); border-color: var(--accent); }
+.names-tabs button:focus-visible { outline-offset: -3px; }
+.names-count { font-variant-numeric: tabular-nums; font-weight: 500; }
+.names-count.ask { background: var(--ambre); color: var(--ambre-encre); border-radius: 20px; padding: 1px 8px; }
+.names-panel { flex: 1; overflow: auto; padding: 18px; min-height: 0; font-size: 14px; }
+.names-panel h2 { font-size: 14px; margin: 0 0 4px; color: var(--doux); font-weight: 650; }
+.names-panel summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.names-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 12px; }
+.names-review ul.names-cards { display: flex; flex-direction: column; gap: 9px; }
+.names-card { display: flex; flex-direction: column; gap: 7px; border: 1px solid var(--trait); border-radius: 12px; padding: 11px 13px; content-visibility: auto; contain-intrinsic-block-size: auto 130px; }
+.names-quote { border: 0; background: none; color: var(--doux); text-align: left; padding: 0; border-radius: 4px; }
+.names-quote:hover { color: var(--encre); }
+.names-quote mark { background: var(--ambre); color: var(--ambre-encre); border-radius: 3px; padding: 0 2px; }
+.names-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.names-review .names-card .button, .names-review .names-bubble .names-sorts .button { min-height: 30px; padding: 4px 11px; font-size: 13px; }
+.names-card.answered { flex-direction: row; align-items: center; gap: 9px; padding: 7px 13px; contain-intrinsic-block-size: auto 48px; }
+.names-card.answered.is-hidden { background: var(--cache); border-color: var(--cache-bord); }
+.names-card.answered.is-visible { border-color: var(--bord); }
+.names-card.here, .names-row.here, .names-chip.here { outline: 2px solid var(--accent); outline-offset: 1px; }
+.names-eye { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--doux); stroke-width: 1.8; stroke-linecap: round; }
+.is-hidden .names-eye { stroke: var(--lien); }
+.names-show { flex: 1; min-width: 0; border: 0; background: none; color: inherit; text-align: left; padding: 7px 4px; border-radius: 6px; overflow-wrap: anywhere; }
+.names-show:hover { background: var(--survol); }
+.names-show strong { color: var(--fort, inherit); }
+.names-show small { color: var(--doux); }
+.names-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--trait); content-visibility: auto; contain-intrinsic-block-size: auto 36px; }
+.names-group { margin-bottom: 20px; }
+.names-mine { background: var(--gris-2); border-radius: 10px; padding: 12px 12px 6px; margin-bottom: 20px; }
+.names-review input.names-search { width: 100%; padding: 9px 12px; margin-bottom: 16px; border: 1px solid var(--bord); border-radius: 9px; background: var(--champ); color: var(--encre); }
+.names-review ul.names-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.names-chip { border: 1px solid var(--bord); background: var(--champ); color: var(--encre); border-radius: 20px; padding: 5px 12px; }
+.names-chip:hover { border-color: var(--accent); background: var(--survol); }
+.names-sorts, .names-diagnostic[open] { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.names-diagnostic { margin-top: 24px; color: var(--doux); }
+.names-attach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600; }
+.names-attach select { max-width: 100%; }
+
+.names-bubble { position: fixed; z-index: 9; width: 310px; max-height: calc(100dvh - 24px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 15px; background: var(--champ); border: 1px solid var(--bord); border-radius: 13px; box-shadow: 0 12px 34px var(--ombre); font-size: 14px; }
+.names-bubble p { overflow-wrap: anywhere; }
+.names-arrow strong { color: var(--fort); }
+.names-note, .names-nature > span { color: var(--doux); }
+.names-nature { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.names-nature .names-sorts { flex-basis: 100%; }
+.names-steps { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--doux); }
+
+.names-toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 16px; max-width: min(36rem, 92vw); padding: 10px 12px 10px 18px; border-radius: 11px; background: light-dark(#1f2127, #454850); color: #fff; box-shadow: 0 8px 24px var(--ombre); font-size: 14px; }
+.names-toast button { border: 0; border-radius: 7px; padding: 6px 12px; background: #ffffff24; color: #fff; font-weight: 600; }
+
+@media (max-width: 1180px) {
+  .names-body { grid-template-columns: minmax(0, 1fr) 330px; }
+  .names-text { padding: 28px 28px 90px; }
+  .names-head { padding-inline: 16px; }
+  .names-reading { padding-inline: 16px; }
+}
+@media (max-width: 800px) {
+  .names-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 55%) minmax(0, 45%); }
+  .names-side { border-left: 0; border-top: 1px solid var(--trait); }
+}
+
+/* A choice being applied is seen at once on its card. */
+.names-card[data-working], .names-row[data-working] { opacity: .55; outline: 2px dashed var(--accent); outline-offset: 1px; }
+.names-bubble form { display: flex; flex-direction: column; gap: 8px; }
+.names-bubble label { display: flex; flex-direction: column; gap: 4px; }
+.names-bubble input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--bord); border-radius: 8px; background: var(--champ); color: var(--encre); font: inherit; }

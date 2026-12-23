@@ -1,27 +1,8 @@
 import { useState } from "react";
+import { foldedByDefault, sortCandidates, withAction } from "../review/rules";
 import type { NameAction, NameCandidate, NameEntry, NameMap } from "../types/workspace";
 
-/** Candidates the model flagged first, then close spellings, then bare capitals. */
-const rank: Record<NameCandidate["reason"], number> = {
-  model_person_not_admitted: 0, near_variant: 1, capitalized_unknown: 2,
-};
-
-/**
- * Shown at once: what the model saw as a person, and spellings close to an
- * admitted name. Folded behind a button, never filtered out: unknown capitalized
- * words, and a word the model saw as a person which is a common word and not a
- * given name ("procureur", "juge"). A given name which is also a common word
- * ("Rose") stays visible.
- */
-export function foldedByDefault(candidate: NameCandidate): boolean {
-  return candidate.reason === "capitalized_unknown"
-    || (candidate.reason === "model_person_not_admitted" && candidate.commonWord === true);
-}
-
-export function sortCandidates(candidates: NameCandidate[]): NameCandidate[] {
-  return [...candidates].sort((a, b) => rank[a.reason] - rank[b.reason]
-    || b.occurrences.length - a.occurrences.length || a.surface.localeCompare(b.surface));
-}
+export { foldedByDefault, sortCandidates };
 
 const roles = {
   given: ["prénom", "given name"], surname: ["nom", "surname"], ambivalent: ["prénom ou nom", "given name or surname"],
@@ -54,13 +35,7 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
   const label = (key: string) => byKey.get(key)?.original ?? key;
   const asking = names.names.filter(entry => entry.status === "ask");
   const bases = names.names.filter(entry => entry.attachedTo === undefined && !entry.added);
-  // One decision per name: a new one replaces the earlier one, which the native
-  // side would refuse to stack. A rejected name keeps no attachment to it.
-  const subject = (action: NameAction) => action.action === "attach" ? action.variant
-    : "key" in action ? action.key : undefined;
-  const decide = (action: NameAction) => onDecide([...actions.filter(earlier => subject(action) === undefined
-    || subject(earlier) !== subject(action)
-      && !(action.action === "not_a_name" && earlier.action === "attach" && earlier.base === action.key)), action]);
+  const decide = (action: NameAction) => onDecide(withAction(actions, action));
   /** The value a choice was taken on, as one of the lists still shows it. */
   const valueAt = (start: number) => [...names.replaced ?? [], ...names.kept ?? []]
     .find(value => value.occurrences.some(span => span.start === start))?.original;

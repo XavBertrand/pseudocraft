@@ -219,6 +219,11 @@ impl ModelPreferences {
         self.needs_nemo_llm() && self.nemo_llm == NemoLlm::Qwen34bInstruct2507
     }
 
+    /// Where this distribution keeps its settings.
+    pub(super) fn settings_directory() -> Result<std::path::PathBuf, Error> {
+        model_cache::directory(Self::SETTINGS)
+    }
+
     pub(super) fn read() -> Result<Self, Error> {
         Self::read_at(&model_cache::directory(Self::SETTINGS)?).map(Self::for_distribution)
     }

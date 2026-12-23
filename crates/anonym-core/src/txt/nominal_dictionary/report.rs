@@ -8,16 +8,21 @@ use super::{
         staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
     },
     admission::{Status, admit},
-    decisions::{Applied, Decision, KeyId, resolve},
+    correction,
+    decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
-    tokens, variants,
+    tokens, variants, wraps,
 };
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 /// Everything besides the report that shapes the output.
 #[derive(Clone, Serialize)]
@@ -70,10 +75,16 @@ pub struct PlanKey {
     /// "Is this a person's name here?" must be answered before export.
     pub question: bool,
     pub occurrences: Vec<ByteSpan>,
+    /// Where this word itself is written; an occurrence may be a whole compound.
+    #[serde(skip)]
+    pub parts: Vec<ByteSpan>,
     /// Which kinds of seed proposed the key.
     pub origins: Vec<&'static str>,
     pub common_word: bool,
     pub listed_given_name: bool,
+    /// What else the user may say this word is.
+    #[serde(skip)]
+    pub corrections: Vec<Recategory>,
     /// The key whose pseudonym this spelling shares.
     pub attached_to: Option<KeyId>,
     pub attached_automatically: bool,
@@ -100,19 +111,25 @@ pub struct NominalPlan {
     pub filtered: usize,
 }
 
-struct Computed {
-    policy: Policy,
+#[derive(Clone)]
+pub(super) struct Computed {
+    pub(super) policy: Policy,
     originals: BTreeMap<String, String>,
-    attached: BTreeMap<String, String>,
+    pub(super) attached: BTreeMap<String, String>,
     automatic_attachments: BTreeSet<String>,
     near: Vec<(String, String)>,
     origins: BTreeMap<String, BTreeSet<&'static str>>,
-    statuses: BTreeMap<String, Status>,
-    occurrences: Vec<Occurrence>,
+    pub(super) statuses: BTreeMap<String, Status>,
+    pub(super) occurrences: Vec<Occurrence>,
     roles: BTreeMap<String, Role>,
-    standard: DetectionReport,
+    pub(super) standard: DetectionReport,
     split: Vec<ByteSpan>,
-    candidates: Vec<Candidate>,
+    /// Keys now replaced as something else than a name, or only inside a
+    /// passage the user hid.
+    pub(super) relabeled: BTreeSet<String>,
+    /// Replaced ranges whose nature the user changed.
+    pub(super) corrected: Vec<ByteSpan>,
+    pub(super) candidates: Vec<Candidate>,
     filtered: usize,
 }
 
@@ -363,7 +380,117 @@ fn replace_kept(
     standard.entities.sort_by_key(Detection::span);
 }
 
-fn compute(
+fn review_row(span: ByteSpan) -> Detection {
+    Detection {
+        span,
+        category: Category::SensitiveData,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    }
+}
+
+/// Masks what a line break cut from a known name or town. What another rule
+/// already covers stays as that rule says.
+fn hide_cut_names(
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    masked: &[ByteSpan],
+) {
+    for &span in masked {
+        let covered = standard
+            .entities
+            .iter()
+            .chain(&standard.identifier_reviews)
+            .map(|d| d.span)
+            .chain(policy.slots.iter().map(|s| s.span))
+            .any(|s| s.start <= span.start && span.end <= s.end);
+        if covered {
+            continue;
+        }
+        standard.entities.retain(|d| !overlaps(d.span, span));
+        standard
+            .identifier_reviews
+            .retain(|d| !overlaps(d.span, span));
+        policy.slots.retain(|s| !overlaps(s.span, span));
+        policy.kept.retain(|k| !overlaps(k.0, span));
+        standard.entities.push(review_row(span));
+    }
+    standard.entities.sort_by_key(Detection::span);
+}
+
+/// The two halves of a word cut by a hyphen are one word: when one is
+/// replaced, the other never stays readable without a question. A replaced
+/// town, street or organization takes the whole word. Returns the questions.
+fn finish_cut_words(
+    text: &str,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    occurrences: &[Occurrence],
+    cuts: &[(ByteSpan, ByteSpan)],
+) -> Vec<ByteSpan> {
+    let mut asked = Vec::new();
+    for &(left, right) in cuts {
+        let covered = |half: ByteSpan| {
+            occurrences
+                .iter()
+                .flat_map(|o| &o.parts)
+                .map(|p| p.span)
+                .chain(policy.slots.iter().map(|s| s.span))
+                .chain(
+                    standard
+                        .entities
+                        .iter()
+                        .chain(&standard.identifier_reviews)
+                        .map(|d| d.span),
+                )
+                .any(|s| overlaps(s, half))
+        };
+        let (before, after) = (covered(left), covered(right));
+        if before == after {
+            continue;
+        }
+        let (hidden, clear) = if before { (left, right) } else { (right, left) };
+        let whole = |span: ByteSpan| ByteSpan {
+            start: span.start.min(clear.start),
+            end: span.end.max(clear.end),
+        };
+        if let Some(slot) = policy.slots.iter_mut().find(|s| {
+            overlaps(s.span, hidden)
+                && matches!(
+                    s.kind,
+                    ValueKind::Place
+                        | ValueKind::Department
+                        | ValueKind::Street
+                        | ValueKind::Organization
+                )
+        }) {
+            slot.span = whole(slot.span);
+            if slot.kind != ValueKind::Street {
+                // One word again, whether or not the hyphen is its own.
+                let written = &text[slot.span.start..slot.span.end];
+                let head = &text[slot.span.start..left.end];
+                let tail = &text[right.start..slot.span.end];
+                slot.key = if tail.chars().next().is_some_and(char::is_lowercase) {
+                    standard_policy::place_key(&format!("{head}{tail}"))
+                } else {
+                    standard_policy::place_key(written)
+                };
+            }
+            policy.kept.retain(|k| !overlaps(k.0, clear));
+            continue;
+        }
+        policy.kept.retain(|k| !overlaps(k.0, clear));
+        // Leaving it is the user's answer; no rule found it.
+        standard.keepable_remainders.insert(clear);
+        standard.identifier_reviews.push(review_row(clear));
+        asked.push(clear);
+    }
+    standard.identifier_reviews.sort_by_key(Detection::span);
+    asked
+}
+
+pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
     applied: &Applied,
@@ -374,6 +501,8 @@ fn compute(
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
     }
     let mut admission = admit(text, evidence, &applied.added)?;
+    // Before the user's answers, which apply to what a break made us ask.
+    let cut = wraps::apply(text, &mut admission.keys);
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {
@@ -392,7 +521,10 @@ fn compute(
     };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
     let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
-    let occurrences = find(text, &admission.keys, &protected)?;
+    let mut held = protected.clone();
+    held.extend(&applied.held);
+    held.extend(&cut.masked);
+    let occurrences = find(text, &admission.keys, &held)?;
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -430,6 +562,8 @@ fn compute(
     if policy.unmatched {
         return Err(TxtError::InvalidSpan);
     }
+    hide_cut_names(&mut standard, &mut policy, &cut.masked);
+    let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -487,6 +621,7 @@ fn compute(
         .iter()
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
+        .chain(cut.masked.iter().chain(&rest).copied())
         .collect();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)
@@ -583,6 +718,8 @@ fn compute(
         standard,
         policy,
         split: split.into_iter().collect(),
+        relabeled: BTreeSet::new(),
+        corrected: Vec::new(),
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
@@ -592,7 +729,7 @@ fn compute(
 }
 
 impl Computed {
-    fn pending(&self, occurrence: &Occurrence) -> bool {
+    pub(super) fn pending(&self, occurrence: &Occurrence) -> bool {
         !occurrence.proven_compound
             && occurrence
                 .parts
@@ -600,12 +737,15 @@ impl Computed {
                 .any(|p| self.statuses.get(&p.key) == Some(&Status::Ask))
     }
 
-    fn id(&self, key: &str) -> Option<KeyId> {
+    /// The keys a plan lists, in the order their ids follow.
+    fn listed(&self) -> impl Iterator<Item = &String> {
         self.statuses
             .keys()
-            .filter(|k| !k.chars().any(name_hyphen))
-            .position(|k| k == key)
-            .map(KeyId)
+            .filter(|k| !k.chars().any(name_hyphen) && !self.relabeled.contains(*k))
+    }
+
+    fn id(&self, key: &str) -> Option<KeyId> {
+        self.listed().position(|k| k == key).map(KeyId)
     }
 
     fn near_ids(&self) -> Vec<(KeyId, KeyId)> {
@@ -616,9 +756,7 @@ impl Computed {
     }
 
     fn keys(&self) -> Vec<PlanKey> {
-        self.statuses
-            .keys()
-            .filter(|k| !k.chars().any(name_hyphen))
+        self.listed()
             .map(|k| {
                 let holds = |o: &&Occurrence| o.parts.iter().any(|p| p.key == *k);
                 PlanKey {
@@ -641,9 +779,17 @@ impl Computed {
                         .filter(holds)
                         .map(|o| o.span)
                         .collect(),
+                    parts: self
+                        .occurrences
+                        .iter()
+                        .flat_map(|o| &o.parts)
+                        .filter(|p| p.key == *k)
+                        .map(|p| p.span)
+                        .collect(),
                     origins: self.origins.get(k).into_iter().flatten().copied().collect(),
                     common_word: super::lexicon::is_common_word(k),
                     listed_given_name: super::lexicon::female_share(k).is_some(),
+                    corrections: correction::of_name(self, k),
                     attached_to: self.attached.get(k).and_then(|root| self.id(root)),
                     attached_automatically: self.automatic_attachments.contains(k),
                 }
@@ -696,10 +842,16 @@ pub struct NamePlan {
     pub values: Vec<ValueSlot>,
     /// Model rows left in clear without a question, with the reason.
     pub kept_clear: Vec<(ByteSpan, super::clear::ClearReason)>,
+    /// What each value the user chose to keep in clear is.
+    pub user_kept: Vec<(ByteSpan, ValueKind)>,
     /// Occurrences the user had replaced by a neutral mask.
     pub masked: Vec<ByteSpan>,
     /// Distinct non-name values asked by this policy.
     pub value_questions: usize,
+    /// What else each replaced value may be said to be, by occurrence.
+    pub value_corrections: BTreeMap<ByteSpan, Vec<Recategory>>,
+    /// Replaced values the user recategorized: only undoing that shows them.
+    pub corrected: Vec<ByteSpan>,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -717,16 +869,98 @@ fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError>
     check_sealed(report)
 }
 
-/// The name plan alone, under `decisions`. It approves nothing, and export
-/// re-checks the session. `KeyId`s in decisions always refer to the plan
-/// without decisions; `revision` is that plan's too.
-pub fn inspect_names(
-    input: &[u8],
-    report: &DetectionReport,
-    decisions: &[Decision],
-) -> Result<NamePlan, TxtError> {
+/// The plan without decisions of one sealed report. A host may keep it while
+/// the review is open, so that each choice is computed once: it holds document
+/// text and stays in memory. An export never takes a kept one.
+pub struct NamesAnalysis {
+    input: [u8; 32],
+    seal: [u8; 32],
+    revision: [u8; 32],
+    computed: Computed,
+    plan: OnceLock<NamePlan>,
+}
+
+/// The review under some decisions, computed once.
+pub struct NamesState<'a> {
+    input: &'a [u8],
+    report: &'a DetectionReport,
+    decisions: &'a [Decision],
+    revision: [u8; 32],
+    computed: Cow<'a, Computed>,
+}
+
+pub fn analyze_names(input: &[u8], report: &DetectionReport) -> Result<NamesAnalysis, TxtError> {
     check_sealed(report)?;
-    let computed = decided(input, report, decisions)?.0;
+    let computed = compute(input, report, &Applied::default())?;
+    Ok(NamesAnalysis {
+        input: Sha256::digest(input).into(),
+        seal: export_state_seal(report)?,
+        revision: computed.revision(report)?,
+        computed,
+        plan: OnceLock::new(),
+    })
+}
+
+impl NamesAnalysis {
+    /// The plan without decisions: `KeyId`s of decisions refer to it.
+    pub fn base(&self, input: &[u8]) -> Result<&NamePlan, TxtError> {
+        if let Some(plan) = self.plan.get() {
+            return Ok(plan);
+        }
+        let plan = plan_of(input, &self.computed, self.revision)?;
+        Ok(self.plan.get_or_init(|| plan))
+    }
+
+    /// The review under `decisions`, refused when they belong to another plan,
+    /// or when the report is no longer the one analyzed.
+    pub fn under<'a>(
+        &'a self,
+        input: &'a [u8],
+        report: &'a DetectionReport,
+        decisions: &'a [Decision],
+    ) -> Result<NamesState<'a>, TxtError> {
+        check_sealed(report)?;
+        if export_state_seal(report)? != self.seal
+            || <[u8; 32]>::from(Sha256::digest(input)) != self.input
+        {
+            return Err(TxtError::StaleReport);
+        }
+        let (text, _) = decode(input)?;
+        let computed = if decisions.is_empty() {
+            Cow::Borrowed(&self.computed)
+        } else {
+            let keys = self.computed.keys();
+            let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+            let applied = resolve(decisions, self.revision, &names)?;
+            for &span in &applied.added {
+                span.slice(text)?;
+            }
+            Cow::Owned(
+                if applied.recategorized.is_empty() && applied.passages.is_empty() {
+                    compute(input, report, &applied)?
+                } else {
+                    // Corrections alone start from the plan already computed.
+                    let alone = decisions.iter().all(|d| {
+                        matches!(
+                            d.name,
+                            NameDecision::Recategorize { .. } | NameDecision::HidePassage { .. }
+                        )
+                    });
+                    correction::apply(input, report, &applied, alone.then_some(&self.computed))?
+                },
+            )
+        };
+        Ok(NamesState {
+            input,
+            report,
+            decisions,
+            revision: self.revision,
+            computed,
+        })
+    }
+}
+
+fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<NamePlan, TxtError> {
     let spans = |pending: bool| {
         computed
             .occurrences
@@ -735,18 +969,67 @@ pub fn inspect_names(
             .map(|o| o.span)
             .collect()
     };
+    let (text, _) = decode(input)?;
     Ok(NamePlan {
-        revision: compute(input, report, &Applied::default())?.revision(report)?,
+        revision,
         keys: computed.keys(),
+        value_corrections: correction::of_values(text, computed),
+        corrected: computed.corrected.clone(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
         automatic: spans(false),
         pending: spans(true),
         values: computed.policy.slots.clone(),
         kept_clear: computed.policy.kept.clone(),
+        user_kept: computed.policy.user_kept.clone(),
         masked: computed.policy.masked.clone(),
         value_questions: computed.policy.questions,
     })
+}
+
+impl NamesState<'_> {
+    pub fn plan(&self) -> Result<NamePlan, TxtError> {
+        plan_of(self.input, &self.computed, self.revision)
+    }
+
+    /// The non-name review: rows are cut around the accepted names, so the list
+    /// to answer depends on the decisions.
+    pub fn standard_review(
+        &self,
+        session: &TxtSession,
+    ) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+        session.check_inspection(self.report)?;
+        let mut standard = self.computed.standard.clone();
+        let review = session.prepare_review(self.input, &mut standard)?;
+        Ok((standard, review))
+    }
+
+    /// The base pseudonym each name key would get now. Nothing is bound.
+    pub fn pseudonyms(&self, session: &TxtSession) -> Result<BTreeMap<String, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        session.nominal_preview(text, &self.computed.staging(self.decisions))
+    }
+
+    /// The pseudonym each replaced value would get now.
+    pub fn values(&self, session: &TxtSession) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        session.value_preview(text, &self.computed.staging(self.decisions))
+    }
+}
+
+/// The name plan alone, under `decisions`. It approves nothing, and export
+/// re-checks the session. `KeyId`s in decisions always refer to the plan
+/// without decisions; `revision` is that plan's too.
+pub fn inspect_names(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<NamePlan, TxtError> {
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .plan()
 }
 
 /// The standard review of the inspection with no name plan: what a bench
@@ -763,8 +1046,7 @@ pub fn reference_review(
     Ok((standard, review))
 }
 
-/// The non-name review as it stands under the name `decisions`: rows are cut
-/// around the accepted names, so the list to answer depends on them.
+/// The non-name review as it stands under the name `decisions`.
 pub fn inspect_standard_review(
     session: &TxtSession,
     input: &[u8],
@@ -772,9 +1054,9 @@ pub fn inspect_standard_review(
     decisions: &[Decision],
 ) -> Result<(DetectionReport, ReviewPlan), TxtError> {
     check(session, report)?;
-    let mut standard = decided(input, report, decisions)?.0.standard;
-    let review = session.prepare_review(input, &mut standard)?;
-    Ok((standard, review))
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .standard_review(session)
 }
 
 /// The base pseudonym each name key would get now, for a preview. Nothing is
@@ -786,9 +1068,9 @@ pub fn preview_pseudonyms(
     decisions: &[Decision],
 ) -> Result<BTreeMap<String, String>, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let plan = decided(input, report, decisions)?.0.staging(decisions);
-    session.nominal_preview(text, &plan)
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .pseudonyms(session)
 }
 
 /// The pseudonym each replaced value would get now, for a preview.
@@ -799,26 +1081,9 @@ pub fn preview_values(
     decisions: &[Decision],
 ) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let plan = decided(input, report, decisions)?.0.staging(decisions);
-    session.value_preview(text, &plan)
-}
-
-/// The plan under `decisions`, refused when they belong to another plan.
-fn decided(
-    input: &[u8],
-    report: &DetectionReport,
-    decisions: &[Decision],
-) -> Result<(Computed, Applied), TxtError> {
-    let (text, _) = decode(input)?;
-    let base = compute(input, report, &Applied::default())?;
-    let keys = base.keys();
-    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-    let applied = resolve(decisions, base.revision(report)?, &names)?;
-    for &span in &applied.added {
-        span.slice(text)?;
-    }
-    Ok((compute(input, report, &applied)?, applied))
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .values(session)
 }
 
 /// Displays the plan and its obligations; nothing is approved.
@@ -865,83 +1130,100 @@ pub fn prepare_export(
     other: &[ReviewDecision],
 ) -> Result<DetectionReport, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let (computed, _) = decided(input, report, decisions)?;
-    if computed.occurrences.iter().any(|o| computed.pending(o)) {
-        return Err(TxtError::ReviewRequired);
-    }
-    let slot = |span| Detection {
-        span,
-        category: Category::Person,
-        confidence: Confidence(1.0),
-        source: DetectionSource::Nemo,
-        identity: None,
-    };
-    let mut staged = computed.standard.clone();
-    let mut source = staged.clone();
-    let normal_plan = session.prepare_review(input, &mut staged)?;
-    let replaced: Vec<Detection> = computed
-        .occurrences
-        .iter()
-        .map(|o| slot(o.span))
-        .chain(computed.policy.slots.iter().map(|s| Detection {
-            category: s.kind.category(),
-            ..slot(s.span)
-        }))
-        .collect();
-    for row in &replaced {
-        if staged
-            .entities
-            .iter()
-            .chain(&staged.identifier_reviews)
-            .any(|r| overlaps(r.span, row.span))
-        {
-            return Err(TxtError::UnmaskedCritical);
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .export(session, other)
+}
+
+impl NamesState<'_> {
+    /// Applies the standard decisions `other` and every existing guard, and
+    /// seals the result for `TxtSession::rewrite`. A host calls it on an
+    /// analysis it has just made from the sealed report, never on a kept one.
+    pub fn export(
+        &self,
+        session: &TxtSession,
+        other: &[ReviewDecision],
+    ) -> Result<DetectionReport, TxtError> {
+        session.check_inspection(self.report)?;
+        let (input, report, decisions) = (self.input, self.report, self.decisions);
+        let computed: &Computed = &self.computed;
+        let (text, _) = decode(input)?;
+        if computed.occurrences.iter().any(|o| computed.pending(o)) {
+            return Err(TxtError::ReviewRequired);
         }
-        source.entities.push(row.clone());
-    }
-    staged.entities.extend(replaced);
-    staged.entities.sort_by_key(Detection::span);
-    source.entities.sort_by_key(Detection::span);
-    staged.resolve_export_review(input, &normal_plan, other, &source)?;
-    // A temporal certificate is not an export-guard exemption.
-    for proof in report
-        .nemo_product_observations()
-        .iter()
-        .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
-    {
-        let span = ByteSpan {
-            start: proof.raw.start,
-            end: proof.raw.end,
+        let slot = |span| Detection {
+            span,
+            category: Category::Person,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
         };
-        // The certificate only covers dates left in clear: a birth date is
-        // replaced whatever it says.
-        if computed
-            .policy
-            .slots
+        let mut staged = computed.standard.clone();
+        let mut source = staged.clone();
+        let normal_plan = session.prepare_review(input, &mut staged)?;
+        let replaced: Vec<Detection> = computed
+            .occurrences
             .iter()
-            .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
-            || computed
-                .policy
-                .uncertified
+            .map(|o| slot(o.span))
+            .chain(computed.policy.slots.iter().map(|s| Detection {
+                category: s.kind.category(),
+                ..slot(s.span)
+            }))
+            .collect();
+        for row in &replaced {
+            if staged
+                .entities
                 .iter()
-                .any(|&s| overlaps(s, span))
-        {
-            continue;
+                .chain(&staged.identifier_reviews)
+                .any(|r| overlaps(r.span, row.span))
+            {
+                return Err(TxtError::UnmaskedCritical);
+            }
+            source.entities.push(row.clone());
         }
-        if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
-            || staged.entities.iter().any(|d| overlaps(span, d.span))
+        staged.entities.extend(replaced);
+        staged.entities.sort_by_key(Detection::span);
+        source.entities.sort_by_key(Detection::span);
+        staged.resolve_export_review(input, &normal_plan, other, &source)?;
+        // A temporal certificate is not an export-guard exemption.
+        for proof in report
+            .nemo_product_observations()
+            .iter()
+            .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
         {
-            return Err(TxtError::UnmaskedCritical);
+            let span = ByteSpan {
+                start: proof.raw.start,
+                end: proof.raw.end,
+            };
+            // The certificate only covers dates left in clear: a birth date is
+            // replaced whatever it says.
+            if computed
+                .policy
+                .slots
+                .iter()
+                .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
+                || computed
+                    .policy
+                    .uncertified
+                    .iter()
+                    .any(|&s| overlaps(s, span))
+            {
+                continue;
+            }
+            if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
+                || staged.entities.iter().any(|d| overlaps(span, d.span))
+            {
+                return Err(TxtError::UnmaskedCritical);
+            }
         }
+        let plan = computed.staging(decisions);
+        let state = staging_seal(&staged, &plan)?;
+        staged.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(plan),
+            state,
+        });
+        Ok(staged)
     }
-    let plan = computed.staging(decisions);
-    let state = staging_seal(&staged, &plan)?;
-    staged.lexical_staging = Some(ExportStaging::Nominal {
-        plan: std::sync::Arc::new(plan),
-        state,
-    });
-    Ok(staged)
 }
 
 #[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]

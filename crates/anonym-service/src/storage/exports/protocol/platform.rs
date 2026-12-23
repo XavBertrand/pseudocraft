@@ -10,12 +10,12 @@ use std::{
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::{Directory, acquire_lock, open_stage, publish};
+pub(super) use windows::{Directory, acquire_lock, check_replaceable, open_stage, publish};
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux;
 #[cfg(all(test, target_os = "linux"))]
-pub(super) use linux::{Directory, acquire_lock, open_stage, publish};
+pub(super) use linux::{Directory, acquire_lock, check_replaceable, open_stage, publish};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

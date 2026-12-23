@@ -1,0 +1,323 @@
+import { expect, test } from "vitest";
+import type { NameAction, ReviewDraft } from "../types/workspace";
+import { candidate, draft, name, question, rejectedName, spans } from "./fixtures";
+import { decisionsFor, reviewModel, type Gesture, type Snapshot, type Word } from "./model";
+
+const none: Snapshot = { actions: [], answers: [] };
+const at = (actions: NameAction[]): Snapshot => ({ actions, answers: [] });
+const model = (review: ReviewDraft, snapshot = none) => reviewModel(review, snapshot);
+const word = (review: ReviewDraft, text: string, snapshot = none) => {
+  const found = model(review, snapshot).words.filter(entry => entry.text === text);
+  expect(found, text).toHaveLength(1);
+  return found[0]!;
+};
+const offered = (entry: Word) => (["hide", "keep", "person", "place", "organization", "detach", "reopen"] as const)
+  .filter(kind => entry.actions[kind]);
+
+const text = "Martel et Rose écrivent à Zorvany depuis Belrive le 9 juin 2021, ref AB-44, courriel a@example.invalid, Lisières.";
+const email = spans(text, "a@example.invalid")[0]!;
+const review = draft(text, {
+  names: [name(text, "Martel"), name(text, "Rose", { status: "ask" })],
+  candidates: [candidate(text, "Zorvany")],
+  replaced: [
+    { kind: "place", original: "Belrive", replacement: "Valmont", occurrences: spans(text, "Belrive"), canKeep: true },
+    { kind: "street", original: "AB-44", replacement: "CD-55", occurrences: spans(text, "AB-44"), canKeep: false },
+  ],
+  kept: [{ original: "9 juin 2021", reason: "temporal", occurrences: spans(text, "9 juin 2021"), canReplace: true }],
+}, {
+  identifierReviews: [question(text, "Lisières")],
+  entities: [{ ...email, index: 0, category: "email", source: "rule", pseudonym: "b@courrier.invalid" }],
+});
+
+test("lists each source once, in reading order, with its state, category and preview", () => {
+  expect(model(review).words.map(({ text, state, category, replacement }) => [text, state, category, replacement])).toEqual([
+    ["Martel", "hidden", "personne", "Faux-Martel"],
+    ["Rose", "question", "personne", "Faux-Rose"],
+    ["Zorvany", "oubli", null, undefined],
+    ["Belrive", "hidden", "lieu", "Valmont"],
+    ["9 juin 2021", "visible", "date", undefined],
+    ["AB-44", "hidden", "lieu", "CD-55"],
+    ["a@example.invalid", "hidden", "autre", "b@courrier.invalid"],
+    ["Lisières", "question", "organisme", undefined],
+  ]);
+  // A possible miss never counts as a question.
+  expect(model(review).questions).toBe(2);
+});
+
+test.each([
+  ["Martel", ["keep"]],
+  ["Rose", ["hide", "keep"]],
+  ["Zorvany", ["person", "place", "organization"]],
+  ["Belrive", ["keep"]],
+  ["AB-44", []],
+  ["9 juin 2021", ["hide"]],
+  ["a@example.invalid", []],
+  ["Lisières", ["hide", "keep", "person", "place"]],
+])("offers for %s only what the native side accepts", (value, actions) => {
+  expect(offered(word(review, value))).toEqual(actions);
+  for (const kind of ["hide", "keep", "person", "place", "organization"] as const) {
+    if (!actions.includes(kind)) expect(model(review).apply(value, { kind })).toBeNull();
+  }
+});
+
+test.each<[string, Gesture["kind"], NameAction]>([
+  ["Martel", "keep", { action: "not_a_name", key: "martel" }],
+  ["Rose", "hide", { action: "is_name", key: "rose" }],
+  ["Rose", "keep", { action: "not_a_name", key: "rose" }],
+  ["Zorvany", "person", { action: "is_name", key: "zorvany" }],
+  ["Zorvany", "place", { action: "declare_place", ...spans(text, "Zorvany")[0]! }],
+  ["Zorvany", "organization", { action: "declare_organization", ...spans(text, "Zorvany")[0]! }],
+  ["Belrive", "keep", { action: "keep_value", ...spans(text, "Belrive")[0]! }],
+  ["9 juin 2021", "hide", { action: "replace_kept", ...spans(text, "9 juin 2021")[0]! }],
+])("%s, %s, is one name action", (value, kind, action) => {
+  expect(model(review).apply(value, { kind } as Gesture)).toEqual(at([action]));
+});
+
+test.each([
+  ["hide", { action: "separate" }],
+  ["keep", { action: "keep" }],
+  ["person", { action: "reclassify_identity", category: "person" }],
+  ["place", { action: "reclassify_identity", category: "location" }],
+] as const)("a standard question answers %s locally", (kind, decision) => {
+  const next = model(review).apply("Lisières", { kind })!;
+  expect(next.actions).toEqual([]);
+  expect(decisionsFor(review, next)).toEqual([decision]);
+});
+
+test("an answered question moves, shows its new category and can be reopened", () => {
+  const moved = model(review).apply("Lisières", { kind: "place" })!;
+  expect(word(review, "Lisières", moved)).toMatchObject({ state: "hidden", category: "lieu" });
+  // Back to its own category is the plain protective answer, not a reclassification.
+  const back = model(review, moved).apply("Lisières", { kind: "organization" })!;
+  expect(decisionsFor(review, back)).toEqual([{ action: "separate" }]);
+  const kept = model(review, moved).apply("Lisières", { kind: "keep" })!;
+  expect(word(review, "Lisières", kept).state).toBe("visible");
+  const reopened = model(review, kept).apply("Lisières", { kind: "reopen" })!;
+  expect(reopened).toEqual(none);
+});
+
+test("never offers to leave in clear what the export refuses", () => {
+  const only = draft(text, {}, { identifierReviews: [question(text, "AB-44",
+    { category: "iban", reason: "identifier", canKeepInClear: false, canReclassifyIdentity: false })] });
+  expect(offered(word(only, "AB-44"))).toEqual(["hide"]);
+  expect(decisionsFor(only, model(only).apply("AB-44", { kind: "hide" })!)).toEqual([{ action: "substitute" }]);
+});
+
+test("a choice made on a value is taken back by removing its action", () => {
+  const span = spans(text, "Belrive")[0]!;
+  const kept = draft(text, { kept: [{ original: "Belrive", reason: "user_kept", occurrences: [span], canReplace: false }] });
+  const chosen = at([{ action: "keep_value", ...span }]);
+  expect(model(kept, chosen).apply("Belrive", { kind: "hide" })).toEqual(none);
+
+  const date = spans(text, "9 juin 2021");
+  const forced = draft(text, { replaced: [{ kind: "date", original: "9 juin 2021", replacement: "3 juin 2021",
+    occurrences: date, canKeep: true }] });
+  expect(model(forced, at([{ action: "replace_kept", ...date[0]! }])).apply("9 juin 2021", { kind: "keep" })).toEqual(none);
+
+  // A code which only follows a kept place has no choice of its own.
+  const code = draft(text, { kept: [{ original: "44", reason: "user_kept", occurrences: spans(text, "44"), canReplace: false }] });
+  expect(offered(word(code, "44", chosen))).toEqual([]);
+});
+
+test("each word of a compound name has its own positions", () => {
+  const source = "Élise Martel signe. Martel confirme.";
+  const whole = [spans(source, "Élise Martel")[0]!, spans(source, "Martel")[1]!];
+  const compound = draft(source, { names: [
+    name(source, "Élise", { occurrences: [whole[0]!] }), name(source, "Martel", { occurrences: whole }),
+  ] });
+  expect(model(compound).words.map(entry => [entry.text, entry.occurrences.map(({ from, to }) => source.slice(from, to))]))
+    .toEqual([["Élise", ["Élise"]], ["Martel", ["Martel", "Martel"]]]);
+});
+
+test("a value kept by the user keeps its category", () => {
+  const kept = draft(text, { kept: [{ original: "Belrive", reason: "user_kept", kind: "place",
+    occurrences: spans(text, "Belrive"), canReplace: false }] });
+  expect(word(kept, "Belrive")).toMatchObject({ state: "visible", category: "lieu" });
+});
+
+test("a masked value is one word with its standard row, and its mask is not invented", () => {
+  const span = spans(text, "Zorvany")[0]!;
+  const masked = draft(text, { replaced: [{ kind: "masked", original: "Zorvany", replacement: "",
+    occurrences: [span], canKeep: false }] },
+  { entities: [{ ...span, index: 0, category: "sensitive_data", source: "nemo" }] });
+  const entry = word(masked, "Zorvany", at([{ action: "replace_kept", ...span }]));
+  expect(entry).toMatchObject({ state: "hidden", category: "autre", replacement: undefined });
+  expect(entry.occurrences).toHaveLength(1);
+  expect(entry.actions.keep).toBe(true);
+});
+
+test("one word found by several sources keeps every occurrence and question", () => {
+  const source = "Orvane. Orvane, Orvane et Orvane.";
+  const [first, second, third, fourth] = spans(source, "Orvane");
+  const merged = draft(source, {
+    candidates: [candidate(source, "Orvane", { occurrences: [third!] }),
+      candidate(source, "Orvane", { reason: "capitalized_unknown", occurrences: [fourth!] })],
+    questionGroups: [[0, 1]],
+  }, { identifierReviews: [question(source, "Orvane"), question(source, "Orvane", {}, 1)] });
+  const entry = word(merged, "Orvane");
+  expect(entry.state).toBe("question");
+  expect(entry.occurrences.map(({ start, state }) => [start, state])).toEqual([
+    [first!.start, "question"], [second!.start, "question"], [third!.start, "oubli"], [fourth!.start, "oubli"]]);
+  expect(model(merged).questions).toBe(1);
+  // One answer covers both questions; the possible miss stays one.
+  const hidden = model(merged).apply("Orvane", { kind: "hide" })!;
+  expect(decisionsFor(merged, hidden)).toEqual([{ action: "separate" }, { action: "separate" }]);
+  expect(word(merged, "Orvane", hidden).state).toBe("oubli");
+  // Naming it an organization covers the questions and the miss in one step.
+  const declared = model(merged).apply("Orvane", { kind: "organization" });
+  expect(declared!.actions).toEqual([{ action: "declare_organization", ...third! }]);
+  expect(decisionsFor(merged, declared!)).toEqual([{ action: "separate" }, { action: "separate" }]);
+});
+
+test("keeps one decision per name and drops attachments to a rejected name", () => {
+  const source = "Montreval, Montrevall et Montrevalle.";
+  const family = draft(source, {
+    names: [name(source, "Montreval")],
+    candidates: [candidate(source, "Montrevall", { reason: "near_variant", near: "montreval" }),
+      candidate(source, "Montrevalle", { reason: "capitalized_unknown" })],
+  });
+  expect(word(family, "Montrevall").near).toBe("Montreval");
+  expect(word(family, "Montrevall").actions.attach).toEqual([{ key: "montreval", original: "Montreval" }]);
+  const attached = model(family).apply("Montrevall", { kind: "attach", base: "montreval" })!;
+  expect(attached.actions).toEqual([{ action: "attach", variant: "montrevall", base: "montreval" }]);
+  expect(model(family, attached).apply("Montrevall", { kind: "person" })!.actions)
+    .toEqual([{ action: "is_name", key: "montrevall" }]);
+  expect(model(family, attached).apply("Montreval", { kind: "keep" })!.actions)
+    .toEqual([{ action: "not_a_name", key: "montreval" }]);
+  expect(model(family).apply("Montrevall", { kind: "attach", base: "unknown" })).toBeNull();
+});
+
+test("a spelling admitted as a name stays hidden and only gains the resemblance", () => {
+  const source = "Montreval et Montrevall.";
+  const near = draft(source, {
+    names: [name(source, "Montreval"), name(source, "Montrevall", { attachedTo: "montreval" })],
+    candidates: [candidate(source, "Montrevall", { reason: "near_variant", near: "montreval" })],
+  });
+  expect(word(near, "Montrevall")).toMatchObject({ state: "hidden", near: "Montreval", attachedTo: "Montreval" });
+  expect(model(near).apply("Montrevall", { kind: "detach" })!.actions)
+    .toEqual([{ action: "detach", key: "montrevall" }]);
+});
+
+test("a rejected name stays reachable even when the native lists drop it", () => {
+  const rejected = at([{ action: "not_a_name", key: "rose" }]);
+  const gone = draft(text, { rejected: [rejectedName(text, "Rose")] });
+  expect(word(gone, "Rose", rejected)).toMatchObject({ state: "visible" });
+  expect(word(gone, "Rose", rejected).occurrences.map(({ start, end }) => ({ start, end }))).toEqual(spans(text, "Rose"));
+  expect(model(gone, rejected).apply("Rose", { kind: "hide" })!.actions).toEqual([{ action: "is_name", key: "rose" }]);
+  expect(model(gone, rejected).apply("Rose", { kind: "reopen" })).toEqual(none);
+  // Listed again as a candidate, it is the user's choice, not a possible miss.
+  const listed = draft(text, { candidates: [candidate(text, "Rose")], rejected: [rejectedName(text, "Rose")] });
+  expect(word(listed, "Rose", rejected).state).toBe("visible");
+  expect(model(listed, rejected).words).toHaveLength(1);
+});
+
+test("a name the user added is removed by dropping its addition", () => {
+  const span = spans(text, "Zorvany")[0]!;
+  const added = draft(text, { names: [name(text, "Zorvany", { added: true })] });
+  expect(model(added, at([{ action: "add_name", ...span }])).apply("Zorvany", { kind: "keep" })).toEqual(none);
+});
+
+test("a candidate the native side cannot decide as a name is added instead, or not at all", () => {
+  const span = spans(text, "Zorvany")[0]!;
+  const addable = draft(text, { candidates: [candidate(text, "Zorvany", { attach: false, add: span })] });
+  expect(model(addable).apply("Zorvany", { kind: "person" })!.actions).toEqual([{ action: "add_name", ...span }]);
+  const refused = draft(text, { candidates: [candidate(text, "Zorvany", { attach: false })] });
+  expect(word(refused, "Zorvany").actions.person).toBe(false);
+});
+
+test("folds the unknown capitalized words the current screen folds", () => {
+  const quiet = draft(text, { candidates: [candidate(text, "Zorvany", { reason: "capitalized_unknown" })] });
+  expect(word(quiet, "Zorvany").folded).toBe(true);
+  expect(word(review, "Zorvany").folded).toBe(false);
+});
+
+test("links a question to a saved identity", () => {
+  const identity = { id: 7, original: "Lisières SA", pseudonym: "Brumes SA", saved: true, compatible: true };
+  const linked = draft(text, {}, { identifierReviews: [question(text, "Lisières",
+    { candidates: [{ ...identity, id: 3, compatible: false }, identity] })] });
+  expect(word(linked, "Lisières").actions.links).toEqual([identity]);
+  const next = model(linked).apply("Lisières", { kind: "link", candidate: 7 })!;
+  expect(decisionsFor(linked, next)).toEqual([{ action: "link", candidate: 1 }]);
+  expect(model(linked).apply("Lisières", { kind: "link", candidate: 3 })).toBeNull();
+});
+
+test("hides every open question in one step and leaves possible misses alone", () => {
+  const next = model(review).hideAll()!;
+  expect(next.actions).toEqual([{ action: "is_name", key: "rose" }]);
+  expect(decisionsFor(review, next)).toEqual([{ action: "separate" }]);
+  expect(model(review, next).words.find(entry => entry.text === "Zorvany")!.state).toBe("oubli");
+  expect(model(draft(text)).hideAll()).toBeNull();
+});
+
+test("converts UTF-8 ranges past accents, emoji, ligatures, no-break spaces and CRLF", () => {
+  const source = "Été 🧑‍⚖️ : Maître Lœuillet,\r\n12\u00a0rue des Œillets\r\nà Évry\u202f; Zoë Lœuillet.";
+  const values = ["Lœuillet", "12\u00a0rue des Œillets", "Évry", "Zoë"];
+  const tricky = draft(source, {
+    names: [name(source, "Lœuillet"), name(source, "Zoë")],
+    replaced: [
+      { kind: "street", original: values[1]!, replacement: "x", occurrences: spans(source, values[1]!), canKeep: false },
+      { kind: "place", original: "Évry", replacement: "y", occurrences: spans(source, "Évry"), canKeep: true },
+    ],
+  });
+  const words = model(tricky).words;
+  expect(words.map(entry => entry.text)).toEqual(values);
+  for (const entry of words) {
+    for (const { from, to } of entry.occurrences) expect(source.slice(from, to)).toBe(entry.text);
+  }
+  expect(words[0]!.occurrences).toHaveLength(2);
+  // Actions are sent with the native byte offsets, not the string indices.
+  const evry = words[2]!.occurrences[0]!;
+  expect(evry.start).toBeGreaterThan(evry.from);
+  expect(model(tricky).apply("Évry", { kind: "keep" })!.actions)
+    .toEqual([{ action: "keep_value", start: evry.start, end: evry.end }]);
+});
+
+test("refuses a range which falls inside a character", () => {
+  const broken = draft("Œil", { names: [name("Œil", "Œil", { parts: [{ start: 1, end: 4 }] })] });
+  expect(() => model(broken)).toThrow(RangeError);
+});
+
+test("hiding the rest of a word keeps the identity already chosen", () => {
+  const source = "Orvane puis Orvane.";
+  const identity = { id: 1, original: "Orvane SA", pseudonym: "Brumes SA", saved: true, compatible: true };
+  const twice = draft(source, {}, { identifierReviews: [question(source, "Orvane", { candidates: [identity] }),
+    question(source, "Orvane", { candidates: [identity] }, 1)] });
+  const one: Snapshot = { actions: [], answers: [{ ...spans(source, "Orvane")[0]!, category: "organization",
+    decision: { action: "link", candidate: 0 }, linked: identity }] };
+  const next = model(twice, one).apply("Orvane", { kind: "hide" })!;
+  expect(decisionsFor(twice, next)).toEqual([{ action: "link", candidate: 0 }, { action: "separate" }]);
+});
+
+test("an answered name can be asked again, and a rejected one does not appear twice", () => {
+  const answered = draft(text, { names: [name(text, "Rose")] });
+  const yes = at([{ action: "is_name", key: "rose" }]);
+  expect(model(answered, yes).apply("Rose", { kind: "reopen" })).toEqual(none);
+  // Covered by another row, the rejected name comes without a position of its own.
+  const street = draft(text, { replaced: [{ kind: "street", original: "Rose", replacement: "x",
+    occurrences: spans(text, "Rose"), canKeep: false }], rejected: [{ key: "rose", original: "Rose", occurrences: [] }] });
+  expect(model(street, at([{ action: "not_a_name", key: "rose" }])).words.map(entry => entry.text)).toEqual(["Rose"]);
+});
+
+test("shows a name rejected and then added again as hidden", () => {
+  const text = "Zorvane arrive. Zorvane repart.";
+  const entry = name(text, "Zorvane", { added: true });
+  const actions: NameAction[] = [{ action: "not_a_name", key: entry.key },
+    { action: "add_name", start: 0, end: 7 }];
+  // Every place is covered by the added name: the rejection has no position left.
+  const model = reviewModel(draft(text, { names: [entry],
+    rejected: [{ key: entry.key, original: "Zorvane", occurrences: [] }] }), { actions, answers: [] });
+  const [word] = model.words;
+  expect(word).toMatchObject({ state: "hidden", replacement: "Faux-Zorvane" });
+  expect(word!.occurrences.map(at => at.state)).toEqual(["hidden", "hidden"]);
+  expect(word!.actions).toMatchObject({ keep: true, hide: false, reopen: false });
+  expect(model.apply(word!.id, { kind: "keep" })!.actions).toEqual([actions[0]]);
+});
+
+test("does not let a source without position hide an open question", () => {
+  const text = "Solvaret signe.";
+  const model = reviewModel(draft(text, { rejected: [{ key: "solvaret", original: "Solvaret", occurrences: [] }] },
+    { identifierReviews: [question(text, "Solvaret")] }),
+  { actions: [{ action: "not_a_name", key: "solvaret" }], answers: [] });
+  expect(model.words[0]).toMatchObject({ state: "question" });
+  expect(model.words[0]!.actions.reopen).toBe(true);
+});

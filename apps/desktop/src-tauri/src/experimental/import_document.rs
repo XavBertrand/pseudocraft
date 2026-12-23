@@ -256,7 +256,7 @@ fn open_review(
     if state.model_preferences().uses_names()
         && !matches!(&loaded, document::Loaded::Review(input) if input.is_txt())
     {
-        return Err(Error::NemoAnalysisIncomplete);
+        return Err(Error::PdfNamesUnsupported);
     }
     match loaded {
         document::Loaded::Review(input) => {
@@ -435,5 +435,13 @@ mod tests {
         assert_eq!(cancel(&state, &selection, job.id), Ok(false));
         assert_eq!(next.finish(), Ok(()));
         assert!(state.import_job.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_pdf_refusal_of_the_names_route_has_its_own_code() {
+        assert_eq!(
+            serde_json::to_string(&Error::PdfNamesUnsupported).unwrap(),
+            r#""pdf_names_unsupported""#
+        );
     }
 }

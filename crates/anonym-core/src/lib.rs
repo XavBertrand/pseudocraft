@@ -60,6 +60,9 @@ pub struct DeanonymizeSegment {
     pub text: String,
     pub is_restored: bool,
     pub original_pseudonym: Option<String>,
+    /// What the restored value is, when the dictionary knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<txt::Category>,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -250,6 +253,7 @@ fn restore(input: &str, dictionary: &BTreeMap<String, String>) -> DeanonymizeRes
                 text: original.clone(),
                 is_restored: true,
                 original_pseudonym: Some(pseudonym.clone()),
+                category: None,
             });
             restored_count += 1;
             cursor += pseudonym.len();
@@ -275,6 +279,7 @@ fn push_literal(segments: &mut Vec<DeanonymizeSegment>, value: &str) {
             text: value.to_owned(),
             is_restored: false,
             original_pseudonym: None,
+            category: None,
         });
     }
 }

@@ -58,7 +58,7 @@ function backend(): CaseBackend {
     verify: vi.fn().mockResolvedValue(undefined),
     reveal: vi.fn().mockResolvedValue(undefined),
     copyFile: vi.fn().mockResolvedValue(undefined),
-    restore: vi.fn(async (_, __, value) => result(value)),
+    restore: vi.fn(async (_, value) => result(value)),
     copyText: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -67,8 +67,10 @@ function button(name: string | RegExp) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
 
-function goTo(name: "Pseudonymiser" | "Documents" | "Restaurer une réponse") {
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Parcours du dossier" })).getByRole("button", { name }));
+// The case page holds the new document and the history; restoring is one step away.
+function goTo(page: "dossier" | "restauration") {
+  const target = screen.queryByRole("button", { name: page === "dossier" ? "Retour au dossier" : "Retrouver les vrais noms" });
+  if (target) fireEvent.click(target);
 }
 
 function renderBackend(cases: CaseBackend) {
@@ -87,7 +89,7 @@ async function openDecisions() {
 }
 
 async function approveByPicker() {
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   await screen.findByRole("main", { name: "Vérifier le document" });
   fireEvent.click(button("Aperçu avant export"));
   await screen.findByRole("heading", { name: "Aperçu avant export" });
@@ -114,8 +116,8 @@ describe("persistent TXT desktop workspace", () => {
       historicalEdits: { excluded: [0], added: [], separated: [], mapping: [], decisions: [] },
     } satisfies CaseReview);
     await openFirst(service);
-    goTo("Documents");
-    expect(screen.getByText(/Mappings non modifiables : la revue de cet ancien export n’a pas été conservée/)).toBeTruthy();
+    goTo("dossier");
+    expect(screen.getByText(/Correction impossible : la revue de cette copie n’a pas été conservée/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Modifier les mappings" }));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.reopenMappings).toHaveBeenCalledWith(selection, published.id);
@@ -186,11 +188,11 @@ describe("persistent TXT desktop workspace", () => {
       notices: ["rotation_uncertain"], lines: [{ text: "Texte synthétique", bounds: [0, 0, 1, 1] }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     expect(review.getByRole("tab", { name: "Comparaison", selected: true })).toBeTruthy();
     expect(review.queryByRole("checkbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Glisser un fichier TXT/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Choisir un document/ })).toBeNull();
     fireEvent.click(review.getByRole("button", { name: "Pseudonymiser le document" }));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.approveOcrReview).toHaveBeenCalledExactlyOnceWith(selection, 95, []);
@@ -209,7 +211,7 @@ describe("persistent TXT desktop workspace", () => {
       ...page, page: 1, pageVersion: 2, coverage: "not_processed" as const, image: "", lines: [],
     }) : page);
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = () => review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     fireEvent.change(editor(), { target: { value: "Texte corrigé" } });
@@ -254,7 +256,7 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.exportFile).mockResolvedValueOnce(null).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\scan-synthetique.anon.pdf", format: "pdf" });
     await openFirst(service);
     const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
     expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
@@ -331,7 +333,7 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText("Import annulé.");
     expect(service.pickDocument).toHaveBeenCalledTimes(2);
     expect(service.pickDocument).toHaveBeenLastCalledWith(selection);
-    expect(screen.getByRole("heading", { name: "Pseudonymiser un document" })).toBeTruthy();
+    expect(button(/Choisir un document/)).toBeTruthy();
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
   });
 
@@ -342,22 +344,23 @@ describe("persistent TXT desktop workspace", () => {
     service.closeOcrPreview = vi.fn().mockResolvedValue(undefined);
     await openFirst(service);
 
-    goTo("Restaurer une réponse");
-    const restore = screen.getByRole("region", { name: "Restaurer une réponse IA" });
+    goTo("restauration");
+    const restore = screen.getByRole("region", { name: "Retrouver les vrais noms" });
     fireEvent.change(within(restore).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Brouillon M6" } });
-    goTo("Pseudonymiser");
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    goTo("dossier");
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("region", { name: "Vérifier le texte du document" });
-    const nav = within(screen.getByRole("navigation", { name: "Parcours du dossier" }));
-    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(true);
-    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Restaurer une réponse" }).disabled).toBe(true);
+    // Neither the history, the restoration nor the settings can be reached meanwhile.
+    expect(screen.queryByRole("button", { name: "Retrouver les vrais noms" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Documents prêts" })).toBeNull();
+    expect(button("Réglages").disabled).toBe(true);
     expect(service.exportFile).not.toHaveBeenCalled();
 
     fireEvent.click(button("Fermer la vérification"));
-    await waitFor(() => expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(false));
-    goTo("Documents");
+    await waitFor(() => expect(button("Réglages").disabled).toBe(false));
+    goTo("dossier");
     expect(screen.getByText(published.sourceName)).toBeTruthy();
-    goTo("Restaurer une réponse");
+    goTo("restauration");
     expect(within(restore).getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" }).value).toBe("Brouillon M6");
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection, 2);
   });
@@ -371,7 +374,7 @@ describe("persistent TXT desktop workspace", () => {
     }));
     await openFirst(service);
     const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
     const editor = within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     fireEvent.change(editor, { target: { value: "Texte corrigé, à ne pas perdre" } });
@@ -405,7 +408,7 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     await openFirst(service);
     const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
@@ -441,7 +444,7 @@ describe("persistent TXT desktop workspace", () => {
         ? { applied: 90, status: "automatic" } : { applied: rotation, status: "manual" },
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
     expect(within(review).getByText(/Vérifiez le sens de lecture/)).toBeTruthy();
     expect(within(review).getByText(/ordre des colonnes/)).toBeTruthy();
@@ -486,7 +489,7 @@ describe("persistent TXT desktop workspace", () => {
         ] },
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
@@ -517,7 +520,7 @@ describe("persistent TXT desktop workspace", () => {
         issues: ["textCrossesCells", "unverifiedBorders"], previewOcrCells: 1 },
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Projection originale");
     fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
@@ -541,7 +544,7 @@ describe("persistent TXT desktop workspace", () => {
       tableHints: [0, 1, 2].map((line) => ({ method: "vector", rows: [[line]] })),
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Alpha\nBêta\nGamma");
     fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
@@ -564,7 +567,7 @@ describe("persistent TXT desktop workspace", () => {
       ],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     editor.setSelectionRange("Imprimé intact\n".length, "Imprimé intact\nLecture douteuse".length);
@@ -586,7 +589,7 @@ describe("persistent TXT desktop workspace", () => {
       image: "AA==", lines: [], coverage: "not_processed", notices: [notice],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     expect(review.getByText(/La lecture automatique a atteint sa limite/)).toBeTruthy();
     expect(review.queryByText(/Aucun texte exploitable/)).toBeNull();
@@ -605,7 +608,7 @@ describe("persistent TXT desktop workspace", () => {
       coverage: "needs_review", notices: ["ocr_execution_failed", "ocr_partial_result"],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     expect(review.getByText(/La lecture automatique a échoué/)).toBeTruthy();
     expect(review.getByText(/ne couvre qu’une partie de la page/)).toBeTruthy();
@@ -633,7 +636,7 @@ describe("persistent TXT desktop workspace", () => {
       image: "AA==", lines: [{ text: "Texte natif exemple", bounds: [0, 0, 1, 1] }],
     });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
     expect(within(review).getByText(/L’original ne peut pas être affiché/)).toBeTruthy();
     expect(within(review).queryByRole("img")).toBeNull();
@@ -661,8 +664,8 @@ describe("persistent TXT desktop workspace", () => {
       state: "idle", ocr: { state: "failed", error: "ocr_model_download" },
     });
     await openFirst(service);
-    expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    expect(button(/Choisir un document/).disabled).toBe(false);
+    fireEvent.click(button(/Choisir un document/));
     expect(await screen.findByRole("main", { name: "Vérifier le document" })).toBeTruthy();
     expect(service.downloadModels).not.toHaveBeenCalled();
   });
@@ -684,9 +687,9 @@ describe("persistent TXT desktop workspace", () => {
     let fail!: (error: unknown) => void;
     vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     act(() => progress({ selection, importId: 7, stage: "ocr" }));
-    const cancel = await screen.findByRole("button", { name: "Annuler l’import" });
+    const cancel = await screen.findByRole("button", { name: "Annuler" });
     fireEvent.click(cancel);
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 7));
     act(() => fail("import_cancelled"));
@@ -718,7 +721,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(button(second.name).disabled).toBe(false);
     fireEvent.click(button(first.name));
     await screen.findByRole("heading", { name: first.name });
-    expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
+    expect(button(/Choisir un document/).disabled).toBe(false);
     fireEvent.click(button("Gérer les modèles locaux"));
     fireEvent.click(button("Télécharger GLiNER"));
     await waitFor(() => expect(service.downloadModels).toHaveBeenCalledWith("gliner"));
@@ -766,12 +769,28 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Copier le fichier"));
     await screen.findByText("Fichier TXT copié dans le presse-papiers.");
     expect(service.copyFile).toHaveBeenCalledWith(selection, published.id);
-    goTo("Restaurer une réponse");
+    goTo("restauration");
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
     await within(screen.getByRole("region", { name: "Texte restauré" })).findByText("Léo");
     fireEvent.click(button("Copier le résultat"));
     await screen.findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: null }, "Léo");
+    expect(service.copyText).toHaveBeenCalledWith(selection, "Léo");
+  });
+
+  it("offers to correct a names copy right after saving it", async () => {
+    const service = backend();
+    const saved = { ...published, canEditMappings: true, namesReview: true } as DocumentRecord;
+    vi.mocked(service.exportFile).mockResolvedValue(saved);
+    service.reopenMappings = vi.fn().mockRejectedValueOnce("source_changed")
+      .mockResolvedValue({ ...draft, token: "again" } satisfies CaseReview);
+    await openFirst(service);
+    await approveByPicker();
+    fireEvent.click(button("Exporter le TXT"));
+    await screen.findByText("Fichier TXT exporté.");
+    fireEvent.click(button("Corriger"));
+    await screen.findByText(/Le document d’origine a été modifié, déplacé ou supprimé/);
+    expect(service.reopenMappings).toHaveBeenCalledWith(selection, saved.id);
+    expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
   });
 
   it("automatically advances through every identifier explicitly flagged for review", async () => {
@@ -791,7 +810,7 @@ describe("persistent TXT desktop workspace", () => {
       ],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await openDecisions();
     await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
     const approve = button("Aperçu avant export");
@@ -826,7 +845,7 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult(ocrDraft));
     vi.mocked(service.exportFile).mockResolvedValueOnce(null).mockResolvedValueOnce({ ...published, outputFormat: "md" });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const direct = await screen.findByRole<HTMLButtonElement>("button", { name: "Exporter en Markdown" });
     expect(screen.getByText("0 décisions restantes")).toBeTruthy();
     fireEvent.click(direct);
@@ -859,7 +878,7 @@ describe("persistent TXT desktop workspace", () => {
     }));
     vi.mocked(service.approve).mockResolvedValueOnce({ conflict: { start: 8, end: 14 }, issue: "identity" });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await openDecisions();
     const choose = await screen.findByRole("button", { name: /Associer à Anne Petit/ });
     expect(screen.getByText("2 décisions restantes")).toBeTruthy();
@@ -896,7 +915,7 @@ describe("persistent TXT desktop workspace", () => {
       identifierReviews: [{ start: 0, end: 8, category: "person", reason: "ambiguous_identity", candidates: [] }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const preview = await screen.findByRole<HTMLButtonElement>("button", { name: "Aperçu avant export" });
     expect(preview.disabled).toBe(false);
     fireEvent.click(preview);
@@ -921,7 +940,7 @@ describe("persistent TXT desktop workspace", () => {
       })),
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await openDecisions();
     await screen.findByText("Ce choix s’applique aux 2 occurrences de cet identifiant.");
     const approve = button("Aperçu avant export");
@@ -946,7 +965,7 @@ describe("persistent TXT desktop workspace", () => {
       ...draft, text, entities: [{ index: 0, ...span, source: "rule", pseudonym: "ancienne proposition" }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
     const address = await map.findByText(exact);
     expect(address.closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("active");
@@ -993,7 +1012,7 @@ describe("persistent TXT desktop workspace", () => {
       ] }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
     const first = await map.findByRole("button", { name: /^Alix Derval\s*Auto/ });
     await waitFor(() => expect(first.closest(".identity-map-group")?.getAttribute("data-export-state")).toBe("active"));
@@ -1037,7 +1056,7 @@ describe("persistent TXT desktop workspace", () => {
       ], identifierReviews: [{ ...bank, reason: "identifier", candidates: [] }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
     await map.findByText("avenue Fictive");
     const direct = button("Exporter le TXT");
@@ -1076,7 +1095,7 @@ describe("persistent TXT desktop workspace", () => {
       }),
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await openDecisions();
     const review = within(await screen.findByRole("region", { name: "À qui appartient ce passage ?" }));
     expect(review.getAllByText("Petit", { selector: "mark" })[0]).toBeTruthy();
@@ -1123,7 +1142,7 @@ describe("persistent TXT desktop workspace", () => {
       ],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await openDecisions();
     await screen.findByRole("heading", { name: "À qui appartient ce passage ?" });
     expect(screen.getByText("4 décisions restantes")).toBeTruthy();
@@ -1161,7 +1180,7 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     vi.mocked(service.approve).mockResolvedValueOnce({ conflict: { start: 15, end: 21 }, issue: "identity" });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("main", { name: "Vérifier le document" });
     const preview = screen.getByLabelText("Texte original du document");
     const range = document.createRange();
@@ -1192,7 +1211,7 @@ describe("persistent TXT desktop workspace", () => {
       return { prepared: { stamp: "verified", replacements: [] } };
     });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("main", { name: "Vérifier le document" });
     const preview = screen.getByLabelText("Texte original du document");
     const range = document.createRange();
@@ -1224,7 +1243,7 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.pickDocument).mockRejectedValueOnce("processing_failed");
     vi.mocked(service.approve).mockRejectedValueOnce("invalid_review");
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.review).toHaveBeenCalledWith(selection, null);
     fireEvent.click(button("Aperçu avant export"));
@@ -1281,12 +1300,102 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.pickDocument).mockRejectedValueOnce("pdf_unreliable_text");
     vi.mocked(service.review).mockResolvedValueOnce(null);
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT ou PDF/));
+    fireEvent.click(button(/Choisir un document/));
     expect((await screen.findByRole("alert")).textContent).toContain("Exportez le document source en TXT UTF-8");
-    fireEvent.click(screen.getByText("Options"));
+    fireEvent.click(button("Réglages"));
     fireEvent.change(screen.getByRole("combobox", { name: "Langue de la revue" }), { target: { value: "en" } });
     act(() => drop({ status: "finished", selection, result: { Err: "pdf_image_content" } }));
     expect((await screen.findByRole("alert")).textContent).toContain("Open a text-only PDF or a UTF-8 TXT file");
+  });
+
+  it("welcomes a first start without a detection model, and installs only on request", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "failed", error: "model_missing", ocr: { state: "ready" } });
+    renderBackend(service);
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    expect(screen.queryByText("Afficher les détails techniques")).toBeNull();
+    expect(service.downloadModels).not.toHaveBeenCalled();
+    fireEvent.click(button("Télécharger GLiNER"));
+    await waitFor(() => expect(service.downloadModels).toHaveBeenCalledExactlyOnceWith("gliner"));
+    fireEvent.click(button("Continuer sans installer"));
+    expect(button("Créer un dossier")).toBeTruthy();
+  });
+
+  it("leaves the welcome screen for the name form when a new case is asked from the sidebar", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "failed", error: "model_missing", ocr: { state: "ready" } });
+    renderBackend(service);
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    fireEvent.click(button("Nouveau dossier"));
+    expect(screen.queryByRole("heading", { name: "Bienvenue dans PseudoCraft" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Nom du dossier" })).toBeTruthy();
+  });
+
+  it("tells a first start where the C11 pack goes, which has no installation action", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
+        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } });
+    renderBackend(service);
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    expect(screen.getByText(".pseudocraft/models/gliner25-c11/v1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+  });
+
+  it("does not replace existing cases or a pending recovery with the welcome screen", async () => {
+    for (const startup of [{ cases: [first], issues: [] }, { cases: [], issues: [{ operationId: "x", error: "intervention_required" as const }] }]) {
+      const service = backend();
+      vi.mocked(service.initialize).mockResolvedValue(startup);
+      vi.mocked(service.modelStatus).mockResolvedValue({ state: "failed", error: "model_missing", ocr: { state: "ready" } });
+      renderBackend(service);
+      await screen.findByRole("button", { name: "Gérer les modèles locaux" });
+      expect(screen.queryByRole("heading", { name: "Bienvenue dans PseudoCraft" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows the reading on its own screen and keeps a pasted answer across it", async () => {
+    const service = backend();
+    let fail!: (error: string) => void;
+    vi.mocked(service.pickDocument).mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    await openFirst(service);
+    goTo("restauration");
+    fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Brouillon" } });
+    goTo("dossier");
+    fireEvent.click(button(/Choisir un document/));
+    act(() => progress({ selection, importId: 1, stage: "review" }));
+    expect(screen.getByRole("heading", { name: "Lecture du document" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: first.name })).toBeNull();
+    fireEvent.click(button("Annuler"));
+    await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 1));
+    await act(async () => fail("import_cancelled"));
+    await screen.findByText("Import annulé.");
+    expect(screen.queryByRole("heading", { name: "Lecture du document" })).toBeNull();
+    goTo("restauration");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" }).value).toBe("Brouillon");
+  });
+
+  it("keeps technical settings folded, and returns to the case from the sidebar", async () => {
+    const service = backend();
+    service.setModelPreferences = vi.fn();
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, contextual: {
+      contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, detection_engine: "m8",
+    } });
+    await openFirst(service);
+    fireEvent.click(button("Réglages"));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Réglages" }));
+    expect(button("Réglages").getAttribute("aria-current")).toBe("page");
+    expect(button(first.name).getAttribute("aria-current")).toBeNull();
+    const technical = (await screen.findByText("Afficher les détails techniques")).closest("details")!;
+    expect(technical.open).toBe(false);
+    expect(within(technical).getByRole("group", { name: "Moteur de détection" })).toBeTruthy();
+    fireEvent.click(button(first.name));
+    expect(screen.getByRole("heading", { name: first.name })).toBeTruthy();
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(service.open).toHaveBeenCalledTimes(1);
   });
 
   it("gates duplicate export, handles cancellation and permits a new destination after collision", async () => {
@@ -1329,21 +1438,17 @@ describe("persistent TXT desktop workspace", () => {
   it("preserves pasted BOM and CRLF in the text sent for restoration", async () => {
     const service = backend();
     await openFirst(service);
-    goTo("Restaurer une réponse");
+    goTo("restauration");
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" });
     fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "\uFEFFPremière ligne\r\nDeuxième ligne\r\n" } });
     input.setSelectionRange("\uFEFFPremière ligne\n".length, "\uFEFFPremière ligne\n".length);
     fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "Ajout\r\n" } });
     const exact = "\uFEFFPremière ligne\r\nAjout\r\nDeuxième ligne\r\n";
-    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
-      selection, { revisionId: first.activeRevision, operationId: null }, exact,
-    ));
+    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(selection, exact));
     const copy = await screen.findByRole("button", { name: "Copier le résultat" });
     fireEvent.click(copy);
     await screen.findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenCalledWith(
-      selection, { revisionId: first.activeRevision, operationId: null }, exact,
-    );
+    expect(service.copyText).toHaveBeenCalledWith(selection, exact);
   });
 
   it("displays published, interrupted, abandoned and ambiguous entries and verifies the current file", async () => {
@@ -1357,7 +1462,7 @@ describe("persistent TXT desktop workspace", () => {
     ] });
     vi.mocked(service.verify).mockRejectedValueOnce("artifact_missing").mockRejectedValueOnce("artifact_changed");
     await openFirst(service);
-    goTo("Documents");
+    goTo("dossier");
     expect(screen.getByText("Des exports nécessitent une intervention.")).toBeTruthy();
     expect(screen.getByText("Export interrompu")).toBeTruthy();
     expect(screen.getByText("Export abandonné")).toBeTruthy();
@@ -1375,14 +1480,14 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText(/Le fichier exporté a été remplacé ou modifié/);
   });
 
-  it("hides, restores from, and re-shows an export without asking to remove the file", async () => {
+  it("hides and re-shows an export without asking to remove the file", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     service.setExportHistoryHidden = vi.fn(async (_scope, _id, hidden) => ({
       ...firstView, documents: [{ ...published, historyHidden: hidden }],
     }));
     await openFirst(service);
-    goTo("Documents");
+    goTo("dossier");
     const entry = screen.getByText(published.sourceName).closest("li")!;
     expect(within(entry.querySelector("details")!).getByText("Informations de traitement")).toBeTruthy();
     const hide = within(entry).getByRole("button", { name: "Retirer de l’historique" });
@@ -1393,16 +1498,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.setExportHistoryHidden).toHaveBeenLastCalledWith(selection, published.id, true);
     expect(service.delete).not.toHaveBeenCalled();
 
-    goTo("Restaurer une réponse");
-    const correspondence = screen.getByRole("combobox", { name: "Correspondances à utiliser" });
-    expect(within(correspondence).getByRole("option", { name: /retiré de l’historique/ })).toHaveProperty("value", published.id);
-    fireEvent.change(correspondence, { target: { value: published.id } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
-    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
-      selection, { revisionId: published.revisionId, operationId: published.id }, "Léo",
-    ));
-
-    goTo("Documents");
+    goTo("dossier");
     fireEvent.click(screen.getByText("Afficher les exports retirés (1)"));
     fireEvent.click(button("Réafficher dans l’historique"));
     await screen.findByText("Export réaffiché dans l’historique.");
@@ -1410,56 +1506,65 @@ describe("persistent TXT desktop workspace", () => {
     expect(button("Ouvrir le dossier")).toBeTruthy();
   });
 
-  it("uses the dossier automatically and lets the restoration tab select a previous export", async () => {
+  it("restores without asking which dictionary, and names each category found", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
-    vi.mocked(service.restore).mockImplementation(async (_, target) =>
-      result(target.operationId ? "Nom de l’ancien export" : "Nom du dossier"));
+    vi.mocked(service.restore).mockResolvedValue({ plain_text: "Éloïse, à Combefauve.", restored_count: 2, segments: [
+      { text: "Éloïse", is_restored: true, original_pseudonym: "Léo", category: "person" },
+      { text: ", à ", is_restored: false, original_pseudonym: null },
+      { text: "Combefauve", is_restored: true, original_pseudonym: "Ville A", category: "location" },
+      { text: ".", is_restored: false, original_pseudonym: null },
+    ] });
     await openFirst(service);
-    goTo("Restaurer une réponse");
-    const workspace = screen.getByRole("region", { name: "Restaurer une réponse IA" });
-    expect(screen.queryByLabelText("Dictionnaire de restauration")).toBeNull();
-    expect(screen.queryByText(/Révision [a-z0-9]+|aaaaaaaa|cccccccc/)).toBeNull();
-    const reply = within(workspace).getByRole("textbox", { name: "Réponse IA" });
-    fireEvent.change(reply, { target: { value: "Léo" } });
-    await within(workspace).findByText("Nom du dossier");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
-
-    const correspondence = within(workspace).getByRole("combobox", { name: "Correspondances à utiliser" });
-    // WebDriver cannot click an option inside a closed <details>: the Windows
-    // probes need this menu outside any.
-    expect(correspondence.closest("details:not([open])")).toBeNull();
-    fireEvent.change(correspondence, { target: { value: published.id } });
-    expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
-    expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
-    await within(workspace).findByText("Nom de l’ancien export");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
+    goTo("restauration");
+    const workspace = screen.getByRole("region", { name: "Retrouver les vrais noms" });
+    expect(within(workspace).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/Correspondances à utiliser|aaaaaaaa|cccccccc/)).toBeNull();
+    fireEvent.change(within(workspace).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo, à Ville A." } });
+    await within(workspace).findByText("Éloïse");
+    expect(service.restore).toHaveBeenLastCalledWith(selection, "Léo, à Ville A.");
+    expect(within(workspace).getByText("Éloïse").className).toBe("of-personne");
+    expect(within(workspace).getByText("Combefauve").className).toBe("of-lieu");
+    const legend = within(workspace).getByRole("list", { name: "Légende" });
+    expect(within(legend).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["personne", "lieu"]);
     fireEvent.click(within(workspace).getByRole("button", { name: "Copier le résultat" }));
     await within(workspace).findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
-
-    fireEvent.change(correspondence, { target: { value: "" } });
-    expect(within(workspace).queryByText("Nom de l’ancien export")).toBeNull();
-    expect(within(workspace).queryByText("Résultat copié.")).toBeNull();
-    expect(reply).toHaveProperty("value", "Léo");
-    await within(workspace).findByText("Nom du dossier");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
+    expect(service.copyText).toHaveBeenLastCalledWith(selection, "Léo, à Ville A.");
   });
 
-  it("discards a late restoration from an export when switching dossiers", async () => {
+  it("offers the two large actions of a case before anything was saved", async () => {
+    const service = backend();
+    await openFirst(service);
+    expect(screen.getByRole("heading", { name: "Anonymiser un document" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Retrouver les vrais noms" })).toBeTruthy();
+    expect(screen.queryByText("Vous avez la réponse de l’IA ?")).toBeNull();
+  });
+
+  it("cites only TXT in the warning when the names dictionary reads the documents", async () => {
+    const service = backend();
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, contextual: {
+      contextual_enabled: false, automatic_downloads: false, detection_engine: "nemo",
+      nemo_detector: "gliner25_c11_names", cache: { state: "idle" },
+    } });
+    await openFirst(service);
+    const warning = await screen.findByText(/Import expérimental TXT —/);
+    expect(warning.textContent).toContain("sans données client");
+    expect(warning.textContent).not.toContain("PDF");
+  });
+
+  it("discards a late restoration when switching dossiers", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     let finish!: (value: DeanonymizeResult) => void;
     vi.mocked(service.restore).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await openFirst(service);
-    goTo("Restaurer une réponse");
-    fireEvent.change(screen.getByRole("combobox", { name: "Correspondances à utiliser" }), { target: { value: published.id } });
-    expect(within(screen.getByRole("region", { name: "Restaurer une réponse IA" })).getByText(published.sourceName)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Vous avez la réponse de l’IA ?" })).toBeTruthy();
+    goTo("restauration");
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
-    await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo"));
+    await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, "Léo"));
     fireEvent.click(button(second.name));
     await screen.findByRole("heading", { name: second.name });
-    goTo("Restaurer une réponse");
+    goTo("restauration");
     expect(screen.getByRole("textbox", { name: "Réponse IA" })).toHaveProperty("value", "");
     await act(async () => finish(result("Ancienne identité")));
     expect(screen.queryByText("Ancienne identité")).toBeNull();
@@ -1472,13 +1577,13 @@ describe("persistent TXT desktop workspace", () => {
       ...published, id: "intervention", sourceName: "à relire.txt", state: "attention",
     }] });
     await openFirst(service);
-    goTo("Documents");
+    goTo("dossier");
     fireEvent.change(screen.getByRole("searchbox", { name: "Rechercher un document" }), { target: { value: "introuvable" } });
     expect(screen.queryByText(published.sourceName)).toBeNull();
     expect(screen.getByText("à relire.txt")).toBeTruthy();
     expect(screen.getByText("Intervention nécessaire")).toBeTruthy();
-    goTo("Pseudonymiser");
-    expect(button(/Glisser un fichier TXT/)).toBeTruthy();
+    goTo("dossier");
+    expect(button(/Choisir un document/)).toBeTruthy();
   });
 
   it("requires explicit deletion confirmation and keeps a blocked deletion visible", async () => {
@@ -1515,7 +1620,7 @@ it("edits real review payloads from the identity map, with per-occurrence undo a
     ],
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   const by = (name: string | RegExp) => map.getByRole("button", {name});
   fireEvent.mouseEnter(by(/^Hugo Valin/));
@@ -1562,7 +1667,7 @@ it("opens the graph first, supports inline aliases, and cannot dismiss a require
     identifierReviews: [{ start, end: start + 19, reason: "identifier", category: "credit_card", candidates: [] }],
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   expect(screen.getByText("1 décision restante")).toBeTruthy();
   expect(button("Exporter le TXT").disabled).toBe(true);
@@ -1601,7 +1706,7 @@ it("draws one SVG connection per occurrence and marks compatible drop zones", as
     }),
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const graph = await screen.findByRole("region", { name: "Carte des identités" });
   const map = within(graph);
   const mark = map.getByRole("button", { name: /^Marc Valin/ });
@@ -1632,7 +1737,7 @@ it("creates an identity from an unassociated mention without leaving the unified
     identifierReviews: [{ start: 0, end: raw.length, category: "person", reason: "ambiguous_identity", candidates: [] }],
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const graph = await screen.findByRole("region", { name: "Carte des identités" });
   const map = within(graph);
   const source = screen.getByLabelText("Texte original du document");
@@ -1661,7 +1766,7 @@ it("folds identical mentions only inside their own identity and can target one o
     })),
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const graph = within(await screen.findByRole("region", { name: "Carte des identités" }));
   expect(graph.getByText(/3 substitutions actives/)).toBeTruthy();
   expect(graph.getAllByRole("button", { name: /^MARTEL.*Auto/ })).toHaveLength(2);
@@ -1687,7 +1792,7 @@ it("shows a real generated alias immediately after selecting GABARIT and pins it
   });
   vi.mocked(service.exportFile).mockResolvedValue({ ...published, format: "pdf", outputFormat: "md" });
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const source = await screen.findByLabelText("Texte original du document");
   const range = document.createRange();
   range.setStart(source.firstChild!, 2);
@@ -1718,7 +1823,7 @@ it("keeps the selection open and reports a native alias error where the Add acti
   service.suggestMappingAlias = vi.fn().mockRejectedValue("stale_revision");
   vi.mocked(service.pickDocument).mockResolvedValue(reviewResult({ ...draft, text: "GABARIT", entities: [] }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const source = await screen.findByLabelText("Texte original du document");
   const range = document.createRange();
   range.selectNodeContents(source);
@@ -1758,7 +1863,7 @@ it("resolves several ambiguities from the map without requiring a recommended id
     ] },
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   await map.findByText("Adrien Hivernal");
   expect(screen.queryByText("Identités candidates")).toBeNull();
@@ -1815,7 +1920,7 @@ it("creates an identity for just one selected short name and can re-attach it im
     ] },
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const graph = await screen.findByRole("region", { name: "Carte des identités" });
   const map = within(graph);
   await map.findByText(aliases[0]);
@@ -1864,7 +1969,7 @@ it("shares selection across text and a filtered map, and blocks export after ali
   }));
   vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({ ...draft, text, entities: spans }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const graph = within(await screen.findByRole("region", { name: "Carte des identités" }));
   await graph.findByText("Sarah Lenoir");
   const source = screen.getByLabelText("Texte original du document");
@@ -1904,7 +2009,7 @@ it("masks only the attribution ambiguities marked eligible by Rust", async () =>
       ? [{ start: 0, end: 6, category: "person" as const, replacement: "[IDENTITE_A_VERIFIER_TEST]" }] : [] },
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   fireEvent.click(map.getByRole("button", { name: "Masquer les identités ambiguës (1)" }));
   await map.findByText("[IDENTITE_A_VERIFIER_TEST]");
@@ -1930,7 +2035,7 @@ it("treats a full selected name as one guarded UTF-8 substitution instead of add
     })) ?? [] },
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const source = await screen.findByLabelText("Texte original du document");
   const range = document.createRange();
   range.selectNodeContents(source);
@@ -1966,7 +2071,7 @@ it("opens a decision from its status and excludes only a Rust-qualified false po
     ],
   }));
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   const triggers = map.getAllByRole("button", { name: "À décider" });
   fireEvent.click(triggers[0]);
@@ -2010,7 +2115,7 @@ it("shows optional local advice without choosing an action or authorizing export
   }));
 
   await openFirst(service);
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   fireEvent.click(map.getByRole("button", { name: "À décider" }));
   fireEvent.change(await map.findByRole("spinbutton", { name: /Lots maximum/ }), { target: { value: "35" } });
@@ -2048,7 +2153,7 @@ it("runs augmentation after the deterministic review opens and lets a reviewer a
 
   await openFirst(service);
   expect(service.assistance.start).not.toHaveBeenCalled();
-  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(button(/Choisir un document/));
   await screen.findByRole("region", { name: "Carte des identités" });
   fireEvent.click(await screen.findByText(/Pistes du modèle local à vérifier/));
   expect(await screen.findByText(/27 \/ 50 examinées/)).toBeTruthy();
@@ -2099,7 +2204,7 @@ describe("NeMo desktop entry", () => {
     const service = backend();
     withEngine(service, "m8");
     await openFirst(service);
-    fireEvent.click(screen.getByText("Options"));
+    fireEvent.click(button("Réglages"));
     const engine = await screen.findByLabelText<HTMLSelectElement>("Moteur utilisé pour les prochains documents");
     expect(engine.value).toBe("m8");
     expect(screen.queryByLabelText("Profil NeMo")).toBeNull();
@@ -2131,22 +2236,28 @@ describe("NeMo desktop entry", () => {
     let fail!: (error: unknown) => void;
     vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     act(() => progress({
       selection, importId: 7, stage: "nemo_validate", completed: 2, total: 3,
       backend: "cuda", retries: 1, retryReason: "duplicate_validation_aliases", elapsedMs: 65_000,
     }));
-    const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Validation locale NeMo…" });
-    expect(bar.max).toBe(3);
-    expect(bar.value).toBe(2);
-    expect(screen.getByText("2/3 lots")).toBeTruthy();
-    expect(screen.getByText(/GPU \(CUDA\)/)).toBeTruthy();
-    expect(screen.getByText(/1 min 5 s/)).toBeTruthy();
-    expect(screen.getByText(/Relance 1 · Alias de validation en double/)).toBeTruthy();
+    const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Chargement du document…" });
+    expect(bar.max).toBe(100);
+    expect(bar.value).toBe(60);
+    const status = bar.closest<HTMLElement>(".reading-progress")!;
+    expect(status.textContent).toBe("Chargement du document… 60\u00a0% · 1 min 5 sAnnuler");
 
-    act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment" }));
-    act(() => progress({ selection, importId: 6, stage: "nemo_augment" }));
-    expect(screen.queryByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" })).toBeNull();
+    // Another reading and an older one are ignored.
+    act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment", completed: 1, total: 1 }));
+    act(() => progress({ selection, importId: 6, stage: "nemo_augment", completed: 1, total: 1 }));
+    expect(bar.value).toBe(60);
+    // A smaller batch or a stage without a count does not move the figure back.
+    act(() => progress({ selection, importId: 7, stage: "nemo_validate", completed: 1, total: 12 }));
+    expect(bar.value).toBe(60);
+    act(() => progress({ selection, importId: 7, stage: "nemo_augment" }));
+    expect(bar.value).toBe(60);
+    act(() => progress({ selection, importId: 7, stage: "nemo", completed: 1, total: 1 }));
+    expect(bar.value).toBe(95);
     expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
 
     act(() => fail("nemo_analysis_incomplete"));
@@ -2174,7 +2285,7 @@ describe("NeMo desktop entry", () => {
       },
     });
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const diagnostic = await screen.findByText(new RegExp(`${title}.*${explanation}.*12/12`));
     expect(diagnostic.textContent).toContain(`[${reason}]`);
     expect(diagnostic.textContent).toContain("Aucun export n’est possible");
@@ -2184,17 +2295,29 @@ describe("NeMo desktop entry", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("says that a PDF is not supported yet, without speaking of the engine", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    vi.mocked(service.pickDocument).mockRejectedValueOnce("pdf_names_unsupported");
+    await openFirst(service);
+    fireEvent.click(button(/Choisir un document/));
+    const message = await screen.findByText(
+      "Les PDF ne sont pas encore pris en charge. Enregistrez le document en TXT (UTF-8).", { exact: false });
+    expect(message.textContent).not.toMatch(/NeMo/);
+    expect(service.review).not.toHaveBeenCalled();
+  });
+
   it("cancels the exact NeMo import without exposing review or export", async () => {
     const service = backend();
     withEngine(service, "nemo");
     let fail!: (error: unknown) => void;
     vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     act(() => progress({ selection, importId: 11, stage: "nemo_augment" }));
-    const pending = await screen.findByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" });
+    const pending = await screen.findByRole("progressbar", { name: "Chargement du document…" });
     expect(pending.hasAttribute("value")).toBe(false);
-    fireEvent.click(button("Annuler l’import"));
+    fireEvent.click(button("Annuler"));
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 11));
     await screen.findByRole("progressbar", { name: "Annulation en cours…" });
     act(() => fail("import_cancelled"));
@@ -2213,14 +2336,14 @@ describe("NeMo desktop entry", () => {
       lines: [{ text: "Texte synthétique", bounds: [0.1, 0.1, 0.8, 0.2] }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const ocr = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = ocr.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     fireEvent.change(editor, { target: { value: "Texte synthétique corrigé" } });
     fireEvent.click(button("Pseudonymiser le document"));
     await waitFor(() => expect(service.approveOcrReview).toHaveBeenCalled());
     act(() => progress({ selection, importId: 17, stage: "nemo_detect" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Annuler l’import" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler" }));
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 17));
     act(() => fail("import_cancelled"));
     expect(await screen.findByText("Analyse annulée. Vos corrections sont conservées.")).toBeTruthy();
@@ -2241,7 +2364,7 @@ describe("NeMo desktop entry", () => {
       entities: [{ index: 0, start: 5, end: 13, category: "sensitive_data", source: "model" }],
     }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     expect(await screen.findByText(/Moteur NeMo-compatible · Profil juridique français/)).toBeTruthy();
     expect(screen.getByText(/3 chevauchement\(s\).*5 portion\(s\) en revue obligatoire/)).toBeTruthy();
     expect(screen.queryByText(/Pistes du modèle local à vérifier/)).toBeNull();
@@ -2273,7 +2396,7 @@ describe("Rust-proposed identity groups in the production review map", () => {
     service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
     if (current.nemoProfile === "experimental_s2") service.saveReviewDiagnostic = vi.fn(async () => true);
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("main", { name: "Vérifier le document" });
     return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
   }
@@ -2437,7 +2560,7 @@ describe("Rust-proposed identity groups in the production review map", () => {
       spans.map(span => ({ span, candidate: 0 })));
     service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("main", { name: "Vérifier le document" });
     return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
   }
@@ -2508,7 +2631,7 @@ describe("Rust-proposed identity groups in the production review map", () => {
     service.confirmDraftIdentityGroup = vi.fn(async (_selection, _token, _id, selected: typeof spans) =>
       selected.map(span => ({ span, target: newAnchorTarget })));
     await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    fireEvent.click(button(/Choisir un document/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
     // The first preparation re-keys the proposal cards: a card opened before it
     // lands closes again, so wait until it is applied.
@@ -2583,5 +2706,45 @@ describe("Rust-proposed identity groups in the production review map", () => {
     fireEvent.click(within(card).getByRole("button", { name: /^Groupe à vérifier/ }));
     expect(within(card).getAllByRole<HTMLInputElement>("checkbox").every(control => control.disabled)).toBe(true);
     expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+  });
+});
+
+describe("names review", () => {
+  const source = "Zorvane signe la note.";
+  const written = { start: 0, end: 7 };
+  const zorvane = { key: "zorvane", original: "Zorvane", pseudonym: "Belcour", role: "surname" as const,
+    occurrences: [written], parts: [written], attachedAutomatically: false };
+  const names = (status: "ask" | "auto") => ({ names: [{ ...zorvane, status }], candidates: [], revision: status });
+  const review: CaseReview = { token: "noms-1", filename: "note.txt", text: source, selection,
+    revisionId: first.activeRevision, entities: [], names: names("ask") };
+
+  it("answers, prepares and publishes through the same native calls", async () => {
+    const service = backend();
+    service.pickDocument = vi.fn().mockResolvedValue(reviewResult(review));
+    service.decideNames = vi.fn(async (_selection, _token, _revision, nameDecisions) =>
+      ({ review: { ...review, names: names("auto"), nameDecisions }, decisions: [], droppedDecisions: 0 }));
+    service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "n".repeat(64),
+      replacements: [{ ...written, category: "person" as const, replacement: "Belcour" }] } }));
+    await openFirst(service);
+    fireEvent.click(button("Choisir un document"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cacher" }));
+    await waitFor(() => expect(button("Enregistrer la copie").getAttribute("aria-disabled")).toBe("false"));
+    const decisions = [{ action: "is_name", key: "zorvane" }];
+    expect(service.decideNames).toHaveBeenCalledWith(selection, "noms-1", "ask", decisions, []);
+    fireEvent.click(button("Enregistrer la copie"));
+    await waitFor(() => expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "synthétique.anon.txt"));
+    expect(service.approve).toHaveBeenCalledWith(selection, "noms-1",
+      { excluded: [], added: [], nameDecisions: decisions }, "n".repeat(64));
+    expect(await screen.findByText("Fichier TXT exporté.")).toBeTruthy();
+  });
+
+  it("abandons the review through the native side", async () => {
+    const service = backend();
+    service.pickDocument = vi.fn().mockResolvedValue(reviewResult(review));
+    await openFirst(service);
+    fireEvent.click(button("Choisir un document"));
+    fireEvent.click(await screen.findByRole("button", { name: "Abandonner la vérification" }));
+    await waitFor(() => expect(service.cancel).toHaveBeenCalledWith(selection, "noms-1"));
+    expect(await screen.findByText("Revue annulée.")).toBeTruthy();
   });
 });

@@ -7,7 +7,7 @@ import socket
 import subprocess
 import time
 
-from run import (Driver, Failure, check, choose_option, literal,
+from run import (Driver, Failure, check, literal,
                  qualify_restoration, process_ids, set_alias, mention_group,
                  mention_row, save, replace_synthetic_restoration)
 
@@ -29,13 +29,12 @@ def scenario(driver, app, work, mode, input_method):
             restart_native(driver, app)
         if mode == "reopen":
             inspect_reopened_txt_review(driver, work, witness)
-        driver.button("Restaurer une réponse")
+        driver.button("Retrouver les vrais noms")
     field = "//textarea[@id='llm-response']"
     observed = []
     legacy_failures = []
     for index, export in enumerate(exports, start=1):
         driver.step(f"restoring revision {index}")
-        choose_option(driver, "//select[@id='restoration-export']/option[@value=" + literal(export["id"]) + "]")
         read = "return document.getElementById('llm-response').value"
         if input_method == "legacy":
             before_nonempty = bool(driver.script(read))
@@ -50,33 +49,32 @@ def scenario(driver, app, work, mode, input_method):
             if (input.value && output.querySelector('.placeholder')) return null;
             return { input_exact: input.value === arguments[0],
                 output_exact: output.textContent === 'gabarit',
-                scope_exact: document.getElementById('restoration-export').value === arguments[1],
+                title_exact: [...output.querySelectorAll('mark')].every(m => m.title === arguments[0]),
                 literal_nonempty: [...output.querySelectorAll('span')].some(s => s.textContent !== ''),
                 busy: false, error: !!output.querySelector('[role=alert]'),
                 restored_segments: output.querySelectorAll('mark').length };
         """
-        exact = lambda result: (result["input_exact"] and result["output_exact"] and result["scope_exact"]
+        exact = lambda result: (result["input_exact"] and result["output_exact"] and result["title_exact"]
                                 and not result["error"] and not result["literal_nonempty"]
                                 and result["restored_segments"] == 1)
         if input_method == "legacy":
-            facts = driver.wait_for(settled, "settled legacy restoration", export["alias"], export["id"])
+            facts = driver.wait_for(settled, "settled legacy restoration", export["alias"])
             facts.update(before_nonempty=before_nonempty, clear_empty=clear_empty, typed_exact=typed_exact)
             facts.update({key: export[key] for key in ("backend_alias_exact", "backend_file_exact") if key in export})
             print("legacy revision evidence: " + json.dumps(facts, sort_keys=True), flush=True)
             if not (clear_empty and typed_exact and exact(facts)):
                 legacy_failures.append(index)
         replace_synthetic_restoration(driver, field, export["alias"])
-        control = driver.wait_for(settled, "settled native-paste restoration", export["alias"], export["id"])
+        control = driver.wait_for(settled, "settled native-paste restoration", export["alias"])
         print("native-paste revision evidence: " + json.dumps(control, sort_keys=True), flush=True)
         check("native paste must restore the exact alias and not a previous response", exact(control))
         for key in ("backend_alias_exact", "backend_file_exact"):
             if key in export:
                 check(key, export[key] is True)
         if mode in ("projection", "restart", "reopen", "extended"):
-            projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
+            qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
             artifact = (work / export["name"]).read_bytes().decode("utf-8")
-            artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
-            check("both forms must use the exact producing export", projection_scope == artifact_scope == export["id"])
+            qualify_restoration(driver, field, export["name"], artifact, witness["source"])
         observed.append(export["id"])
     check("expected two distinct historical operations", len(observed) == len(set(observed)) == 2)
     check("historical/current alias does not restore exactly with legacy input", not legacy_failures)
@@ -150,7 +148,6 @@ def inspect_reopened_txt_review(driver, work, witness):
     prior = witness["exports"][-1]
     sealed_bytes = [(e["name"], (work / e["name"]).read_bytes()) for e in witness["exports"]]
     driver.step("reopening the historical review without editing or exporting")
-    driver.button("Documents")
     history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.txt')]]"
     driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
     group = mention_group("gabarit")
@@ -171,7 +168,6 @@ def extend_through_native_review(driver, app, work, witness):
     prior = witness["exports"][-1]
     prior_bytes = (work / prior["name"]).read_bytes()
     restart_native(driver, app)
-    driver.button("Documents")
     history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.md')]]"
     driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
     group = mention_group("gabarit")
@@ -190,13 +186,18 @@ def extend_through_native_review(driver, app, work, witness):
           and "service@exemple.invalid" not in written.decode("utf-8")
           and "reste à relire" in written.decode("utf-8"))
     check("historical Markdown bytes changed", (work / prior["name"]).read_bytes() == prior_bytes)
-    driver.button("Restaurer une réponse")
-    current_id = driver.wait_for("""
-        return [...(document.getElementById('restoration-export')?.options ?? [])]
-            .find(option => option.textContent.includes('synthetic-v2.anon.md'))?.value;
+    # The screen shows no operation identifier: the new export is its own
+    # published card next to the unchanged one of the prior revision.
+    cards = driver.wait_for("""
+        const cards = [...document.querySelectorAll('.case-history .result-card')];
+        const of = name => cards.filter(card => card.querySelector('.history-status.published')
+            && card.querySelector('.export-path')?.textContent.trim().split(/[\\\\/]/).at(-1) === name);
+        const added = of('synthetic-v2.anon.md'), kept = of('probe-2.md');
+        return added.length ? [added.length, kept.length, added[0] === kept[0]] : null;
     """, "newly published Markdown operation")
-    check("new revision operation missing or reused", current_id and current_id != prior["id"])
-    current = {"name": new_file.name, "id": current_id, "alias": alias, "projection": projection}
+    check("new revision operation missing or reused", cards == [1, 1, False])
+    driver.button("Retrouver les vrais noms")
+    current = {"name": new_file.name, "id": new_file.name, "alias": alias, "projection": projection}
     return (prior, current)
 
 

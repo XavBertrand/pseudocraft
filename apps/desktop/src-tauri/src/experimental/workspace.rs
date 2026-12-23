@@ -30,13 +30,6 @@ pub struct Selection {
     generation: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RestoreTarget {
-    revision_id: String,
-    operation_id: Option<String>,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Startup {
@@ -84,6 +77,10 @@ struct DocumentViewDetails {
     can_edit_mappings: bool,
     review_snapshot_too_large: bool,
     history_hidden: bool,
+    /// A later export wrote over this copy's file.
+    replaced: bool,
+    /// A names review was saved: its correction goes back to that screen.
+    names_review: bool,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -102,6 +99,8 @@ impl From<ExportRecord> for DocumentView {
                 can_edit_mappings: false,
                 review_snapshot_too_large: false,
                 history_hidden: false,
+                replaced: false,
+                names_review: record.document.statistics.contains_key("names_review"),
             }),
             error: None,
         }
@@ -585,6 +584,10 @@ struct ReviewOperation {
     /// The name decisions that projection was computed with.
     #[cfg(feature = "names-dictionary")]
     name_decisions: Vec<anonym_service::NameAction>,
+    /// The revision of the name map last shown: a choice made on another one
+    /// is refused without computing that one again.
+    #[cfg(feature = "names-dictionary")]
+    names_revision: Option<String>,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
     grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
@@ -744,6 +747,7 @@ impl Workspace {
         mapping_count: usize,
     ) -> Result<CaseView, Error> {
         let store = self.store()?;
+        let replaced = store.replaced_exports(&case.id)?;
         let mut documents: Vec<_> = store
             .list_exports(&case.id)?
             .into_iter()
@@ -755,6 +759,7 @@ impl Workspace {
                     if let Some(details) = &mut view.details {
                         details.can_edit_mappings = has_snapshot;
                         details.history_hidden = hidden;
+                        details.replaced = replaced.contains(&view.id);
                         details.review_snapshot_too_large = details.state == ExportState::Published
                             && store.review_snapshot_too_large(&id).unwrap_or_default();
                     }
@@ -884,6 +889,8 @@ impl Workspace {
             review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
         })?;
         #[cfg(feature = "names-dictionary")]
+        let names_revision = name_map.as_ref().map(|map| map.revision.clone());
+        #[cfg(feature = "names-dictionary")]
         {
             review.names = name_map;
         }
@@ -901,6 +908,8 @@ impl Workspace {
             hybrid_display_report: display_report,
             #[cfg(feature = "names-dictionary")]
             name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
             grouped_alias_scopes: BTreeSet::new(),
@@ -922,6 +931,16 @@ impl Workspace {
                 }
                 outcome => outcome?,
             };
+        if draft.is_names() {
+            #[cfg(feature = "names-dictionary")]
+            {
+                return self.reopen_names(selection, revision_id, draft, &serialized);
+            }
+            #[cfg(not(feature = "names-dictionary"))]
+            {
+                return Err(Error::HistoricalReviewUnavailable);
+            }
+        }
         let basis =
             ReviewBasis::recapture_reopened(draft.report(), &historical_basis, draft.text())?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
@@ -1053,6 +1072,8 @@ impl Workspace {
             hybrid_display_report: None,
             #[cfg(feature = "names-dictionary")]
             name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision: None,
             approved: None,
             approved_diagnostic: None,
             last_refused_preparation: None,
@@ -1531,15 +1552,24 @@ impl Workspace {
             if !unassigned.is_empty() {
                 return Err(Error::ReviewPending);
             }
-            // Historical map reopen lacks a sealed names inspection; do not record a potentially unusable legacy snapshot.
-            if !draft.is_names() {
-                draft.record_review(
-                    operation.legacy_basis.clone().ok_or(Error::Integrity)?,
-                    zeroize::Zeroizing::new(
-                        serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
-                    ),
-                )?;
-            }
+            let basis = if draft.is_names() {
+                #[cfg(feature = "names-dictionary")]
+                {
+                    names::basis(operation.draft.report())?
+                }
+                #[cfg(not(feature = "names-dictionary"))]
+                {
+                    return Err(Error::InvalidReview);
+                }
+            } else {
+                operation.legacy_basis.clone().ok_or(Error::Integrity)?
+            };
+            draft.record_review(
+                basis,
+                zeroize::Zeroizing::new(
+                    serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
+                ),
+            )?;
         }
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
@@ -1716,6 +1746,19 @@ impl Workspace {
         Ok((directory, export_extension(draft, suggestion)?))
     }
 
+    /// Where the copy being corrected was saved, under the chosen format.
+    pub fn corrected_destination(
+        &self,
+        selection: &Selection,
+        token: &str,
+        extension: &str,
+    ) -> Option<(PathBuf, String)> {
+        let draft = self.operation(selection, token).ok()?.approved.as_ref()?;
+        let path = draft.corrects()?.with_extension(extension);
+        let directory = path.parent().filter(|directory| directory.is_dir())?;
+        Some((directory.to_owned(), path.file_name()?.to_str()?.to_owned()))
+    }
+
     pub fn export(
         &mut self,
         selection: &Selection,
@@ -1723,9 +1766,34 @@ impl Workspace {
         directory: &Path,
         filename: &str,
     ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, false)
+    }
+
+    /// `export`, once the user has agreed to replace the file of that name.
+    pub fn export_replacing(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+    ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, true)
+    }
+
+    fn export_to(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+        replace: bool,
+    ) -> Result<DocumentView, Error> {
         let (_, format) = self.export_dialog_options(selection, token, filename)?;
         let operation = self.operation(selection, token)?;
-        let draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        let mut draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        if replace {
+            draft.confirm_replacement(&directory.join(filename))?;
+        }
         let revision = operation.revision_id.clone();
         let store = self.write_store()?;
         let destination = directory.join(filename);
@@ -1783,42 +1851,14 @@ impl Workspace {
             .ok_or(Error::ReviewExpired)
     }
 
-    pub fn restore(
-        &self,
-        selection: &Selection,
-        target: &RestoreTarget,
-        text: &str,
-    ) -> Result<DeanonymizeResult, Error> {
+    /// The dictionary is chosen natively: that of the saved copy which was
+    /// pasted back, otherwise the current one of the dossier.
+    pub fn restore(&self, selection: &Selection, text: &str) -> Result<DeanonymizeResult, Error> {
         self.require_selection(selection)?;
         if text.len() > MAX_INPUT {
             return Err(Error::TextTooLarge);
         }
-        let store = self.store()?;
-        let mut markdown_projection = None;
-        let revision = match &target.operation_id {
-            Some(id) => {
-                let record = store.export_record(id)?;
-                if record.case_id != selection.case_id
-                    || record.state != ExportState::Published
-                    || record.revision_id != target.revision_id
-                {
-                    return Err(Error::RevisionNotFound);
-                }
-                markdown_projection = store.original_markdown_projection(&record, text)?;
-                record.revision_id
-            }
-            None => {
-                let latest = store.case(&selection.case_id)?.active_revision;
-                if latest != target.revision_id {
-                    return Err(Error::StaleRestoreRevision);
-                }
-                latest
-            }
-        };
-        Ok(store
-            .revision(&selection.case_id, &revision)?
-            .dictionary
-            .restore(markdown_projection.as_deref().map_or(text, String::as_str)))
+        Ok(self.store()?.restore_pasted(&selection.case_id, text)?)
     }
 
     fn export_store(&self, selection: &Selection, operation_id: &str) -> Result<&Store, Error> {

@@ -23,6 +23,8 @@ export interface DeanonymizeSegment {
   text: string;
   is_restored: boolean;
   original_pseudonym: string | null;
+  /** Native category of a restored value, when the dictionary knows it. */
+  category?: string;
 }
 
 export interface DeanonymizeResult {
@@ -46,14 +48,13 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
+  | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable" | "pdf_names_unsupported"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
-  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
-  | "stale_restore_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
+  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
   | "export_failed" | "export_format_mismatch" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
@@ -207,7 +208,12 @@ export type NameAction =
   | { action: "is_name" | "not_a_name" | "detach"; key: string }
   | { action: "add_name"; start: number; end: number }
   | { action: "attach"; variant: string; base: string }
-  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number };
+  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
+  | { action: "recategorize"; start: number; end: number; category: WordKind }
+  | { action: "hide_passage"; start: number; end: number };
+
+/** What the user may say a word is. */
+export type WordKind = "person" | "place" | "organization";
 
 export interface NameEntry {
   key: string;
@@ -217,10 +223,14 @@ export interface NameEntry {
   status: "auto" | "ask";
   /** Where the name is written: UTF-8 byte ranges of the document body. */
   occurrences: { start: number; end: number }[];
+  /** Where this word itself is written, inside `occurrences`. */
+  parts: { start: number; end: number }[];
   attachedTo?: string;
   attachedAutomatically: boolean;
   /** Added by the user: only undo applies. */
   added?: boolean;
+  /** What else the native side accepts this name to be. */
+  corrections?: WordKind[];
 }
 
 export interface NameCandidate {
@@ -245,6 +255,8 @@ export interface ReplacedValue {
   replacement: string;
   occurrences: { start: number; end: number }[];
   canKeep: boolean;
+  /** What else the native side accepts this value to be. */
+  corrections?: WordKind[];
 }
 
 /** A value left in clear without a question, with its reason. */
@@ -254,6 +266,16 @@ export interface KeptValue {
     | "public_number" | "geography" | "user_kept";
   occurrences: { start: number; end: number }[];
   canReplace: boolean;
+  /** What the value is, for one the user chose to keep. */
+  kind?: ReplacedValue["kind"];
+}
+
+/** A name the user rejected, listed elsewhere or not. */
+export interface RejectedName {
+  key: string;
+  original: string;
+  /** Where the word is written and nothing else of the review covers it. */
+  occurrences: { start: number; end: number }[];
 }
 
 export interface NameMap {
@@ -261,6 +283,7 @@ export interface NameMap {
   candidates: NameCandidate[];
   replaced?: ReplacedValue[];
   kept?: KeptValue[];
+  rejected?: RejectedName[];
   /** Indices of standard questions about one same value: one answer each. */
   questionGroups?: number[][];
   revision: string;
@@ -394,6 +417,10 @@ export type DocumentRecord =
     canEditMappings?: boolean;
     historyHidden?: boolean;
     reviewSnapshotTooLarge?: boolean;
+    /** A later export wrote over the file of this copy. */
+    replaced?: boolean;
+    /** A names review was saved with this copy. */
+    namesReview?: boolean;
   };
 
 export interface CaseView {
@@ -460,11 +487,6 @@ export type ImportProgress = {
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
   | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError | { nemo_failure: unknown } } };
-
-export interface RestoreTarget {
-  revisionId: string;
-  operationId: string | null;
-}
 
 export type OcrRotation = 0 | 90 | 180 | 270;
 
@@ -551,6 +573,9 @@ export interface CaseBackend {
     decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
   suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
     spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  /** Only in builds with the name dictionary. Read only: what hiding these bytes would mask. */
+  previewHiddenPassage?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    start: number, end: number): Promise<{ start: number; end: number }[]>;
   confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
     spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
   confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,
@@ -568,8 +593,8 @@ export interface CaseBackend {
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
   setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
-  restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
-  copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;
+  restore(selection: CaseSelection, text: string): Promise<DeanonymizeResult>;
+  copyText(selection: CaseSelection, text: string): Promise<void>;
 }
 
 export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };

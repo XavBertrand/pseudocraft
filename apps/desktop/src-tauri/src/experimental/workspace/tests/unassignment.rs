@@ -133,16 +133,12 @@ fn deleted_alias_blocks_export_until_both_occurrences_are_reassigned() {
     };
     assert_eq!(approved.text.matches("Émilie Campanule").count(), 2);
     assert!(!approved.text.contains("Blandine Liseron"));
-    let record = workspace
+    workspace
         .export(scope, &review.token, root.path(), &approved.filename)
         .unwrap();
     let restoration = workspace
         .restore(
             scope,
-            &RestoreTarget {
-                revision_id: record.details.unwrap().revision_id,
-                operation_id: Some(record.id),
-            },
             &fs::read_to_string(root.path().join(&approved.filename)).unwrap(),
         )
         .unwrap();

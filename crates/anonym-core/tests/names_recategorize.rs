@@ -1,0 +1,483 @@
+#![cfg(all(
+    feature = "nominal-dictionary",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+//! Saying that an already replaced word is something else, on invented text.
+//! The first test records what the earlier actions give when combined: it is
+//! the reason `Recategorize` exists.
+use anonym_core::{
+    nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
+    txt::{
+        ByteSpan, Category, DetectionReport, ReviewDecision, TxtError, TxtSession,
+        nominal_dictionary::{
+            Decision, KeyId, NameDecision, NamePlan, Recategory, inspect_names,
+            inspect_standard_review, prepare_export,
+        },
+    },
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use Recategory::{Organization, Person, Place};
+
+#[derive(Clone, Copy, Debug)]
+enum Choice {
+    Reject(&'static str),
+    Keep(&'static str),
+    Place(&'static str),
+    Organization(&'static str),
+    Add(&'static str),
+    Say(&'static str, Recategory),
+}
+
+struct Run {
+    text: &'static str,
+    session: TxtSession,
+    report: DetectionReport,
+    base: NamePlan,
+}
+
+struct Outcome {
+    plan: NamePlan,
+    standard: DetectionReport,
+    output: std::result::Result<String, &'static str>,
+}
+
+impl Run {
+    /// Every occurrence of each `(label, value)` is what the model saw.
+    fn new(text: &'static str, seen: &[(&str, &str)]) -> Self {
+        let mut rows: Vec<_> = seen
+            .iter()
+            .flat_map(|&(label, value)| {
+                text.match_indices(value).map(move |(at, _)| {
+                    let end = at + value.len();
+                    let chars = [text[..at].chars().count(), text[..end].chars().count()];
+                    (
+                        at,
+                        json!({"label":label,"score":0.96,"utf8":[at,end],"chars":chars}),
+                    )
+                })
+            })
+            .collect();
+        rows.sort_by_key(|row| row.0);
+        let rows: Vec<_> = rows.into_iter().map(|row| row.1).collect();
+        let capture = serde_json::to_vec(&json!({
+            "schema":1,"contract":"c11-decoded-pre-s2-exact-v1",
+            "source_sha256":format!("{:x}",Sha256::digest(text.as_bytes())),
+            "complete":true,"window_count":1,"decoded_unique_rows":rows.len(),"rows":rows
+        }))
+        .unwrap();
+        let session = TxtSession::with_seed([42; 32]);
+        let report = replay_c11_hybrid_before_s2(text.as_bytes(), &capture, &session, &[]).unwrap();
+        let base = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        Self {
+            text,
+            session,
+            report,
+            base,
+        }
+    }
+
+    fn span(&self, value: &str) -> ByteSpan {
+        let start = self.text.find(value).unwrap();
+        ByteSpan {
+            start,
+            end: start + value.len(),
+        }
+    }
+
+    fn name(&self, choice: Choice) -> NameDecision {
+        match choice {
+            Choice::Reject(key) => NameDecision::NotAName {
+                key: KeyId(self.base.keys.iter().position(|k| k.key == key).unwrap()),
+            },
+            Choice::Keep(value) => NameDecision::KeepValue {
+                span: self.span(value),
+            },
+            Choice::Place(value) => NameDecision::DeclarePlace {
+                span: self.span(value),
+            },
+            Choice::Organization(value) => NameDecision::DeclareOrganization {
+                span: self.span(value),
+            },
+            Choice::Add(value) => NameDecision::AddName {
+                span: self.span(value),
+            },
+            Choice::Say(value, category) => NameDecision::Recategorize {
+                span: self.span(value),
+                category,
+            },
+        }
+    }
+
+    /// The export with every open question answered protectively.
+    fn apply(&self, chosen: &[NameDecision]) -> std::result::Result<Outcome, TxtError> {
+        let input = self.text.as_bytes();
+        let rejected = |key: usize| {
+            chosen
+                .iter()
+                .any(|c| matches!(c, NameDecision::NotAName { key: k } if k.0 == key))
+        };
+        let affirmed = self
+            .base
+            .keys
+            .iter()
+            .enumerate()
+            .filter(|(i, k)| k.question && !rejected(*i))
+            .map(|(i, _)| NameDecision::IsName { key: KeyId(i) });
+        let decisions: Vec<Decision> = chosen
+            .iter()
+            .copied()
+            .chain(affirmed)
+            .map(|name| Decision {
+                revision: self.base.revision,
+                name,
+            })
+            .collect();
+        let plan = inspect_names(input, &self.report, &decisions)?;
+        let (standard, _) =
+            inspect_standard_review(&self.session, input, &self.report, &decisions)?;
+        let answers: Vec<_> = standard
+            .identifier_reviews()
+            .iter()
+            .map(|item| match item.category() {
+                Category::Person | Category::Organization => ReviewDecision::Mask,
+                _ => ReviewDecision::Substitute,
+            })
+            .collect();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let output = prepare_export(&self.session, input, &self.report, &decisions, &answers)
+            .and_then(|ready| session.rewrite(input, ready))
+            .map(|result| {
+                let output = String::from_utf8(result.bytes.clone()).unwrap();
+                assert_eq!(result.restore(&output).plain_text, self.text);
+                output
+            })
+            .map_err(|error| error.code());
+        Ok(Outcome {
+            plan,
+            standard,
+            output,
+        })
+    }
+
+    fn with(&self, choices: &[Choice]) -> std::result::Result<Outcome, TxtError> {
+        self.apply(&choices.iter().map(|&c| self.name(c)).collect::<Vec<_>>())
+    }
+
+    /// The nature of each writing of `word`, whatever its case: `.` clear,
+    /// `n` name, `p` place, `o` organization, `s` street, `q` asked, `l` other.
+    fn marks(&self, result: &Outcome, word: &str) -> String {
+        let word = word.to_lowercase();
+        self.text
+            .char_indices()
+            .filter_map(|(at, _)| {
+                let found = self.text.get(at..at + word.len())?;
+                (found.to_lowercase() == word).then_some(ByteSpan {
+                    start: at,
+                    end: at + word.len(),
+                })
+            })
+            .map(|s| {
+                let hit = |o: &ByteSpan| o.start < s.end && s.start < o.end;
+                if let Some(value) = result.plan.values.iter().find(|v| hit(&v.span)) {
+                    match format!("{:?}", value.kind).as_str() {
+                        "Organization" => 'o',
+                        "Street" => 's',
+                        _ => 'p',
+                    }
+                } else if result.plan.keys.iter().flat_map(|k| &k.parts).any(hit) {
+                    'n'
+                } else if result
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .any(|d| hit(&d.span()))
+                {
+                    'q'
+                } else if result.standard.entities.iter().any(|d| hit(&d.span())) {
+                    'l'
+                } else {
+                    '.'
+                }
+            })
+            .collect()
+    }
+
+    /// Every byte the export replaces or asks about.
+    fn covered(result: &Outcome) -> Vec<ByteSpan> {
+        let plan = &result.plan;
+        plan.keys
+            .iter()
+            .flat_map(|k| k.parts.iter().copied())
+            .chain(plan.values.iter().map(|v| v.span))
+            .chain(plan.masked.iter().copied())
+            .chain(result.standard.entities.iter().map(|d| d.span()))
+            .chain(
+                result
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .map(|d| d.span()),
+            )
+            .collect()
+    }
+
+    /// Nothing replaced without the correction is readable with it.
+    fn hides_as_much(&self, before: &Outcome, after: &Outcome) {
+        let after = Self::covered(after);
+        for span in Self::covered(before) {
+            for (at, c) in self.text[span.start..span.end].char_indices() {
+                let at = span.start + at;
+                assert!(
+                    !c.is_alphanumeric() || after.iter().any(|s| s.start <= at && at < s.end),
+                    "byte {at} of {span:?} became readable"
+                );
+            }
+        }
+    }
+}
+
+const PERSON: &str = "Mme Zarvil signe. Zarvil confirme, puis zarvil.";
+const CITY: &str = "Mme Vautel, demeurant à Brumanges, écrit. Brumanges répond. Le maire de BRUMANGES signe, brumanges aussi.";
+const FIRM: &str = "La société Orvalix plaide. Orvalix conclut, ORVALIX signe, orvalix aussi.";
+
+fn person() -> Run {
+    Run::new(PERSON, &[("person", "Zarvil")])
+}
+fn city() -> Run {
+    Run::new(CITY, &[("person", "Vautel"), ("city", "Brumanges")])
+}
+fn firm() -> Run {
+    Run::new(FIRM, &[("organization_name", "Orvalix")])
+}
+
+#[test]
+fn what_the_earlier_actions_give_when_combined() {
+    use Choice::{Add, Keep, Organization, Place, Reject};
+    // (run, word, choices, marks, export): `None` is a refused decision.
+    type Row = (
+        Run,
+        &'static str,
+        &'static [Choice],
+        Option<(&'static str, bool)>,
+    );
+    let rows: [Row; 13] = [
+        (person(), "zarvil", &[], Some(("nnn", true))),
+        // A name keeps its word: a place cannot be declared over it.
+        (person(), "zarvil", &[Place("Zarvil")], None),
+        // The lowercase writing is left in clear, and exported so.
+        (
+            person(),
+            "zarvil",
+            &[Reject("zarvil"), Place("Zarvil")],
+            Some(("pp.", true)),
+        ),
+        (
+            person(),
+            "zarvil",
+            &[Reject("zarvil"), Organization("Zarvil")],
+            Some(("ooo", true)),
+        ),
+        (city(), "brumanges", &[], Some(("ppp.", true))),
+        // The place wins: only what it left in clear changes.
+        (
+            city(),
+            "brumanges",
+            &[Organization("Brumanges")],
+            Some(("pppo", true)),
+        ),
+        (
+            city(),
+            "brumanges",
+            &[Keep("Brumanges"), Organization("Brumanges")],
+            Some(("...o", false)),
+        ),
+        (
+            city(),
+            "brumanges",
+            &[Add("Brumanges")],
+            Some(("nnnn", true)),
+        ),
+        (
+            city(),
+            "brumanges",
+            &[Keep("Brumanges"), Add("Brumanges")],
+            None,
+        ),
+        (firm(), "orvalix", &[Place("Orvalix")], Some(("ppp.", true))),
+        // Keeping first leaves every writing in clear, and exports it.
+        (
+            firm(),
+            "orvalix",
+            &[Keep("Orvalix"), Place("Orvalix")],
+            Some(("....", true)),
+        ),
+        (firm(), "orvalix", &[Add("Orvalix")], Some(("nnnn", true))),
+        (firm(), "orvalix", &[Keep("Orvalix"), Add("Orvalix")], None),
+    ];
+    for (run, word, choices, expected) in rows {
+        let got = run
+            .with(choices)
+            .ok()
+            .map(|result| (run.marks(&result, word), result.output.is_ok()));
+        let expected = expected.map(|(marks, exports)| (marks.to_owned(), exports));
+        assert_eq!(got, expected, "{choices:?}");
+    }
+}
+
+#[test]
+fn a_recognized_word_changes_nature_in_the_six_directions() {
+    let rows: [(Run, &str, &str, Recategory, &str); 6] = [
+        (person(), "Zarvil", "zarvil", Place, "ppp"),
+        (person(), "Zarvil", "zarvil", Organization, "ooo"),
+        // The lowercase writing was clear: a place or an organization leaves
+        // it so, a name replaces it too.
+        (city(), "Brumanges", "brumanges", Organization, "ooo."),
+        (city(), "Brumanges", "brumanges", Person, "nnnn"),
+        (firm(), "Orvalix", "orvalix", Place, "ppp."),
+        (firm(), "Orvalix", "orvalix", Person, "nnnn"),
+    ];
+    for (run, written, word, category, marks) in rows {
+        let before = run.with(&[]).unwrap();
+        let after = run.with(&[Choice::Say(written, category)]).unwrap();
+        assert_eq!(run.marks(&after, word), marks, "{written} {category:?}");
+        run.hides_as_much(&before, &after);
+        let output = after.output.unwrap();
+        assert!(!output.contains(written), "{output}");
+    }
+}
+
+/// Accents, a hyphen elsewhere, a street, a firm name around the word, a
+/// variant sharing its pseudonym, a question and a common word.
+const DOSSIER: &str = "Mme Tervane signe. TERVANE confirme, puis tervane. Mme Lœtitia Vœrman et Lœtitia Voerman viennent.\r\n\
+Au 8 rue Tervane, 99410 Valmorin. La société Tervane Conseil écrit.\r\n\
+Mme Rose signe. La rose fane. Rose revient à Brumanges le 4 mai 2020.\r\n\
+Mme Anne-Sophie Vautel relit. Anne confirme. Les Toits Orvalix, société à Saint-Brumanges-sur-Orve.";
+
+fn dossier() -> Run {
+    Run::new(
+        DOSSIER,
+        &[
+            ("person", "Mme Tervane"),
+            ("person", "Lœtitia Vœrman"),
+            ("person", "Lœtitia Voerman"),
+            ("person", "Mme Rose"),
+            ("person", "Anne-Sophie Vautel"),
+            ("person", "Anne"),
+            ("organization_name", "Les Toits Orvalix"),
+            ("city", "Brumanges"),
+            ("city", "Saint-Brumanges-sur-Orve"),
+        ],
+    )
+}
+
+#[test]
+fn every_correction_offered_is_accepted_exports_and_hides_as_much() {
+    let run = dossier();
+    let before = run.with(&[]).unwrap();
+    assert!(before.output.is_ok());
+    let offered: Vec<(ByteSpan, Recategory)> = before
+        .plan
+        .keys
+        .iter()
+        .flat_map(|k| k.corrections.iter().map(|&to| (k.parts[0], to)))
+        .chain(
+            before
+                .plan
+                .value_corrections
+                .iter()
+                .flat_map(|(&span, offers)| offers.iter().map(move |&to| (span, to))),
+        )
+        .collect();
+    assert!(offered.len() > 10, "{offered:?}");
+    for (span, category) in offered {
+        let written = &DOSSIER[span.start..span.end];
+        let after = run
+            .apply(&[NameDecision::Recategorize { span, category }])
+            .unwrap_or_else(|error| panic!("{written} {category:?}: {}", error.code()));
+        run.hides_as_much(&before, &after);
+        assert!(
+            after.output.is_ok(),
+            "{written} {category:?}: {:?}",
+            after.output
+        );
+    }
+}
+
+#[test]
+fn a_family_of_spellings_moves_together_and_leaves_its_neighbours() {
+    let run = dossier();
+    let after = run.with(&[Choice::Say("Vœrman", Place)]).unwrap();
+    assert_eq!(run.marks(&after, "Vœrman"), "p");
+    assert_eq!(run.marks(&after, "Voerman"), "p");
+    assert!(run.marks(&after, "Lœtitia").chars().all(|c| c == 'n'));
+
+    // The street holding the word stays a street; the firm name around it
+    // keeps its own words.
+    let after = run.with(&[Choice::Say("Tervane", Organization)]).unwrap();
+    assert_eq!(run.marks(&after, "Tervane"), "oooso");
+    assert!(after.plan.keys.iter().all(|k| k.key != "tervane"));
+}
+
+#[test]
+fn what_is_not_offered_is_refused() {
+    let run = dossier();
+    let plan = &run.base;
+    let none = |key: &str| {
+        plan.keys
+            .iter()
+            .find(|k| k.key == key)
+            .is_some_and(|k| k.corrections.is_empty())
+    };
+    // "Anne" is also written inside a compound holding another name.
+    assert!(none("anne"));
+    let refused = |choices: &[Choice]| run.with(choices).err().map(|error| error.code());
+    for choices in [
+        &[Choice::Say("Anne", Place)][..],
+        // Already a person.
+        &[Choice::Say("Tervane", Person)],
+        // A street is neither of the three.
+        &[Choice::Say("8 rue Tervane", Organization)],
+        // "sur" would stay readable in a name.
+        &[Choice::Say("Saint-Brumanges-sur-Orve", Person)],
+        // Never a word, or two corrections of one word.
+        &[Choice::Say("signe", Place)],
+        &[
+            Choice::Say("Tervane", Place),
+            Choice::Say("TERVANE", Organization),
+        ],
+    ] {
+        assert_eq!(refused(choices), Some("invalid_span"), "{choices:?}");
+    }
+    // A rejected name has nothing left to correct.
+    let rejected = person().with(&[Choice::Reject("zarvil"), Choice::Say("Zarvil", Place)]);
+    assert_eq!(
+        rejected.err().map(|error| error.code()),
+        Some("invalid_span")
+    );
+}
+
+#[test]
+fn a_question_answered_by_a_correction_no_longer_blocks_and_undo_is_exact() {
+    let run = Run::new("Rose signe le bail. Rose revient.", &[("person", "Rose")]);
+    assert!(run.base.keys[0].question);
+    let span = run.span("Rose");
+    let decisions = [Decision {
+        revision: run.base.revision,
+        name: NameDecision::Recategorize {
+            span,
+            category: Organization,
+        },
+    }];
+    let input = run.text.as_bytes();
+    prepare_export(&run.session, input, &run.report, &decisions, &[]).unwrap();
+
+    // Without the correction, the plan is the one inspected first.
+    let run = dossier();
+    let first = run.with(&[]).unwrap();
+    run.with(&[Choice::Say("Tervane", Place)]).unwrap();
+    let again = run.with(&[]).unwrap();
+    assert_eq!(first.output, again.output);
+}

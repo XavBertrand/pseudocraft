@@ -2,6 +2,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_backend_info",
+            "get_theme",
+            "set_theme",
             "list_sessions",
             "anonymize_file",
             "deanonymize_text",
@@ -21,6 +23,7 @@ fn main() {
             "get_txt_review",
             "approve_txt_review",
             "decide_txt_names",
+            "preview_hidden_passage",
             "advise_txt_review",
             "start_txt_assistance",
             "poll_txt_assistance",

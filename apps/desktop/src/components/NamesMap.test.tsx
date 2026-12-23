@@ -17,11 +17,11 @@ const spans = (count: number) => Array.from({ length: count }, (_, i) => ({ star
 const map: NameMap = {
   revision: "r1",
   names: [
-    { key: "armand", original: "Armand", pseudonym: "Lucien", role: "given", status: "auto", occurrences: spans(3), attachedAutomatically: false },
-    { key: "solvaret", original: "Solvaret", pseudonym: "Marbier", role: "surname", status: "auto", occurrences: spans(2), attachedAutomatically: false },
-    { key: "solvare", original: "Solvare", pseudonym: "Marbiere", role: "surname", status: "auto", occurrences: spans(1),
+    { key: "armand", original: "Armand", pseudonym: "Lucien", role: "given", status: "auto", occurrences: spans(3), parts: spans(3), attachedAutomatically: false },
+    { key: "solvaret", original: "Solvaret", pseudonym: "Marbier", role: "surname", status: "auto", occurrences: spans(2), parts: spans(2), attachedAutomatically: false },
+    { key: "solvare", original: "Solvare", pseudonym: "Marbiere", role: "surname", status: "auto", occurrences: spans(1), parts: spans(1),
       attachedTo: "solvaret", attachedAutomatically: true },
-    { key: "rose", original: "Rose", pseudonym: "Iris", role: "ambivalent", status: "ask", occurrences: spans(1), attachedAutomatically: false },
+    { key: "rose", original: "Rose", pseudonym: "Iris", role: "ambivalent", status: "ask", occurrences: spans(1), parts: spans(1), attachedAutomatically: false },
   ],
   candidates: [
     { key: "brumelle", surface: "Brumelle", reason: "capitalized_unknown", occurrences: spans(9) },

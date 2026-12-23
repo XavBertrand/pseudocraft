@@ -3,8 +3,8 @@
 use super::*;
 use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, ValueKind,
-    addable_occurrence, lexicon, name_key, preview_pseudonyms, preview_values,
+    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, Recategory, ValueKind,
+    addable_occurrence, analyze_names, lexicon, name_key,
 };
 use std::collections::BTreeMap;
 
@@ -47,6 +47,46 @@ pub enum NameAction {
         start: usize,
         end: usize,
     },
+    /// The word replaced at this range is something else.
+    Recategorize {
+        start: usize,
+        end: usize,
+        category: WordKind,
+    },
+    /// Masks this passage and every other writing of the same words.
+    HidePassage {
+        start: usize,
+        end: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordKind {
+    Person,
+    Place,
+    Organization,
+}
+
+impl From<WordKind> for Recategory {
+    fn from(kind: WordKind) -> Self {
+        match kind {
+            WordKind::Person => Self::Person,
+            WordKind::Place => Self::Place,
+            WordKind::Organization => Self::Organization,
+        }
+    }
+}
+
+fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
+    offers
+        .iter()
+        .map(|offer| match offer {
+            Recategory::Person => WordKind::Person,
+            Recategory::Place => WordKind::Place,
+            Recategory::Organization => WordKind::Organization,
+        })
+        .collect()
 }
 
 /// Holds document text: for local display, never to be logged or stored.
@@ -59,6 +99,8 @@ pub struct NameMap {
     pub replaced: Vec<ReplacedValue>,
     /// What stays in clear without a question, birth labels first.
     pub kept: Vec<KeptValue>,
+    /// Every name the user rejected, listed elsewhere or not.
+    pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
     /// Changes with every accepted set of decisions.
@@ -74,6 +116,8 @@ pub struct ReplacedValue {
     pub replacement: String,
     pub occurrences: Vec<ByteSpan>,
     pub can_keep: bool,
+    /// What else this value may be said to be.
+    pub corrections: Vec<WordKind>,
 }
 
 #[derive(Clone, Serialize)]
@@ -84,6 +128,18 @@ pub struct KeptValue {
     pub occurrences: Vec<ByteSpan>,
     /// The user's own choice is undone instead.
     pub can_replace: bool,
+    /// What the value is, for one the user chose to keep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct RejectedName {
+    pub key: String,
+    /// Its most frequent written form before it was rejected.
+    pub original: String,
+    /// Where the word is written and nothing else of the review covers it.
+    pub occurrences: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Serialize)]
@@ -97,11 +153,15 @@ pub struct NameEntry {
     /// `auto`, or `ask` while the question is open.
     pub status: &'static str,
     pub occurrences: Vec<ByteSpan>,
+    /// Where this word itself is written, inside `occurrences`.
+    pub parts: Vec<ByteSpan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<String>,
     pub attached_automatically: bool,
     /// Added by the user: no per-name decision applies, only undo.
     pub added: bool,
+    /// What else this word may be said to be.
+    pub corrections: Vec<WordKind>,
 }
 
 #[derive(Clone, Serialize)]
@@ -168,6 +228,17 @@ fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, E
                         span: ByteSpan { start, end },
                     }
                 }
+                &NameAction::Recategorize {
+                    start,
+                    end,
+                    category,
+                } => NameDecision::Recategorize {
+                    span: ByteSpan { start, end },
+                    category: category.into(),
+                },
+                &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
+                    span: ByteSpan { start, end },
+                },
             };
             Ok(Decision {
                 revision: base.revision,
@@ -237,7 +308,13 @@ fn replaced_values(
                     .get(&occurrences[0])
                     .cloned()
                     .ok_or(TxtError::Integrity)?,
-                can_keep: kind.keepable(),
+                // A corrected value is shown again by undoing the correction.
+                can_keep: kind.keepable()
+                    && !occurrences.iter().any(|s| plan.corrected.contains(s)),
+                corrections: plan
+                    .value_corrections
+                    .get(&occurrences[0])
+                    .map_or_else(Vec::new, |offers| word_kinds(offers)),
                 occurrences,
             })
         })
@@ -255,6 +332,7 @@ fn replaced_values(
                 // The token depends on the session: the list only says it is neutral.
                 replacement: String::new(),
                 can_keep: false,
+                corrections: Vec::new(),
                 occurrences,
             }),
     );
@@ -289,6 +367,11 @@ fn kept_values(
                     original: written(text, occurrences[0])?.to_owned(),
                     reason,
                     can_replace: reason != "user_kept",
+                    kind: plan
+                        .user_kept
+                        .iter()
+                        .find(|k| reason == "user_kept" && k.0 == occurrences[0])
+                        .map(|k| kind_code(k.1)),
                     occurrences,
                 },
             ))
@@ -296,6 +379,42 @@ fn kept_values(
         .collect::<Result<_, ExportError>>()?;
     values.sort_by_key(|(other, v)| (*other, v.occurrences[0]));
     Ok(values.into_iter().map(|(_, v)| v).collect())
+}
+
+/// The rejected names, from the plan without decisions: their written form and
+/// the places which the current review leaves to nothing else.
+fn rejected_names(
+    base: &NamePlan,
+    plan: &NamePlan,
+    standard: &DetectionReport,
+    actions: &[NameAction],
+) -> Vec<RejectedName> {
+    let covered: Vec<ByteSpan> = plan
+        .keys
+        .iter()
+        .flat_map(|k| k.parts.iter().copied())
+        .chain(plan.values.iter().map(|v| v.span))
+        .chain(plan.masked.iter().copied())
+        .chain(standard.entities.iter().map(|d| d.span()))
+        .chain(standard.identifier_reviews().iter().map(|d| d.span()))
+        .collect();
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            NameAction::NotAName { key } => base.keys.iter().find(|k| k.key == *key),
+            _ => None,
+        })
+        .map(|name| RejectedName {
+            key: name.key.clone(),
+            original: name.original.clone(),
+            occurrences: name
+                .parts
+                .iter()
+                .copied()
+                .filter(|s| !covered.iter().any(|c| c.start < s.end && s.start < c.end))
+                .collect(),
+        })
+        .collect()
 }
 
 /// Questions about one same place, organization or date.
@@ -339,9 +458,11 @@ fn map(
                 role: k.role,
                 status: if k.question { "ask" } else { "auto" },
                 occurrences: k.occurrences.clone(),
+                parts: k.parts.clone(),
                 attached_to: k.attached_to.and_then(key),
                 attached_automatically: k.attached_automatically,
                 added: !known(&k.key),
+                corrections: word_kinds(&k.corrections),
             })
         })
         .collect::<Result<_, ExportError>>()?;
@@ -389,6 +510,7 @@ fn map(
         candidates,
         replaced: Vec::new(),
         kept: kept_values(text, base, plan)?,
+        rejected: Vec::new(),
         question_groups: Vec::new(),
         revision,
     })
@@ -403,30 +525,56 @@ impl Store {
         actions: &[NameAction],
     ) -> Result<NamesReview, ExportError> {
         let dictionary = self.names_dictionary(draft)?;
-        let base = draft.names_plan()?;
-        let decisions = decisions(&base, actions)?;
-        let plan = anonym_core::txt::nominal_dictionary::inspect_names(
-            &draft.input,
-            &draft.report,
-            &decisions,
-        )?;
-        let pseudonyms = preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
-        let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
-        let previews = preview_values(&dictionary, &draft.input, &draft.report, &decisions)?;
+        let analysis = draft.analysis()?;
+        let base = analysis.base(&draft.input)?;
+        let decisions = decisions(base, actions)?;
+        let state = analysis.under(&draft.input, &draft.report, &decisions)?;
+        let plan = state.plan()?;
+        let pseudonyms = state.pseudonyms(&dictionary)?;
+        let (standard, review) = state.standard_review(&dictionary)?;
+        let previews = state.values(&dictionary)?;
         let mut names = map(
             draft.text(),
-            &base,
+            base,
             &plan,
             &pseudonyms,
-            revision(&base, actions)?,
+            revision(base, actions)?,
         )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
+        names.rejected = rejected_names(base, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,
             standard,
             plan: review,
         })
+    }
+
+    /// The passages which hiding this selection would mask beyond the current
+    /// choices: it grows to whole words and takes every identical writing.
+    /// Read only, so that the screen never applies this rule itself.
+    pub fn names_hidden_passage(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<ByteSpan>, ExportError> {
+        self.names_dictionary(draft)?;
+        let analysis = draft.analysis()?;
+        let base = analysis.base(&draft.input)?;
+        let mut chosen = decisions(base, actions)?;
+        let masked = |chosen: &[Decision]| -> Result<Vec<ByteSpan>, ExportError> {
+            Ok(analysis
+                .under(&draft.input, &draft.report, chosen)?
+                .plan()?
+                .masked)
+        };
+        let before = masked(&chosen)?;
+        chosen.extend(decisions(base, &[NameAction::HidePassage { start, end }])?);
+        let mut after = masked(&chosen)?;
+        after.retain(|span| !before.contains(span));
+        Ok(after)
     }
 
     pub fn prepare_names_actions(
@@ -435,8 +583,20 @@ impl Store {
         actions: &[NameAction],
         standard: &[ReviewDecision],
     ) -> Result<DetectionReport, ExportError> {
-        let decisions = decisions(&draft.names_plan()?, actions)?;
-        self.prepare_names_export(draft, &decisions, standard)
+        // Made again from the sealed report: what the open review keeps is
+        // never exported.
+        let analysis = analyze_names(&draft.input, &draft.report)?;
+        let decisions = decisions(analysis.base(&draft.input)?, actions)?;
+        if standard
+            .iter()
+            .any(|d| matches!(d, ReviewDecision::Automatic))
+        {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(analysis
+            .under(&draft.input, &draft.report, &decisions)?
+            .export(&dictionary, standard)?)
     }
 }
 

@@ -70,6 +70,8 @@ pub struct ValueSlot {
 pub(super) struct Policy {
     pub slots: Vec<ValueSlot>,
     pub kept: Vec<(ByteSpan, ClearReason)>,
+    /// The kind of each value left in clear at the user's request.
+    pub user_kept: Vec<(ByteSpan, ValueKind)>,
     /// Distinct questions this policy adds: values, not occurrences.
     pub questions: usize,
     /// Writings of a replaced organization left to the possible misses.
@@ -262,28 +264,50 @@ pub(super) fn day_written(written: &str) -> Option<time::Date> {
     read_date(written)
 }
 
+/// Every writing of each of these days, two-digit years included, reading the
+/// text once: first the full ones of a day, then its two-digit ones.
+fn writings_of(text: &str, dates: &BTreeSet<time::Date>) -> BTreeMap<time::Date, Vec<ByteSpan>> {
+    let mut found = BTreeMap::<time::Date, Vec<ByteSpan>>::new();
+    if dates.is_empty() {
+        return found;
+    }
+    let mut add = |date: time::Date, start, end| {
+        if delimited(text, start, end) {
+            found.entry(date).or_default().push(ByteSpan { start, end });
+        }
+    };
+    for written in DATE.find_iter(text) {
+        if let Some(date) = read_date(written.as_str()).filter(|d| dates.contains(d)) {
+            add(date, written.start(), written.end());
+        }
+    }
+    // Two digits name one day in each century.
+    let mut short = BTreeMap::<(i32, i32, i32), Vec<time::Date>>::new();
+    for &date in dates {
+        let day = i32::from(date.day());
+        let month = i32::from(u8::from(date.month()));
+        let days = short.entry((day, month, date.year() % 100)).or_default();
+        days.push(date);
+    }
+    for written in SHORT_DATE.captures_iter(text) {
+        let number = |name: &str| written[name].parse::<i32>().unwrap_or(-1);
+        let whole = written.get(0).expect("match");
+        for &date in short
+            .get(&(number("d"), number("m"), number("y")))
+            .into_iter()
+            .flatten()
+        {
+            add(date, whole.start(), whole.end());
+        }
+    }
+    found
+}
+
 /// Every writing of one day, two-digit years included.
 pub(super) fn writings(text: &str, date: time::Date) -> Vec<ByteSpan> {
-    let full = DATE
-        .find_iter(text)
-        .filter(|found| read_date(found.as_str()) == Some(date))
-        .map(|found| (found.start(), found.end()));
-    let short = SHORT_DATE
-        .captures_iter(text)
-        .filter(|found| {
-            let number = |name: &str| found[name].parse::<i32>().unwrap_or(-1);
-            i32::from(date.day()) == number("d")
-                && i32::from(u8::from(date.month())) == number("m")
-                && date.year() % 100 == number("y")
-        })
-        .map(|found| {
-            let whole = found.get(0).expect("match");
-            (whole.start(), whole.end())
-        });
-    full.chain(short)
-        .filter(|&(start, end)| delimited(text, start, end))
-        .map(|(start, end)| ByteSpan { start, end })
-        .collect()
+    writings_of(text, &BTreeSet::from([date]))
+        .remove(&date)
+        .unwrap_or_default()
 }
 
 /// What stands before "né" says who was born.
@@ -421,6 +445,32 @@ static OTHER_VERB: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// The end of `head` which a pattern closed by `$` can reach: its trailing
+/// run of `inside` characters, and the one before for a leading `\b`. Matching
+/// there is matching on `head`, without reading a long document again.
+fn tail(head: &str, inside: impl Fn(char) -> bool) -> &str {
+    let run = head.trim_end_matches(inside);
+    let start = run.char_indices().next_back().map_or(0, |(at, _)| at);
+    &head[start..]
+}
+
+/// The last `count` characters, and one more for a leading `\b`.
+fn last_chars(head: &str, count: usize) -> &str {
+    let start = head.char_indices().rev().nth(count).map_or(0, |(at, _)| at);
+    &head[start..]
+}
+
+fn not_human(before: &str) -> bool {
+    // Letters, spaces and apostrophes only: digits and punctuation end it.
+    let inside = |c: char| {
+        !matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '"' | '/' | '-'
+        ) && !c.is_ascii_digit()
+    };
+    NOT_HUMAN.is_match(tail(before, inside))
+}
+
 /// Where the sentence holding `from` ends.
 fn sentence_end(text: &str, from: usize) -> usize {
     static END: LazyLock<Regex> = LazyLock::new(|| pattern(r"[.!?;](?:\s|$)|\n[\p{Zs}\t\r]*\n"));
@@ -431,7 +481,9 @@ fn sentence_end(text: &str, from: usize) -> usize {
     });
     END.find_iter(&text[from..])
         .map(|found| from + found.start())
-        .find(|&at| !(text[at..].starts_with('.') && SHORTENED.is_match(&text[..at])))
+        .find(|&at| {
+            !(text[at..].starts_with('.') && SHORTENED.is_match(last_chars(&text[..at], 8)))
+        })
         .unwrap_or(text.len())
 }
 
@@ -443,8 +495,7 @@ fn birth_net(slots: &Slots, unclear: &mut Vec<ByteSpan>) -> Vec<ByteSpan> {
     let mut asked = BTreeSet::new();
     for word in BIRTH_WORD.find_iter(text) {
         let before = &text[..word.start()];
-        let born_of_another =
-            before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before);
+        let born_of_another = before.ends_with(['-', '\u{2010}', '\u{2011}']) || not_human(before);
         let end = sentence_end(text, word.end());
         for date in ANY_DATE.find_iter(&text[word.end()..end]) {
             let span = ByteSpan {
@@ -483,9 +534,7 @@ fn birth_dates(slots: &mut Slots, names: &[ByteSpan]) -> Vec<ByteSpan> {
         let born_word = marker.as_str().starts_with(['n', 'N'])
             && !marker.as_str().to_lowercase().starts_with("naissance");
         // "dernier-né", "nouveau-né" and a dispute born one day are no one.
-        if born_word
-            && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before))
-        {
+        if born_word && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || not_human(before)) {
             continue;
         }
         // Born after a common noun which is no person: asked, not changed.
@@ -516,8 +565,8 @@ fn birth_dates(slots: &mut Slots, names: &[ByteSpan]) -> Vec<ByteSpan> {
             None => unclear.push(span),
         }
     }
-    for date in born {
-        for span in writings(text, date) {
+    for (date, spans) in writings_of(text, &born) {
+        for span in spans {
             slots.add(span, ValueKind::BirthDate, date.to_string());
         }
     }
@@ -702,13 +751,15 @@ fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>
             continue;
         };
         let numbered = found.name("number").is_some();
-        let announced = DWELLING.is_match(&text[..whole.start()]);
+        let announced = DWELLING.is_match(last_chars(&text[..whole.start()], 64));
         let named = walked.is_some_and(|(_, named)| named);
         if closed.is_none() && !(named && (numbered || announced)) {
             continue;
         }
         let name = places::key(&text[way.start()..end]);
-        streets.push(name.clone());
+        if !streets.contains(&name) {
+            streets.push(name.clone());
+        }
         let span = ByteSpan {
             start: whole.start(),
             end,
@@ -876,7 +927,7 @@ fn place_values(
         {
             let mut best = None;
             for last in at..words.len().min(at + longest + 1) {
-                if last > at && !places::together(text, words[last - 1], words[last].start) {
+                if last > at && !places::carried(text, words[last - 1], words[last].start) {
                     break;
                 }
                 let span = ByteSpan {
@@ -936,6 +987,11 @@ fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
             })
         })
         .collect()
+}
+
+/// The key under which a town, a department or an organization is replaced.
+pub(super) fn place_key(written: &str) -> String {
+    places::key(written)
 }
 
 /// Rewrites the standard rows of the names route. `names` are the dictionary
@@ -1045,6 +1101,7 @@ pub(super) fn apply(
         .chain(&choices.organizations)
         .any(|&span| !slots.taken.values().any(|s| overlaps(s.span, span)));
     let mut user_kept = Vec::new();
+    let mut user_kept_kinds = Vec::new();
     for &span in &choices.keep {
         let Some((kind, key)) = slots
             .taken
@@ -1064,6 +1121,7 @@ pub(super) fn apply(
         for span in same {
             slots.taken.remove(&span.start);
             user_kept.push(span);
+            user_kept_kinds.push((span, kind));
             // The code written after a kept place stays with it.
             let code = slots
                 .taken
@@ -1077,12 +1135,15 @@ pub(super) fn apply(
             if let Some((at, code)) = code {
                 slots.taken.remove(&at);
                 user_kept.push(code);
+                user_kept_kinds.push((code, ValueKind::DepartmentCode));
             }
         }
     }
     user_kept.sort_unstable();
+    user_kept_kinds.sort_unstable_by_key(|&(span, _)| span);
     let mut policy = Policy {
         unmatched,
+        user_kept: user_kept_kinds,
         unwritten: organizations
             .unwritten
             .iter()

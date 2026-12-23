@@ -12,6 +12,7 @@
     "check:tauri": "node scripts/check-tauri-versions.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
     "@tauri-apps/api": "2.11.1",
     "lucide-react": "^0.577.0",
     "react": "^19",

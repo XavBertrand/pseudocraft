@@ -10,6 +10,7 @@ mod model_preferences;
 mod model_registry;
 mod nemo_engine;
 mod ocr_review;
+mod theme;
 use ocr_review::OcrSession;
 mod workspace;
 
@@ -30,8 +31,7 @@ use std::{
 use tauri::{AppHandle, Manager, Window, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use workspace::{
-    Approval, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
-    Workspace,
+    Approval, CaseView, DocumentView, Review, ReviewEdits, Selection, Startup, Workspace,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,7 +62,6 @@ enum Error {
     ProtectedDataUnreadable,
     InvalidName,
     StaleRevision,
-    StaleRestoreRevision,
     SourceChanged,
     DestinationOccupied,
     InterventionRequired,
@@ -79,6 +78,7 @@ enum Error {
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    PdfNamesUnsupported,
     DetectorUnavailable,
     NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
@@ -744,6 +744,36 @@ async fn decide_txt_names() -> Result<(), Error> {
     Err(Error::OperationUnavailable)
 }
 
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn preview_hidden_passage(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    start: usize,
+    end: usize,
+) -> Result<Vec<workspace::names::Passage>, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.hidden_passage(
+            &selection,
+            &token,
+            &revision,
+            &name_decisions,
+            start,
+            end,
+        )
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn preview_hidden_passage() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
 #[tauri::command]
 async fn resume_txt_review(
     app: AppHandle,
@@ -772,11 +802,10 @@ async fn cancel_txt_review(
 async fn deanonymize_text(
     app: AppHandle,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<DeanonymizeResult, Error> {
     worker(app, move |state| {
-        state.workspace()?.restore(&selection, &target, &text)
+        state.workspace()?.restore(&selection, &text)
     })
     .await
 }
@@ -838,6 +867,11 @@ async fn export_txt(
         let (directory, extension) = state
             .workspace()?
             .export_dialog_options(&selection, &token, &filename)?;
+        // A correction suggests the copy it corrects.
+        let (directory, filename) = state
+            .workspace()?
+            .corrected_destination(&selection, &token, extension)
+            .unwrap_or((directory, filename));
         let filter = match extension {
             "pdf" => "PDF",
             "md" => "Markdown",
@@ -867,10 +901,15 @@ async fn export_txt(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
-        state
-            .workspace()?
-            .export(&selection, &token, directory, filename)
-            .map(Some)
+        let mut workspace = state.workspace()?;
+        // The Windows save dialog returns an existing name only after the user
+        // confirmed, by name, that it is to be replaced.
+        if cfg!(windows) && directory.join(filename).exists() {
+            workspace.export_replacing(&selection, &token, directory, filename)
+        } else {
+            workspace.export(&selection, &token, directory, filename)
+        }
+        .map(Some)
     })
     .await
 }
@@ -936,11 +975,10 @@ async fn copy_text_to_clipboard(
     app: AppHandle,
     window: Window,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<(), Error> {
     exclusive(app, move |state| {
-        let restored = state.workspace()?.restore(&selection, &target, &text)?;
+        let restored = state.workspace()?.restore(&selection, &text)?;
         copy_text(&window, &restored.plain_text)
     })
     .await
@@ -1064,6 +1102,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
+            theme::get_theme,
+            theme::set_theme,
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,
@@ -1086,6 +1126,7 @@ pub fn run() {
             get_txt_review,
             approve_txt_review,
             decide_txt_names,
+            preview_hidden_passage,
             advise_txt_review,
             llm_assistance::start_txt_assistance,
             llm_assistance::poll_txt_assistance,

@@ -31,13 +31,6 @@ fn analyze(workspace: &mut Workspace, selection: &Selection, path: &Path) -> Rev
     workspace.begin(selection, revision, draft).unwrap()
 }
 
-fn active_target(revision: &str) -> RestoreTarget {
-    RestoreTarget {
-        revision_id: revision.into(),
-        operation_id: None,
-    }
-}
-
 #[test]
 fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
     let root = tempfile::tempdir().unwrap();
@@ -116,7 +109,6 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
         .export(scope, &review.token, &other_directory, chosen)
         .unwrap();
     assert_eq!(exported.id, review.token);
-    let first_revision = exported.details.unwrap().revision_id;
     let first_output = fs::read_to_string(other_directory.join(chosen)).unwrap();
     assert!(!root.path().join(&approved.filename).exists());
     assert_eq!(first_output, approved.text);
@@ -138,10 +130,7 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
     assert_eq!(case.documents.len(), 1);
     assert!(workspace.verify(scope, &review.token).is_ok());
     assert_eq!(
-        workspace
-            .restore(scope, &active_target(&first_revision), &first_output)
-            .unwrap()
-            .plain_text,
+        workspace.restore(scope, &first_output).unwrap().plain_text,
         FIRST
     );
     let next = analyze(&mut workspace, scope, &later);
@@ -153,19 +142,9 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
         .export(scope, &next.token, root.path(), &approved_next.filename)
         .unwrap();
     assert_eq!(workspace.snapshot(scope).unwrap().documents.len(), 2);
-    assert!(matches!(
-        workspace.restore(scope, &active_target(&first_revision), &first_output),
-        Err(Error::StaleRestoreRevision)
-    ));
-    let historical = RestoreTarget {
-        revision_id: first_revision,
-        operation_id: Some(review.token),
-    };
+    // The earlier copy is still recognized once the dossier has moved on.
     assert_eq!(
-        workspace
-            .restore(scope, &historical, &first_output)
-            .unwrap()
-            .plain_text,
+        workspace.restore(scope, &first_output).unwrap().plain_text,
         FIRST
     );
     let renamed = workspace.rename(scope, "A — archivé").unwrap();
@@ -173,12 +152,11 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
 
     let other = workspace.create("Dossier B").unwrap();
     assert_eq!(other.mapping_count, 0);
+    // Another dossier never gives its names.
+    let elsewhere = workspace.restore(&other.selection, &first_output).unwrap();
+    assert_eq!(elsewhere.restored_count, 0);
     assert!(matches!(
-        workspace.restore(&other.selection, &historical, &first_output),
-        Err(Error::RevisionNotFound)
-    ));
-    assert!(matches!(
-        workspace.restore(scope, &historical, &first_output),
+        workspace.restore(scope, &first_output),
         Err(Error::StaleSelection)
     ));
     workspace.delete(&other.case.id).unwrap();
@@ -276,18 +254,14 @@ fn pinned_model_detects_and_exports_with_durable_review() {
     let approved = workspace
         .approve(&scope, &review.token, ReviewEdits::default())
         .unwrap();
-    let published = workspace
+    workspace
         .export(&scope, &review.token, root.path(), &approved.filename)
         .unwrap();
     let output = fs::read_to_string(root.path().join(&approved.filename)).unwrap();
     assert_eq!(output, approved.text);
     assert!(!output.contains("test@bureau.invalid"));
-    let target = active_target(&published.details.unwrap().revision_id);
     assert_eq!(
-        workspace
-            .restore(&scope, &target, &output)
-            .unwrap()
-            .plain_text,
+        workspace.restore(&scope, &output).unwrap().plain_text,
         input
     );
     assert_eq!(fs::read_to_string(original).unwrap(), input);
@@ -331,7 +305,7 @@ fn desktop_reopens_case_and_inspects_alias_only_txt_against_its_revision() {
     let approved_a = workspace
         .approve(scope, &review_a.token, ReviewEdits::default())
         .unwrap();
-    let published_a = workspace
+    workspace
         .export(scope, &review_a.token, root.path(), &approved_a.filename)
         .unwrap();
     drop(workspace);
@@ -348,20 +322,15 @@ fn desktop_reopens_case_and_inspects_alias_only_txt_against_its_revision() {
     let approved_b = workspace
         .approve(scope, &review_b.token, ReviewEdits::default())
         .unwrap();
-    let published_b = workspace
+    workspace
         .export(scope, &review_b.token, root.path(), &approved_b.filename)
         .unwrap();
-    let historical = RestoreTarget {
-        revision_id: published_a.details.unwrap().revision_id,
-        operation_id: Some(review_a.token),
-    };
-    let active = active_target(&published_b.details.unwrap().revision_id);
-    for (target, approved, source) in [(historical, approved_a, a), (active, approved_b, b)] {
+    for (approved, source) in [(approved_a, a), (approved_b, b)] {
         let artifact = fs::read_to_string(root.path().join(approved.filename)).unwrap();
         assert_eq!(artifact, approved.text);
         assert_eq!(
             workspace
-                .restore(scope, &target, &artifact)
+                .restore(scope, &artifact)
                 .unwrap()
                 .plain_text
                 .as_bytes(),
@@ -447,18 +416,13 @@ fn m4f_pinned_documents_follow_the_desktop_review_export_and_restore_contract() 
         ));
         let confirmed = workspace.approve(&scope, &review.token, decide()).unwrap();
         assert_eq!(confirmed.text, approved.text);
-        let published = workspace
+        workspace
             .export(&scope, &review.token, root.path(), &confirmed.filename)
             .unwrap();
         let output = fs::read_to_string(root.path().join(&confirmed.filename)).unwrap();
         assert_eq!(output, confirmed.text);
         assert_eq!(fs::read_to_string(path).unwrap(), input);
-        artifacts.push((
-            published.id,
-            published.details.unwrap().revision_id,
-            output,
-            input,
-        ));
+        artifacts.push((output, input));
     }
 
     drop(workspace);
@@ -468,16 +432,9 @@ fn m4f_pinned_documents_follow_the_desktop_review_export_and_restore_contract() 
         .unwrap()
         .unwrap()
         .selection;
-    for (operation, revision, output, input) in artifacts {
-        let target = RestoreTarget {
-            revision_id: revision,
-            operation_id: Some(operation),
-        };
+    for (output, input) in artifacts {
         assert_eq!(
-            workspace
-                .restore(&scope, &target, &output)
-                .unwrap()
-                .plain_text,
+            workspace.restore(&scope, &output).unwrap().plain_text,
             input
         );
     }
@@ -597,7 +554,7 @@ fn desktop_pdf_review_export_and_related_txt_restore_after_reopen() {
     let later_preview = workspace
         .approve(scope, &later.token, link_brumelle(&later))
         .unwrap();
-    let later_record = workspace
+    workspace
         .export(scope, &later.token, &directory, &later_preview.filename)
         .unwrap();
     drop(workspace);
@@ -609,21 +566,11 @@ fn desktop_pdf_review_export_and_related_txt_restore_after_reopen() {
         .unwrap();
     assert_eq!(reopened.documents.len(), 2);
     workspace.verify(&reopened.selection, &item.id).unwrap();
-    let historical = RestoreTarget {
-        revision_id: details.revision_id,
-        operation_id: Some(item.id),
-    };
-    let restored = workspace
-        .restore(&reopened.selection, &historical, &output)
-        .unwrap();
+    let restored = workspace.restore(&reopened.selection, &output).unwrap();
     assert_eq!(restored.plain_text, review.text);
     let later_output = fs::read_to_string(directory.join(&later_preview.filename)).unwrap();
-    let later_target = RestoreTarget {
-        revision_id: later_record.details.unwrap().revision_id,
-        operation_id: Some(later_record.id),
-    };
     let later_restored = workspace
-        .restore(&reopened.selection, &later_target, &later_output)
+        .restore(&reopened.selection, &later_output)
         .unwrap();
     assert_eq!(later_restored.plain_text, related_text);
     let alias = |result: DeanonymizeResult| {
@@ -711,16 +658,12 @@ fn pinned_model_runs_on_a_producer_pdf_and_restores_the_projection() {
             },
         )
         .unwrap();
-    let record = workspace
+    workspace
         .export(&scope, &review.token, root.path(), &approved.filename)
         .unwrap();
     assert_eq!(
         workspace
-            .restore(
-                &scope,
-                &active_target(&record.details.unwrap().revision_id),
-                &approved.text
-            )
+            .restore(&scope, &approved.text)
             .unwrap()
             .plain_text,
         review.text
@@ -783,7 +726,7 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
     workspace
         .approve(scope, &before.token, ReviewEdits::default())
         .unwrap();
-    let first = workspace
+    workspace
         .export(scope, &before.token, root.path(), "avant.txt")
         .unwrap();
     let after = inspect(&mut workspace);
@@ -809,7 +752,7 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
         ..ReviewEdits::default()
     };
     workspace.approve(scope, &after.token, edits).unwrap();
-    let second = workspace
+    workspace
         .export(scope, &after.token, root.path(), "apres.txt")
         .unwrap();
     let original_output = fs::read_to_string(root.path().join("avant.txt")).unwrap();
@@ -822,14 +765,8 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
         .open(Some(scope.case_id.clone()))
         .unwrap()
         .unwrap();
-    for (record, output) in [(first, original_output), (second, revised_output)] {
-        let target = RestoreTarget {
-            revision_id: record.details.unwrap().revision_id,
-            operation_id: Some(record.id),
-        };
-        let restored = workspace
-            .restore(&reopened.selection, &target, &output)
-            .unwrap();
+    for output in [original_output, revised_output] {
+        let restored = workspace.restore(&reopened.selection, &output).unwrap();
         assert_eq!(restored.plain_text, source);
     }
 }
@@ -929,20 +866,10 @@ fn historical_mapping_edit_starts_a_new_native_operation_and_keeps_both_revision
     );
     let second_bytes = fs::read_to_string(root.path().join("nouveau.txt")).unwrap();
     assert!(second_bytes.contains("Estelle Somerin"));
-    for (document, revision_id, output) in [
-        (first.id, first_revision, first_bytes),
-        (second.id, second_revision, second_bytes),
-    ] {
+    for output in [first_bytes, second_bytes] {
         assert_eq!(
             workspace
-                .restore(
-                    &view.selection,
-                    &RestoreTarget {
-                        revision_id,
-                        operation_id: Some(document),
-                    },
-                    &output
-                )
+                .restore(&view.selection, &output)
                 .unwrap()
                 .plain_text,
             original
@@ -1019,7 +946,7 @@ fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
         )
         .unwrap();
     assert_eq!(approved.text, format!("📎 {}", next.rendered));
-    let export = workspace
+    workspace
         .export(&case.selection, &review.token, root.path(), "nouveau.txt")
         .unwrap();
     assert_eq!(
@@ -1028,14 +955,7 @@ fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
     );
     assert_eq!(
         workspace
-            .restore(
-                &case.selection,
-                &RestoreTarget {
-                    revision_id: export.details.unwrap().revision_id,
-                    operation_id: Some(export.id),
-                },
-                &approved.text
-            )
+            .restore(&case.selection, &approved.text)
             .unwrap()
             .plain_text,
         original
@@ -1219,17 +1139,7 @@ fn historical_markdown_round_trip(recategorize: bool) {
     let first_revision = first.details.unwrap().revision_id;
     let first_bytes = fs::read_to_string(root.path().join("ancien.md")).unwrap();
     assert_eq!(
-        workspace
-            .restore(
-                scope,
-                &RestoreTarget {
-                    revision_id: first_revision.clone(),
-                    operation_id: Some(first.id.clone()),
-                },
-                &first_bytes,
-            )
-            .unwrap()
-            .plain_text,
+        workspace.restore(scope, &first_bytes).unwrap().plain_text,
         text
     );
 
@@ -1342,19 +1252,9 @@ fn historical_markdown_round_trip(recategorize: bool) {
     drop(workspace);
     let mut workspace = open(&database);
     let reopened_case = workspace.open(Some(id)).unwrap().unwrap();
-    for (id, revision_id, output) in [
-        (first.id, first_revision, first_bytes),
-        (second.id, second_revision, second_bytes),
-    ] {
+    for output in [first_bytes, second_bytes] {
         let restored = workspace
-            .restore(
-                &reopened_case.selection,
-                &RestoreTarget {
-                    revision_id,
-                    operation_id: Some(id),
-                },
-                &output,
-            )
+            .restore(&reopened_case.selection, &output)
             .unwrap();
         assert_eq!(restored.plain_text, text);
     }
@@ -1388,14 +1288,7 @@ fn legacy_export_has_no_review_but_its_exact_restoration_is_preserved() {
     ));
     assert!(workspace.verify(&reopened.selection, &record.id).is_ok());
     let restored = workspace
-        .restore(
-            &reopened.selection,
-            &RestoreTarget {
-                revision_id: record.revision_id,
-                operation_id: Some(record.id),
-            },
-            &fs::read_to_string(&target).unwrap(),
-        )
+        .restore(&reopened.selection, &fs::read_to_string(&target).unwrap())
         .unwrap();
     assert_eq!(restored.plain_text, FIRST);
 }
@@ -1516,22 +1409,15 @@ fn guarded_map_is_read_only_and_binds_the_exact_text_and_restoration() {
     }
     projected.push_str(&text[cursor..]);
     assert_eq!(approved.text, projected);
-    let exported = workspace
+    workspace
         .export(scope, &review.token, root.path(), &approved.filename)
         .unwrap();
     assert_eq!(
         fs::read_to_string(root.path().join(&approved.filename)).unwrap(),
         projected
     );
-    let restore = RestoreTarget {
-        revision_id: exported.details.unwrap().revision_id,
-        operation_id: Some(review.token),
-    };
     assert_eq!(
-        workspace
-            .restore(scope, &restore, &projected)
-            .unwrap()
-            .plain_text,
+        workspace.restore(scope, &projected).unwrap().plain_text,
         text
     );
 }
@@ -1692,7 +1578,6 @@ fn direct_occurrence_edits_round_trip_and_reopen_without_moving_source_offsets()
     let record = workspace
         .export(selection, &review.token, root.path(), "historique.anon.txt")
         .unwrap();
-    let revision_id = record.details.unwrap().revision_id;
     assert_eq!(fs::read_to_string(&source).unwrap(), original);
     drop(workspace);
 
@@ -1721,13 +1606,9 @@ fn direct_occurrence_edits_round_trip_and_reopen_without_moving_source_offsets()
         )
         .unwrap();
     assert_eq!(duplicate.text, approved.text);
-    let history = RestoreTarget {
-        revision_id,
-        operation_id: Some(record.id),
-    };
     assert_eq!(
         workspace
-            .restore(&view.selection, &history, &approved.text)
+            .restore(&view.selection, &approved.text)
             .unwrap()
             .plain_text,
         original
@@ -1862,14 +1743,7 @@ fn original_name_metadata_is_scope_validated_and_reopens_without_changing_the_al
     let saved = reopened.historical_edits.unwrap();
     assert_eq!(saved.canonical_labels[0].label, "Référente synthétique");
     let restored = workspace
-        .restore(
-            &reopened_case.selection,
-            &RestoreTarget {
-                revision_id: output.details.unwrap().revision_id,
-                operation_id: Some(output.id),
-            },
-            &approved.text,
-        )
+        .restore(&reopened_case.selection, &approved.text)
         .unwrap();
     assert_eq!(restored.plain_text, original);
 }
@@ -1955,18 +1829,12 @@ fn advisory_snapshot_does_not_add_a_span_then_explicit_manual_add_restores() {
             },
         )
         .unwrap();
-    let exported = workspace
+    workspace
         .export(&case.selection, &review.token, root.path(), "export.txt")
         .unwrap();
     let written = fs::read_to_string(root.path().join("export.txt")).unwrap();
     assert!(!written.contains("GABARIT"));
-    let restored = workspace
-        .restore(
-            &case.selection,
-            &active_target(&exported.details.unwrap().revision_id),
-            &written,
-        )
-        .unwrap();
+    let restored = workspace.restore(&case.selection, &written).unwrap();
     assert_eq!(restored.plain_text, original);
 }
 
@@ -2072,22 +1940,10 @@ fn seed_native_historical_restore_probe() {
         let record = workspace
             .export(&selection, &review.token, &root, &name)
             .unwrap();
-        let target = RestoreTarget {
-            revision_id: record.details.unwrap().revision_id,
-            operation_id: Some(record.id.clone()),
-        };
         let artifact = fs::read_to_string(root.join(&name)).unwrap();
         assert_eq!(artifact.matches(emitted).count(), 2);
-        let alias_matches = workspace
-            .restore(&selection, &target, emitted)
-            .unwrap()
-            .plain_text
-            == "gabarit";
-        let bytes_match = workspace
-            .restore(&selection, &target, &artifact)
-            .unwrap()
-            .plain_text
-            == original;
+        let alias_matches = workspace.restore(&selection, emitted).unwrap().plain_text == "gabarit";
+        let bytes_match = workspace.restore(&selection, &artifact).unwrap().plain_text == original;
         exports.push(serde_json::json!({"name": name, "id": record.id, "alias": emitted, "projection": approved.text,
             "backend_alias_exact": alias_matches, "backend_file_exact": bytes_match}));
         if index == 0 {
@@ -2099,9 +1955,7 @@ fn seed_native_historical_restore_probe() {
                 .unwrap()
                 .unwrap()
                 .selection;
-            review = workspace
-                .reopen_mappings(&selection, target.operation_id.as_deref().unwrap())
-                .unwrap();
+            review = workspace.reopen_mappings(&selection, &record.id).unwrap();
         }
     }
     fs::write(
@@ -2125,21 +1979,14 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
 
     if let Some(directory) = std::env::var_os(CHILD) {
         let directory = PathBuf::from(directory);
-        let (case_id, revision_id, operation_id): (String, String, String) =
+        let (case_id, _, operation_id): (String, String, String) =
             serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
         let mut workspace = open(&directory.join("cases.sqlite3"));
         let case = workspace.open(Some(case_id)).unwrap().unwrap();
         let selection = &case.selection;
         let output = fs::read(directory.join("group-output.txt")).unwrap();
         let restored = workspace
-            .restore(
-                selection,
-                &RestoreTarget {
-                    revision_id,
-                    operation_id: Some(operation_id.clone()),
-                },
-                std::str::from_utf8(&output).unwrap(),
-            )
+            .restore(selection, std::str::from_utf8(&output).unwrap())
             .unwrap();
         assert_eq!(restored.plain_text.as_bytes(), SOURCE.as_bytes());
         let reopened = workspace.reopen_mappings(selection, &operation_id).unwrap();
@@ -2605,10 +2452,22 @@ mod names_dictionary {
         assert!(!approved.text.contains("Armand"));
         assert!(!approved.text.contains("Brumelle"));
         assert!(!approved.text.contains("premier@bureau.invalid"));
-        let exported = workspace
+        let record = workspace
             .export(&selection, &opened.token, root.path(), "safe.txt")
             .unwrap();
-        let revision = exported.details.unwrap().revision_id;
+        let saved = serde_json::to_value(&record).unwrap();
+        assert_eq!(saved["canEditMappings"], true);
+        assert_eq!(saved["namesReview"], true);
+        // What the screen showed when the copy was saved.
+        let shown = |review: &Review| {
+            let mut view = serde_json::to_value(review).unwrap();
+            for field in ["token", "selection", "revisionId", "historicalEdits"] {
+                view.as_object_mut().unwrap().remove(field);
+            }
+            view["names"].as_object_mut().unwrap().remove("revision");
+            view
+        };
+        let before = shown(&decided.review);
         drop(workspace);
 
         let mut workspace = open(&database);
@@ -2620,11 +2479,81 @@ mod names_dictionary {
         let restored = workspace
             .restore(
                 &selection,
-                &active_target(&revision),
                 &fs::read_to_string(root.path().join("safe.txt")).unwrap(),
             )
             .unwrap();
         assert_eq!(restored.plain_text.as_bytes(), NAMES_DOSSIER.as_bytes());
+
+        // Back to the same screen, with every choice and without the model.
+        let again = workspace.reopen_mappings(&selection, &record.id).unwrap();
+        assert_eq!(shown(&again), before);
+        let view = serde_json::to_value(&again).unwrap();
+        assert_eq!(
+            view["historicalEdits"]["decisions"],
+            serde_json::to_value([ReviewDecision::Substitute; 2]).unwrap()
+        );
+        workspace
+            .approve(
+                &selection,
+                &again.token,
+                ReviewEdits {
+                    name_decisions: again.name_decisions.clone(),
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        workspace
+            .export(&selection, &again.token, root.path(), "again.txt")
+            .unwrap();
+        assert_eq!(
+            fs::read(root.path().join("again.txt")).unwrap(),
+            fs::read(root.path().join("safe.txt")).unwrap()
+        );
+
+        // A correction suggests the same file, which only a confirmation replaces.
+        let again = workspace.reopen_mappings(&selection, &record.id).unwrap();
+        workspace
+            .approve(
+                &selection,
+                &again.token,
+                ReviewEdits {
+                    name_decisions: again.name_decisions.clone(),
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (directory, filename) = workspace
+            .corrected_destination(&selection, &again.token, "txt")
+            .unwrap();
+        assert_eq!(filename, "safe.txt");
+        let old = fs::read(root.path().join("safe.txt")).unwrap();
+        assert!(matches!(
+            workspace.export(&selection, &again.token, &directory, &filename),
+            Err(Error::DestinationOccupied)
+        ));
+        assert_eq!(fs::read(root.path().join("safe.txt")).unwrap(), old);
+        workspace
+            .export_replacing(&selection, &again.token, &directory, &filename)
+            .unwrap();
+        // Same choices, so the same bytes, in a new file which replaced the old.
+        assert_eq!(fs::read(root.path().join("safe.txt")).unwrap(), old);
+        let history = serde_json::to_value(workspace.snapshot(&selection).unwrap()).unwrap();
+        let replaced: Vec<_> = history["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|document| document["replaced"] == true)
+            .map(|document| document["id"].clone())
+            .collect();
+        assert_eq!(replaced, [serde_json::json!(record.id)]);
+
+        fs::remove_file(&source).unwrap();
+        assert!(matches!(
+            workspace.reopen_mappings(&selection, &record.id),
+            Err(Error::SourceChanged)
+        ));
     }
 
     #[test]

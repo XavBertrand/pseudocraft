@@ -35,6 +35,13 @@ pub(crate) mod names;
     feature = "neural-replay"
 ))]
 mod names_service_replay;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "nominal-dictionary",
+    feature = "neural-replay"
+))]
+mod names_speed;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -188,12 +195,21 @@ pub struct TxtDraft {
     /// Inspected for the name dictionary: its own review and export route.
     #[cfg(feature = "nominal-dictionary")]
     names: bool,
+    /// The plan without decisions, kept while this review is open so that each
+    /// choice is computed once. Document text: memory only, dropped with the
+    /// draft. No export reads it.
+    #[cfg(feature = "nominal-dictionary")]
+    analysis: std::sync::OnceLock<Arc<anonym_core::txt::nominal_dictionary::NamesAnalysis>>,
     preview_digest: Option<[u8; 32]>,
     // Ephemeral: never included in an export or a stored review.
     #[cfg(feature = "c11-review-evidence")]
     c11_review_evidence: Option<Arc<anonym_core::c11_trace::C11NominalLedger>>,
     #[cfg(any(windows, all(test, target_os = "linux")))]
     review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
+    /// The file the user agreed to replace, as it was then.
+    replacing: Option<Arc<files::Destination>>,
+    /// The destination of the copy being corrected, only to suggest it again.
+    corrects: Option<PathBuf>,
 }
 
 impl TxtDraft {
@@ -218,6 +234,28 @@ impl TxtDraft {
 
     pub fn operation_id(&self) -> &str {
         &self.operation_id
+    }
+
+    /// The user agreed to replace the file now at `destination`. Without this,
+    /// an existing file is never written over.
+    pub fn confirm_replacement(&mut self, destination: &Path) -> Result<(), ExportError> {
+        let extension = destination
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .ok_or(files::Error::UnsupportedFile)?
+            .to_ascii_lowercase();
+        let confirmed = files::inspect_destination_with_extension(
+            destination,
+            std::iter::once(&self.source),
+            &extension,
+        )?;
+        self.replacing = confirmed.exists().then(|| Arc::new(confirmed));
+        Ok(())
+    }
+
+    /// Where the copy this review corrects was saved.
+    pub fn corrects(&self) -> Option<&Path> {
+        self.corrects.as_deref()
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -267,14 +305,24 @@ impl TxtDraft {
     pub fn names_plan(
         &self,
     ) -> Result<anonym_core::txt::nominal_dictionary::NamePlan, ExportError> {
+        let analysis = self.analysis()?;
+        analysis.under(&self.input, &self.report, &[])?;
+        Ok(analysis.base(&self.input)?.clone())
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    fn analysis(
+        &self,
+    ) -> Result<&anonym_core::txt::nominal_dictionary::NamesAnalysis, ExportError> {
         if !self.names {
             return Err(TxtError::StaleReport.into());
         }
-        Ok(anonym_core::txt::nominal_dictionary::inspect_names(
-            &self.input,
-            &self.report,
-            &[],
-        )?)
+        if let Some(kept) = self.analysis.get() {
+            return Ok(kept);
+        }
+        let analysis =
+            anonym_core::txt::nominal_dictionary::analyze_names(&self.input, &self.report)?;
+        Ok(self.analysis.get_or_init(|| Arc::new(analysis)))
     }
 
     /// Reconcile local suggestions without editing the report or dictionary.
@@ -289,6 +337,10 @@ impl TxtDraft {
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
         self.preview_digest = None;
+        #[cfg(feature = "nominal-dictionary")]
+        {
+            self.analysis = Default::default();
+        }
         &mut self.report
     }
 }
@@ -692,11 +744,15 @@ impl TxtInspection {
             report,
             #[cfg(feature = "nominal-dictionary")]
             names: route == Route::Names,
+            #[cfg(feature = "nominal-dictionary")]
+            analysis: Default::default(),
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,
             #[cfg(any(windows, all(test, target_os = "linux")))]
             review_snapshot: None,
+            replacing: None,
+            corrects: None,
         })
     }
 }
@@ -1188,6 +1244,14 @@ impl Store {
         _: TxtDraft,
         _: &Path,
     ) -> Result<ExportRecord, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn restore_pasted(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<anonym_core::DeanonymizeResult, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
 

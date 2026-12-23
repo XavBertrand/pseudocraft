@@ -1,6 +1,8 @@
 """Contract tests for the Windows driver's React-controlled restoration input."""
+import base64
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,8 +27,6 @@ class FakeDriver:
         self.pending = False
 
     def script(self, js, *args):
-        if '.selectedOptions[0]' in js:
-            return "historical-operation-b"
         if 'llm-response' in js:
             return self.text
         raise AssertionError("unexpected DOM read")
@@ -41,9 +41,9 @@ class FakeDriver:
         if "placeholder" in js and not args:
             assert self.text == "" and not self.pending
         elif args:
-            assert args == ("original synthetic source", "historical-operation-b")
+            assert args == ("original synthetic source",)
             assert "element.textContent === arguments[0]" in js
-            assert "'#restoration-export')?.value === arguments[1]" in js
+            assert "aria-busy" in js and ".placeholder, [role=alert]" in js
         else:
             raise AssertionError("unexpected wait")
 
@@ -77,13 +77,24 @@ class RestorationHarnessTests(unittest.TestCase):
             with self.assertRaisesRegex(run.Failure, "native paste changed"):
                 run.replace_synthetic_restoration(driver, "//textarea[@id='llm-response']", "new alias")
 
-    def test_exact_restore_wait_is_bound_to_selected_operation(self):
+    def test_exact_restore_clears_pastes_then_waits_for_the_whole_source(self):
         driver = FakeDriver()
         with patch.object(run, "paste_synthetic_restoration", side_effect=native):
-            scope = run.qualify_restoration(driver, "//textarea[@id='llm-response']",
-                                             "second.md", "alias", "original synthetic source")
-        self.assertEqual(scope, "historical-operation-b")
-        self.assertEqual(driver.events[-1], "exact historical restoration for second.md")
+            run.qualify_restoration(driver, "//textarea[@id='llm-response']",
+                                    "second.md", "alias", "original synthetic source")
+        self.assertEqual(driver.events,
+                         ["visible_clear", "React acknowledged empty restoration input",
+                          "native_paste", "exact historical restoration for second.md"])
+        self.assertEqual(driver.text, "alias")
+
+    def test_driver_uses_the_current_screens(self):
+        source = general_driver.build().decode("utf-8")
+        self.assertNotIn('button("Documents")', source)
+        self.assertNotIn("Restaurer une réponse", source)
+        self.assertNotIn("//select[@id='restoration-export']", source)
+        self.assertEqual(source.count('driver.button("Retrouver les vrais noms")'), 2)
+        self.assertEqual(source.count('qualify_restoration(driver, text_field, '), 5)
+        self.assertIn("== [known_alias])", source)
 
 
 class IsolationTests(unittest.TestCase):
@@ -130,7 +141,9 @@ if sys.argv[2] == "history":
                 general_driver.stage(stage, history)
                 self.assertEqual({p.name for p in stage.iterdir()},
                                  required | ({"historical-restore.py"} if history else set()))
-                for name in required - {"run.py"}:
+                self.assertEqual((stage / "native-dialog.ps1").read_bytes(),
+                                 general_driver.build_dialog())
+                for name in required - {"run.py", "native-dialog.ps1"}:
                     self.assertEqual((stage / name).read_bytes(),
                                      general_driver.frozen_bytes(general_driver.HERE / name))
                 subprocess.run([sys.executable, "-I", "-B", "-c", isolated,
@@ -143,9 +156,87 @@ if sys.argv[2] == "history":
             general_driver.HERE / "general-driver-delta.json"))
         with self.assertRaisesRegex(ValueError, "frozen"):
             general_driver.derive(source + b" ", replacements)
-        replacements[0]["after"] += " "
-        with self.assertRaisesRegex(ValueError, "differs"):
-            general_driver.derive(source, replacements)
+        for index in range(len(replacements)):
+            changed = [dict(entry) for entry in replacements]
+            changed[index]["after"] += " "
+            with self.assertRaisesRegex(ValueError, "differs"):
+                general_driver.derive(source, changed)
+        for unexpected in (replacements[1:], replacements + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "number"):
+                general_driver.derive(source, unexpected)
+        absent = [dict(entry) for entry in replacements]
+        absent[0]["before"] = "absent from the frozen probe"
+        for refused in (absent, replacements[:4] + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "exactly once"):
+                general_driver.derive(source, refused)
+
+    def test_tampering_with_the_native_picker_or_its_patch_fails_closed(self):
+        source = general_driver.frozen_bytes(general_driver.HERE / "native-dialog.ps1")
+        replacements = general_driver.delta("native-dialog-delta.json")
+
+        def derive(data, changes):
+            return general_driver.derive(data, changes, general_driver.FROZEN_NATIVE_DIALOG, 6,
+                                         general_driver.QUALIFIED_NATIVE_DIALOG)
+
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            derive(source + b" ", replacements)
+        for index in range(len(replacements)):
+            changed = [dict(entry) for entry in replacements]
+            changed[index]["after"] += " "
+            with self.assertRaisesRegex(ValueError, "differs"):
+                derive(source, changed)
+        for unexpected in (replacements[1:], replacements + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "number"):
+                derive(source, unexpected)
+        absent = [dict(entry) for entry in replacements]
+        absent[0]["before"] = "absent from the frozen picker"
+        for refused in (absent, replacements[:5] + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "exactly once"):
+                derive(source, refused)
+
+
+# Compiles the derived C# and asks its own predicate; no window is opened and
+# no key is sent.
+PROBE = """
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+__SOURCE__
+'@
+$check = [PcSaveKeyboard].GetMethod('FixtureDefault', [Reflection.BindingFlags]'NonPublic,Static')
+foreach ($case in ('__CASES__' | ConvertFrom-Json)) {
+    $path = 'C:\\synthetic\\' + $case[0]
+    [Console]::WriteLine($check.Invoke($null, [object[]]@($case[1], $path, [bool]$case[2])))
+}
+"""
+
+
+class NativePickerNameTests(unittest.TestCase):
+    def test_each_destination_accepts_only_its_own_proposed_name(self):
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh.exe")
+        if shell is None:
+            self.skipTest("Windows PowerShell is needed to compile the picker")
+        names = ["synthetic-webview", "synthetic-new", "synthetic-v2", "synthetic-acceptance", "probe-2"]
+        proposed = [name + ".anon" + ext for name in names for ext in (".md", "")]
+        accepted = {
+            "synthetic-new.anon.md": {"synthetic-webview.anon.md", "synthetic-webview.anon"},
+            "synthetic-v2.anon.md": {"synthetic-new.anon.md", "synthetic-new.anon"},
+            "synthetic-acceptance.anon.txt": set(),
+            "synthetic-other.anon.md": set(),
+        }
+        cases = [(target, value, target.endswith(".txt")) for target in accepted for value in proposed]
+        for target in accepted:
+            if target.endswith(".txt"):
+                accepted[target] = {"synthetic-acceptance.anon"}
+        script = general_driver.build_dialog().decode("utf-8-sig")
+        source = script.split("Add-Type -TypeDefinition @'\n", 1)[1].split("\n'@\n", 1)[0]
+        probe = PROBE.replace("__SOURCE__", source).replace("__CASES__", json.dumps(cases))
+        encoded = base64.b64encode(probe.encode("utf-16-le")).decode("ascii")
+        output = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                capture_output=True, check=True, timeout=120).stdout.split()
+        self.assertEqual(len(output), len(cases))
+        for (target, value, _), answer in zip(cases, output):
+            with self.subTest(target=target, proposed=value):
+                self.assertEqual(answer == b"True", value in accepted[target])
 
 
 if __name__ == "__main__":

@@ -44,6 +44,27 @@ impl Destination {
     pub fn exists(&self) -> bool {
         self.existing.is_some()
     }
+
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(crate) fn identity(&self) -> Option<Identity> {
+        self.existing.map(|(identity, _, _)| identity)
+    }
+
+    /// Same file, size and date as when it was inspected.
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(crate) fn is_unchanged(&self) -> Result<bool, Error> {
+        let extension = self
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .ok_or(Error::UnsupportedFile)?;
+        Ok(inspect_destination_with_extension(&self.path, std::iter::empty(), extension)? == *self)
+    }
+}
+
+#[cfg(any(windows, all(test, target_os = "linux")))]
+pub(crate) fn identity_of(path: &Path) -> io::Result<Identity> {
+    identity(&open_read(path)?)
 }
 
 impl Source {
@@ -331,7 +352,7 @@ fn check_ancestors(path: &Path) -> Result<(), Error> {
 }
 
 #[cfg(windows)]
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
     let left: Vec<_> = left.as_os_str().encode_wide().collect();
@@ -348,7 +369,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
 }
 

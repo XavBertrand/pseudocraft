@@ -2,6 +2,7 @@
 //! components, without identity resolution.
 mod admission;
 mod clear;
+mod correction;
 mod decisions;
 pub mod lexicon;
 mod occurrences;
@@ -15,17 +16,19 @@ mod standard_policy;
 mod standard_policy_tests;
 mod tokens;
 mod variants;
+mod wraps;
 
 pub(in crate::txt) use admission::Status;
 pub use admission::addable_occurrence;
 pub use clear::ClearReason;
-pub use decisions::{Decision, KeyId, NameDecision};
+pub use decisions::{Decision, KeyId, NameDecision, Recategory};
 pub(in crate::txt) use occurrences::find;
 #[cfg(feature = "identity-diagnostics")]
 pub use report::reference_review;
 pub use report::{
-    Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
-    inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,
+    Candidate, CandidateReason, NamePlan, NamesAnalysis, NamesState, NominalPlan, PlanKey,
+    analyze_names, inspect, inspect_names, inspect_standard_review, prepare_export,
+    preview_pseudonyms, preview_values,
 };
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
 pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};

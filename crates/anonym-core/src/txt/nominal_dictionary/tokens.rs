@@ -102,14 +102,28 @@ pub(super) fn only_horizontal(gap: &str) -> bool {
     !gap.is_empty() && gap.chars().all(horizontal)
 }
 
+/// Exactly one line break, with or without spaces around it: never a blank line.
+pub(super) fn single_break(gap: &str) -> bool {
+    gap.split_once('\n').is_some_and(|(before, after)| {
+        let before = before.strip_suffix('\r').unwrap_or(before);
+        before
+            .chars()
+            .chain(after.chars())
+            .all(|c| horizontal(c) || c == '\t')
+    })
+}
+
 /// The separator between two words of one written name: horizontal space,
 /// optionally followed by an elided particle.
 pub(super) fn name_gap(gap: &str) -> bool {
-    let gap = gap
-        .strip_suffix(apostrophe)
+    only_horizontal(without_elision(gap))
+}
+
+/// `gap` without the elided particle which ends it.
+pub(super) fn without_elision(gap: &str) -> &str {
+    gap.strip_suffix(apostrophe)
         .and_then(|g| g.strip_suffix(['d', 'D']))
-        .unwrap_or(gap);
-    only_horizontal(gap)
+        .unwrap_or(gap)
 }
 
 /// End of the civil title starting at `word`, its abbreviation dot included.

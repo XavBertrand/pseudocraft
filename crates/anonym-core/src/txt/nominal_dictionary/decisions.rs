@@ -44,6 +44,25 @@ pub enum NameDecision {
     DeclareOrganization {
         span: ByteSpan,
     },
+    /// The word already replaced at `span` is something else. What was
+    /// replaced stays replaced.
+    Recategorize {
+        span: ByteSpan,
+        category: Recategory,
+    },
+    /// Masks the passage at `span` and every other writing of it, whatever it
+    /// holds.
+    HidePassage {
+        span: ByteSpan,
+    },
+}
+
+/// What a word can be said to be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum Recategory {
+    Person,
+    Place,
+    Organization,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -52,7 +71,7 @@ pub struct Decision {
     pub name: NameDecision,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Applied {
     pub accepted: BTreeSet<String>,
     pub rejected: BTreeSet<String>,
@@ -60,10 +79,14 @@ pub(super) struct Applied {
     pub attached: BTreeMap<String, String>,
     pub detached: BTreeSet<String>,
     pub values: Choices,
+    pub recategorized: Vec<(ByteSpan, Recategory)>,
+    pub passages: Vec<ByteSpan>,
+    /// Ranges no name may take: set while a correction is applied.
+    pub held: Vec<ByteSpan>,
 }
 
 /// What the user decided about informations which are not names.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Choices {
     pub keep: Vec<ByteSpan>,
     pub replace: Vec<ByteSpan>,
@@ -121,6 +144,12 @@ pub(super) fn resolve(
             NameDecision::DeclareOrganization { span } => {
                 once(&mut applied.values.organizations, span)
             }
+            NameDecision::Recategorize { span, category } => {
+                let fresh = !applied.recategorized.iter().any(|(s, _)| *s == span);
+                applied.recategorized.push((span, category));
+                fresh
+            }
+            NameDecision::HidePassage { span } => once(&mut applied.passages, span),
         };
         if !fresh {
             return Err(TxtError::InvalidSpan);

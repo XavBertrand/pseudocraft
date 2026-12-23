@@ -26,6 +26,7 @@ const messages: Record<ServiceError, string> = {
   folder_unavailable: "Impossible d’ouvrir le dossier de démonstration.",
   operation_unavailable: "Cette opération est indisponible dans ce mode.",
   detector_unavailable: "Le détecteur enregistré n’existe pas dans cette version. Aucune analyse n’est lancée. Choisissez un détecteur dans Options.",
+  pdf_names_unsupported: "Les PDF ne sont pas encore pris en charge. Enregistrez le document en TXT (UTF-8).",
   nemo_analysis_incomplete: "L’analyse NeMo n’a pas pu être terminée. Aucun export n’est possible pour cette analyse. Réessayez ou choisissez explicitement le moteur M8 dans Options.",
   nemo_model_missing: "NeMo n’est pas prêt : GLiNER2 et le modèle de langue sélectionné doivent être installés et vérifiés. Consultez Options → Modèles locaux.",
   model_loading: "Le moteur local est en cours de chargement.",
@@ -72,7 +73,6 @@ const messages: Record<ServiceError, string> = {
   protected_data_unreadable: "Des données protégées sont illisibles. Vérifiez que vous utilisez le compte Windows qui a créé le dossier.",
   invalid_name: "Saisissez un nom de dossier de 1 à 200 caractères.",
   stale_revision: "Le dictionnaire de ce dossier a changé. Analysez de nouveau le fichier et validez une nouvelle revue.",
-  stale_restore_revision: "Le dictionnaire du dossier a été mis à jour. Actualisez le dossier puis réessayez.",
   source_changed: "Le fichier source a changé. Analysez de nouveau le fichier.",
   destination_occupied: "Ce fichier existe déjà. Choisissez un autre nom ou un autre dossier de destination.",
   intervention_required: "Un export interrompu nécessite une intervention. Le fichier temporaire ou la destination n’a pas pu être vérifié.",
@@ -83,6 +83,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
   detector_unavailable: "The saved detector does not exist in this version. No analysis was started. Choose a detector in Options.",
+  pdf_names_unsupported: "PDF files are not supported yet. Save the document as TXT (UTF-8).",
   nemo_analysis_incomplete: "The NeMo analysis could not be completed. This analysis cannot be exported. Retry or explicitly select M8 in Options.",
   nemo_model_missing: "NeMo is not ready: GLiNER2 and the selected language model must be installed and verified. See Options → Local models.",
   ocr_model_missing: "This PDF needs OCR. Install or import the OCR models in Options → Local models, then reopen the document.",
@@ -161,6 +162,8 @@ export async function connectBackend(): Promise<BackendConnection> {
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           decideNames: (selection, token, revision, nameDecisions, decisions) =>
             invoke("decide_txt_names", { selection, token, revision, nameDecisions, decisions }),
+          previewHiddenPassage: (selection, token, revision, nameDecisions, start, end) =>
+            invoke("preview_hidden_passage", { selection, token, revision, nameDecisions, start, end }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
           approve: (selection, token, edits, expectedStamp) =>
             invoke("approve_txt_review", { selection, token, edits, expectedStamp }),
@@ -173,8 +176,8 @@ export async function connectBackend(): Promise<BackendConnection> {
           verify: (selection, operationId) => invoke("verify_case_export", { selection, operationId }),
           reveal: (selection, operationId) => invoke("reveal_in_folder", { selection, operationId }),
           copyFile: (selection, operationId) => invoke("copy_file_to_clipboard", { selection, operationId }),
-          restore: (selection, target, text) => invoke("deanonymize_text", { selection, target, text }),
-          copyText: (selection, target, text) => invoke("copy_text_to_clipboard", { selection, target, text }),
+          restore: (selection, text) => invoke("deanonymize_text", { selection, text }),
+          copyText: (selection, text) => invoke("copy_text_to_clipboard", { selection, text }),
         },
       };
     }
