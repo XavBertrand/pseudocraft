@@ -71,7 +71,11 @@ pub(super) fn together(text: &str, previous: ByteSpan, next: usize) -> bool {
     );
     // "Lot & Garonne", even cut by one line break.
     let ampersand = gap.trim() == "&" && gap.matches('\n').count() <= 1;
-    ampersand || joined(gap.strip_prefix('.').filter(|_| abbreviated).unwrap_or(gap))
+    // A hyphen which ends a line carries the word on.
+    let hyphenated = gap
+        .strip_prefix(crate::txt::surface::name_hyphen)
+        .is_some_and(tokens::single_break);
+    ampersand || hyphenated || joined(gap.strip_prefix('.').filter(|_| abbreviated).unwrap_or(gap))
 }
 
 pub(super) fn joined(inner: &str) -> bool {
@@ -82,6 +86,12 @@ pub(super) fn joined(inner: &str) -> bool {
         })
 }
 
+/// `together`, or the same name carried over one line break. Only for names
+/// the lists confirm.
+pub(super) fn carried(text: &str, previous: ByteSpan, next: usize) -> bool {
+    together(text, previous, next) || tokens::single_break(&text[previous.end..next])
+}
+
 /// The longest listed name starting at `words[from]`, which must be capitalized.
 pub(super) fn listed_at(text: &str, words: &[ByteSpan], from: usize) -> Option<(ByteSpan, usize)> {
     let start = words.get(from)?.start;
@@ -90,7 +100,7 @@ pub(super) fn listed_at(text: &str, words: &[ByteSpan], from: usize) -> Option<(
     }
     let mut best = None;
     for last in from..words.len().min(from + 9) {
-        if last > from && !together(text, words[last - 1], words[last].start) {
+        if last > from && !carried(text, words[last - 1], words[last].start) {
             break;
         }
         let span = ByteSpan {

@@ -927,7 +927,7 @@ fn place_values(
         {
             let mut best = None;
             for last in at..words.len().min(at + longest + 1) {
-                if last > at && !places::together(text, words[last - 1], words[last].start) {
+                if last > at && !places::carried(text, words[last - 1], words[last].start) {
                     break;
                 }
                 let span = ByteSpan {
@@ -987,6 +987,11 @@ fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
             })
         })
         .collect()
+}
+
+/// The key under which a town, a department or an organization is replaced.
+pub(super) fn place_key(written: &str) -> String {
+    places::key(written)
 }
 
 /// Rewrites the standard rows of the names route. `names` are the dictionary

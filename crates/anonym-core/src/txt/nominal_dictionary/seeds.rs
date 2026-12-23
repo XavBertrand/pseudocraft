@@ -144,7 +144,7 @@ pub(super) fn deterministic(text: &str, words: &[ByteSpan]) -> Vec<Seed> {
     seeds
 }
 
-fn given_name(text: &str, word: ByteSpan) -> bool {
+pub(super) fn given_name(text: &str, word: ByteSpan) -> bool {
     let listed = |span: ByteSpan| {
         let key = key(&text[span.start..span.end]);
         lexicon::female_share(&key).is_some()

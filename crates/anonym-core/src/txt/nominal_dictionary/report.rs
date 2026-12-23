@@ -13,7 +13,7 @@ use super::{
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
-    tokens, variants,
+    tokens, variants, wraps,
 };
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
@@ -380,6 +380,116 @@ fn replace_kept(
     standard.entities.sort_by_key(Detection::span);
 }
 
+fn review_row(span: ByteSpan) -> Detection {
+    Detection {
+        span,
+        category: Category::SensitiveData,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    }
+}
+
+/// Masks what a line break cut from a known name or town. What another rule
+/// already covers stays as that rule says.
+fn hide_cut_names(
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    masked: &[ByteSpan],
+) {
+    for &span in masked {
+        let covered = standard
+            .entities
+            .iter()
+            .chain(&standard.identifier_reviews)
+            .map(|d| d.span)
+            .chain(policy.slots.iter().map(|s| s.span))
+            .any(|s| s.start <= span.start && span.end <= s.end);
+        if covered {
+            continue;
+        }
+        standard.entities.retain(|d| !overlaps(d.span, span));
+        standard
+            .identifier_reviews
+            .retain(|d| !overlaps(d.span, span));
+        policy.slots.retain(|s| !overlaps(s.span, span));
+        policy.kept.retain(|k| !overlaps(k.0, span));
+        standard.entities.push(review_row(span));
+    }
+    standard.entities.sort_by_key(Detection::span);
+}
+
+/// The two halves of a word cut by a hyphen are one word: when one is
+/// replaced, the other never stays readable without a question. A replaced
+/// town, street or organization takes the whole word. Returns the questions.
+fn finish_cut_words(
+    text: &str,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    occurrences: &[Occurrence],
+    cuts: &[(ByteSpan, ByteSpan)],
+) -> Vec<ByteSpan> {
+    let mut asked = Vec::new();
+    for &(left, right) in cuts {
+        let covered = |half: ByteSpan| {
+            occurrences
+                .iter()
+                .flat_map(|o| &o.parts)
+                .map(|p| p.span)
+                .chain(policy.slots.iter().map(|s| s.span))
+                .chain(
+                    standard
+                        .entities
+                        .iter()
+                        .chain(&standard.identifier_reviews)
+                        .map(|d| d.span),
+                )
+                .any(|s| overlaps(s, half))
+        };
+        let (before, after) = (covered(left), covered(right));
+        if before == after {
+            continue;
+        }
+        let (hidden, clear) = if before { (left, right) } else { (right, left) };
+        let whole = |span: ByteSpan| ByteSpan {
+            start: span.start.min(clear.start),
+            end: span.end.max(clear.end),
+        };
+        if let Some(slot) = policy.slots.iter_mut().find(|s| {
+            overlaps(s.span, hidden)
+                && matches!(
+                    s.kind,
+                    ValueKind::Place
+                        | ValueKind::Department
+                        | ValueKind::Street
+                        | ValueKind::Organization
+                )
+        }) {
+            slot.span = whole(slot.span);
+            if slot.kind != ValueKind::Street {
+                // One word again, whether or not the hyphen is its own.
+                let written = &text[slot.span.start..slot.span.end];
+                let head = &text[slot.span.start..left.end];
+                let tail = &text[right.start..slot.span.end];
+                slot.key = if tail.chars().next().is_some_and(char::is_lowercase) {
+                    standard_policy::place_key(&format!("{head}{tail}"))
+                } else {
+                    standard_policy::place_key(written)
+                };
+            }
+            policy.kept.retain(|k| !overlaps(k.0, clear));
+            continue;
+        }
+        policy.kept.retain(|k| !overlaps(k.0, clear));
+        // Leaving it is the user's answer; no rule found it.
+        standard.keepable_remainders.insert(clear);
+        standard.identifier_reviews.push(review_row(clear));
+        asked.push(clear);
+    }
+    standard.identifier_reviews.sort_by_key(Detection::span);
+    asked
+}
+
 pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
@@ -391,6 +501,8 @@ pub(super) fn compute(
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
     }
     let mut admission = admit(text, evidence, &applied.added)?;
+    // Before the user's answers, which apply to what a break made us ask.
+    let cut = wraps::apply(text, &mut admission.keys);
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {
@@ -411,6 +523,7 @@ pub(super) fn compute(
     let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
     let mut held = protected.clone();
     held.extend(&applied.held);
+    held.extend(&cut.masked);
     let occurrences = find(text, &admission.keys, &held)?;
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
@@ -449,6 +562,8 @@ pub(super) fn compute(
     if policy.unmatched {
         return Err(TxtError::InvalidSpan);
     }
+    hide_cut_names(&mut standard, &mut policy, &cut.masked);
+    let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -506,6 +621,7 @@ pub(super) fn compute(
         .iter()
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
+        .chain(cut.masked.iter().chain(&rest).copied())
         .collect();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)
