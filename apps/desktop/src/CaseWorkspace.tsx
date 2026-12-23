@@ -709,6 +709,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onDownload: (kind: ModelKind) => void provision(kind, "download"),
     onImport: (kind: ModelKind) => void provision(kind, "local") };
 
+  const previewPassage = draft?.names && backend.previewHiddenPassage
+    ? (nameDecisions: NameAction[], start: number, end: number) =>
+      backend.previewHiddenPassage!(draft.selection, draft.token, draft.names!.revision, nameDecisions, start, end)
+    : undefined;
+
   return (
     <div className="shell case-shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
       <Sidebar entries={(startup?.cases ?? []).map((item) => ({
@@ -726,6 +731,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           exporting={work === "export" || directPublishing} exportCancelled={exportCancelled} error={reviewError}
           conflict={reviewConflict} context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
           onPrepare={backend.prepareReview ? prepareReview : undefined} onDecideNames={decideNames}
+          onPreviewPassage={previewPassage}
           onBack={() => void resumeReview()} onExport={() => void exportFile()} onSaveDiagnostic={saveDiagnostic}
           onResolveIssue={() => setReviewConflict(null)} /> :
       draft ?

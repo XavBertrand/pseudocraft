@@ -9,6 +9,7 @@ import type { ApprovedReview, ReviewConflict, ReviewDraft } from "../../types/wo
 import { ConfirmAbandon } from "./ConfirmAbandon";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { DocumentView, markAt, type Spot } from "./DocumentView";
+import { PassageBubble } from "./PassageBubble";
 import { SidePanel, type Tab, type Target } from "./SidePanel";
 import { useNamesReview, type NamesReviewCalls } from "./useNamesReview";
 import { WordBubble } from "./WordBubble";
@@ -47,6 +48,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
   const [spot, setSpot] = useState<Spot | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [bubble, setBubble] = useState<{ id: string; occurrence: number; key: number } | null>(null);
+  const [passage, setPassage] = useState<{ selected?: { from: number; to: number }; anchor?: DOMRect; key: number } | null>(null);
+  const [working, setWorking] = useState<ReadonlySet<string>>(new Set());
   const seq = useRef(0);
   const root = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -94,6 +97,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     setTarget({ id: word.id, seq: next(), focus });
   }
   function open(word: Word, occurrence: number) {
+    setPassage(null);
     point(word, occurrence);
     setBubble({ id: word.id, occurrence, key: next() });
   }
@@ -127,11 +131,22 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     resolved();
     const at = bubble;
     if (fromBubble) setBubble(null);
+    setPassage(null);
+    // Seen at once on the card, while the native side computes.
+    setWorking(new Set([word.id]));
     follow.current = { id: word.id, fromBubble };
     if (!await review.gesture(word.id, gesture)) {
       follow.current = null;
       if (fromBubble && at) setBubble({ ...at, key: next() });
     }
+  }
+  useEffect(() => { if (!pending) setWorking(new Set()); }, [pending]);
+  async function hidePassage(span: { start: number; end: number }, written: string) {
+    if (pending || locked) return;
+    resolved();
+    setPassage(null);
+    window.getSelection()?.removeAllRanges();
+    await review.hidePassage(span, written);
   }
   useEffect(() => {
     const wanted = follow.current;
@@ -163,6 +178,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
   const step = useEffectEvent((back: boolean) => {
     if (locked || pending) return;
     setBubble(null);
+    setPassage(null);
     resolved();
     void (back ? review.undo() : review.redo());
   });
@@ -213,9 +229,9 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         <button type="button" className="button primary" disabled={busy || exporting} onClick={onExport}>{texts.save}</button>
       </> : <>
         <button type="button" className="button" aria-disabled={!review.canUndo || pending || busy} title="Ctrl+Z"
-          onClick={() => { if (review.canUndo) { setBubble(null); resolved(); void review.undo(); } }}>{texts.undo}</button>
+          onClick={() => { if (review.canUndo) { setBubble(null); setPassage(null); resolved(); void review.undo(); } }}>{texts.undo}</button>
         <button type="button" className="button" aria-disabled={!review.canRedo || pending || busy} title="Ctrl+Y"
-          onClick={() => { if (review.canRedo) { setBubble(null); resolved(); void review.redo(); } }}>{texts.redo}</button>
+          onClick={() => { if (review.canRedo) { setBubble(null); setPassage(null); resolved(); void review.redo(); } }}>{texts.redo}</button>
         {questions ? <button type="button" className="button names-ask" data-opens="" onClick={answerNext}>{texts.answer(questions)}</button>
           : <button type="button" className="button primary" aria-disabled={!canSave}
             onClick={() => { if (canSave) void review.save(); }}>{texts.save}</button>}
@@ -228,8 +244,10 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         <div className="names-view">
           <div className="names-switch" role="group" aria-label={texts.display}>
             {(["original", "copy"] as const).map(id => <button key={id} type="button" aria-pressed={view === id}
-              onClick={() => { setBubble(null); setView(id); }}>{texts[id]}</button>)}
+              onClick={() => { setBubble(null); setPassage(null); setView(id); }}>{texts[id]}</button>)}
           </div>
+          {!copy && !approved && review.canHide && <button type="button" className="button" data-opens=""
+            aria-disabled={pending || busy} onClick={() => { setBubble(null); setPassage({ key: next() }); }}>{texts.passage.open}</button>}
           <ul className="names-legend">
             {legend.filter(category => category !== "autre" || otherKind)
               .map(category => <li key={category} className={`names-key of-${category}`}>{texts.legend[category]}</li>)}
@@ -261,12 +279,21 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           {texts.notPrepared} {messageFor(review.prepareError, "", true, language)}
           <button type="button" className="text-button" onClick={review.retry}>{texts.retry}</button>
         </div>}
-        <DocumentView text={text} marks={list} texts={texts} spot={spot} provisional={copy && !exact} onOpen={openMark} />
+        <DocumentView text={text} marks={list} texts={texts} spot={spot} provisional={copy && !exact} onOpen={openMark}
+          onSelect={copy || locked || !review.canHide ? undefined
+            : (from, to, anchor) => { setBubble(null); setPassage({ selected: { from, to }, anchor, key: next() }); }} />
       </section>
       <SidePanel text={text} words={words} asked={asked} chosen={chosen} tab={tab} target={target} replacements={replacements}
-        texts={texts} busy={pending || busy} locked={approved !== null} onTab={id => { setTab(id); setTarget(null); }}
+        texts={texts} busy={pending || busy} working={working} locked={approved !== null} onTab={id => { setTab(id); setTarget(null); }}
         onShow={show} onOpen={word => open(word, 0)} onGesture={(word, gesture) => void act(word, gesture)}
-        onHideAll={() => { if (!pending && !locked) { resolved(); setBubble(null); void review.hideAll(); } }}>
+        onHideAll={() => {
+          if (pending || locked) return;
+          resolved();
+          setBubble(null);
+          setPassage(null);
+          setWorking(new Set(words.filter(word => word.state === "question").map(word => word.id)));
+          void review.hideAll();
+        }}>
         {onSaveDiagnostic && <DiagnosticExport texts={texts} disabled={busy || pending} onSave={onSaveDiagnostic} />}
       </SidePanel>
     </div>
@@ -279,6 +306,9 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         setBubble({ ...bubble, occurrence });
       }}
       onClose={closeBubble} />}
+    {passage && !approved && <PassageBubble key={passage.key} text={text} words={words} selected={passage.selected}
+      anchor={passage.anchor} texts={texts} busy={pending || busy} onPreview={review.preview}
+      onHide={(span, written) => void hidePassage(span, written)} onClose={() => setPassage(null)} />}
     {abandoning && <ConfirmAbandon texts={texts} busy={busy || pending} onStay={() => setAbandoning(false)}
       onAbandon={() => { setAbandoning(false); onClose(); }} />}
     {done && <div className="names-toast" role="status">

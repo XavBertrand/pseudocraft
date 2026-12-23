@@ -18,7 +18,7 @@ function Eye({ crossed }: { crossed: boolean }) {
   </svg>;
 }
 
-export function SidePanel({ text, words, asked, chosen, tab, target, replacements, texts, busy, locked, onTab, onShow,
+export function SidePanel({ text, words, asked, chosen, tab, target, replacements, texts, busy, working, locked, onTab, onShow,
   onOpen, onGesture, onHideAll, children }: {
   text: string;
   words: Word[];
@@ -31,6 +31,8 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
   replacements: ReadonlyMap<string, string>;
   texts: TextesRevue;
   busy: boolean;
+  /** Words whose choice is being applied. */
+  working: ReadonlySet<string>;
   locked: boolean;
   onTab(tab: Tab): void;
   /** Shows the next occurrence of a word in the document. */
@@ -60,6 +62,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     item.querySelector<HTMLElement>("button:not([aria-disabled=true], .names-quote)")?.[target.focus ? "focus" : "blur"]();
   }, [target?.seq, tab]);
 
+  const applying = (word: Word) => working.has(word.id) ? { "aria-busy": true, "data-working": "" } : {};
   const name = (word: Word) => <>
     {word.text}{word.state === "hidden" && replacements.has(word.id) && <> → <strong>{replacements.get(word.id)}</strong></>}
     <small>{word.occurrences.length > 1 && ` ${texts.times(word.occurrences.length)}`}
@@ -67,7 +70,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       {word.near !== undefined && ` ${texts.alike(word.near)}`}</small>
   </>;
   const row = (word: Word, action: "hide" | "keep", label: string) =>
-    <li key={word.id} data-word={word.id} className={`names-row of-${word.category ?? "autre"}${target?.id === word.id ? " here" : ""}`}>
+    <li key={word.id} data-word={word.id} {...applying(word)} className={`names-row of-${word.category ?? "autre"}${target?.id === word.id ? " here" : ""}`}>
       <button type="button" className="names-show" data-opens="" onClick={() => onShow(word)}>{name(word)}</button>
       {!locked && word.actions[action] && <button type="button" className="text-button" aria-disabled={busy}
         aria-label={`${label} : ${word.text}`} onClick={() => onGesture(word, { kind: action })}>{label}</button>}
@@ -80,7 +83,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     const here = target?.id === word.id ? " here" : "";
     if (word.state !== "question") {
       const hiddenNow = word.state === "hidden";
-      return <li key={word.id} data-word={word.id} className={`names-card answered ${hiddenNow ? "is-hidden" : "is-visible"}${here}`}>
+      return <li key={word.id} data-word={word.id} {...applying(word)} className={`names-card answered ${hiddenNow ? "is-hidden" : "is-visible"}${here}`}>
         <Eye crossed={hiddenNow} />
         <button type="button" className="names-show" data-opens="" onClick={() => onShow(word)}>
           <strong>{word.text}</strong> {hiddenNow ? texts.answeredHidden(texts.kinds[word.category ?? "autre"]) : texts.answeredVisible}
@@ -92,7 +95,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     const at = word.occurrences.find(item => item.state === "question") ?? word.occurrences[0];
     const quote = at && excerpt(text, at.from, at.to);
     const question = texts.question(word.text, word.category ?? "autre");
-    return <li key={word.id} data-word={word.id} className={`names-card${here}`} aria-label={question}>
+    return <li key={word.id} data-word={word.id} {...applying(word)} className={`names-card${here}`} aria-label={question}>
       <strong>{question}</strong>
       {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
         onClick={() => onShow(word)}>{quote.before}<mark>{quote.value}</mark>{quote.after}</button>}

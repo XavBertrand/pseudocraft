@@ -38,7 +38,7 @@ export function markAt(root: ParentNode, from: number) {
   return found;
 }
 
-export function DocumentView({ text, marks, texts, spot, provisional, onOpen }: {
+export function DocumentView({ text, marks, texts, spot, provisional, onOpen, onSelect }: {
   text: string;
   marks: Mark[];
   texts: TextesRevue;
@@ -46,6 +46,8 @@ export function DocumentView({ text, marks, texts, spot, provisional, onOpen }: 
   /** A provisional copy can be read, never taken away. */
   provisional: boolean;
   onOpen(mark: Mark, element: HTMLElement): void;
+  /** Text selected with the mouse, as string indices. Only where the original is shown. */
+  onSelect?(from: number, to: number, at: DOMRect): void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const reachable = useRef<HTMLElement | null>(null);
@@ -77,6 +79,18 @@ export function DocumentView({ text, marks, texts, spot, provisional, onOpen }: 
     const element = (event.target as HTMLElement).closest<HTMLElement>("[data-from]");
     if (element && window.getSelection()?.isCollapsed !== false) open(element);
   }
+  /** The pieces write the text exactly, so a place in them is a length. */
+  function select() {
+    const selection = window.getSelection();
+    if (!onSelect || !selection || selection.isCollapsed || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0), here = root.current!;
+    if (!here.contains(range.startContainer) || !here.contains(range.endContainer)) return;
+    const before = document.createRange();
+    before.selectNodeContents(here);
+    before.setEnd(range.startContainer, range.startOffset);
+    const from = before.toString().length;
+    onSelect(from, from + range.toString().length, range.getBoundingClientRect?.() ?? here.getBoundingClientRect());
+  }
   function key(event: KeyboardEvent) {
     const element = (event.target as HTMLElement).closest<HTMLElement>("[data-from]");
     if (!element) return;
@@ -91,7 +105,7 @@ export function DocumentView({ text, marks, texts, spot, provisional, onOpen }: 
     }
   }
 
-  return <div ref={root} className={`names-text${provisional ? " provisional" : ""}`} onClick={click} onKeyDown={key}
+  return <div ref={root} className={`names-text${provisional ? " provisional" : ""}`} onClick={click} onKeyDown={key} onMouseUp={select}
     aria-describedby="names-keys" onCopy={provisional ? event => event.preventDefault() : undefined}>
     {pieces.map(block => <Piece key={block.from} text={text} block={block} texts={texts} sign={signature(block)} />)}
   </div>;

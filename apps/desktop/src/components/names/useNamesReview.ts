@@ -15,6 +15,7 @@ import type {
 
 export interface NamesReviewCalls {
   onDecideNames?(nameDecisions: NameAction[], decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
+  onPreviewPassage?(nameDecisions: NameAction[], start: number, end: number): Promise<{ start: number; end: number }[]>;
   onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
   onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
 }
@@ -22,7 +23,7 @@ export interface NamesReviewCalls {
 /** What a successful change says. */
 export interface Done { text: string; key: number }
 
-export function useNamesReview({ draft, locked, language, texts, onDecideNames, onPrepare, onApprove }: NamesReviewCalls & {
+export function useNamesReview({ draft, locked, language, texts, onDecideNames, onPreviewPassage, onPrepare, onApprove }: NamesReviewCalls & {
   draft: ReviewDraft;
   /** Nothing can change: the parent is working, or the copy is already approved. */
   locked: boolean;
@@ -150,12 +151,18 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     gesture(id: string, gesture: Gesture) {
       const next = model.apply(id, gesture);
       const word = model.words.find(entry => entry.id === id);
-      return next && word ? move(record(history, next), texts.done[gesture.kind](word.text)) : Promise.resolve(false);
+      const said = gesture.kind === "recategorize" ? gesture.category : gesture.kind;
+      return next && word ? move(record(history, next), texts.done[said](word.text)) : Promise.resolve(false);
     },
     hideAll() {
       const next = model.hideAll();
       return next ? move(record(history, next), texts.done.all(model.questions)) : Promise.resolve(false);
     },
+    canHide: Boolean(onPreviewPassage),
+    /** What the native side would mask for these bytes. Changes nothing. */
+    preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
+    hidePassage: (span: { start: number; end: number }, written: string) =>
+      move(record(history, model.hidePassage(span)), texts.done.hide(written)),
     save,
     forget: () => setDone(null),
   };

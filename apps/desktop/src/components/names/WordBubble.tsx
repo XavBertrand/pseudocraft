@@ -75,7 +75,8 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
     {!locked && corrections(word) && (word.state === "oubli" ? choices("button") : <div className="names-nature">
       {word.state !== "question" && word.category && <span>{texts.recognized(texts.kinds[word.category])}</span>}
       <button type="button" className="text-button" aria-expanded={correcting} onClick={() => setCorrecting(!correcting)}>
-        {word.state === "question" ? texts.other : texts.correct}</button>
+        {word.state === "question" ? texts.other
+          : word.actions.recategorize.length ? texts.notA(word.category ?? "autre") : texts.correct}</button>
       {correcting && <div className="names-sorts">{choices("button")}</div>}
     </div>)}
     {!offered && !locked && <p className="names-note">{texts.noChoice}</p>}

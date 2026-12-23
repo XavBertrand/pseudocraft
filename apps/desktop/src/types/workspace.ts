@@ -208,7 +208,12 @@ export type NameAction =
   | { action: "is_name" | "not_a_name" | "detach"; key: string }
   | { action: "add_name"; start: number; end: number }
   | { action: "attach"; variant: string; base: string }
-  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number };
+  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
+  | { action: "recategorize"; start: number; end: number; category: WordKind }
+  | { action: "hide_passage"; start: number; end: number };
+
+/** What the user may say a word is. */
+export type WordKind = "person" | "place" | "organization";
 
 export interface NameEntry {
   key: string;
@@ -224,6 +229,8 @@ export interface NameEntry {
   attachedAutomatically: boolean;
   /** Added by the user: only undo applies. */
   added?: boolean;
+  /** What else the native side accepts this name to be. */
+  corrections?: WordKind[];
 }
 
 export interface NameCandidate {
@@ -248,6 +255,8 @@ export interface ReplacedValue {
   replacement: string;
   occurrences: { start: number; end: number }[];
   canKeep: boolean;
+  /** What else the native side accepts this value to be. */
+  corrections?: WordKind[];
 }
 
 /** A value left in clear without a question, with its reason. */
@@ -560,6 +569,9 @@ export interface CaseBackend {
     decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
   suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
     spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  /** Only in builds with the name dictionary. Read only: what hiding these bytes would mask. */
+  previewHiddenPassage?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    start: number, end: number): Promise<{ start: number; end: number }[]>;
   confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
     spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
   confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,

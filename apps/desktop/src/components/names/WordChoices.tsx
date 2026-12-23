@@ -4,8 +4,8 @@ import type { Gesture, Word } from "../../review/model";
 
 /** The corrections a word offers today: what it is, or which name it goes with. */
 export function corrections(word: Word) {
-  const { person, place, organization, detach, links, attach } = word.actions;
-  return person || place || organization || detach || links.length > 0 || attach.length > 0;
+  const { person, place, organization, detach, links, attach, recategorize } = word.actions;
+  return person || place || organization || detach || links.length > 0 || attach.length > 0 || recategorize.length > 0;
 }
 
 export function Corrections({ word, texts, className, busy, onGesture }: {
@@ -20,6 +20,8 @@ export function Corrections({ word, texts, className, busy, onGesture }: {
   return <>
     {(["person", "place", "organization"] as const).map(kind => actions[kind] && <button key={kind} type="button"
       className={className} aria-disabled={busy} onClick={() => onGesture({ kind })}>{texts.is[kind]}</button>)}
+    {actions.recategorize.map(category => <button key={`as-${category}`} type="button" className={className}
+      aria-disabled={busy} onClick={() => onGesture({ kind: "recategorize", category })}>{texts.sort[category]}</button>)}
     {actions.links.map(link => <button key={link.id} type="button" className={className} aria-disabled={busy}
       onClick={() => onGesture({ kind: "link", candidate: link.id })}>{texts.sameAs(link.original)}</button>)}
     {actions.detach && <button type="button" className={className} aria-disabled={busy}

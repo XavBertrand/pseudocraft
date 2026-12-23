@@ -19,3 +19,8 @@ export function positions(text: string) {
   bytes[index] = offset + 1;
   return { bytes, units };
 }
+
+/** The UTF-8 offset of a string index; inside a surrogate pair, that of its start. */
+export function byteAt({ bytes }: { bytes: Uint32Array }, unit: number) {
+  return (bytes[unit] || bytes[unit - 1]!) - 1;
+}

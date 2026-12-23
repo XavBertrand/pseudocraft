@@ -294,3 +294,135 @@ it("keeps the bubble on screen when its word is scrolled out of the frame", asyn
   await click(mark);
   expect(screen.getByRole("dialog").style.top).toBe("12px");
 });
+
+// Accents, an emoji before the passage and Windows line endings.
+const long = "📎 Élise écrit à Brumanges.\r\nLa porte bleue 🌙 reste close.\r\nUne autre porte bleue aussi.";
+const bytes = (value: string) => new TextEncoder().encode(value).length;
+const byteSpan = (value: string, nth = 0) => {
+  let at = long.indexOf(value);
+  for (let i = 0; i < nth; i++) at = long.indexOf(value, at + 1);
+  const start = bytes(long.slice(0, at));
+  return { start, end: start + bytes(value) };
+};
+function corrected(actions: NameAction[] = []): ReviewDraft {
+  const hidden = actions.flatMap(action => action.action === "hide_passage" ? [action] : []);
+  const place = actions.some(action => action.action === "recategorize");
+  return draft(long, {
+    names: place ? [] : [name(long, "Élise", { corrections: ["place", "organization"] })],
+    replaced: [
+      ...(place ? [{ kind: "place" as const, original: "Élise", replacement: "Lieu A", canKeep: false,
+        occurrences: [byteSpan("Élise")] }] : []),
+      ...(hidden.length ? [{ kind: "masked" as const, original: "porte bleue", replacement: "", canKeep: false,
+        occurrences: [byteSpan("porte bleue"), byteSpan("porte bleue", 1)] }] : []),
+    ],
+  }, { nameDecisions: actions });
+}
+const correct = () => vi.fn(async (actions: NameAction[]): Promise<NameDecisionResult> =>
+  ({ review: corrected(actions), decisions: [], droppedDecisions: 0 }));
+const passages = () => vi.fn(async (_actions: NameAction[], _start: number, _end: number) =>
+  [byteSpan("porte bleue"), byteSpan("porte bleue", 1)]);
+const mark = (written: string) => [...document.querySelectorAll<HTMLElement>(".names-text [data-from]")]
+  .find(element => element.textContent === written)!;
+
+function select(from: number, to: number) {
+  const root = document.querySelector<HTMLElement>(".names-text")!;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let at = 0;
+  for (let node = walker.nextNode() as Text | null, started = false; node; node = walker.nextNode() as Text | null) {
+    const end = at + node.length;
+    if (!started && from < end) { range.setStart(node, from - at); started = true; }
+    if (started && to <= end) { range.setEnd(node, to - at); break; }
+    at = end;
+  }
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.mouseUp(root);
+}
+
+it("changes what a word is from its bubble, with only the announced categories, and takes it back", async () => {
+  const onDecideNames = correct();
+  show({ draft: corrected(), onDecideNames });
+  await click(mark("Élise"));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Que faire de ce passage ?" }));
+  await click(bubble().getByRole("button", { name: "Ce n’est pas une personne ?" }));
+  expect(bubble().queryByRole("button", { name: "Une personne" })).toBeNull();
+  expect(bubble().getByRole("button", { name: "Un organisme" })).toBeTruthy();
+  await click(bubble().getByRole("button", { name: "Un lieu" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "recategorize", ...byteSpan("Élise"), category: "place" }], expect.anything());
+  expect(screen.getByText("« Élise » est un lieu, caché partout.")).toBeTruthy();
+  await click(mark("Élise"));
+  expect(bubble().queryByRole("button", { name: /Ce n’est pas/ })).toBeNull();
+  await click(bubble().getByRole("button", { name: "Revenir sur ce choix" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith([], expect.anything());
+});
+
+it("shows what a selection will really hide before hiding it, in native byte positions", async () => {
+  const onDecideNames = correct(), onPreviewPassage = passages();
+  show({ draft: corrected(), onDecideNames, onPreviewPassage });
+  const at = long.indexOf("orte bl");
+  await act(async () => select(at, at + "orte bl".length));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
+  await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
+  expect(onPreviewPassage).toHaveBeenLastCalledWith([], byteSpan("orte bl").start, byteSpan("orte bl").end);
+  expect(bubble().getByText("La sélection s’étend aux mots entiers et à ce qu’ils touchent.")).toBeTruthy();
+  expect(bubble().getByText(/Caché à 2 endroits\..*majuscules/)).toBeTruthy();
+  expect(onDecideNames).not.toHaveBeenCalled();
+  await click(bubble().getByRole("button", { name: "Cacher ce passage" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "hide_passage", ...byteSpan("porte bleue") }], expect.anything());
+  expect(screen.getByText("« porte bleue » est caché partout.")).toBeTruthy();
+  await click(head().getByRole("button", { name: "Annuler" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith([], expect.anything());
+  await click(head().getByRole("button", { name: "Rétablir" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "hide_passage", ...byteSpan("porte bleue") }], expect.anything());
+});
+
+it("hides a passage typed with the keyboard and says when it is not written so", async () => {
+  const onPreviewPassage = passages();
+  show({ draft: corrected(), onPreviewPassage });
+  await click(button("Cacher un passage"));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
+  const field = () => bubble().getByRole("textbox", { name: "Mots à cacher, tels qu’ils sont écrits" });
+  fireEvent.change(field(), { target: { value: "Porte Bleue" } });
+  await click(bubble().getByRole("button", { name: "Voir ce qui sera caché" }));
+  expect(bubble().getByRole("alert").textContent).toBe("Ces mots ne sont pas écrits ainsi dans le document.");
+  expect(onPreviewPassage).not.toHaveBeenCalled();
+  fireEvent.change(field(), { target: { value: "  porte bleue " } });
+  await click(bubble().getByRole("button", { name: "Voir ce qui sera caché" }));
+  await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
+  expect(onPreviewPassage).toHaveBeenLastCalledWith([], byteSpan("porte bleue").start, byteSpan("porte bleue").end);
+});
+
+it("leaves the review as it was when the native side refuses a passage or a correction", async () => {
+  const onDecideNames = vi.fn().mockRejectedValue("invalid_review");
+  const onPreviewPassage = vi.fn().mockRejectedValue("invalid_span");
+  show({ draft: corrected(), onDecideNames, onPreviewPassage });
+  const before = documentText();
+  const at = long.indexOf("reste");
+  await act(async () => select(at, at + 5));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Rien n’a changé."));
+  expect(screen.queryByRole("button", { name: "Cacher ce passage" })).toBeNull();
+  await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Annuler" }));
+  window.getSelection()!.removeAllRanges(); // a real click collapses it
+  await click(mark("Élise"));
+  await click(button("Ce n’est pas une personne ?"));
+  await click(button("Un lieu"));
+  await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+  expect(documentText()).toBe(before);
+  expect(head().getByRole("button", { name: "Annuler" }).getAttribute("aria-disabled")).toBe("true");
+});
+
+it("marks the clicked card at once, while the native side computes", async () => {
+  let finish!: (value: NameDecisionResult) => void;
+  const onDecideNames = vi.fn((_actions: NameAction[]) => new Promise<NameDecisionResult>(resolve => { finish = resolve; }));
+  show({ onDecideNames });
+  const item = () => screen.getByRole("listitem", { name: /« Zorvane »/ });
+  await click(card("Zorvane").getByRole("button", { name: "Cacher" }));
+  expect(item().getAttribute("aria-busy")).toBe("true");
+  const actions = onDecideNames.mock.calls[0]![0];
+  await act(async () => finish({ review: native(actions), decisions: [{ action: "automatic" }], droppedDecisions: 0 }));
+  expect(document.querySelector("[data-working]")).toBeNull();
+});

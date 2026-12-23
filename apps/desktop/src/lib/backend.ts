@@ -162,6 +162,8 @@ export async function connectBackend(): Promise<BackendConnection> {
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           decideNames: (selection, token, revision, nameDecisions, decisions) =>
             invoke("decide_txt_names", { selection, token, revision, nameDecisions, decisions }),
+          previewHiddenPassage: (selection, token, revision, nameDecisions, start, end) =>
+            invoke("preview_hidden_passage", { selection, token, revision, nameDecisions, start, end }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
           approve: (selection, token, edits, expectedStamp) =>
             invoke("approve_txt_review", { selection, token, edits, expectedStamp }),

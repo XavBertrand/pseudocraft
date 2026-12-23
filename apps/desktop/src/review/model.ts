@@ -9,7 +9,7 @@
  */
 import type {
   IdentityCandidate, KeptValue, NameAction, NameCandidate, NameEntry, PendingOccurrence, ReplacedValue,
-  ReviewDecision, ReviewDraft,
+  ReviewDecision, ReviewDraft, WordKind,
 } from "../types/workspace";
 import { positions } from "./positions";
 import { foldedByDefault, proposedAnswer, withAction } from "./rules";
@@ -27,6 +27,7 @@ export interface Occurrence extends Span {
 
 export type Gesture =
   | { kind: "hide" | "keep" | "person" | "place" | "organization" | "detach" | "reopen" }
+  | { kind: "recategorize"; category: WordKind }
   | { kind: "attach"; base: string }
   | { kind: "link"; candidate: number };
 
@@ -37,6 +38,8 @@ export interface WordActions {
   place: boolean;
   organization: boolean;
   detach: boolean;
+  /** What else the native side accepts a hidden word to be. */
+  recategorize: WordKind[];
   /** Goes back on the user's answer about this word. */
   reopen: boolean;
   /** Names this spelling may be attached to. */
@@ -76,7 +79,7 @@ export interface Snapshot {
 
 type Edit = { actions: NameAction[]; answers: Map<string, Answer> };
 type Op = (edit: Edit) => void;
-type Kind = Exclude<Gesture["kind"], "attach" | "link">;
+type Kind = Exclude<Gesture["kind"], "attach" | "link" | "recategorize">;
 /** What one native source says about a word. */
 interface Part {
   state: WordState;
@@ -84,6 +87,7 @@ interface Part {
   occurrences: Span[];
   replacement?: string;
   ops: Partial<Record<Kind, Op>>;
+  again?: Partial<Record<WordKind, Op>>;
 }
 interface Entry {
   text: string;
@@ -190,6 +194,14 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   const names = review.names;
   const bases = (names?.names ?? []).filter((name: NameEntry) => name.attachedTo === undefined && !name.added);
   const nameByKey = new Map((names?.names ?? []).map(name => [name.key, name]));
+  /** One choice for each category the native side announces for this range. */
+  const again = (span: Span | undefined, kinds: WordKind[] = []): Part["again"] => span && Object.fromEntries(
+    kinds.map(category => [category, push({ action: "recategorize", start: span.start, end: span.end, category })]));
+  /** Choices about a range of this word: only taking them back shows it again. */
+  const takeBack = (kind: "recategorize" | "hide_passage", occurrences: Span[]) => {
+    const made = (action: NameAction) => action.action === kind && startsIn(action, occurrences);
+    return snapshot.actions.some(made) ? drop(made) : undefined;
+  };
 
   for (const name of names?.names ?? []) {
     const found = entry(name.original, name.key);
@@ -205,8 +217,10 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       if (snapshot.actions.some(decided(name.key))) ops.reopen = drop(decided(name.key));
     }
     found.attachedTo = name.attachedTo && (nameByKey.get(name.attachedTo)?.original ?? name.attachedTo);
+    const corrected = takeBack("recategorize", name.occurrences);
+    if (corrected) ops.reopen = corrected;
     found.parts.push({ state: ask ? "question" : "hidden", category: "personne",
-      occurrences: name.parts, replacement: name.pseudonym, ops });
+      occurrences: name.parts, replacement: name.pseudonym, ops, again: again(name.parts[0], name.corrections) });
   }
 
   const rejected = new Map((names?.rejected ?? []).map(name => [name.key, name]));
@@ -245,10 +259,15 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     value.occurrences.forEach(span => values.add(spanKey(span)));
     const forced = (action: NameAction) => action.action === "replace_kept" && startsIn(action, value.occurrences);
     const ops: Part["ops"] = {};
+    const passage = value.kind === "masked" ? takeBack("hide_passage", value.occurrences) : undefined;
+    const corrected = takeBack("recategorize", value.occurrences);
     if (snapshot.actions.some(forced)) ops.keep = drop(forced);
+    else if (passage) ops.keep = passage;
     else if (value.canKeep) ops.keep = push({ action: "keep_value", ...value.occurrences[0]! });
+    if (corrected) ops.reopen = corrected;
     entry(value.original).parts.push({ state: "hidden", category: fromKind[value.kind],
-      occurrences: value.occurrences, replacement: value.replacement || undefined, ops });
+      occurrences: value.occurrences, replacement: value.replacement || undefined, ops,
+      again: again(value.occurrences[0], value.corrections) });
   }
   for (const value of names?.kept ?? []) {
     const chosen = (action: NameAction) => action.action === "keep_value" && startsIn(action, value.occurrences);
@@ -340,6 +359,9 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
         keep: offers("keep", part => part.state === "question" || part.state === "hidden"),
         person: offers("person", asked), place: offers("place", asked), organization: offers("organization", asked),
         detach: some("detach"), reopen: some("reopen"),
+        recategorize: (["person", "place", "organization"] as const).filter(category =>
+          parts.some(part => part.again?.[category])
+          && parts.every(part => part.again?.[category] || part.state === "visible" || part.state === "oubli")),
         attach: noted.attach,
         links: link ? link.candidates.filter(candidate => candidate.compatible) : [],
       },
@@ -363,6 +385,9 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     if (gesture.kind === "attach") {
       if (noted.attachKey === undefined || !word.actions.attach.some(base => base.key === gesture.base)) return null;
       edit.actions = withAction(edit.actions, { action: "attach", variant: noted.attachKey, base: gesture.base });
+    } else if (gesture.kind === "recategorize") {
+      if (!word.actions.recategorize.includes(gesture.category)) return null;
+      for (const part of noted.parts) part.again?.[gesture.category]?.(edit);
     } else if (gesture.kind === "link") {
       const candidate = word.actions.links.find(entry => entry.id === gesture.candidate);
       if (!candidate) return null;
@@ -392,5 +417,12 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     return end(edit);
   }
 
-  return { words, questions: words.filter(word => word.state === "question").length, apply, hideAll };
+  /** The next snapshot with one more passage to hide, by its native range. */
+  function hidePassage({ start, end }: Span): Snapshot {
+    const edit = begin();
+    edit.actions = withAction(edit.actions, { action: "hide_passage", start, end });
+    return { actions: edit.actions, answers: [...edit.answers.values()] };
+  }
+
+  return { words, questions: words.filter(word => word.state === "question").length, apply, hideAll, hidePassage };
 }

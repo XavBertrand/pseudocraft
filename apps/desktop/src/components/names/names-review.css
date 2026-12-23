@@ -110,3 +110,9 @@
   .names-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 55%) minmax(0, 45%); }
   .names-side { border-left: 0; border-top: 1px solid var(--trait); }
 }
+
+/* A choice being applied is seen at once on its card. */
+.names-card[data-working], .names-row[data-working] { opacity: .55; outline: 2px dashed var(--accent); outline-offset: 1px; }
+.names-bubble form { display: flex; flex-direction: column; gap: 8px; }
+.names-bubble label { display: flex; flex-direction: column; gap: 4px; }
+.names-bubble input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--bord); border-radius: 8px; background: var(--champ); color: var(--encre); font: inherit; }
