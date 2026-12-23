@@ -124,8 +124,26 @@ def decision_state(driver):
     return state
 
 
+def restore_exactly(driver, text, expected):
+    """Paste `text` in the restoration screen and require `expected`, whole."""
+    from run import check, paste_synthetic_restoration
+
+    read_value = "return document.querySelector('#llm-response').value;"
+    if driver.script(read_value):
+        driver.click("//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']")
+    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
+    paste_synthetic_restoration(driver, "//textarea[@id='llm-response']", text)
+    check("native paste changed the exact restoration input", driver.script(read_value) == text)
+    driver.wait_for("""
+        const element = document.querySelector('[aria-label="Texte restauré"]');
+        return element && element.getAttribute('aria-busy') !== 'true'
+            && !element.querySelector('.placeholder, [role=alert]')
+            && element.textContent === arguments[0];
+    """, "exact historical restoration", expected)
+
+
 def exercise(args, driver, source_file, gold_file):
-    from run import Failure, check, choose_option, literal, qualify_restoration
+    from run import Failure, check, literal
 
     source = source_file.read_bytes()
     check("acceptance_fixture_not_pinned", hashlib.sha256(source).hexdigest() == FIXTURE_SHA256)
@@ -293,26 +311,22 @@ def exercise(args, driver, source_file, gold_file):
     evidence(args, stage="restore", critical_verbatim_residuals=remaining_critical)
     if remaining_critical:
         raise ProductFailure("critical_literal_remains")
-    driver.button("Restaurer une réponse")
-    choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(destination.name) + ")]")
+    driver.button("Retrouver les vrais noms")
     restoration_input = written.decode("utf-8")
     try:
-        qualify_restoration(driver, "//textarea[@id='llm-response']", destination.name,
-                            restoration_input, body)
+        restore_exactly(driver, restoration_input, body)
     except Failure:
         # A locator/paste/timing failure is not a restore defect. Only a
-        # settled result tied to this chosen export and exact input can prove
+        # settled result tied to this exact input can prove
         # that the application's restoration refused or corrupted the text.
         outcome = driver.script("""
-            const select = document.querySelector('#restoration-export');
             const result = document.querySelector('[aria-label="Texte restauré"]');
-            if (!select?.selectedOptions[0]?.textContent.includes(arguments[2]) ||
-                document.querySelector('#llm-response')?.value !== arguments[0] ||
+            if (document.querySelector('#llm-response')?.value !== arguments[0] ||
                 !result || result.getAttribute('aria-busy') === 'true'
                 || result.querySelector('.placeholder')) return null;
             if (result.querySelector('[role=alert]')) return 'restoration_refused';
             return result.textContent === arguments[1] ? null : 'restoration_not_exact';
-        """, restoration_input, body, destination.name)
+        """, restoration_input, body)
         if outcome in ("restoration_refused", "restoration_not_exact"):
             raise ProductFailure(outcome) from None
         raise
