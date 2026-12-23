@@ -1903,6 +1903,7 @@ pub(super) fn integrate(
         nemo_llm_enabled: Some(output.llm_enabled),
         nemo_product_observations: product_observations.into(),
         c11_functional_nominal: Default::default(),
+        case_memory: Default::default(),
         family_attribution_proofs: Default::default(),
         #[cfg(feature = "nominal-dictionary")]
         lexical_staging: None,

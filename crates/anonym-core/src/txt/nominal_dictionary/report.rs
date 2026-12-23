@@ -15,6 +15,7 @@ use super::{
     standard_policy::{self, Policy, ValueKind, ValueSlot},
     tokens, variants, wraps,
 };
+use crate::txt::case_memory::CaseMemory;
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -493,6 +494,28 @@ fn finish_cut_words(
     asked
 }
 
+/// A name another document of the case replaced is one here too: replaced when
+/// nothing else can be meant, asked when the word is also an ordinary one.
+fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>) {
+    if memory.names.is_empty() {
+        return;
+    }
+    for word in tokens::words(text) {
+        for part in std::iter::once(word).chain(tokens::parts(text, word)) {
+            let surface = &text[part.start..part.end];
+            let key = tokens::key(surface);
+            if tokens::upper_initial(surface) && memory.names.contains(&key) {
+                let status = if super::lexicon::is_common_word(&key) {
+                    Status::Ask
+                } else {
+                    Status::Auto
+                };
+                keys.entry(key).or_insert(status);
+            }
+        }
+    }
+}
+
 pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
@@ -504,6 +527,7 @@ pub(super) fn compute(
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
     }
     let mut admission = admit(text, evidence, &applied.added)?;
+    remember(text, &report.case_memory, &mut admission.keys);
     // Before the user's answers, which apply to what a break made us ask.
     let cut = wraps::apply(text, &mut admission.keys);
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
@@ -552,6 +576,7 @@ pub(super) fn compute(
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
     let mut policy = standard_policy::apply(
+        &report.case_memory,
         text,
         &mut standard,
         &independent,

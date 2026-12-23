@@ -1584,3 +1584,60 @@ fn a_saved_names_copy_reopens_to_the_same_review_and_the_same_copy() {
         .unwrap();
     assert!(store.reopen_review(&case, &active, &corrected.id).is_err());
 }
+
+/// What the case had replaced is part of a review: the next document is
+/// searched for it, and reopening a copy searches for that list only, not for
+/// what later documents added.
+#[test]
+fn a_reopened_copy_keeps_the_case_list_it_was_opened_with() {
+    let proven = "M. Armand Kestrol habite à Quorlune.\n";
+    let next = "Kestrol repart. Quorlune attend. Zorvany répond.\n";
+    let later = "Le cabinet Zorvany écrit à M. Ulric Brevanne.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let publish = |store: &mut Store, name: &str, text: &str, rows: &[(&str, &str)]| {
+        let path = temp.path().join(name);
+        fs::write(&path, text).unwrap();
+        let draft = import(store, &case, &path, &capture(text, rows));
+        save(
+            store,
+            draft,
+            Vec::new(),
+            &temp.path().join(format!("copie-{name}")),
+        )
+    };
+    publish(
+        &mut store,
+        "un.txt",
+        proven,
+        &[("person", "Armand Kestrol"), ("city", "Quorlune")],
+    );
+    let second = publish(&mut store, "deux.txt", next, &[]);
+    let copy = String::from_utf8(second.bytes.clone()).unwrap();
+    assert!(
+        !copy.contains("Kestrol") && !copy.contains("Quorlune"),
+        "{copy}"
+    );
+    assert!(copy.contains("Zorvany"), "{copy}");
+    publish(&mut store, "trois.txt", later, &[]);
+
+    // As after a restart.
+    drop(store);
+    let mut store = open(&database);
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &second.id).unwrap();
+    let review = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(shown(&review), second.shown);
+    let again = save(&mut store, draft, Vec::new(), &temp.path().join("bis.txt"));
+    assert!(
+        again.bytes == second.bytes,
+        "the same review writes the same copy"
+    );
+    // Correcting the correction still searches for the first list only.
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &again.id).unwrap();
+    let review = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(shown(&review), second.shown);
+}

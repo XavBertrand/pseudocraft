@@ -6,6 +6,7 @@ mod temporal_lexical;
 
 mod arbitration;
 pub mod augmentation;
+mod case_memory;
 pub mod contextual;
 mod critical_fields;
 mod date;
@@ -213,6 +214,9 @@ pub struct DetectionReport {
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
     #[serde(skip)]
     c11_functional_nominal: std::sync::Arc<crate::inference::nominal_evidence::NominalEvidence>,
+    /// What the case had already replaced when the review was opened.
+    #[serde(skip)]
+    case_memory: std::sync::Arc<case_memory::CaseMemory>,
     #[serde(skip)]
     family_attribution_proofs: std::sync::Arc<[FamilyAttributionProof]>,
     #[serde(skip)]

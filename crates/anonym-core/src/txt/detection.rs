@@ -637,6 +637,7 @@ pub(super) fn detect_with_policy(
         nemo_llm_enabled: None,
         nemo_product_observations: Default::default(),
         c11_functional_nominal: Default::default(),
+        case_memory: Default::default(),
         family_attribution_proofs: Default::default(),
         #[cfg(feature = "nominal-dictionary")]
         lexical_staging: None,

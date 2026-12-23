@@ -1,8 +1,8 @@
 //! Persistence DTO for pre-review detections; not a public review/report DTO.
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource,
-    FamilyAttributionProof, NemoProductObservation, TxtError, TxtSession, decode,
-    detection::Identity, identity::incompatible_full_names,
+    FamilyAttributionProof, NemoProductObservation, TxtError, TxtSession, case_memory::CaseMemory,
+    decode, detection::Identity, identity::incompatible_full_names,
 };
 use crate::inference::{
     nemo_evidence::{NemoEvidence, NemoEvidenceOmission},
@@ -140,6 +140,11 @@ pub struct ReviewBasis {
     /// reporting a genuinely omitted ledger as zero C11 observations.
     #[serde(default, skip_serializing_if = "is_false")]
     c11_diagnostic_omitted: bool,
+    /// What the case had replaced when the review was opened, so that the
+    /// copy reopens to the same review however often it is corrected. A copy
+    /// saved before has none.
+    #[serde(default, skip_serializing_if = "CaseMemory::is_empty")]
+    case_memory: CaseMemory,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -206,6 +211,7 @@ impl ReviewBasis {
                 SavedEvidence::Complete(report.c11_functional_nominal().clone())
             },
             c11_diagnostic_omitted: false,
+            case_memory: (*report.case_memory).clone(),
             dictionary_digest: report.dictionary_digest.ok_or(TxtError::StaleReport)?,
             occurrence_scope: report
                 .historical_occurrence_scope
@@ -258,6 +264,7 @@ impl ReviewBasis {
         if !report.c11_functional_nominal().is_available() {
             return Err(TxtError::StaleReport);
         }
+        report.case_memory = std::sync::Arc::new(self.case_memory.clone());
         report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
             super::staging::seal(&report)?,
         ));
@@ -482,6 +489,7 @@ impl ReviewBasis {
                 }
             }
             .into(),
+            case_memory: Default::default(),
             entities,
             observations: Default::default(),
             recovery_budget: Default::default(),

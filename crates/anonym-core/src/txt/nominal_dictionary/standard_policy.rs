@@ -10,7 +10,7 @@ use super::{
     occurrences::Occurrence,
     organizations, places, tokens,
 };
-use crate::txt::{date::ParsedDate, surface::lexical_canonical};
+use crate::txt::{case_memory::CaseMemory, date::ParsedDate, surface::lexical_canonical};
 use regex::Regex;
 use serde::Serialize;
 use std::{
@@ -600,6 +600,11 @@ static CASE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// A full stop and a word without a digit: the number ended there, and what
+/// follows belongs to the next sentence.
+static NEXT_SENTENCE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\.[\p{Zs}]+\p{L}+(?:[^\p{L}0-9]|$)"));
+
 fn groups(value: &str) -> Vec<String> {
     value
         .split(|c: char| !c.is_alphanumeric())
@@ -610,19 +615,23 @@ fn groups(value: &str) -> Vec<String> {
 
 /// A case number seen with its announcing word is one wherever it is written,
 /// even where an identifier rule only had a doubt about it.
-fn case_numbers(slots: &mut Slots, doubts: &[ByteSpan]) {
+fn case_numbers(slots: &mut Slots, doubts: &[ByteSpan], remembered: &BTreeSet<String>) {
     let text = slots.text;
-    let mut known = BTreeSet::new();
+    let mut known: BTreeSet<Vec<String>> = remembered.iter().map(|value| groups(value)).collect();
     for found in CASE.captures_iter(text) {
         let value = found.name("v").expect("value");
-        let digits = value.as_str().chars().filter(char::is_ascii_digit).count();
+        let end = NEXT_SENTENCE
+            .find(value.as_str())
+            .map_or(value.end(), |next| value.start() + next.start());
+        let written = &text[value.start()..end];
+        let digits = written.chars().filter(char::is_ascii_digit).count();
         if digits < 5
-            || ParsedDate::parse(value.as_str()).is_some()
-            || !delimited(text, value.start(), value.end())
+            || ParsedDate::parse(written).is_some()
+            || !delimited(text, value.start(), end)
         {
             continue;
         }
-        known.insert(groups(value.as_str()));
+        known.insert(groups(written));
     }
     // A suffix glued to the number belongs to the same reference.
     let suffix = pattern(r"^(?:[/.\-][A-Za-z0-9]{1,8})*");
@@ -868,6 +877,44 @@ static LISTED_WITH: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"^(?:\s*(?:[,/–—]|\s-\s)\s*(?:(?:et|ou|puis)\s+)?|\s+(?:et|ou|puis)\s+)$")
 });
 
+/// Every capitalized writing of one of these values, on whole words only, with
+/// the value it repeats.
+fn written_again<'a>(
+    text: &str,
+    words: &[ByteSpan],
+    values: &'a BTreeSet<String>,
+) -> Vec<(ByteSpan, &'a str)> {
+    let keys: BTreeMap<String, &str> = values
+        .iter()
+        .map(|value| (places::key(value), value.as_str()))
+        .filter(|(key, _)| !key.is_empty())
+        .collect();
+    let longest = keys.keys().map(|k| k.split(' ').count()).max().unwrap_or(0);
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let mut next = at + 1;
+        if tokens::upper_initial(&text[words[at].start..words[at].end]) {
+            for last in at..words.len().min(at + longest + 1) {
+                if last > at && !places::carried(text, words[last - 1], words[last].start) {
+                    break;
+                }
+                let span = ByteSpan {
+                    start: words[at].start,
+                    end: words[last].end,
+                };
+                if let Some(&value) = keys.get(&places::key(&text[span.start..span.end])) {
+                    found.retain(|&(s, _): &(ByteSpan, &str)| s.start != span.start);
+                    found.push((span, value));
+                    next = last + 1;
+                }
+            }
+        }
+        at = next;
+    }
+    found
+}
+
 /// A town name which may as well be something else: ordinary words ("Tours",
 /// "La Réunion"), a given name, or too short to tell. Read as written: the
 /// word lists keep their accents, place keys do not.
@@ -1087,6 +1134,7 @@ pub(super) fn place_key(written: &str) -> String {
 /// occurrences, which win over a place or an organization; `split` are the
 /// neutral rows already left around them, which stay as they are.
 pub(super) fn apply(
+    memory: &CaseMemory,
     text: &str,
     standard: &mut DetectionReport,
     independent: &[ByteSpan],
@@ -1142,7 +1190,7 @@ pub(super) fn apply(
     let name_spans: Vec<ByteSpan> = names.iter().map(|o| o.span).collect();
     let mut unclear_births = birth_dates(&mut slots, &name_spans);
     let aside = birth_net(&slots, &mut unclear_births);
-    case_numbers(&mut slots, &doubts);
+    case_numbers(&mut slots, &doubts, &memory.case_numbers);
     let mut towns = BTreeSet::new();
     addresses(&mut slots, &words, &mut towns);
     towns.extend(
@@ -1152,18 +1200,46 @@ pub(super) fn apply(
             .filter_map(|&span| text.get(span.start..span.end))
             .map(places::key),
     );
+    // Places the case replaced; the doubtful ones are asked further down.
+    towns.extend(
+        memory
+            .places
+            .iter()
+            .filter(|written| !doubtful(written))
+            .map(|written| places::key(written)),
+    );
     // A dictionary name wins over a town or an organization name.
     blocked.extend(names.iter().map(|o| o.span));
     blocked.sort_unstable();
     slots.blocked = blocked.clone();
     let unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
 
-    let organizations = organizations::find(
-        text,
-        &words,
-        &organizations_proposed,
-        &choices.organizations,
+    // What the case replaced, wherever its words are written again.
+    let again = written_again(text, &words, &memory.organizations);
+    let mut known_organizations = organizations_proposed;
+    known_organizations.extend(
+        again
+            .iter()
+            .filter(|(_, written)| !doubtful(written))
+            .map(|&(span, _)| span),
     );
+    let organizations =
+        organizations::find(text, &words, &known_organizations, &choices.organizations);
+    let mut unsure: Vec<(ByteSpan, Category)> = unsure_towns
+        .into_iter()
+        .map(|span| (span, Category::Location))
+        .collect();
+    for (remembered, category) in [
+        (&memory.places, Category::Location),
+        (&memory.organizations, Category::Organization),
+    ] {
+        unsure.extend(
+            written_again(text, &words, remembered)
+                .into_iter()
+                .filter(|(_, written)| doubtful(written))
+                .map(|(span, _)| (span, category)),
+        );
+    }
     let mut cuts: Vec<ByteSpan> = slots
         .taken
         .values()
@@ -1333,9 +1409,9 @@ pub(super) fn apply(
             .or_default()
             .push((span, Category::Date));
     }
-    // A town nothing decided is a question, unless another row or value
-    // already covers it.
-    for span in unsure_towns {
+    // A town or a remembered word nothing decided is a question, unless
+    // another row or value already covers it.
+    for (span, category) in unsure {
         let covered = decided
             .iter()
             .copied()
@@ -1352,10 +1428,11 @@ pub(super) fn apply(
             asked
                 .entry(places::key(&text[span.start..span.end]))
                 .or_default()
-                .push((span, Category::Location));
+                .push((span, category));
             policy.towns_asked.push(span);
         }
     }
+    policy.towns_asked.sort_unstable();
     policy.questions = asked.len();
     policy.uncertified = asked
         .values()

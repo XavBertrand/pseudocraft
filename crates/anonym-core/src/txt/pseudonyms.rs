@@ -319,10 +319,21 @@ impl TxtSession {
             hybrid_temporal,
         )?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
+        report.case_memory = Arc::new(self.case_memory());
         report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
             super::staging::seal(&report)?,
         ));
         Ok(report)
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    pub(in crate::txt) fn case_memory(&self) -> super::case_memory::CaseMemory {
+        let mut memory = super::case_memory::CaseMemory::default();
+        let dictionary = &self.revision.dictionary;
+        for (category, original) in dictionary.forward.keys().chain(dictionary.values.keys()) {
+            memory.add(*category, original);
+        }
+        memory
     }
 
     #[cfg(feature = "nominal-dictionary")]

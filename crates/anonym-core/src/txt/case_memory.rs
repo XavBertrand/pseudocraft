@@ -1,0 +1,54 @@
+//! What the documents of one case already had replaced, by kind, so that the
+//! next ones are searched for it. It is read from the dictionary when a review
+//! is opened, sealed with it and kept with its saved copy.
+#[cfg(feature = "nominal-dictionary")]
+use super::{
+    Category,
+    surface::{lexical_canonical, name_hyphen},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::txt) struct CaseMemory {
+    /// Single words of people's names, as keys.
+    pub names: BTreeSet<String>,
+    /// The other values, as they were written.
+    pub places: BTreeSet<String>,
+    pub organizations: BTreeSet<String>,
+    pub case_numbers: BTreeSet<String>,
+}
+
+impl CaseMemory {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+            && self.places.is_empty()
+            && self.organizations.is_empty()
+            && self.case_numbers.is_empty()
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn add(&mut self, category: Category, original: &str) {
+        match category {
+            // Words only: an initial or a particle says nothing alone.
+            Category::Person => self.names.extend(
+                original
+                    .split(|c: char| !c.is_alphabetic() || name_hyphen(c))
+                    .filter(|word| word.chars().count() > 1)
+                    .map(lexical_canonical),
+            ),
+            // A department code is a place too, but no word to look for.
+            Category::Location if original.chars().any(char::is_alphabetic) => {
+                self.places.insert(original.to_owned());
+            }
+            Category::Organization => {
+                self.organizations.insert(original.to_owned());
+            }
+            Category::CaseId => {
+                self.case_numbers.insert(original.to_owned());
+            }
+            _ => {}
+        }
+    }
+}
