@@ -25,6 +25,11 @@ pub(in crate::txt) struct CaseMemory {
     pub places: BTreeSet<String>,
     pub organizations: BTreeSet<String>,
     pub case_numbers: BTreeSet<String>,
+    /// Words written as a name of their own, outside any composed writing:
+    /// no organization holding them stops the search.
+    #[cfg(feature = "nominal-dictionary")]
+    #[serde(skip)]
+    own: BTreeSet<String>,
 }
 
 impl CaseMemory {
@@ -56,8 +61,9 @@ impl CaseMemory {
             .flat_map(|value| value.split(|c: char| !c.is_alphabetic()))
             .map(lexical_canonical)
             .collect();
-        self.names
-            .retain(|name| !(held.contains(name) && lexicon::is_common_word(name)));
+        self.names.retain(|name| {
+            self.own.contains(name) || !(held.contains(name) && lexicon::is_common_word(name))
+        });
         self.organizations.retain(|value| {
             let key = lexical_canonical(value);
             value.contains(char::is_whitespace) || !(lexicon::is_common_word(&key) || small(&key))
@@ -89,6 +95,9 @@ impl CaseMemory {
                                 && lexicon::is_hagiographic(&half);
                         let small = small(&half) && !lexicon::is_hagiographic(&half);
                         if half.chars().count() > 1 && !small && !part {
+                            if !composed {
+                                self.own.insert(half.clone());
+                            }
                             self.names.insert(half);
                         }
                     }
@@ -106,5 +115,21 @@ impl CaseMemory {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(all(test, feature = "nominal-dictionary"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surname_of_its_own_stays_whatever_organization_shares_it() {
+        let mut memory = CaseMemory::default();
+        memory.add(Category::Person, "Paul Moulin");
+        memory.add(Category::Person, "Jean-Gestion");
+        memory.add(Category::Organization, "Moulin Gestion");
+        memory.settle();
+        assert!(memory.names.contains("moulin"));
+        assert!(!memory.names.contains("gestion"));
     }
 }
