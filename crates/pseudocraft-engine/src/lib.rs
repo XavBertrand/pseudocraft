@@ -5,6 +5,11 @@
 //! and kind into an unresolved mention, with an explicit review obligation.
 #![forbid(unsafe_code)]
 
+mod admission;
+mod proposals;
+pub use admission::{DocumentaryEvidence, DocumentaryRole};
+pub use proposals::{ProposalDecision, ProposalReason};
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
@@ -51,6 +56,41 @@ pub enum Sensitivity {
     Unresolved,
     Protect,
     Preserve,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreservationReason {
+    ExplicitExhibitHeading,
+    DocumentedExhibitReference,
+    ExplicitDepartmentCode,
+    ExplicitFolioIndex,
+    DocumentedValueRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtectionReason {
+    PublishedEmailRule,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InitialExtension {
+    pub original_surname: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BoundaryCompetition {
+    pub previous: Span,
+    pub complementary: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CategoryReason {
+    CorroboratedPaymentCard,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NominativeValidation {
+    pub title_inclusive: Span,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,6 +177,31 @@ pub struct Observation<'doc> {
     pub provenance: Option<String>,
 }
 
+/// A frozen native row, including alternatives suppressed before the final
+/// detector output. A row is evidence, never authority to create a mention.
+pub struct NativeEvidence<'doc> {
+    pub observation: Observation<'doc>,
+    pub effective_label: Option<String>,
+    pub source_instance: Option<String>,
+    pub route: String,
+    pub admission: String,
+    pub reason: String,
+    pub arbitration: String,
+    pub result_id: String,
+    pub observation_id: String,
+}
+
+/// Stable reporting taxonomy. Raw and effective native labels stay in evidence.
+pub fn business_category(label: &str) -> &str {
+    match label {
+        "person_name" | "full_name" | "first_name" | "middle_name" | "last_name" => "person",
+        "company_name" | "organization_name" => "organization",
+        "email_address" => "email",
+        "credit_debit_card" | "payment_card" => "credit_card",
+        _ => label,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct IdentityId(pub u32);
 
@@ -156,9 +221,23 @@ pub struct Mention {
     pub span: Span,
     pub kind: Kind,
     pub sensitivity: Sensitivity,
+    pub preservation_reason: Option<PreservationReason>,
+    pub documentary_evidence: Option<DocumentaryEvidence>,
+    pub proposal: Option<ProposalDecision>,
+    pub protection_reason: Option<ProtectionReason>,
+    pub initial_extension: Option<InitialExtension>,
+    pub boundary_competition: Option<BoundaryCompetition>,
+    pub category_reason: Option<CategoryReason>,
+    pub nominative_validation: Option<NominativeValidation>,
+    pub corroborated_raw_indices: Vec<usize>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
+    /// Effective categories supplied by the engine, not reconstructed by its caller.
+    pub categories: Vec<String>,
+    /// Indices of geometrically intersecting native evidence, including rejected rows.
+    /// An intersection alone does not corroborate a category or a boundary.
+    pub native_evidence: Vec<usize>,
 }
 
 /// Explicit replacement contract, independent of evidence, sensitivity, or
@@ -172,6 +251,7 @@ pub struct Replacement {
 pub enum ReviewReason {
     AdmissionRequired,
     CompetingGeometry,
+    ProtectionRequired,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -214,21 +294,51 @@ impl Analysis {
 /// Same span and kind coalesce; overlaps and competing kinds never pick a
 /// winner or produce an automatic identity, replacement, or export.
 pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analysis, Error> {
-    let mut grouped: BTreeMap<(Span, Kind), Vec<_>> = BTreeMap::new();
-    for (index, observation) in observations.iter().enumerate() {
-        if !std::ptr::eq(doc, observation.document) {
+    analyze_with_evidence(doc, observations, &[])
+}
+
+pub fn analyze_with_evidence(
+    doc: &Document,
+    observations: &[Observation<'_>],
+    native: &[NativeEvidence<'_>],
+) -> Result<Analysis, Error> {
+    analyze_with_signals(doc, observations, native, &[])
+}
+
+pub fn analyze_with_signals(
+    doc: &Document,
+    observations: &[Observation<'_>],
+    native: &[NativeEvidence<'_>],
+    raw: &[Observation<'_>],
+) -> Result<Analysis, Error> {
+    fn validate(doc: &Document, row: &Observation<'_>) -> Result<(), Error> {
+        if !std::ptr::eq(doc, row.document) {
             return Err(Error::ForeignObservation);
         }
-        doc.slice(observation.span)?;
-        if observation.score.is_some_and(|score| !score.is_finite()) {
+        doc.slice(row.span)?;
+        if row.score.is_some_and(|score| !score.is_finite()) {
             return Err(Error::InvalidScore);
         }
+        Ok(())
+    }
+
+    for row in raw {
+        validate(doc, row)?;
+    }
+    let mut native_by_start: Vec<_> = (0..native.len()).collect();
+    for row in native {
+        validate(doc, &row.observation)?;
+    }
+    native_by_start.sort_unstable_by_key(|&i| (native[i].observation.span, i));
+    let mut grouped: BTreeMap<(Span, Kind), Vec<_>> = BTreeMap::new();
+    for (index, observation) in observations.iter().enumerate() {
+        validate(doc, observation)?;
         grouped
             .entry((observation.span, observation.kind))
             .or_default()
             .push(index);
     }
-    let mentions: Vec<_> = grouped
+    let mut mentions: Vec<_> = grouped
         .into_iter()
         .enumerate()
         .map(|(index, ((span, kind), evidence))| Mention {
@@ -236,12 +346,227 @@ pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analy
             span,
             kind,
             sensitivity: Sensitivity::Unresolved,
+            preservation_reason: None,
+            documentary_evidence: None,
+            proposal: None,
+            protection_reason: None,
+            initial_extension: None,
+            boundary_competition: None,
+            category_reason: None,
+            nominative_validation: None,
+            corroborated_raw_indices: Vec::new(),
             identity: None,
+            categories: evidence
+                .iter()
+                .filter_map(|&i| observations[i].label.as_deref())
+                .map(business_category)
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            native_evidence: native_by_start[..native_by_start
+                .partition_point(|&i| native[i].observation.span.start < span.end)]
+                .iter()
+                .copied()
+                .filter(|&i| native[i].observation.span.end > span.start)
+                .collect(),
             evidence,
         })
         .collect();
+    for i in 0..mentions.len() {
+        let mention = &mentions[i];
+        let original = mention.span;
+        if !matches!(mention.categories.as_slice(), [c] if c == "person")
+            || !mention.evidence.iter().all(|&j| {
+                observations[j].source == Source::Neural
+                    && observations[j].label.as_deref() == Some("last_name")
+            })
+        {
+            continue;
+        }
+        let Some(expanded) = admission::initial_before_surname(doc, original) else {
+            continue;
+        };
+        let overlaps = |span: Span| span.start < expanded.end && expanded.start < span.end;
+        // Look only at the actual projected rows and independent native
+        // evidence. Never extend across a competing candidate or a rule.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, m)| j != i && overlaps(m.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && overlaps(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let mention = &mut mentions[i];
+        mention.span = expanded;
+        mention.initial_extension = Some(InitialExtension {
+            original_surname: original,
+        });
+    }
+
+    for i in 1..mentions.len() {
+        let (left, given) = (&mentions[i - 1], &mentions[i]);
+        if given.initial_extension.is_some()
+            || !matches!(given.categories.as_slice(), [c] if c == "person")
+            || !given.evidence.iter().all(|&j| {
+                observations[j].source == Source::Neural
+                    && observations[j].label.as_deref() == Some("first_name")
+            })
+            || !matches!(left.categories.as_slice(), [c] if c == "city" || c == "person")
+            || !left
+                .evidence
+                .iter()
+                .all(|&j| observations[j].source == Source::Neural)
+        {
+            continue;
+        }
+        let Some(expanded) = admission::inverted_addressee(doc, left.span, given.span) else {
+            continue;
+        };
+        let overlaps = |span: Span| span.start < expanded.end && expanded.start < span.end;
+        // The wider proposal is only admissible without a third claim or an
+        // independent overlap; the original observation and companion stay.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, m)| j != i && j != i - 1 && overlaps(m.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && overlaps(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let evidence = BoundaryCompetition {
+            previous: given.span,
+            complementary: left.span,
+        };
+        let given = &mut mentions[i];
+        given.span = expanded;
+        given.boundary_competition = Some(evidence);
+    }
+
+    for mention in &mut mentions {
+        if admission::corroborated_payment_card(doc, mention, native) {
+            mention.categories = vec!["credit_card".into()];
+            mention.category_reason = Some(CategoryReason::CorroboratedPaymentCard);
+        }
+    }
+
+    for i in 0..mentions.len() {
+        let mention = &mentions[i];
+        if !matches!(mention.categories.as_slice(), [c] if c == "person")
+            || mention.boundary_competition.is_some()
+            || mention.initial_extension.is_some()
+            || mention
+                .evidence
+                .iter()
+                .any(|&j| observations[j].source != Source::Neural)
+        {
+            continue;
+        }
+        let previous = mention.span;
+        let Some(nominal) = admission::titled_nominative(doc, previous) else {
+            continue;
+        };
+        let dropped = |span: Span| span.start < nominal.start && previous.start < span.end;
+        // Never narrow protection if independent proof intersects the removed
+        // prefix or if another candidate starts/ends in the title.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, row)| j != i && dropped(row.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && dropped(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let mention = &mut mentions[i];
+        mention.span = nominal;
+        mention.nominative_validation = Some(NominativeValidation {
+            title_inclusive: previous,
+        });
+    }
+
+    let index = proposals::EvidenceIndex::new(doc, observations, native, raw);
+    proposals::reconcile(doc, &index, &mut mentions);
+
+    let mut recovered: BTreeMap<Span, Vec<usize>> = BTreeMap::new();
+    for (index, row) in raw.iter().enumerate() {
+        if row.source != Source::Neural
+            || !matches!(
+                row.label.as_deref(),
+                Some("person" | "full_name" | "person_name")
+            )
+        {
+            continue;
+        }
+        let Some(span) = admission::nominal_document_corroboration(doc, row.span) else {
+            continue;
+        };
+        let overlaps = |other: Span| other.start < span.end && span.start < other.end;
+        if mentions.iter().any(|m| overlaps(m.span))
+            || native
+                .iter()
+                .any(|r| r.observation.source != Source::Neural && overlaps(r.observation.span))
+        {
+            continue;
+        }
+        recovered.entry(span).or_default().push(index);
+    }
+    for (span, indexes) in &recovered {
+        // Competing recoveries are not silently expanded or selected.
+        if recovered
+            .keys()
+            .any(|other| other != span && other.start < span.end && span.start < other.end)
+        {
+            continue;
+        }
+        let native_indices = native_by_start
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let other = native[i].observation.span;
+                other.start < span.end && span.start < other.end
+            })
+            .collect();
+        mentions.push(Mention {
+            id: MentionId(0),
+            span: *span,
+            kind: Kind::Person,
+            sensitivity: Sensitivity::Unresolved,
+            preservation_reason: None,
+            documentary_evidence: None,
+            proposal: None,
+            protection_reason: None,
+            initial_extension: None,
+            boundary_competition: None,
+            category_reason: None,
+            nominative_validation: None,
+            corroborated_raw_indices: indexes.clone(),
+            identity: None,
+            evidence: Vec::new(),
+            categories: vec!["person".into()],
+            native_evidence: native_indices,
+        });
+    }
+    proposals::recover(doc, &index, &mut mentions, raw);
+    mentions.sort_by_key(|m| (m.span, m.kind));
+    for (i, m) in mentions.iter_mut().enumerate() {
+        m.id = MentionId(i);
+        m.native_evidence = native_by_start
+            [..native_by_start.partition_point(|&j| native[j].observation.span.start < m.span.end)]
+            .iter()
+            .copied()
+            .filter(|&j| native[j].observation.span.end > m.span.start)
+            .collect();
+    }
+
     let mut leftmost_overlap_end = 0;
-    let review_items: Vec<_> = mentions
+    let competing: Vec<_> = mentions
         .iter()
         .enumerate()
         .map(|(index, mention)| {
@@ -250,14 +575,59 @@ pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analy
                     .get(index + 1)
                     .is_some_and(|next| next.span.start() < mention.span.end());
             leftmost_overlap_end = leftmost_overlap_end.max(mention.span.end());
-            ReviewItem {
+            competing
+        })
+        .collect();
+    let legal_context = &index.context;
+    let review_items: Vec<_> = mentions
+        .iter_mut()
+        .zip(competing)
+        .filter_map(|(mention, competing)| {
+            // Confirmed independent exact geometry is a protection mandate,
+            // not a grant to replace, allocate a pseudonym, or skip review.
+            if admission::published_email_rule(mention, native) {
+                mention.sensitivity = Sensitivity::Protect;
+                mention.protection_reason = Some(ProtectionReason::PublishedEmailRule);
+                return Some(ReviewItem {
+                    mention: mention.id,
+                    reason: if competing {
+                        ReviewReason::CompetingGeometry
+                    } else {
+                        ReviewReason::ProtectionRequired
+                    },
+                });
+            }
+            let competing_proof = mention
+                .evidence
+                .iter()
+                .any(|&i| observations[i].source != Source::Neural)
+                || mention
+                    .native_evidence
+                    .iter()
+                    .any(|&i| native[i].observation.source != Source::Neural);
+            if !competing && !competing_proof {
+                mention.preservation_reason =
+                    if let Some(role) = legal_context.structural_role(doc, mention) {
+                        Some(role)
+                    } else if let Some(proof) = legal_context.value_role(doc, mention) {
+                        mention.documentary_evidence = Some(proof);
+                        Some(PreservationReason::DocumentedValueRole)
+                    } else {
+                        None
+                    };
+                if mention.preservation_reason.is_some() {
+                    mention.sensitivity = Sensitivity::Preserve;
+                    return None;
+                }
+            }
+            Some(ReviewItem {
                 mention: mention.id,
                 reason: if competing {
                     ReviewReason::CompetingGeometry
                 } else {
                     ReviewReason::AdmissionRequired
                 },
-            }
+            })
         })
         .collect();
     let stats = StageStats {
@@ -281,6 +651,435 @@ pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_name_requires_independent_context_regardless_of_score() {
+        for (text, score, expected) in [
+            ("Signature abrégée Z. du Castel", 0.06, 1),
+            ("Formulaire Z. du Castel", 0.95, 0),
+            ("Signature abrégée Bureau", 0.95, 0),
+            ("Avertissement Mme Zoé du Castel", 0.12, 1),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text
+                .find("Z.")
+                .or_else(|| text.find("Mme"))
+                .or_else(|| text.find("Bureau"))
+                .unwrap();
+            let span = doc.span(start, text.len()).unwrap();
+            let mut raw = doc
+                .observe(span, Kind::Person, Source::Neural, Some(score))
+                .unwrap();
+            raw.label = Some("full_name".into());
+            let analysis = analyze_with_signals(&doc, &[], &[], &[raw]).unwrap();
+            assert_eq!(analysis.mentions().len(), expected, "{text}");
+            if let Some(mention) = analysis.mentions().first() {
+                assert_eq!(mention.sensitivity, Sensitivity::Unresolved);
+                assert_eq!(analysis.review_items().len(), 1);
+                assert!(mention.identity.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn nominative_validation_separates_title_syntax_and_refuses_generic_roles() {
+        for (text, source, expected) in [
+            ("Mme Zoé de Merle", Source::Neural, "Zoé de Merle"),
+            ("Me É. Lefort", Source::Neural, "É. Lefort"),
+            (
+                "Madame la directrice",
+                Source::Neural,
+                "Madame la directrice",
+            ),
+            (
+                "Monsieur Dumas, témoin",
+                Source::Neural,
+                "Monsieur Dumas, témoin",
+            ),
+            ("Mme Zoé de Merle", Source::Rule, "Mme Zoé de Merle"),
+        ] {
+            let doc = Document::new(text.into());
+            let mut item = doc
+                .observe(doc.span(0, text.len()).unwrap(), Kind::Person, source, None)
+                .unwrap();
+            item.label = Some("person_name".into());
+            let result = analyze(&doc, &[item]).unwrap();
+            assert_eq!(doc.slice(result.mentions()[0].span), Ok(expected));
+            assert_eq!(result.review_items().len(), 1);
+            assert!(result.mentions()[0].identity.is_none());
+        }
+    }
+
+    #[test]
+    fn checksum_and_exact_independent_card_evidence_reclassify_without_touching_bounds() {
+        for (text, family, exact, expected) in [
+            ("4111 1111 1111 1111", Source::Rule, true, "credit_card"),
+            ("4111 1111 1111 1112", Source::Rule, true, "card_number"),
+            ("4111 1111 1111 1111", Source::Rule, false, "card_number"),
+            ("4111 1111 1111 1111", Source::Neural, true, "card_number"),
+        ] {
+            let doc = Document::new(text.into());
+            let span = doc.span(0, text.len()).unwrap();
+            let proof_span = doc.span(usize::from(!exact), text.len()).unwrap();
+            let mut item = doc
+                .observe(span, Kind::Identifier, Source::Neural, None)
+                .unwrap();
+            item.label = Some("card_number".into());
+            let mut proof = doc
+                .observe(proof_span, Kind::Identifier, family, None)
+                .unwrap();
+            proof.label = Some("credit_debit_card".into());
+            let native = [NativeEvidence {
+                observation: proof,
+                effective_label: Some("credit_debit_card".into()),
+                source_instance: Some("nemo-anonymizer.credit-debit-card.v1".into()),
+                route: "llm_validation".into(),
+                admission: "fallback_protected".into(),
+                reason: "llm_disabled_review".into(),
+                arbitration: "suppressed_by_overlap".into(),
+                result_id: "r1".into(),
+                observation_id: "o1".into(),
+            }];
+            let result = analyze_with_evidence(&doc, &[item], &native).unwrap();
+            assert_eq!(result.mentions()[0].categories, [expected]);
+            assert_eq!(result.mentions()[0].span, span);
+            assert_eq!(result.mentions()[0].sensitivity, Sensitivity::Unresolved);
+        }
+    }
+
+    #[test]
+    fn inverted_addressee_expands_geometry_without_deciding_the_companion_category() {
+        for (text, expected) in [
+            ("Remis à DES-RIVES Zoé.", "DES-RIVES Zoé"),
+            ("Près de DES-RIVES Zoé.", "Zoé"),
+            ("Remis à DES-RIVES, Zoé.", "Zoé"),
+        ] {
+            let doc = Document::new(text.into());
+            let left = text.find("DES-RIVES").unwrap();
+            let given = text.find("Zoé").unwrap();
+            let mut a = doc
+                .observe(
+                    doc.span(left, left + 9).unwrap(),
+                    Kind::Other,
+                    Source::Neural,
+                    None,
+                )
+                .unwrap();
+            a.label = Some("city".into());
+            let mut b = doc
+                .observe(
+                    doc.span(given, given + 4).unwrap(),
+                    Kind::Person,
+                    Source::Neural,
+                    None,
+                )
+                .unwrap();
+            b.label = Some("first_name".into());
+            let analysis = analyze(&doc, &[a, b]).unwrap();
+            assert_eq!(doc.slice(analysis.mentions()[1].span), Ok(expected));
+            assert_eq!(analysis.mentions()[0].categories, ["city"]);
+            assert_eq!(analysis.mentions()[1].categories, ["person"]);
+            assert_eq!(analysis.review_items().len(), 2);
+        }
+    }
+
+    #[test]
+    fn only_a_locally_documented_exhibit_reference_can_be_preserved() {
+        for (text, source, expected) in [
+            (
+                "Pièce AB-123\nVoir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Voir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce XY-999\nVoir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce AB-123\nCompte AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce AB-123\nVoir le repère AB-123.",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.rfind("AB-123").unwrap();
+            let span = doc.span(start, start + 6).unwrap();
+            let mut item = doc.observe(span, Kind::Identifier, source, None).unwrap();
+            item.label = Some("sensitive_account_id".into());
+            let result = analyze(&doc, &[item]).unwrap();
+            assert_eq!(result.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn exact_published_email_rule_is_a_mandate_not_a_replacement() {
+        let doc = Document::new("x@y.example".into());
+        let span = doc.span(0, 11).unwrap();
+        let other_span = doc.span(2, 11).unwrap();
+        let mut candidate = doc
+            .observe(span, Kind::Identifier, Source::Neural, None)
+            .unwrap();
+        candidate.label = Some("email".into());
+        for (reference_span, family, arbitration, status) in [
+            (span, Source::Rule, "published", Sensitivity::Protect),
+            (
+                span,
+                Source::Rule,
+                "suppressed_by_overlap",
+                Sensitivity::Unresolved,
+            ),
+            (
+                other_span,
+                Source::Rule,
+                "published",
+                Sensitivity::Unresolved,
+            ),
+            (span, Source::Neural, "published", Sensitivity::Unresolved),
+        ] {
+            let mut proof = doc
+                .observe(reference_span, Kind::Identifier, family, None)
+                .unwrap();
+            proof.label = Some("email".into());
+            let native = [NativeEvidence {
+                observation: proof,
+                effective_label: Some("email".into()),
+                source_instance: Some("nemo-anonymizer.email.v1".into()),
+                route: "llm_validation".into(),
+                admission: "fallback_protected".into(),
+                reason: "llm_disabled_review".into(),
+                arbitration: arbitration.into(),
+                result_id: "r1".into(),
+                observation_id: "o1".into(),
+            }];
+            let analysis =
+                analyze_with_evidence(&doc, std::slice::from_ref(&candidate), &native).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, status);
+            assert_eq!(analysis.review_items().len(), 1);
+            assert_eq!(analysis.stats().replacements_prepared, 0);
+        }
+    }
+
+    #[test]
+    fn only_a_labelled_and_complete_folio_index_is_preserved() {
+        for (text, value, source, expected) in [
+            (
+                "Bordereau folio 04/12.",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Le 04/12.",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12/2025",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12/2025",
+                "04/12/2025",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 13/12",
+                "13/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12",
+                "04/12",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut item = doc.observe(span, Kind::Other, source, None).unwrap();
+            item.label = Some("date".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn surname_extension_only_covers_a_local_initial_and_does_not_cross_other_evidence() {
+        for (text, label, expected) in [
+            ("Vu É. Merle-Roux", "last_name", "É. Merle-Roux"),
+            ("Vu M. Merle-Roux", "last_name", "Merle-Roux"),
+            ("Vu Mme. Merle-Roux", "last_name", "Merle-Roux"),
+            ("Vu É.\nMerle-Roux", "last_name", "Merle-Roux"),
+            ("Vu É. Merle-Roux", "person", "Merle-Roux"),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find("Merle-Roux").unwrap();
+            let span = doc.span(start, text.len()).unwrap();
+            let mut item = doc
+                .observe(span, Kind::Person, Source::Neural, None)
+                .unwrap();
+            item.label = Some(label.into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(doc.slice(analysis.mentions()[0].span), Ok(expected));
+            assert_eq!(analysis.review_items().len(), 1);
+            assert!(analysis.mentions()[0].identity.is_none());
+        }
+        let doc = Document::new("D. Merle-Roux".into());
+        let mut name = doc
+            .observe(doc.span(3, 13).unwrap(), Kind::Person, Source::Neural, None)
+            .unwrap();
+        name.label = Some("last_name".into());
+        let competing = doc
+            .observe(
+                doc.span(0, 2).unwrap(),
+                Kind::Identifier,
+                Source::Rule,
+                None,
+            )
+            .unwrap();
+        let analysis = analyze(&doc, &[name, competing]).unwrap();
+        assert_eq!(doc.slice(analysis.mentions()[1].span), Ok("Merle-Roux"));
+    }
+
+    #[test]
+    fn distinguishes_department_from_ambiguous_numbers_and_postcodes() {
+        for (text, value, source, expected) in [
+            (
+                "Le département 82.",
+                "82",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "DÉPARTEMENT 2A.",
+                "2A",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Le numéro 82.",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82000.",
+                "82000",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82000.",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "département\n82",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82.",
+                "82",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut item = doc.observe(span, Kind::Other, source, None).unwrap();
+            item.label = Some("postcode".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_clear_exhibit_heading_is_preserved_and_rules_take_priority() {
+        for (text, source, expected) in [
+            ("Pièce AB-123\nTexte", Source::Neural, Sensitivity::Preserve),
+            (
+                "PIÈCE n° AB-123\r\nSuite",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            ("Repère AB-123\n", Source::Neural, Sensitivity::Unresolved),
+            (
+                "Pièce AB-123 émise le 7",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce d’identité AB-123\n",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            ("Pièce AB-123\n", Source::Rule, Sensitivity::Unresolved),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find("AB-123").unwrap();
+            let span = doc.span(start, start + 6).unwrap();
+            let mut item = doc.observe(span, Kind::Identifier, source, None).unwrap();
+            item.label = Some("sensitive_account_id".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+            assert_eq!(
+                analysis.review_items().is_empty(),
+                expected == Sensitivity::Preserve
+            );
+        }
+    }
+
+    #[test]
+    fn native_alternatives_are_retained_without_becoming_mentions() {
+        let doc = Document::new("Zoé — rue".into());
+        let published_span = doc.span(0, 4).unwrap();
+        let other_span = doc.span(9, 12).unwrap();
+        let mut published = doc
+            .observe(published_span, Kind::Person, Source::Neural, Some(0.7))
+            .unwrap();
+        published.label = Some("full_name".into());
+        let evidence = |span, reference: &str| NativeEvidence {
+            observation: doc
+                .observe(span, Kind::Other, Source::Neural, Some(0.8))
+                .unwrap(),
+            effective_label: Some("last_name".into()),
+            source_instance: Some("unit".into()),
+            route: "llm_validation".into(),
+            admission: "fallback_protected".into(),
+            reason: "llm_disabled_review".into(),
+            arbitration: "suppressed_by_overlap".into(),
+            result_id: "r1".into(),
+            observation_id: reference.into(),
+        };
+        let native = [evidence(published_span, "o1"), evidence(other_span, "o2")];
+        let analysis = analyze_with_evidence(&doc, &[published], &native).unwrap();
+        assert_eq!(analysis.mentions().len(), 1);
+        assert_eq!(analysis.mentions()[0].categories, ["person"]);
+        assert_eq!(analysis.mentions()[0].native_evidence, [0]);
+        assert_eq!(analysis.mentions()[0].sensitivity, Sensitivity::Unresolved);
+        assert_eq!(analysis.review_items().len(), 1);
+    }
 
     #[test]
     fn exact_utf8_geometry_and_source_binding() {
