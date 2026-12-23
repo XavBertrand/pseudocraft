@@ -1151,12 +1151,16 @@ fn a_later_replacement_may_rewrite_text_an_earlier_export_left_in_clear() {
     let first = names_export(&mut store, &case, folder, draft, &[]);
     assert!(first.contains(&format!("du {coming}.")), "{first}");
     assert_eq!(restored(&mut store, &case, &first), earlier);
+    let produced_by = store.case(&case).unwrap().active_revision;
     let draft = names_draft(&mut store, &case, folder, "apres.txt", BORN, PERSON);
     names_export(&mut store, &case, folder, draft, &[]);
     assert_eq!(
         restored(&mut store, &case, &first),
         "Mme Odile Varnel. Réunion du 3 mars 1981.\n"
     );
+    // The revision which produced it stays, and still restores it exactly.
+    let producing = store.revision(&case, &produced_by).unwrap();
+    assert_eq!(producing.dictionary.restore(&first).plain_text, earlier);
 }
 
 /// Ordinary words left of a line cut around a name are asked, and may stay. The

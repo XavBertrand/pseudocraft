@@ -469,6 +469,8 @@ fn explicit_mapping_edits_preserve_historical_restoration() {
     let after = String::from_utf8(second.bytes).unwrap();
     assert!(!after.contains(names[0].0) && !after.contains(names[1].0));
     assert_eq!(session.restore(&after).plain_text, source);
+    // The later dictionary still restores the earlier export.
+    assert_eq!(session.restore(&before).plain_text, source);
     assert_eq!(
         TxtSession::from_snapshot(revision_one)
             .unwrap()
@@ -557,6 +559,9 @@ fn explicit_alias_replacement_validates_collisions_and_keeps_each_export_restora
     assert_ne!(output_manual, output_generated);
     assert_eq!(regen.restore(&output_generated).plain_text, source);
     assert_eq!(baseline.restore(&previous).plain_text, source);
+    // After a changed pseudonym, typed or generated, the earlier one stays.
+    assert_eq!(custom.restore(&previous).plain_text, source);
+    assert_eq!(regen.restore(&previous).plain_text, source);
 }
 
 #[test]
