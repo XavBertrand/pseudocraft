@@ -621,6 +621,7 @@ pub(super) fn compute(
         .iter()
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
+        .chain(policy.towns_asked.iter().copied())
         .chain(cut.masked.iter().chain(&rest).copied())
         .collect();
     let outside = |word: ByteSpan| {

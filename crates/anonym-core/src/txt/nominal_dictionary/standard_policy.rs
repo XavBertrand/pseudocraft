@@ -83,6 +83,8 @@ pub(super) struct Policy {
     pub unmatched: bool,
     /// What the user asked to replace and only a neutral mask can.
     pub masked: Vec<ByteSpan>,
+    /// Towns asked about without any observation: not also possible misses.
+    pub towns_asked: Vec<ByteSpan>,
 }
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
@@ -854,14 +856,100 @@ static WITHIN: LazyLock<Regex> = LazyLock::new(|| {
 static CODE_AFTER: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[\p{Zs}]*\([\p{Zs}]*(?P<code>[0-9]{2,3}|2[ABab])[\p{Zs}]*\)"));
 
+/// The word which, right before a town, shows it is written as a place.
+static TOWARDS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)(?:^|[^\p{L}])(?:(?:à|vers|depuis|jusqu['’]à|près[\p{Zs}]+de|entre|sur|via|de)\s+",
+        r"|d['’])$",
+    ))
+});
+/// What separates two members of a list.
+static LISTED_WITH: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"^(?:\s*(?:[,/–—]|\s-\s)\s*(?:(?:et|ou|puis)\s+)?|\s+(?:et|ou|puis)\s+)$")
+});
+
+/// A town name which may as well be something else: ordinary words ("Tours",
+/// "La Réunion"), a given name, or too short to tell. Read as written: the
+/// word lists keep their accents, place keys do not.
+fn doubtful(written: &str) -> bool {
+    written.chars().count() < 3
+        || lexical_canonical(written)
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| !word.is_empty())
+            .all(|word| {
+                lexicon::is_common_word(word)
+                    || lexicon::female_share(word).is_some()
+                    || lexicon::is_function_word(word)
+                    || lexicon::is_civil_title(word)
+                    || lexicon::is_legal_stopword(word)
+            })
+}
+
+/// The listed communes the words around them show as places, whatever the
+/// model said of this document: a preposition, or a list one member of which
+/// is a place. Returns those admitted nowhere, to be asked: every town which is
+/// nothing else, and the others only where a place is shown.
+fn towns_in_context(
+    slots: &Slots,
+    words: &[ByteSpan],
+    admitted: &mut BTreeSet<String>,
+) -> Vec<ByteSpan> {
+    let text = slots.text;
+    let mut towns = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let Some((span, next)) = places::listed_at(text, words, at) else {
+            at += 1;
+            continue;
+        };
+        let key = places::key(&text[span.start..span.end]);
+        if slots.free(span)
+            && places::known(&key).is_some_and(|k| k.commune)
+            && !places::is_country(&key)
+            && !super::clear::is_general(&key)
+        {
+            towns.push((span, key));
+        }
+        at = next;
+    }
+    let mut shown = vec![false; towns.len()];
+    let mut from = 0;
+    while from < towns.len() {
+        let mut to = from + 1;
+        while to < towns.len()
+            && LISTED_WITH.is_match(&text[towns[to - 1].0.end..towns[to].0.start])
+        {
+            to += 1;
+        }
+        let listed = towns[from..to].iter().any(|(span, key)| {
+            admitted.contains(key) || TOWARDS.is_match(last_chars(&text[..span.start], 16))
+        });
+        shown[from..to].fill(listed);
+        from = to;
+    }
+    for ((span, key), &shown) in towns.iter().zip(&shown) {
+        if shown && !doubtful(&text[span.start..span.end]) {
+            admitted.insert(key.clone());
+        }
+    }
+    towns
+        .into_iter()
+        .zip(shown)
+        .filter(|((span, key), shown)| {
+            !admitted.contains(key) && (*shown || !doubtful(&text[span.start..span.end]))
+        })
+        .map(|((span, _), _)| span)
+        .collect()
+}
+
 /// Places admitted by a context or a listed observation, then replaced
-/// wherever they are written with a capital.
+/// wherever they are written with a capital. Returns the towns to ask about.
 fn place_values(
     slots: &mut Slots,
     words: &[ByteSpan],
     proposed: &[ByteSpan],
     mut admitted: BTreeSet<String>,
-) -> BTreeSet<String> {
+) -> Vec<ByteSpan> {
     let text = slots.text;
     let word_at = |offset: usize| {
         let at = words.partition_point(|w| w.start < offset);
@@ -908,6 +996,7 @@ fn place_values(
             }
         }
     }
+    let unsure = towns_in_context(slots, words, &mut admitted);
     admitted.retain(|key| !places::is_country(key));
     let longest = admitted
         .iter()
@@ -962,7 +1051,7 @@ fn place_values(
         }
         at = next;
     }
-    admitted
+    unsure
 }
 
 /// What is left of `span` around the ranges already decided, trimmed.
@@ -1067,7 +1156,7 @@ pub(super) fn apply(
     blocked.extend(names.iter().map(|o| o.span));
     blocked.sort_unstable();
     slots.blocked = blocked.clone();
-    place_values(&mut slots, &words, &places_proposed, towns);
+    let unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
 
     let organizations = organizations::find(
         text,
@@ -1243,6 +1332,29 @@ pub(super) fn apply(
             .entry(format!("date {}", &text[span.start..span.end]))
             .or_default()
             .push((span, Category::Date));
+    }
+    // A town nothing decided is a question, unless another row or value
+    // already covers it.
+    for span in unsure_towns {
+        let covered = decided
+            .iter()
+            .copied()
+            .chain(
+                standard
+                    .entities
+                    .iter()
+                    .chain(&standard.identifier_reviews)
+                    .map(|d| d.span),
+            )
+            .chain(asked.values().flatten().map(|&(s, _)| s))
+            .any(|other| overlaps(other, span));
+        if !covered {
+            asked
+                .entry(places::key(&text[span.start..span.end]))
+                .or_default()
+                .push((span, Category::Location));
+            policy.towns_asked.push(span);
+        }
     }
     policy.questions = asked.len();
     policy.uncertified = asked
