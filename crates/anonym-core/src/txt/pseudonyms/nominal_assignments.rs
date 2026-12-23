@@ -17,7 +17,10 @@ use crate::txt::{
     },
     surface::{lexical_canonical, name_hyphen, unbroken},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Surnames written after "Le": Le Goff, Le Bihan, Le Gall… Neither these nor
 /// those written after "La" are words or towns: a dictionary holds them alone.
@@ -212,6 +215,49 @@ fn allocate(
     Ok(chosen)
 }
 
+/// The names of the parts of one writing. A composed name the case already
+/// holds keeps its own halves, whatever a half met alone has received since:
+/// "Saint" left in "Saint-Clair" stays there.
+fn held<'a>(
+    text: &str,
+    parts: &[(ByteSpan, String)],
+    dict: &Dictionary,
+    chosen: &'a BTreeMap<String, String>,
+) -> Result<Cow<'a, BTreeMap<String, String>>, TxtError> {
+    let mut names = Cow::Borrowed(chosen);
+    let mut from = 0;
+    while from < parts.len() {
+        let mut to = from + 1;
+        while to < parts.len() {
+            let gap = text
+                .get(parts[to - 1].0.end..parts[to].0.start)
+                .ok_or(TxtError::InvalidSpan)?;
+            let mut gap = gap.chars();
+            if !(gap.next().is_some_and(name_hyphen) && gap.next().is_none()) {
+                break;
+            }
+            to += 1;
+        }
+        let run = &parts[from..to];
+        from = to;
+        let written = ByteSpan {
+            start: run[0].0.start,
+            end: run[run.len() - 1].0.end,
+        };
+        let key = lexical_canonical(written.slice(text)?);
+        let Some(base) = dict.lexical_bases.get(&key).filter(|_| run.len() > 1) else {
+            continue;
+        };
+        let halves: Vec<_> = base.split(name_hyphen).collect();
+        if halves.len() == run.len() {
+            for ((_, part), half) in run.iter().zip(halves) {
+                names.to_mut().insert(part.clone(), half.to_owned());
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// `occurrence` with every part replaced by `render(part, base)`.
 fn assemble(
     text: &str,
@@ -370,7 +416,8 @@ pub(super) fn assign(
         {
             return Err(TxtError::IdentityConflict);
         }
-        let base = whole(text, *span, parts, &chosen, |_, base| base.to_owned())?;
+        let names = held(text, parts, dict, &chosen)?;
+        let base = whole(text, *span, parts, &names, |_, base| base.to_owned())?;
         dict.lexical_bases
             .entry(key.clone())
             .or_insert_with(|| base.clone());
@@ -383,7 +430,7 @@ pub(super) fn assign(
         if bases.contains(&canonical(&base)) {
             return Err(TxtError::IdentityConflict);
         }
-        let rendered = whole(text, *span, parts, &chosen, style)?;
+        let rendered = whole(text, *span, parts, &names, style)?;
         let value = if let Some(value) = dict.forward.get(&dict_key) {
             if dict.reverse.get(value) != Some(&dict_key) || !matches_base(value, &base) {
                 return Err(TxtError::IdentityConflict);
@@ -643,6 +690,48 @@ mod original_word_tests {
         let mut seed = [0; 32];
         seed[..2].copy_from_slice(&number.to_le_bytes());
         seed
+    }
+
+    /// "Saint" stays in "Saint-Clair" in a first document; a later one which
+    /// also meets "Saint" alone must write the composed name as before.
+    #[test]
+    fn a_composed_name_keeps_its_writing_when_a_half_is_met_alone() {
+        let source = "La note cite Saint-Clair ce jour.";
+        let at = |part: &str| {
+            let start = source.find(part).unwrap();
+            ByteSpan {
+                start,
+                end: start + part.len(),
+            }
+        };
+        let mut dictionary = Dictionary::default();
+        let key: Key = (Category::Person, "Saint-Clair".to_owned());
+        dictionary
+            .lexical_bases
+            .insert("saint-clair".to_owned(), "Saint-Jobard".to_owned());
+        dictionary
+            .forward
+            .insert(key.clone(), "Saint-Jobard".to_owned());
+        dictionary.reverse.insert("Saint-Jobard".to_owned(), key);
+        let parts = vec![
+            (at("Saint"), "saint".to_owned()),
+            (at("Clair"), "clair".to_owned()),
+        ];
+        let plan = NominalStaging {
+            slots: vec![(at("Saint-Clair"), parts)],
+            roles: BTreeMap::from([
+                ("saint".to_owned(), Role::Surname),
+                ("clair".to_owned(), Role::Surname),
+            ]),
+            attached: BTreeMap::new(),
+            residual: BTreeMap::new(),
+            decisions: Vec::new(),
+            values: Vec::new(),
+            asked: Vec::new(),
+            initials: BTreeMap::new(),
+        };
+        let emitted = assign(&seed(3), &mut dictionary, source, &canonical(source), &plan).unwrap();
+        assert_eq!(emitted[&at("Saint-Clair")], "Saint-Jobard");
     }
 
     /// The halves of a composed pseudonym stand for the halves of its name: no
