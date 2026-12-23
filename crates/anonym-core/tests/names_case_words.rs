@@ -19,7 +19,6 @@ use sha2::{Digest, Sha256};
 
 struct Exported {
     output: String,
-    #[allow(dead_code)]
     asked: usize,
 }
 
@@ -81,4 +80,30 @@ fn a_saint_written_alone_after_a_title_is_a_name() {
     let mut session = case("Mme Caroline de Saint-Clair signe.\n");
     let out = export(&mut session, "M. Saint confirme sa venue.\n");
     assert!(!out.output.contains("Saint"), "{}", out.output);
+}
+
+/// Articles and particles of a composed name never come back as questions.
+#[test]
+fn the_small_words_of_a_composed_name_ask_nothing_later() {
+    let first = "M. Jean-Moulin-des-Ormes signe.\n";
+    let later = "NOTE DES TRAVAUX\n\nLe parc ferme. La visite est reportée.\n";
+    let out = export(&mut case(first), later);
+    assert_eq!((out.asked, out.output.as_str()), (0, later));
+}
+
+/// An ordinary word of a composed name or of an organization is only looked
+/// for with its whole group, or after a title.
+#[test]
+fn an_ordinary_word_of_a_group_is_not_looked_for_alone() {
+    let first = "M. Jean-Moulin-des-Ormes signe. La société Gestion Cournebrise répond.\n";
+    let later = "Le Bureau des Ormes Lisses classe le dossier de Gestion courante.\n";
+    let out = export(&mut case(first), later);
+    assert_eq!((out.asked, out.output.as_str()), (0, later));
+
+    let out = export(&mut case(first), "M. Ormes viendra.\n");
+    assert!(!out.output.contains("Ormes"), "{}", out.output);
+    let out = export(&mut case(first), "Jean-Moulin-des-Ormes viendra.\n");
+    for word in ["Jean", "Moulin", "Ormes"] {
+        assert!(!out.output.contains(word), "{}", out.output);
+    }
 }

@@ -335,6 +335,7 @@ impl TxtSession {
         for (category, original) in dictionary.forward.keys().chain(dictionary.values.keys()) {
             memory.add(*category, original);
         }
+        memory.settle();
         memory
     }
 
@@ -1462,9 +1463,6 @@ pub(super) fn fold_name(name: &str) -> String {
         .collect()
 }
 
-/// Whether a fictitious person name repeats a word of the name it replaces,
-/// ignoring case and accents. A name detected alone would otherwise stay
-/// readable inside its own pseudonym.
 /// Whether the real writing can still be read inside its replacement. A single
 /// letter, as in an initial, is read inside almost any word.
 pub(super) fn holds(replacement: &str, real: &str) -> bool {
@@ -1472,6 +1470,9 @@ pub(super) fn holds(replacement: &str, real: &str) -> bool {
     real.chars().count() > 1 && fold_name(replacement).contains(&real)
 }
 
+/// Whether a fictitious person name repeats a word of the name it replaces,
+/// ignoring case and accents. A name detected alone would otherwise stay
+/// readable inside its own pseudonym.
 pub(super) fn repeats_a_word(fictitious: &str, replaced: &str) -> bool {
     let words = |value: &str| -> BTreeSet<String> {
         fold_name(value)

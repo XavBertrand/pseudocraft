@@ -7,7 +7,7 @@ use super::{
         ReviewDecision, ReviewPlan, TxtError, TxtSession, decode,
         staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
     },
-    admission::{self, Status, admit},
+    admission::{Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
     occurrences::{self, Occurrence, find},
@@ -503,20 +503,37 @@ fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>
     if memory.names.is_empty() {
         return;
     }
+    let remembered = |span: ByteSpan| {
+        let surface = &text[span.start..span.end];
+        tokens::upper_initial(surface) && memory.names.contains(&tokens::key(surface))
+    };
+    let mut admit = |span: ByteSpan| {
+        let key = tokens::key(&text[span.start..span.end]);
+        if super::lexicon::is_hagiographic(&key) && !super::admission::titled_alone(text, &key) {
+            return;
+        }
+        let status = if super::lexicon::is_common_word(&key) {
+            Status::Ask
+        } else {
+            Status::Auto
+        };
+        keys.entry(key).or_insert(status);
+    };
     for word in tokens::words(text) {
-        for part in std::iter::once(word).chain(tokens::parts(text, word)) {
-            let surface = &text[part.start..part.end];
-            let key = tokens::key(surface);
-            if super::lexicon::is_hagiographic(&key) && !admission::titled_alone(text, &key) {
-                continue;
+        let parts = tokens::parts(text, word);
+        // A composed name written again as a whole holds all its halves.
+        if !parts.is_empty() && remembered(word) {
+            admit(word);
+            for &part in &parts {
+                let key = tokens::key(&text[part.start..part.end]);
+                if !super::admission::refused(&key) {
+                    admit(part);
+                }
             }
-            if tokens::upper_initial(surface) && memory.names.contains(&key) {
-                let status = if super::lexicon::is_common_word(&key) {
-                    Status::Ask
-                } else {
-                    Status::Auto
-                };
-                keys.entry(key).or_insert(status);
+        }
+        for part in std::iter::once(word).chain(parts) {
+            if remembered(part) {
+                admit(part);
             }
         }
     }

@@ -10,6 +10,12 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// An article, a particle or a word of grammar.
+#[cfg(feature = "nominal-dictionary")]
+fn small(key: &str) -> bool {
+    lexicon::is_particle(key) || lexicon::is_function_word(key) || lexicon::is_legal_stopword(key)
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::txt) struct CaseMemory {
@@ -40,10 +46,28 @@ impl CaseMemory {
             .retain(|v| !known.case_numbers.contains(v));
     }
 
+    /// Once every value is added: an ordinary word which an organization
+    /// holds is only looked for with the whole organization.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn settle(&mut self) {
+        let held: BTreeSet<String> = self
+            .organizations
+            .iter()
+            .flat_map(|value| value.split(|c: char| !c.is_alphabetic()))
+            .map(lexical_canonical)
+            .collect();
+        self.names
+            .retain(|name| !(held.contains(name) && lexicon::is_common_word(name)));
+        self.organizations.retain(|value| {
+            let key = lexical_canonical(value);
+            value.contains(char::is_whitespace) || !(lexicon::is_common_word(&key) || small(&key))
+        });
+    }
+
     #[cfg(feature = "nominal-dictionary")]
     pub fn add(&mut self, category: Category, original: &str) {
         match category {
-            // Words only: an initial or a particle says nothing alone.
+            // Words only: an initial or a small word says nothing alone.
             Category::Person => {
                 let written = unbroken(original);
                 let words: Vec<&str> = written
@@ -52,12 +76,20 @@ impl CaseMemory {
                     .collect();
                 for (at, word) in words.iter().enumerate() {
                     let halves: Vec<_> = word.split(name_hyphen).map(lexical_canonical).collect();
-                    for half in &halves {
-                        // "Saint" only when it is written as a name of its own.
-                        let part = (halves.len() > 1 || at + 1 < words.len())
-                            && lexicon::is_hagiographic(half);
-                        if half.chars().count() > 1 && !part {
-                            self.names.insert(half.clone());
+                    let composed = halves.len() > 1;
+                    if composed {
+                        self.names.insert(lexical_canonical(word));
+                    }
+                    for half in halves {
+                        // Of a composed writing, an ordinary word is only
+                        // looked for with the whole; "Saint" only when it is
+                        // written as a name of its own.
+                        let part = composed && lexicon::is_common_word(&half)
+                            || (composed || at + 1 < words.len())
+                                && lexicon::is_hagiographic(&half);
+                        let small = small(&half) && !lexicon::is_hagiographic(&half);
+                        if half.chars().count() > 1 && !small && !part {
+                            self.names.insert(half);
                         }
                     }
                 }
