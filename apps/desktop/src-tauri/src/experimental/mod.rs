@@ -31,8 +31,7 @@ use std::{
 use tauri::{AppHandle, Manager, Window, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use workspace::{
-    Approval, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
-    Workspace,
+    Approval, CaseView, DocumentView, Review, ReviewEdits, Selection, Startup, Workspace,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -63,7 +62,6 @@ enum Error {
     ProtectedDataUnreadable,
     InvalidName,
     StaleRevision,
-    StaleRestoreRevision,
     SourceChanged,
     DestinationOccupied,
     InterventionRequired,
@@ -774,11 +772,10 @@ async fn cancel_txt_review(
 async fn deanonymize_text(
     app: AppHandle,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<DeanonymizeResult, Error> {
     worker(app, move |state| {
-        state.workspace()?.restore(&selection, &target, &text)
+        state.workspace()?.restore(&selection, &text)
     })
     .await
 }
@@ -938,11 +935,10 @@ async fn copy_text_to_clipboard(
     app: AppHandle,
     window: Window,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<(), Error> {
     exclusive(app, move |state| {
-        let restored = state.workspace()?.restore(&selection, &target, &text)?;
+        let restored = state.workspace()?.restore(&selection, &text)?;
         copy_text(&window, &restored.plain_text)
     })
     .await

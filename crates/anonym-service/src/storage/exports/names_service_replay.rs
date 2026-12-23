@@ -1161,6 +1161,9 @@ fn a_later_replacement_may_rewrite_text_an_earlier_export_left_in_clear() {
     // The revision which produced it stays, and still restores it exactly.
     let producing = store.revision(&case, &produced_by).unwrap();
     assert_eq!(producing.dictionary.restore(&first).plain_text, earlier);
+    // The copy pasted as saved is recognized and restored by it, not the latest.
+    let pasted = store.restore_pasted(&case, &first).unwrap();
+    assert_eq!(pasted.plain_text, earlier);
 }
 
 /// Ordinary words left of a line cut around a name are asked, and may stay. The

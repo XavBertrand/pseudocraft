@@ -1,5 +1,6 @@
 use super::*;
 use crate::pdf_output;
+use anonym_core::DeanonymizeResult;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
@@ -510,6 +511,67 @@ impl Store {
             .as_ref()
             .ok_or(StoreError::Integrity)?;
         Ok(Some(Zeroizing::new(snapshot.transcript.clone())))
+    }
+
+    /// Restores a pasted text with the dictionary which fits it, never asking.
+    /// A published copy of this dossier, hidden or not, is restored by the
+    /// revision which produced it; anything else by the dossier's current one.
+    /// A screen may have normalized line endings or dropped a byte order mark.
+    pub fn restore_pasted(
+        &self,
+        case_id: &str,
+        text: &str,
+    ) -> Result<DeanonymizeResult, ExportError> {
+        const BOM: &str = "\u{feff}";
+        let lines = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
+        let windows = lines.replace('\n', "\r\n");
+        let written = [
+            text.to_owned(),
+            format!("{BOM}{lines}"),
+            format!("{BOM}{windows}"),
+            lines,
+            windows,
+        ]
+        .map(Zeroizing::new);
+        let digests: Vec<[u8; 32]> = written
+            .iter()
+            .map(|v| Sha256::digest(v.as_bytes()).into())
+            .collect();
+        let mut found: Option<(ExportRecord, &str)> = None;
+        for id in self.list_exports(case_id)? {
+            // A record which cannot be read is reported by the history.
+            let Ok(record) = self.export_record(&id) else {
+                continue;
+            };
+            let document = &record.document;
+            let same = written.iter().zip(&digests).find(|(v, digest)| {
+                v.len() as u64 == document.export_size && **digest == document.export_sha256
+            });
+            if record.case_id == case_id
+                && record.state == ExportState::Published
+                && let Some((same, _)) = same
+                && found.as_ref().is_none_or(|(earlier, _)| {
+                    earlier.document.processed_at < record.document.processed_at
+                })
+            {
+                found = Some((record, same));
+            }
+        }
+        let Some((record, same)) = found else {
+            let head = self.case(case_id)?.active_revision;
+            return Ok(self.revision(case_id, &head)?.dictionary.restore(text));
+        };
+        let projection = self.original_markdown_projection(&record, same)?;
+        // A mark added to find the copy is not part of what was pasted.
+        let pasted = match same.strip_prefix(BOM) {
+            Some(rest) if !text.starts_with(BOM) => rest,
+            _ => same,
+        };
+        let input = projection.as_ref().map_or(pasted, |p| p.as_str());
+        Ok(self
+            .revision(case_id, &record.revision_id)?
+            .dictionary
+            .restore(input))
     }
 
     fn verified_export_file(

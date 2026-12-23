@@ -2228,12 +2228,13 @@ fn restore(
             if found.start() < cursor {
                 continue;
             }
-            let (pseudonym, (_, original)) = patterns[found.pattern().as_usize()];
+            let (pseudonym, (category, original)) = patterns[found.pattern().as_usize()];
             push_literal(&mut segments, &input[cursor..found.start()]);
             segments.push(DeanonymizeSegment {
                 text: original.clone(),
                 is_restored: true,
                 original_pseudonym: Some(pseudonym.clone()),
+                category: Some(*category),
             });
             restored_count += 1;
             cursor = found.end();

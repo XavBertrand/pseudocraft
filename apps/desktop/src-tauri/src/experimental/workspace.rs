@@ -30,13 +30,6 @@ pub struct Selection {
     generation: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RestoreTarget {
-    revision_id: String,
-    operation_id: Option<String>,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Startup {
@@ -1793,42 +1786,14 @@ impl Workspace {
             .ok_or(Error::ReviewExpired)
     }
 
-    pub fn restore(
-        &self,
-        selection: &Selection,
-        target: &RestoreTarget,
-        text: &str,
-    ) -> Result<DeanonymizeResult, Error> {
+    /// The dictionary is chosen natively: that of the saved copy which was
+    /// pasted back, otherwise the current one of the dossier.
+    pub fn restore(&self, selection: &Selection, text: &str) -> Result<DeanonymizeResult, Error> {
         self.require_selection(selection)?;
         if text.len() > MAX_INPUT {
             return Err(Error::TextTooLarge);
         }
-        let store = self.store()?;
-        let mut markdown_projection = None;
-        let revision = match &target.operation_id {
-            Some(id) => {
-                let record = store.export_record(id)?;
-                if record.case_id != selection.case_id
-                    || record.state != ExportState::Published
-                    || record.revision_id != target.revision_id
-                {
-                    return Err(Error::RevisionNotFound);
-                }
-                markdown_projection = store.original_markdown_projection(&record, text)?;
-                record.revision_id
-            }
-            None => {
-                let latest = store.case(&selection.case_id)?.active_revision;
-                if latest != target.revision_id {
-                    return Err(Error::StaleRestoreRevision);
-                }
-                latest
-            }
-        };
-        Ok(store
-            .revision(&selection.case_id, &revision)?
-            .dictionary
-            .restore(markdown_projection.as_deref().map_or(text, String::as_str)))
+        Ok(self.store()?.restore_pasted(&selection.case_id, text)?)
     }
 
     fn export_store(&self, selection: &Selection, operation_id: &str) -> Result<&Store, Error> {

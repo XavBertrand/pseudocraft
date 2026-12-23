@@ -1045,6 +1045,23 @@ fn revision_scoped_aliases_reopen_restore_and_reject_failed_operations() {
     );
     assert_eq!(fs::read(&source_a).unwrap(), a.as_bytes());
     assert_eq!(fs::read(&source_b).unwrap(), b.as_bytes());
+    // Pasted back, with or without its mark and its line endings.
+    let pasted = |case: &str, text: &str| store.restore_pasted(case, text).unwrap();
+    assert_eq!(pasted(&case.id, &output_a).plain_text, a);
+    let typed = output_a.replace('\u{feff}', "").replace("\r\n", "\n");
+    let restored = pasted(&case.id, &typed);
+    assert_eq!(restored.plain_text, a.replace('\u{feff}', ""));
+    assert!(restored.segments.iter().any(|segment| {
+        segment.is_restored && segment.category == Some(anonym_core::txt::Category::Person)
+    }));
+    // An edited answer takes the current dictionary of the dossier.
+    let edited = format!("{typed}Merci.");
+    assert_eq!(
+        pasted(&case.id, &edited).plain_text,
+        latest.restore(&edited).plain_text
+    );
+    // Another dossier never gives its names.
+    assert_eq!(pasted(&other.id, &output_a).restored_count, 0);
     store.verify_export(&export_a.id).unwrap();
     store.verify_export(&export_b.id).unwrap();
     #[cfg(windows)]
@@ -1267,6 +1284,13 @@ fn reviewed_ocr_markdown_publishes_only_approved_text_and_restores_after_restart
     let store = open(&database);
     let record = store.export_record(&record.id).unwrap();
     assert_eq!(record.state, ExportState::Published);
+    assert_eq!(
+        store
+            .restore_pasted(&case.id, &artifact)
+            .unwrap()
+            .plain_text,
+        exact
+    );
     let transcript = store
         .original_markdown_projection(&record, &artifact)
         .unwrap()
@@ -2248,6 +2272,14 @@ fn export_history_visibility_migrates_persists_and_preserves_restoration() {
     store = setup.store();
     let (record, hidden) = store.export_record_with_history(id).unwrap();
     assert!(hidden);
+    let copy = String::from_utf8(setup.old_bytes.clone()).unwrap();
+    assert_eq!(
+        store
+            .restore_pasted(&setup.case_id, &copy)
+            .unwrap()
+            .plain_text,
+        FIRST
+    );
     assert_eq!(record.revision_id, setup.old.revision_id);
     assert_eq!(store.list_exports(&setup.case_id).unwrap(), [id.as_str()]);
     setup.assert_history(&store);
@@ -2263,4 +2295,92 @@ fn export_history_visibility_migrates_persists_and_preserves_restoration() {
     let store = setup.store();
     assert!(!store.export_record_with_history(id).unwrap().1);
     setup.assert_history(&store);
+}
+
+/// After a changed pseudonym, the copy saved before and the one saved after
+/// both give the source back.
+#[test]
+fn a_changed_pseudonym_leaves_every_saved_copy_restorable() {
+    use anonym_core::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+        txt::{MappingEdit, MappingTarget},
+    };
+    const NAME: &str = "Alice Monval";
+    const SOURCE_TEXT: &str = "Alice Monval confirme.";
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find(NAME).unwrap();
+            Ok(vec![EntitySpan {
+                start,
+                end: start + NAME.len(),
+                label: "person".into(),
+                score: 0.99,
+            }])
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic mapping change").unwrap();
+    let (case, base) = (case.id, case.active_revision);
+    let source = root.path().join("source.txt");
+    fs::write(&source, SOURCE_TEXT).unwrap();
+    let mut draft = store
+        .txt_inspection(&case, &base)
+        .unwrap()
+        .inspect_txt(&source, &mut Names)
+        .unwrap();
+    let basis = anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap();
+    store.prepare_txt_review(&case, &base, &mut draft).unwrap();
+    store.preview_txt(&case, &base, &mut draft).unwrap();
+    draft
+        .record_review(basis, Zeroizing::new("{}".into()))
+        .unwrap();
+    let first = root.path().join("first.txt");
+    let saved = store.export_txt(&case, &base, draft, &first).unwrap();
+    let head = saved.revision_id;
+
+    let (mut draft, _, _) = store.reopen_review(&case, &head, &saved.id).unwrap();
+    let plan = store
+        .prepare_reopened_review(&case, &head, &mut draft)
+        .unwrap();
+    let anchor = draft.report().entities[0].span();
+    let mut report = draft.report().clone();
+    draft
+        .resolve_safe_export_review(
+            &mut report,
+            &plan,
+            &vec![ReviewDecision::Automatic; plan.pending.len()],
+        )
+        .unwrap();
+    report
+        .apply_mapping(
+            &plan,
+            &[MappingEdit {
+                span: anchor,
+                target: MappingTarget::Replacement {
+                    anchor,
+                    generation: 1,
+                    alias: Some("Thaïs Rivecourt".into()),
+                },
+            }],
+        )
+        .unwrap();
+    *draft.report_mut() = report;
+    let second = root.path().join("second.txt");
+    let changed = store.export_txt(&case, &head, draft, &second).unwrap();
+    assert_ne!(changed.revision_id, head);
+    let old = fs::read_to_string(&first).unwrap();
+    let new = fs::read_to_string(&second).unwrap();
+    assert!(new.contains("Thaïs Rivecourt") && old != new);
+    for copy in [&old, &new] {
+        let restored = store.restore_pasted(&case, copy).unwrap();
+        assert_eq!(restored.plain_text, SOURCE_TEXT);
+    }
+    // Edited, the earlier copy still finds its pseudonym in the current one.
+    let edited = format!("{old} Merci.");
+    assert_eq!(
+        store.restore_pasted(&case, &edited).unwrap().plain_text,
+        format!("{SOURCE_TEXT} Merci.")
+    );
 }

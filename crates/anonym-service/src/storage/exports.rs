@@ -1219,6 +1219,14 @@ impl Store {
         Err(StoreError::ProtectionUnavailable.into())
     }
 
+    pub fn restore_pasted(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<anonym_core::DeanonymizeResult, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn original_markdown_projection(
         &self,
         _: &ExportRecord,
