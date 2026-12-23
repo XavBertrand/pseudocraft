@@ -1,6 +1,8 @@
 """Contract tests for the Windows driver's React-controlled restoration input."""
+import base64
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -139,7 +141,9 @@ if sys.argv[2] == "history":
                 general_driver.stage(stage, history)
                 self.assertEqual({p.name for p in stage.iterdir()},
                                  required | ({"historical-restore.py"} if history else set()))
-                for name in required - {"run.py"}:
+                self.assertEqual((stage / "native-dialog.ps1").read_bytes(),
+                                 general_driver.build_dialog())
+                for name in required - {"run.py", "native-dialog.ps1"}:
                     self.assertEqual((stage / name).read_bytes(),
                                      general_driver.frozen_bytes(general_driver.HERE / name))
                 subprocess.run([sys.executable, "-I", "-B", "-c", isolated,
@@ -158,13 +162,81 @@ if sys.argv[2] == "history":
             with self.assertRaisesRegex(ValueError, "differs"):
                 general_driver.derive(source, changed)
         for unexpected in (replacements[1:], replacements + replacements[:1]):
-            with self.assertRaisesRegex(ValueError, "five"):
+            with self.assertRaisesRegex(ValueError, "number"):
                 general_driver.derive(source, unexpected)
         absent = [dict(entry) for entry in replacements]
         absent[0]["before"] = "absent from the frozen probe"
         for refused in (absent, replacements[:4] + replacements[:1]):
             with self.assertRaisesRegex(ValueError, "exactly once"):
                 general_driver.derive(source, refused)
+
+    def test_tampering_with_the_native_picker_or_its_patch_fails_closed(self):
+        source = general_driver.frozen_bytes(general_driver.HERE / "native-dialog.ps1")
+        replacements = general_driver.delta("native-dialog-delta.json")
+
+        def derive(data, changes):
+            return general_driver.derive(data, changes, general_driver.FROZEN_NATIVE_DIALOG, 6,
+                                         general_driver.QUALIFIED_NATIVE_DIALOG)
+
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            derive(source + b" ", replacements)
+        for index in range(len(replacements)):
+            changed = [dict(entry) for entry in replacements]
+            changed[index]["after"] += " "
+            with self.assertRaisesRegex(ValueError, "differs"):
+                derive(source, changed)
+        for unexpected in (replacements[1:], replacements + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "number"):
+                derive(source, unexpected)
+        absent = [dict(entry) for entry in replacements]
+        absent[0]["before"] = "absent from the frozen picker"
+        for refused in (absent, replacements[:5] + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "exactly once"):
+                derive(source, refused)
+
+
+# Compiles the derived C# and asks its own predicate; no window is opened and
+# no key is sent.
+PROBE = """
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+__SOURCE__
+'@
+$check = [PcSaveKeyboard].GetMethod('FixtureDefault', [Reflection.BindingFlags]'NonPublic,Static')
+foreach ($case in ('__CASES__' | ConvertFrom-Json)) {
+    $path = 'C:\\synthetic\\' + $case[0]
+    [Console]::WriteLine($check.Invoke($null, [object[]]@($case[1], $path, [bool]$case[2])))
+}
+"""
+
+
+class NativePickerNameTests(unittest.TestCase):
+    def test_each_destination_accepts_only_its_own_proposed_name(self):
+        shell = shutil.which("powershell.exe") or shutil.which("pwsh.exe")
+        if shell is None:
+            self.skipTest("Windows PowerShell is needed to compile the picker")
+        names = ["synthetic-webview", "synthetic-new", "synthetic-v2", "synthetic-acceptance", "probe-2"]
+        proposed = [name + ".anon" + ext for name in names for ext in (".md", "")]
+        accepted = {
+            "synthetic-new.anon.md": {"synthetic-webview.anon.md", "synthetic-webview.anon"},
+            "synthetic-v2.anon.md": {"synthetic-new.anon.md", "synthetic-new.anon"},
+            "synthetic-acceptance.anon.txt": set(),
+            "synthetic-other.anon.md": set(),
+        }
+        cases = [(target, value, target.endswith(".txt")) for target in accepted for value in proposed]
+        for target in accepted:
+            if target.endswith(".txt"):
+                accepted[target] = {"synthetic-acceptance.anon"}
+        script = general_driver.build_dialog().decode("utf-8-sig")
+        source = script.split("Add-Type -TypeDefinition @'\n", 1)[1].split("\n'@\n", 1)[0]
+        probe = PROBE.replace("__SOURCE__", source).replace("__CASES__", json.dumps(cases))
+        encoded = base64.b64encode(probe.encode("utf-16-le")).decode("ascii")
+        output = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                capture_output=True, check=True, timeout=120).stdout.split()
+        self.assertEqual(len(output), len(cases))
+        for (target, value, _), answer in zip(cases, output):
+            with self.subTest(target=target, proposed=value):
+                self.assertEqual(answer == b"True", value in accepted[target])
 
 
 if __name__ == "__main__":
