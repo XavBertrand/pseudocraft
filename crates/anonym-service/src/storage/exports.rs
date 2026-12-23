@@ -35,6 +35,13 @@ pub(crate) mod names;
     feature = "neural-replay"
 ))]
 mod names_service_replay;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "nominal-dictionary",
+    feature = "neural-replay"
+))]
+mod names_speed;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 #[cfg(any(windows, all(test, target_os = "linux")))]
