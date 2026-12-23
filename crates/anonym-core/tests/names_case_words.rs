@@ -107,3 +107,13 @@ fn an_ordinary_word_of_a_group_is_not_looked_for_alone() {
         assert!(!out.output.contains(word), "{}", out.output);
     }
 }
+
+/// A word the case holds both as a town and as a name is read as the name: one
+/// decision on those bytes, or the export fails.
+#[test]
+fn a_word_known_as_a_town_and_as_a_name_gets_one_decision() {
+    let mut session = case("Il habite à Tours depuis mai.\n");
+    export(&mut session, "M. Paul Tours signe.\n");
+    let out = export(&mut session, "M. Tours confirme.\n");
+    assert!(!out.output.contains("Tours"), "{}", out.output);
+}

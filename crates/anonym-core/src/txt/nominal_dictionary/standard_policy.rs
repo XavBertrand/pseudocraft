@@ -1564,8 +1564,10 @@ pub(super) fn apply(
         *list = remaining;
     }
     standard.keepable_remainders = keepable;
+    // A name already decides its bytes: no question is asked about them too.
+    let named = |span: ByteSpan| names.iter().any(|o| overlaps(o.span, span));
     for span in organizations.asked {
-        if !decided.iter().any(|&d| overlaps(d, span)) {
+        if !decided.iter().any(|&d| overlaps(d, span)) && !named(span) {
             asked
                 .entry(places::key(&text[span.start..span.end]))
                 .or_default()
@@ -1593,7 +1595,7 @@ pub(super) fn apply(
             )
             .chain(asked.values().flatten().map(|&(s, _)| s))
             .any(|other| overlaps(other, span));
-        if !covered {
+        if !covered && !named(span) {
             asked
                 .entry(places::key(&text[span.start..span.end]))
                 .or_default()
