@@ -14,10 +14,13 @@
 .names-review .button.names-ask { background: #ffb629; border-color: #ffb629; color: #2b1c00; font-weight: 650; }
 
 .names-body { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0; }
-.names-reading { overflow: auto; min-height: 0; padding: 18px 24px 90px; }
+/* Only the text frame scrolls: the switch, the legend and the banners stay. The
+   column itself scrolls only if banners leave the frame less than its minimum. */
+.names-reading { display: flex; flex-direction: column; overflow: auto; min-height: 0; padding: 18px 24px; }
+.names-reading > * { flex-shrink: 0; width: 100%; }
 .names-view, .names-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; max-width: 730px; margin: 0 auto 16px; }
 .names-review .names-banner { margin: 0 auto 16px; display: flex; padding: 10px 14px; border-radius: 10px; background: var(--survol); font-size: 14px; }
-.names-review .names-banner.ask { background: var(--ambre); color: var(--ambre-encre); position: sticky; top: -18px; z-index: 1; }
+.names-review .names-banner.ask { background: var(--ambre); color: var(--ambre-encre); }
 .names-review .names-banner.danger { background: var(--danger-doux); color: var(--danger); }
 .names-switch { display: inline-flex; background: var(--gris); border-radius: 10px; padding: 3px; }
 .names-switch button { border: 0; background: none; color: var(--doux); border-radius: 8px; padding: 7px 14px; font-weight: 600; }
@@ -33,7 +36,8 @@
 .of-date { --fond: var(--f-date); --fort: var(--t-date); }
 .of-numero, .of-autre { --fond: var(--f-numero); --fort: var(--t-numero); }
 
-.names-text { max-width: 730px; margin: 0 auto; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 36px 42px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--police-document); font-size: 17px; font-size-adjust: .5; line-height: 1.85; }
+.names-reading > .names-text { flex: 0 1 auto; min-height: 12rem; overflow: auto; }
+.names-text { max-width: 730px; margin: 0 auto; background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 36px 42px 90px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--police-document); font-size: 17px; font-size-adjust: .5; line-height: 1.85; }
 .names-text.provisional { user-select: none; border-style: dashed; }
 /* Off-screen pieces of a long document are not laid out. */
 .names-block { content-visibility: auto; contain-intrinsic-block-size: auto 600px; }
@@ -98,7 +102,7 @@
 
 @media (max-width: 1180px) {
   .names-body { grid-template-columns: minmax(0, 1fr) 330px; }
-  .names-text { padding: 28px; }
+  .names-text { padding: 28px 28px 90px; }
   .names-head { padding-inline: 16px; }
   .names-reading { padding-inline: 16px; }
 }

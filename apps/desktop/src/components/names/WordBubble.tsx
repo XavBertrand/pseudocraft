@@ -27,7 +27,9 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
     if (!element || !near) return;
     const at = near.getBoundingClientRect(), height = element.offsetHeight, width = element.offsetWidth;
     element.style.left = `${Math.max(12, Math.min(at.left, window.innerWidth - width - 12))}px`;
-    element.style.top = `${at.bottom + height + 12 < window.innerHeight ? at.bottom + 8 : Math.max(12, at.top - height - 8)}px`;
+    const top = at.bottom + height + 12 < window.innerHeight ? at.bottom + 8 : at.top - height - 8;
+    // The word may be scrolled out of the frame: the bubble stays on screen.
+    element.style.top = `${Math.max(12, Math.min(top, window.innerHeight - height - 12))}px`;
   }
   useLayoutEffect(place);
   useEffect(() => {

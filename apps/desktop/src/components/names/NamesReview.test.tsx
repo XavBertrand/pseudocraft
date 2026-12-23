@@ -277,3 +277,20 @@ it("does not count a choice the native side refused", async () => {
   await click(button("Abandonner la vérification"));
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+it("keeps the switch, the legend and the banners out of the frame which scrolls", async () => {
+  show();
+  await click(button("Copie anonymisée"));
+  const frame = document.querySelector(".names-text")!;
+  for (const part of [button("Original"), screen.getByText("Oubli possible"), screen.getByText(/Copie provisoire/)])
+    expect(frame.contains(part)).toBe(false);
+  expect(frame.parentElement!.className).toBe("names-reading");
+});
+
+it("keeps the bubble on screen when its word is scrolled out of the frame", async () => {
+  show();
+  const mark = document.querySelector<HTMLElement>(".names-text [data-from]")!;
+  mark.getBoundingClientRect = () => ({ top: -500, bottom: -480, left: 100, right: 160 } as DOMRect);
+  await click(mark);
+  expect(screen.getByRole("dialog").style.top).toBe("12px");
+});
