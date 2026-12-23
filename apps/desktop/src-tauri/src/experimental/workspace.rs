@@ -79,6 +79,9 @@ struct DocumentViewDetails {
     history_hidden: bool,
     /// A later export wrote over this copy's file.
     replaced: bool,
+    /// The copy of this case which that file holds now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replaced_by: Option<String>,
     /// A names review was saved: its correction goes back to that screen.
     names_review: bool,
     /// Words the case hid after this copy which it still shows.
@@ -103,6 +106,7 @@ impl From<ExportRecord> for DocumentView {
                 review_snapshot_too_large: false,
                 history_hidden: false,
                 replaced: false,
+                replaced_by: None,
                 names_review: record.document.statistics.contains_key("names_review"),
                 readable_since: Vec::new(),
             }),
@@ -763,7 +767,8 @@ impl Workspace {
                     if let Some(details) = &mut view.details {
                         details.can_edit_mappings = has_snapshot;
                         details.history_hidden = hidden;
-                        details.replaced = replaced.contains(&view.id);
+                        details.replaced = replaced.contains_key(&view.id);
+                        details.replaced_by = replaced.get(&view.id).cloned().flatten();
                         // A notice only: a copy which cannot be read has
                         // already said so through its correction.
                         #[cfg(feature = "names-dictionary")]
