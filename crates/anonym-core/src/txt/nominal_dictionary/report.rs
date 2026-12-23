@@ -7,7 +7,7 @@ use super::{
         ReviewDecision, ReviewPlan, TxtError, TxtSession, decode,
         staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
     },
-    admission::{Status, admit},
+    admission::{self, Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
     occurrences::{self, Occurrence, find},
@@ -507,6 +507,9 @@ fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>
         for part in std::iter::once(word).chain(tokens::parts(text, word)) {
             let surface = &text[part.start..part.end];
             let key = tokens::key(surface);
+            if super::lexicon::is_hagiographic(&key) && !admission::titled_alone(text, &key) {
+                continue;
+            }
             if tokens::upper_initial(surface) && memory.names.contains(&key) {
                 let status = if super::lexicon::is_common_word(&key) {
                     Status::Ask

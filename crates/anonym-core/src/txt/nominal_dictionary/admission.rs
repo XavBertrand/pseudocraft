@@ -72,13 +72,36 @@ pub(super) fn title_key(key: &str) -> bool {
     lexicon::is_civil_title(key) || lexicon::is_civil_title(&format!("{key}."))
 }
 
-fn refused(key: &str) -> bool {
+pub(super) fn refused(key: &str) -> bool {
     title_key(key)
         || lexicon::is_particle(key)
         || lexicon::is_legal_stopword(key)
         || lexicon::is_function_word(key)
         || key.chars().filter(|c| c.is_alphabetic()).count() < 2
         || !name_component(key)
+}
+
+/// "Saint" is a name of its own only after a title, with no other capitalized
+/// word following: "M. Saint". Elsewhere it is part of a composed name, of a
+/// town or of an address.
+pub(super) fn titled_alone(text: &str, key: &str) -> bool {
+    let words = tokens::words(text);
+    words.windows(2).any(|pair| {
+        let (title, word) = (pair[0], pair[1]);
+        let surface = &text[word.start..word.end];
+        if tokens::key(surface) != key || !upper_initial(surface) {
+            return false;
+        }
+        let titled = tokens::title_end(text, title).is_some_and(|end| {
+            end <= word.start && tokens::only_horizontal(&text[end..word.start])
+        });
+        let mut after = &text[word.end..];
+        if key.len() < 4 {
+            after = after.strip_prefix('.').unwrap_or(after);
+        }
+        let next = after.trim_start_matches([' ', '\u{a0}', '\u{202f}']);
+        titled && !next.starts_with(char::is_uppercase)
+    })
 }
 
 fn classify(
@@ -105,7 +128,11 @@ fn classify(
         let barred = if added {
             title_key(&key) || lexicon::is_particle(&key) || !name_component(&key)
         } else {
-            refused(&key) || !written.contains(&key)
+            if lexicon::is_hagiographic(&key) {
+                !titled_alone(text, &key)
+            } else {
+                refused(&key) || !written.contains(&key)
+            }
         };
         if barred {
             if modelled {
