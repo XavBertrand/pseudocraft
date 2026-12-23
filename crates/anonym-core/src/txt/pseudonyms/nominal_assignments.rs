@@ -80,6 +80,17 @@ fn allocate(
     used.extend(dict.person_surnames.iter().cloned());
     used.extend(dict.lexical_bases.values().map(|s| canonical(s)));
     let mut chosen = known(dict);
+    // Every real name the case already holds, word by word.
+    let real: BTreeSet<String> = dict
+        .forward
+        .keys()
+        .filter(|(category, _)| *category == Category::Person)
+        .map(|(_, original)| original.as_str())
+        .chain(dict.lexical_bases.keys().map(String::as_str))
+        .flat_map(|original| original.split(|c: char| !c.is_alphabetic()))
+        .filter(|word| word.chars().count() > 1)
+        .map(fold_name)
+        .collect();
     let needed: BTreeSet<&String> = plan
         .slots
         .iter()
@@ -118,7 +129,8 @@ fn allocate(
     // the original. Saved names and their written variants keep the exact check.
     let unaccented = fold_name(original);
     let new = bases(&roles, &plan.attached, &chosen, reservoir, start, |word| {
-        free(word, &used) && !unaccented.contains(&fold_name(word))
+        let folded = fold_name(word);
+        free(word, &used) && !unaccented.contains(&folded) && !real.contains(&folded)
     })
     .ok_or(TxtError::PseudonymExhausted)?;
     used.extend(new.values().map(|s| canonical(s)));

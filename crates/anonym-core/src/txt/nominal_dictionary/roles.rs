@@ -5,7 +5,7 @@ use super::{
     admission::{Admission, title_key},
     lexicon,
     tokens::{self, key},
-    variants::{derive, related, typographic_key},
+    variants::{derive, elision_rank, related, typographic_key},
 };
 use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
@@ -271,12 +271,24 @@ pub(in crate::txt) fn bases(
         let canonical = lexical_canonical(base);
         !taken.contains(&canonical) && free(&canonical)
     };
+    // Names which keep the elisions of the text come first, from both pools of
+    // the role; the ligatured surnames stay the last resort.
     let walk = |key: &str, role: Role| {
         let seed = start(&typographic_key(key));
-        reservoir(role).into_iter().flat_map(move |pool| {
+        let [pool, fallback, last] = reservoir(role);
+        let turned = move |pool: &'static [&'static str]| {
             let from = seed % pool.len().max(1);
             (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
-        })
+        };
+        let key = key.to_owned();
+        (0..3)
+            .flat_map(move |rank| {
+                let key = key.clone();
+                turned(pool)
+                    .chain(turned(fallback))
+                    .filter(move |name| elision_rank(&key, name) == rank)
+            })
+            .chain(turned(last))
     };
     for (root, mut members) in families {
         if let Some(base) = known.get(root) {

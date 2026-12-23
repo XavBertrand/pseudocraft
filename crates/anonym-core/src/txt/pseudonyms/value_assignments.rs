@@ -1,6 +1,7 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
 use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
+use crate::txt::nominal_dictionary::elision_rank;
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
@@ -58,6 +59,8 @@ const ORGANIZATION_NAMES: &[&str] = &[
     "Sylvarène",
     "Tervigne",
 ];
+/// Heads for a place whose real name takes an elision: "d'Albi".
+const VOWEL_PLACE_HEADS: &[&str] = &["Aigue", "Aube", "Orme", "Étang", "Ambre", "Iris", "Orée"];
 /// Codes which name no French department.
 const DEPARTMENT_CODES: &[&str] = &["96", "99", "00", "979", "980", "989", "990", "995"];
 const SIGLE_LETTERS: &[u8] = b"BCDFGKLMNPRSTVXZ";
@@ -75,11 +78,19 @@ fn separator(surface: &str) -> Option<&str> {
 }
 
 /// The fictitious words shared by every writing of one key.
-fn base(kind: ValueKind, number: u64) -> String {
+fn base(kind: ValueKind, surface: &str, number: u64) -> String {
     match kind {
         ValueKind::Place | ValueKind::Department => format!(
             "{} {}",
-            pick(PLACE_HEADS, number),
+            pick(
+                // A consonant keeps the draws it had before.
+                if elision_rank(surface, "Aube") == 0 {
+                    VOWEL_PLACE_HEADS
+                } else {
+                    PLACE_HEADS
+                },
+                number
+            ),
             pick(PLACE_TAILS, number >> 8)
         ),
         ValueKind::Street => pick(STREET_NAMES, number).to_owned(),
@@ -310,7 +321,20 @@ pub(super) fn assign(
         for attempt in 0..512u32 {
             let number = random(seed, category, &owner, attempt);
             let fixed = dict.value_bases.get(&owner).cloned();
-            let words = fixed.clone().unwrap_or_else(|| base(slot.kind, number));
+            let words = fixed
+                .clone()
+                .unwrap_or_else(|| base(slot.kind, surface, number));
+            // A new name keeps the elisions written before the real one, as
+            // long as the lists can: the other family beats a failure.
+            if fixed.is_none()
+                && matches!(
+                    slot.kind,
+                    ValueKind::Place | ValueKind::Department | ValueKind::Organization
+                )
+                && elision_rank(surface, &words) > (attempt / 256) as u8
+            {
+                continue;
+            }
             let shared = random(seed, category, &owner, 0);
             // A fictitious name never repeats a word of the real one.
             if fixed.is_none() && matches!(slot.kind, ValueKind::Street | ValueKind::Organization) {
