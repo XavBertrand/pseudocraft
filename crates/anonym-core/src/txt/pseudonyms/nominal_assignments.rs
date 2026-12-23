@@ -8,6 +8,7 @@ use super::{
 };
 use crate::txt::{
     ByteSpan,
+    nominal_context::horizontal,
     nominal_dictionary::{
         Gender, NominalStaging, Particle, Role, bases, derive, related, typographic_key,
     },
@@ -187,6 +188,9 @@ pub(super) fn assign(
     let mut emitted = BTreeMap::new();
     let unaccented = fold_name(original);
     for (span, parts) in &plan.slots {
+        if plan.initials.contains_key(&span.start) {
+            continue;
+        }
         let surface = span.slice(text)?;
         if !generator_surface(surface) {
             return Err(TxtError::InvalidPseudonymSurface);
@@ -238,7 +242,171 @@ pub(super) fn assign(
         };
         emitted.insert(*span, value);
     }
+    for (span, parts) in &plan.slots {
+        let Some(&initials) = plan.initials.get(&span.start) else {
+            continue;
+        };
+        let value = abbreviated(
+            seed, dict, text, plan, &chosen, *span, parts, initials, &used,
+        )?;
+        if unaccented.contains(&fold_name(&value)) {
+            return Err(TxtError::PseudonymExhausted);
+        }
+        used.insert(canonical(&value));
+        emitted.insert(*span, value);
+    }
     Ok(emitted)
+}
+
+/// Letters a replacement initial is drawn from when the given name is unknown:
+/// vowel for vowel and consonant for consonant. No "M", read as "Monsieur".
+const VOWEL_INITIALS: &str = "AEIO";
+const CONSONANT_INITIALS: &str = "BCDFGJKLNPRSTV";
+
+fn initial_letters(written: &str) -> Vec<(usize, char)> {
+    written
+        .char_indices()
+        .filter(|(_, c)| c.is_alphabetic())
+        .collect()
+}
+
+/// The initials already emitted for this very abbreviation, however spaced.
+fn earlier(dict: &Dictionary, letters: &str, family: &[&str]) -> Option<Vec<char>> {
+    dict.forward
+        .iter()
+        .find_map(|((category, original), value)| {
+            let shape = |written: &str| {
+                let (mut initials, mut names) = (Vec::new(), Vec::new());
+                for word in written.split(|c: char| !c.is_alphanumeric()) {
+                    match word.chars().count() {
+                        0 => {}
+                        1 => initials.extend(word.chars()),
+                        _ => names.push(lexical_canonical(word)),
+                    }
+                }
+                (initials, names)
+            };
+            let (old, names) = shape(original);
+            (*category == Category::Person
+                && fold_name(&old.iter().collect::<String>()) == fold_name(letters)
+                && names.iter().map(String::as_str).eq(family.iter().copied()))
+            .then(|| shape(value).0)
+            .filter(|new| new.len() == old.len())
+        })
+}
+
+/// "C. Vautrin" is a correspondence of its own: the initial of the replacement
+/// given name, and the replacement surname.
+#[allow(clippy::too_many_arguments)]
+fn abbreviated(
+    seed: &[u8; 32],
+    dict: &mut Dictionary,
+    text: &str,
+    plan: &NominalStaging,
+    chosen: &BTreeMap<String, String>,
+    span: ByteSpan,
+    parts: &[(ByteSpan, String)],
+    initials: ByteSpan,
+    used: &BTreeSet<String>,
+) -> Result<String, TxtError> {
+    let surface = span.slice(text)?;
+    let dict_key: Key = (Category::Person, surface.to_owned());
+    if let Some(value) = dict.forward.get(&dict_key) {
+        if dict.reverse.get(value) != Some(&dict_key) {
+            return Err(TxtError::IdentityConflict);
+        }
+        return Ok(value.clone());
+    }
+    let written = initials.slice(text)?;
+    let places = initial_letters(written);
+    let letters: String = places.iter().map(|&(_, c)| c).collect();
+    let family: Vec<&str> = parts.iter().map(|(_, key)| key.as_str()).collect();
+    // The given names written in full beside this surname, whose initials are
+    // those letters.
+    let mut known = BTreeSet::new();
+    for pair in plan.slots.windows(2) {
+        for (given, name) in [(&pair[0], &pair[1]), (&pair[1], &pair[0])] {
+            let gap = text
+                .get(pair[0].0.end..pair[1].0.start)
+                .is_some_and(|gap| !gap.is_empty() && gap.chars().all(horizontal));
+            // The surname may be written alone here and compound in full.
+            let same = family.iter().all(|key| name.1.iter().any(|p| p.1 == *key));
+            if !gap || !same || given.1.len() != places.len() {
+                continue;
+            }
+            let mut new = Vec::new();
+            for ((_, key), &(_, letter)) in given.1.iter().zip(&places) {
+                let first = |word: &str| word.chars().next();
+                let fits = first(key)
+                    .is_some_and(|c| fold_name(&c.to_string()) == fold_name(&letter.to_string()));
+                let base = chosen.get(key).and_then(|base| first(base));
+                new.extend(base.filter(|_| fits).and_then(|c| c.to_uppercase().next()));
+            }
+            if new.len() == places.len() {
+                known.insert(new);
+            }
+        }
+    }
+    let known = match known.len() {
+        1 => known.pop_first(),
+        _ => earlier(dict, &letters, &family),
+    };
+    let owner = format!("initial:{}:{}", fold_name(&letters), family.join(" "));
+    for attempt in 0..512u32 {
+        let new: Vec<char> = match (&known, attempt) {
+            (Some(known), 0) => known.clone(),
+            _ => places
+                .iter()
+                .enumerate()
+                .map(|(at, &(_, real))| {
+                    let real = fold_name(&real.to_string());
+                    let pool = if "aeiouy".contains(&real) {
+                        VOWEL_INITIALS
+                    } else {
+                        CONSONANT_INITIALS
+                    };
+                    let pool: Vec<char> = pool
+                        .chars()
+                        .filter(|c| c.to_lowercase().to_string() != real)
+                        .collect();
+                    let draw = random(seed, Category::Person, &owner, attempt * 8 + at as u32);
+                    pool[draw as usize % pool.len()]
+                })
+                .collect(),
+        };
+        let mut all = parts.to_vec();
+        let mut bases = chosen.clone();
+        for (at, (&(offset, real), new)) in places.iter().zip(new).enumerate() {
+            let start = initials.start + offset;
+            // A key no written name can have.
+            let key = format!("\0{at}");
+            all.push((
+                ByteSpan {
+                    start,
+                    end: start + real.len_utf8(),
+                },
+                key.clone(),
+            ));
+            bases.insert(key, new.to_string());
+        }
+        all.sort_by_key(|p| p.0);
+        let mut value = assemble(text, span, &all, &bases, |original, base| {
+            match original.chars().count() {
+                1 => base.to_owned(),
+                _ => style(original, base),
+            }
+        })?;
+        // Past every letter, a number keeps two writings apart.
+        if attempt >= 64 {
+            value = format!("{value}-{}", attempt - 63);
+        }
+        if can_emit(dict, &dict_key, &value) && !used.contains(&canonical(&value)) {
+            dict.forward.insert(dict_key.clone(), value.clone());
+            dict.reverse.insert(value.clone(), dict_key);
+            return Ok(value);
+        }
+    }
+    Err(TxtError::PseudonymExhausted)
 }
 
 #[cfg(test)]
@@ -272,6 +440,7 @@ mod original_word_tests {
             decisions: Vec::new(),
             values: Vec::new(),
             asked: Vec::new(),
+            initials: BTreeMap::new(),
         };
         let mut chosen =
             allocate(&seed, &Dictionary::default(), &canonical(&source), &plan).unwrap();
@@ -335,6 +504,7 @@ mod original_word_tests {
             decisions: Vec::new(),
             values: Vec::new(),
             asked: Vec::new(),
+            initials: BTreeMap::new(),
         };
         let mut dict = Dictionary::default();
         dict.lexical_bases
@@ -376,6 +546,7 @@ mod original_word_tests {
                     decisions: Vec::new(),
                     values: Vec::new(),
                     asked: Vec::new(),
+                    initials: BTreeMap::new(),
                 };
                 for seed in 0..8 {
                     let chosen = allocate(

@@ -38,6 +38,9 @@ pub(in crate::txt) struct NominalStaging {
     pub values: Vec<ValueSlot>,
     /// Source ranges left to a question, which may repeat a replaced value.
     pub asked: Vec<ByteSpan>,
+    /// The initials inside an occurrence, by the start of that occurrence.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub initials: BTreeMap<usize, ByteSpan>,
 }
 
 pub(in crate::txt) fn staging_seal(
@@ -800,6 +803,11 @@ impl Computed {
 
     fn staging(&self, decisions: &[Decision]) -> NominalStaging {
         NominalStaging {
+            initials: self
+                .occurrences
+                .iter()
+                .filter_map(|o| Some((o.span.start, o.initials?)))
+                .collect(),
             slots: self
                 .occurrences
                 .iter()

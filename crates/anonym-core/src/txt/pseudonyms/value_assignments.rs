@@ -382,6 +382,7 @@ mod accent_tests {
                 key: fold_name(surface),
             }],
             asked: Vec::new(),
+            initials: BTreeMap::new(),
         };
         let mut emitted = assign(
             &bytes,
