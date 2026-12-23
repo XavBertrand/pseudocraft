@@ -52,14 +52,15 @@ impl View {
             // sentence, a heading, a list or a table row also ends a line.
             let blank =
                 line.trim().is_empty() || after.is_empty() || after.starts_with(['\r', '\n']);
-            // With no space between, a capitalized word, or a capital after a
-            // letter, opens another line: "…exemple.invalid" never runs into
-            // "Docteure".
+            // With no space between, letters on both sides are two words, and
+            // a capitalized word opens another line: neither "adresse" nor
+            // "Docteure" runs into an e-mail address.
             let mut first = after.chars();
             let other = join != Join::Words
-                && first.next().is_some_and(char::is_uppercase)
-                && (before.ends_with(char::is_alphabetic)
-                    || first.next().is_some_and(char::is_lowercase));
+                && first.next().is_some_and(|c| {
+                    c.is_alphabetic() && before.ends_with(char::is_alphabetic)
+                        || c.is_uppercase() && first.next().is_some_and(char::is_lowercase)
+                });
             if blank
                 || other
                 || join == Join::Words

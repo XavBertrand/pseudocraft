@@ -154,3 +154,14 @@ fn an_organization_which_opens_with_a_town_is_hidden_whole() {
         gone(text, &["Toulouse", "Clairière", "Sèche"]);
     }
 }
+
+/// Two words on either side of a break are two words, not one address.
+#[test]
+fn the_word_above_an_address_stays() {
+    let output = export(
+        "Voir l’adresse⏎zar@exemple.invalid ce jour.\n"
+            .replace('⏎', "\n")
+            .as_str(),
+    );
+    assert!(output.starts_with("Voir l’adresse\n"), "{output}");
+}
