@@ -170,3 +170,24 @@ fn an_initial_finds_its_given_name_beside_a_compound_surname() {
         assert_eq!(first(initial), first(given), "{output}");
     }
 }
+
+/// "H. Perrin" drawn as "M. …" would be written like "M. Perrin": two originals
+/// under one replacement, which the export guard refuses.
+#[test]
+fn an_initial_is_never_drawn_as_the_title_monsieur() {
+    let text = "Suite à la demande de Hugo Perrin, H. Perrin confirme. M. Perrin reconnaît.\n";
+    let output = export(&mut TxtSession::with_seed([3; 32]), text);
+    let given = after(&output, "demande de ");
+    let family = after(&output, &format!("{given} "));
+    assert!(
+        output.contains(&format!(", {}. {family} confirme", first(given))),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!("M. {family} reconnaît")),
+        "{output}"
+    );
+    for seed in 0..=255 {
+        export(&mut TxtSession::with_seed([seed; 32]), text);
+    }
+}

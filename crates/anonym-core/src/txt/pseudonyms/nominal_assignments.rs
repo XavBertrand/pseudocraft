@@ -267,11 +267,17 @@ pub(super) fn assign(
             continue;
         };
         let value = abbreviated(
-            seed, dict, text, plan, &chosen, *span, parts, initials, &used,
+            seed,
+            dict,
+            text,
+            plan,
+            &chosen,
+            *span,
+            parts,
+            initials,
+            &used,
+            &unaccented,
         )?;
-        if unaccented.contains(&fold_name(&value)) {
-            return Err(TxtError::PseudonymExhausted);
-        }
         used.insert(canonical(&value));
         emitted.insert(*span, value);
     }
@@ -328,6 +334,7 @@ fn abbreviated(
     parts: &[(ByteSpan, String)],
     initials: ByteSpan,
     used: &BTreeSet<String>,
+    unaccented: &str,
 ) -> Result<String, TxtError> {
     let surface = span.slice(text)?;
     let dict_key: Key = (Category::Person, surface.to_owned());
@@ -370,7 +377,10 @@ fn abbreviated(
     let known = match known.len() {
         1 => known.pop_first(),
         _ => earlier(dict, &letters, &family),
-    };
+    }
+    // "M. Robert" is how "Monsieur Robert" is written: a given name bound to
+    // an "M" lends no initial, or two originals would share one writing.
+    .filter(|new| new.first() != Some(&'M'));
     let owner = format!("initial:{}:{}", fold_name(&letters), family.join(" "));
     for attempt in 0..512u32 {
         let new: Vec<char> = match (&known, attempt) {
@@ -420,7 +430,10 @@ fn abbreviated(
         if attempt >= 64 {
             value = format!("{value}-{}", attempt - 63);
         }
-        if can_emit(dict, &dict_key, &value) && !used.contains(&canonical(&value)) {
+        if can_emit(dict, &dict_key, &value)
+            && !used.contains(&canonical(&value))
+            && !unaccented.contains(&fold_name(&value))
+        {
             dict.forward.insert(dict_key.clone(), value.clone());
             dict.reverse.insert(value.clone(), dict_key);
             return Ok(value);
@@ -583,5 +596,66 @@ mod original_word_tests {
             }
         }
         assert!(leaks.is_empty(), "{} leaks: {leaks:?}", leaks.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dictionary may already bind a given name to an "M" one.
+    #[test]
+    fn a_given_name_bound_to_an_m_lends_no_initial() {
+        let text = "Hugo Perrin puis H. Perrin";
+        let span = |word: &str, from: usize| {
+            let start = from + text[from..].find(word).unwrap();
+            ByteSpan {
+                start,
+                end: start + word.len(),
+            }
+        };
+        let plan = NominalStaging {
+            slots: vec![
+                (span("Hugo", 0), vec![(span("Hugo", 0), "hugo".into())]),
+                (
+                    span("Perrin", 0),
+                    vec![(span("Perrin", 0), "perrin".into())],
+                ),
+                (
+                    span("H. Perrin", 0),
+                    vec![(span("Perrin", 15), "perrin".into())],
+                ),
+            ],
+            roles: BTreeMap::new(),
+            attached: BTreeMap::new(),
+            residual: BTreeMap::new(),
+            decisions: Vec::new(),
+            values: Vec::new(),
+            asked: Vec::new(),
+            initials: BTreeMap::new(),
+        };
+        let chosen = BTreeMap::from([
+            ("hugo".into(), "Marc".into()),
+            ("perrin".into(), "Robert".into()),
+        ]);
+        for seed in 0..64 {
+            let value = abbreviated(
+                &[seed; 32],
+                &mut Dictionary::default(),
+                text,
+                &plan,
+                &chosen,
+                span("H. Perrin", 0),
+                &plan.slots[2].1,
+                span("H.", 0),
+                &BTreeSet::new(),
+                "",
+            )
+            .unwrap();
+            assert!(
+                value.ends_with(". Robert") && !value.starts_with(['H', 'M']),
+                "{value}"
+            );
+        }
     }
 }

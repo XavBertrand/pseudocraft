@@ -248,6 +248,16 @@ pub(super) fn roles(
 /// bound, `reservoir` lists the pools of a role, used in order, `start` seeds
 /// the walk through them, and `free` accepts a base whose canonical form
 /// collides with nothing. A variant no base can render gets its own.
+/// Where a name stands among the candidates for `key`: by the elisions it
+/// keeps, a given name in "M" last as its initial would read "Monsieur".
+fn order(key: &str, name: &str, given: bool) -> u8 {
+    if given && name.starts_with('M') {
+        2
+    } else {
+        elision_rank(key, name)
+    }
+}
+
 pub(in crate::txt) fn bases(
     text: &str,
     roles: &BTreeMap<String, Role>,
@@ -282,12 +292,14 @@ pub(in crate::txt) fn bases(
             (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
         };
         let key = heard(text, key).to_owned();
+        // A given name in "M" comes last too: its initial would read "Monsieur".
+        let given = matches!(role, Role::Given(_));
         (0..3)
             .flat_map(move |rank| {
                 let key = key.clone();
                 turned(pool)
                     .chain(turned(fallback))
-                    .filter(move |name| elision_rank(&key, name) == rank)
+                    .filter(move |name| order(&key, name, given) == rank)
             })
             .chain(turned(last))
     };
