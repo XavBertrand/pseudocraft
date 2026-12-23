@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stage the qualified *general Windows* driver without altering the V1/V2 probe.
 
-The two replacements reproduce the historically qualified driver's exact bytes.
+Five replacements adapt the frozen probe to the current interface; the digest of
+the result is pinned below.
 Never import this module from the frozen acceptance probes.
 """
 import argparse
@@ -13,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 FROZEN_RESTORE_PROBE = "0a0951e2c4adc00b0f7eed933846f9bf34bde69a3f6418aa3319304cfe84c742"
-QUALIFIED_GENERAL_DRIVER = "3c0bf5e607eb717bc0e45beeb2491572a3a0a85d01125cd8f6dd8357a160ed31"
+QUALIFIED_GENERAL_DRIVER = "c580aff62f9e76385a4e3a1238017a63fb514eaca565917448ae2b095bf70c5b"
 
 
 def sha(data):
@@ -47,8 +48,8 @@ def verify_acceptance_sources():
 def derive(frozen, replacements):
     if sha(frozen) != FROZEN_RESTORE_PROBE:
         raise ValueError("the frozen V1 restoration probe changed")
-    if len(replacements) != 2:
-        raise ValueError("expected exactly two qualified restoration replacements")
+    if len(replacements) != 5:
+        raise ValueError("expected exactly five qualified replacements")
     result = frozen
     for replacement in replacements:
         before = replacement["before"].encode("utf-8")

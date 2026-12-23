@@ -25,8 +25,6 @@ class FakeDriver:
         self.pending = False
 
     def script(self, js, *args):
-        if '.selectedOptions[0]' in js:
-            return "historical-operation-b"
         if 'llm-response' in js:
             return self.text
         raise AssertionError("unexpected DOM read")
@@ -41,9 +39,9 @@ class FakeDriver:
         if "placeholder" in js and not args:
             assert self.text == "" and not self.pending
         elif args:
-            assert args == ("original synthetic source", "historical-operation-b")
+            assert args == ("original synthetic source",)
             assert "element.textContent === arguments[0]" in js
-            assert "'#restoration-export')?.value === arguments[1]" in js
+            assert "aria-busy" in js and ".placeholder, [role=alert]" in js
         else:
             raise AssertionError("unexpected wait")
 
@@ -77,13 +75,24 @@ class RestorationHarnessTests(unittest.TestCase):
             with self.assertRaisesRegex(run.Failure, "native paste changed"):
                 run.replace_synthetic_restoration(driver, "//textarea[@id='llm-response']", "new alias")
 
-    def test_exact_restore_wait_is_bound_to_selected_operation(self):
+    def test_exact_restore_clears_pastes_then_waits_for_the_whole_source(self):
         driver = FakeDriver()
         with patch.object(run, "paste_synthetic_restoration", side_effect=native):
-            scope = run.qualify_restoration(driver, "//textarea[@id='llm-response']",
-                                             "second.md", "alias", "original synthetic source")
-        self.assertEqual(scope, "historical-operation-b")
-        self.assertEqual(driver.events[-1], "exact historical restoration for second.md")
+            run.qualify_restoration(driver, "//textarea[@id='llm-response']",
+                                    "second.md", "alias", "original synthetic source")
+        self.assertEqual(driver.events,
+                         ["visible_clear", "React acknowledged empty restoration input",
+                          "native_paste", "exact historical restoration for second.md"])
+        self.assertEqual(driver.text, "alias")
+
+    def test_driver_uses_the_current_screens(self):
+        source = general_driver.build().decode("utf-8")
+        self.assertNotIn('button("Documents")', source)
+        self.assertNotIn("Restaurer une réponse", source)
+        self.assertNotIn("//select[@id='restoration-export']", source)
+        self.assertEqual(source.count('driver.button("Retrouver les vrais noms")'), 2)
+        self.assertEqual(source.count('qualify_restoration(driver, text_field, '), 5)
+        self.assertIn("== [known_alias])", source)
 
 
 class IsolationTests(unittest.TestCase):
@@ -143,9 +152,19 @@ if sys.argv[2] == "history":
             general_driver.HERE / "general-driver-delta.json"))
         with self.assertRaisesRegex(ValueError, "frozen"):
             general_driver.derive(source + b" ", replacements)
-        replacements[0]["after"] += " "
-        with self.assertRaisesRegex(ValueError, "differs"):
-            general_driver.derive(source, replacements)
+        for index in range(len(replacements)):
+            changed = [dict(entry) for entry in replacements]
+            changed[index]["after"] += " "
+            with self.assertRaisesRegex(ValueError, "differs"):
+                general_driver.derive(source, changed)
+        for unexpected in (replacements[1:], replacements + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "five"):
+                general_driver.derive(source, unexpected)
+        absent = [dict(entry) for entry in replacements]
+        absent[0]["before"] = "absent from the frozen probe"
+        for refused in (absent, replacements[:4] + replacements[:1]):
+            with self.assertRaisesRegex(ValueError, "exactly once"):
+                general_driver.derive(source, refused)
 
 
 if __name__ == "__main__":
