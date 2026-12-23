@@ -2283,6 +2283,18 @@ describe("NeMo desktop entry", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("says that a PDF is not supported yet, without speaking of the engine", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    vi.mocked(service.pickDocument).mockRejectedValueOnce("pdf_names_unsupported");
+    await openFirst(service);
+    fireEvent.click(button(/Choisir un document/));
+    const message = await screen.findByText(
+      "Les PDF ne sont pas encore pris en charge. Enregistrez le document en TXT (UTF-8).", { exact: false });
+    expect(message.textContent).not.toMatch(/NeMo/);
+    expect(service.review).not.toHaveBeenCalled();
+  });
+
   it("cancels the exact NeMo import without exposing review or export", async () => {
     const service = backend();
     withEngine(service, "nemo");

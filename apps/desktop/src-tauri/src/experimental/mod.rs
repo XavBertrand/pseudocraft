@@ -80,6 +80,7 @@ enum Error {
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    PdfNamesUnsupported,
     DetectorUnavailable,
     NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
