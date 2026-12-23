@@ -487,3 +487,9 @@ dialog::backdrop { background: var(--voile); }
   font-family: var(--police-document);
   font-size-adjust: .5;
 }
+
+/* The two large actions of a case, and restored values in their category. */
+.protect-panel > h2 { margin-bottom: 10px; }
+.answer-card h2 { font-size: 21px; }
+.restore-panel .text-output mark[class^="of-"] { background: var(--fond); color: var(--fort); }
+.restore-panel ul.restored-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--doux); }

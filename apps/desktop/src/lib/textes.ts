@@ -3,6 +3,7 @@ export const textes = {
   fr: {
     appearance: "Apparence", themes: { windows: "Comme Windows", clair: "Clair", nuit: "Nuit" },
     newCase: "Nouveau dossier", settings: "Réglages", back: "Retour au dossier",
+    anonymize: "Anonymiser un document",
     drop: "Déposez un document ici",
     dropNote: "PseudoCraft cache les noms et les informations personnelles. Votre fichier d’origine n’est jamais modifié.",
     choose: "Choisir un document",
@@ -18,6 +19,7 @@ export const textes = {
   en: {
     appearance: "Appearance", themes: { windows: "Match Windows", clair: "Light", nuit: "Dark" },
     newCase: "New case", settings: "Settings", back: "Back to the case",
+    anonymize: "Anonymize a document",
     drop: "Drop a document here",
     dropNote: "PseudoCraft hides names and personal information. Your original file is never changed.",
     choose: "Choose a document",

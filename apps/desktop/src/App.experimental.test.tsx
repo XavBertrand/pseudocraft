@@ -58,7 +58,7 @@ function backend(): CaseBackend {
     verify: vi.fn().mockResolvedValue(undefined),
     reveal: vi.fn().mockResolvedValue(undefined),
     copyFile: vi.fn().mockResolvedValue(undefined),
-    restore: vi.fn(async (_, __, value) => result(value)),
+    restore: vi.fn(async (_, value) => result(value)),
     copyText: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -774,7 +774,7 @@ describe("persistent TXT desktop workspace", () => {
     await within(screen.getByRole("region", { name: "Texte restauré" })).findByText("Léo");
     fireEvent.click(button("Copier le résultat"));
     await screen.findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: null }, "Léo");
+    expect(service.copyText).toHaveBeenCalledWith(selection, "Léo");
   });
 
   it("automatically advances through every identifier explicitly flagged for review", async () => {
@@ -1428,15 +1428,11 @@ describe("persistent TXT desktop workspace", () => {
     input.setSelectionRange("\uFEFFPremière ligne\n".length, "\uFEFFPremière ligne\n".length);
     fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "Ajout\r\n" } });
     const exact = "\uFEFFPremière ligne\r\nAjout\r\nDeuxième ligne\r\n";
-    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
-      selection, { revisionId: first.activeRevision, operationId: null }, exact,
-    ));
+    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(selection, exact));
     const copy = await screen.findByRole("button", { name: "Copier le résultat" });
     fireEvent.click(copy);
     await screen.findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenCalledWith(
-      selection, { revisionId: first.activeRevision, operationId: null }, exact,
-    );
+    expect(service.copyText).toHaveBeenCalledWith(selection, exact);
   });
 
   it("displays published, interrupted, abandoned and ambiguous entries and verifies the current file", async () => {
@@ -1468,7 +1464,7 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText(/Le fichier exporté a été remplacé ou modifié/);
   });
 
-  it("hides, restores from, and re-shows an export without asking to remove the file", async () => {
+  it("hides and re-shows an export without asking to remove the file", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     service.setExportHistoryHidden = vi.fn(async (_scope, _id, hidden) => ({
@@ -1486,15 +1482,6 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.setExportHistoryHidden).toHaveBeenLastCalledWith(selection, published.id, true);
     expect(service.delete).not.toHaveBeenCalled();
 
-    goTo("restauration");
-    const correspondence = screen.getByRole("combobox", { name: "Correspondances à utiliser" });
-    expect(within(correspondence).getByRole("option", { name: /retiré de l’historique/ })).toHaveProperty("value", published.id);
-    fireEvent.change(correspondence, { target: { value: published.id } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
-    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
-      selection, { revisionId: published.revisionId, operationId: published.id }, "Léo",
-    ));
-
     goTo("dossier");
     fireEvent.click(screen.getByText("Afficher les exports retirés (1)"));
     fireEvent.click(button("Réafficher dans l’historique"));
@@ -1503,53 +1490,50 @@ describe("persistent TXT desktop workspace", () => {
     expect(button("Ouvrir le dossier")).toBeTruthy();
   });
 
-  it("uses the dossier automatically and lets the restoration tab select a previous export", async () => {
+  it("restores without asking which dictionary, and names each category found", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
-    vi.mocked(service.restore).mockImplementation(async (_, target) =>
-      result(target.operationId ? "Nom de l’ancien export" : "Nom du dossier"));
+    vi.mocked(service.restore).mockResolvedValue({ plain_text: "Éloïse, à Combefauve.", restored_count: 2, segments: [
+      { text: "Éloïse", is_restored: true, original_pseudonym: "Léo", category: "person" },
+      { text: ", à ", is_restored: false, original_pseudonym: null },
+      { text: "Combefauve", is_restored: true, original_pseudonym: "Ville A", category: "location" },
+      { text: ".", is_restored: false, original_pseudonym: null },
+    ] });
     await openFirst(service);
     goTo("restauration");
     const workspace = screen.getByRole("region", { name: "Retrouver les vrais noms" });
-    expect(screen.queryByLabelText("Dictionnaire de restauration")).toBeNull();
-    expect(screen.queryByText(/Révision [a-z0-9]+|aaaaaaaa|cccccccc/)).toBeNull();
-    const reply = within(workspace).getByRole("textbox", { name: "Réponse IA" });
-    fireEvent.change(reply, { target: { value: "Léo" } });
-    await within(workspace).findByText("Nom du dossier");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
-
-    const correspondence = within(workspace).getByRole("combobox", { name: "Correspondances à utiliser" });
-    // WebDriver cannot click an option inside a closed <details>: the Windows
-    // probes need this menu outside any.
-    expect(correspondence.closest("details:not([open])")).toBeNull();
-    fireEvent.change(correspondence, { target: { value: published.id } });
-    expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
-    expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
-    await within(workspace).findByText("Nom de l’ancien export");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
+    expect(within(workspace).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/Correspondances à utiliser|aaaaaaaa|cccccccc/)).toBeNull();
+    fireEvent.change(within(workspace).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo, à Ville A." } });
+    await within(workspace).findByText("Éloïse");
+    expect(service.restore).toHaveBeenLastCalledWith(selection, "Léo, à Ville A.");
+    expect(within(workspace).getByText("Éloïse").className).toBe("of-personne");
+    expect(within(workspace).getByText("Combefauve").className).toBe("of-lieu");
+    const legend = within(workspace).getByRole("list", { name: "Légende" });
+    expect(within(legend).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["personne", "lieu"]);
     fireEvent.click(within(workspace).getByRole("button", { name: "Copier le résultat" }));
     await within(workspace).findByText("Résultat copié.");
-    expect(service.copyText).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
-
-    fireEvent.change(correspondence, { target: { value: "" } });
-    expect(within(workspace).queryByText("Nom de l’ancien export")).toBeNull();
-    expect(within(workspace).queryByText("Résultat copié.")).toBeNull();
-    expect(reply).toHaveProperty("value", "Léo");
-    await within(workspace).findByText("Nom du dossier");
-    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
+    expect(service.copyText).toHaveBeenLastCalledWith(selection, "Léo, à Ville A.");
   });
 
-  it("discards a late restoration from an export when switching dossiers", async () => {
+  it("offers the two large actions of a case before anything was saved", async () => {
+    const service = backend();
+    await openFirst(service);
+    expect(screen.getByRole("heading", { name: "Anonymiser un document" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Retrouver les vrais noms" })).toBeTruthy();
+    expect(screen.queryByText("Vous avez la réponse de l’IA ?")).toBeNull();
+  });
+
+  it("discards a late restoration when switching dossiers", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     let finish!: (value: DeanonymizeResult) => void;
     vi.mocked(service.restore).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await openFirst(service);
+    expect(screen.getByRole("heading", { name: "Vous avez la réponse de l’IA ?" })).toBeTruthy();
     goTo("restauration");
-    fireEvent.change(screen.getByRole("combobox", { name: "Correspondances à utiliser" }), { target: { value: published.id } });
-    expect(within(screen.getByRole("region", { name: "Retrouver les vrais noms" })).getByText(published.sourceName)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
-    await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo"));
+    await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, "Léo"));
     fireEvent.click(button(second.name));
     await screen.findByRole("heading", { name: second.name });
     goTo("restauration");

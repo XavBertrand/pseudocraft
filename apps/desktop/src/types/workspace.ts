@@ -23,6 +23,8 @@ export interface DeanonymizeSegment {
   text: string;
   is_restored: boolean;
   original_pseudonym: string | null;
+  /** Native category of a restored value, when the dictionary knows it. */
+  category?: string;
 }
 
 export interface DeanonymizeResult {
@@ -52,8 +54,7 @@ export type ServiceError =
   | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
-  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
-  | "stale_restore_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
+  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
   | "export_failed" | "export_format_mismatch" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
@@ -474,11 +475,6 @@ export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
   | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError | { nemo_failure: unknown } } };
 
-export interface RestoreTarget {
-  revisionId: string;
-  operationId: string | null;
-}
-
 export type OcrRotation = 0 | 90 | 180 | 270;
 
 export interface OcrPreviewPage {
@@ -581,8 +577,8 @@ export interface CaseBackend {
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
   setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
-  restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
-  copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;
+  restore(selection: CaseSelection, text: string): Promise<DeanonymizeResult>;
+  copyText(selection: CaseSelection, text: string): Promise<void>;
 }
 
 export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };

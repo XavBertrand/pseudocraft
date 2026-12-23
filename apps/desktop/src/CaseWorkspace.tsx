@@ -7,7 +7,7 @@ import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { ThemeChoice } from "./components/ThemeChoice";
 import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
-import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
+import { CaseHistory, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -15,6 +15,8 @@ import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
 import { useRestoration } from "./hooks/useRestoration";
 import { textes } from "./lib/textes";
+import { textesRevue } from "./lib/textesRevue";
+import { categoryOf } from "./review/model";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
@@ -83,7 +85,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [directPublishing, setDirectPublishing] = useState(false);
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
-  const [historicalId, setHistoricalId] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const caseSelectionBlocked = !storageReady || blocked || Boolean(deleting || caseSwitch);
@@ -126,7 +127,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setNameForm(null);
     setCaseSwitch(null);
     setCaseSwitchError(null);
-    setHistoricalId(null);
     setPage("case");
     setChecks({});
     if (view) updateSummary(view.case, true);
@@ -833,6 +833,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         {active && <>
           <div id="section-protect" hidden={page !== "case"}>
             <section className="protect-panel" aria-label="Nouveau document à pseudonymiser">
+              {!ocr && <h2>{labels.anonymize}</h2>}
               {!ocr && <div className="depot">
                 <strong>{labels.drop}</strong>
                 <p id="drop-note">{labels.dropNote}</p>
@@ -856,10 +857,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope, ocr.sessionId); return null; })} />}
             </section>
           </div>
-          {(active.case.activeRevision || published.length > 0) && <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
-            <div><h2>{labels.answerTitle}</h2><p>{labels.answerNote}</p></div>
+          <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
+            <div><h2>{published.length > 0 ? labels.answerTitle : labels.realNames}</h2><p>{labels.answerNote}</p></div>
             <button className="button" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("restore")}>{labels.realNames}</button>
-          </section>}
+          </section>
           <div id="section-history" hidden={page !== "case" || Boolean(ocr)}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)}
@@ -868,8 +869,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={page !== "restore"}>
-            <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
-              onSelectExport={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+            <CaseRestoration key={active.selection.generation} backend={backend} active={active} language={reviewLanguage}
+              canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
           </div>
         </>}
           </>}
@@ -883,11 +884,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   );
 }
 
-function CaseRestoration({ active, backend, historicalId, onSelectExport, canCopy, disabled }: {
+function CaseRestoration({ active, backend, language, canCopy, disabled }: {
   active: CaseView;
   backend: CaseBackend;
-  historicalId: string | null;
-  onSelectExport: (id: string | null) => void;
+  language: ReviewLanguage;
   canCopy: boolean;
   disabled: boolean;
 }) {
@@ -895,25 +895,23 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
   const [copy, setCopy] = useState<(Notice & { request: typeof restore }) | null>(null);
   const [copying, setCopying] = useState(false);
   const copyingRef = useRef(false);
-  const published = publishedDocuments(active.documents);
-  const historic = published.find((record) => record.id === historicalId);
-  // An unavailable export must not silently switch a draft to a different
-  // dictionary version. The user can explicitly return to the open dossier.
-  const revision = historicalId === null ? active.case.activeRevision : historic?.revisionId;
   const selection = active.selection;
-  const operationId = historic?.id ?? null;
-  const restore = useCallback((text: string) =>
-    backend.restore(selection, { revisionId: revision!, operationId }, text),
-  [backend, selection, revision, operationId]);
-  const { result, error, pending } = useRestoration(revision ? restore : null, input, true);
+  // Native chooses the dictionary. A new export of the case renews the result.
+  const revision = active.case.activeRevision;
+  const restore = useCallback((text: string) => backend.restore(selection, text),
+    [backend, selection, revision]);
+  const { result, error, pending } = useRestoration(restore, input, true);
+  const found = new Set(result?.segments.flatMap((segment) => segment.is_restored && segment.category
+    ? [categoryOf(segment.category)] : []));
+  const kinds = textesRevue[language].kinds;
 
   async function copyResult() {
-    if (!revision || !result || copyingRef.current) return;
+    if (!result || copyingRef.current) return;
     copyingRef.current = true;
     setCopying(true);
     setCopy(null);
     try {
-      await backend.copyText(selection, { revisionId: revision, operationId }, input);
+      await backend.copyText(selection, input);
       setCopy({ text: "Résultat copié.", request: restore });
     } catch (error) {
       setCopy({ text: messageFor(error, "Impossible de copier le texte restauré.", true), error: true, request: restore });
@@ -927,27 +925,13 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
     <h2 id="restore">Retrouver les vrais noms</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
-    {(published.length > 0 || historicalId !== null) && <div className="restoration-context">
-      <label className="text-label" htmlFor="restoration-export">Correspondances à utiliser</label>
-      <select id="restoration-export" value={historicalId ?? ""} disabled={disabled || copying}
-        onChange={(event) => onSelectExport(event.target.value || null)}>
-        <option value="">Dictionnaire actuel du dossier</option>
-        {historicalId !== null && !historic && <option value={historicalId} disabled>Cet export n’est plus disponible</option>}
-        {published.map((record) => <option key={record.id} value={record.id}>
-          {record.sourceName} · {exportDate.format(record.processedAt)}{record.historyHidden && " · retiré de l’historique"} · {exportName(record.destinationPath)}
-        </option>)}
-      </select>
-      {historicalId !== null && <p role="status">{historic
-        ? <>Pour le document <strong>{historic.sourceName}</strong> · export du {exportDate.format(historic.processedAt)}</>
-        : "Cet export n’est plus disponible. Choisissez un autre export ou le dictionnaire actuel du dossier."}</p>}
-    </div>}
     <div className="text-grid">
       <div className="text-column">
         <label className="text-label" htmlFor="llm-response">Réponse IA</label>
-        <textarea id="llm-response" value={input} disabled={!revision} readOnly={copying || disabled} autoComplete="off" spellCheck={false}
+        <textarea id="llm-response" value={input} readOnly={copying || disabled} autoComplete="off" spellCheck={false}
           placeholder="Coller la réponse de ChatGPT, Claude ou Gemini…"
           onPaste={(event) => {
-            if (!revision || copying || disabled || !event.clipboardData.types.includes("text/plain")) return;
+            if (copying || disabled || !event.clipboardData.types.includes("text/plain")) return;
             event.preventDefault();
             const element = event.currentTarget;
             const first = sourceOffset(input, element.selectionStart);
@@ -965,12 +949,16 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
         <p className="text-label" aria-hidden="true">Résultat local</p>
         <div className="text-output" role="region" aria-label="Texte restauré" aria-busy={pending} tabIndex={0}>
           {result ? result.segments.map((segment, index) => segment.is_restored
-            ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>
+            ? <mark key={index} title={segment.original_pseudonym ?? undefined}
+              className={segment.category ? `of-${categoryOf(segment.category)}` : undefined}>{segment.text}</mark>
             : <span key={index}>{segment.text}</span>)
             : <p className={error ? "error" : "placeholder"} role={error ? "alert" : undefined}>
-              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Choisissez le dictionnaire actuel du dossier ou un autre export.")}
+              {error ?? (pending ? "Restauration en cours…" : "Le texte restauré apparaîtra ici.")}
             </p>}
         </div>
+        {found.size > 0 && <ul className="names-legend restored-legend" aria-label="Légende">
+          {[...found].map((category) => <li key={category} className={`names-key of-${category}`}>{kinds[category]}</li>)}
+        </ul>}
         <p className="occurrence-count" role="status">{result && `${result.restored_count} occurrence(s) restaurée(s)`}</p>
       </div>
     </div>

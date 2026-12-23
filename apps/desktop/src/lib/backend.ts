@@ -73,7 +73,6 @@ const messages: Record<ServiceError, string> = {
   protected_data_unreadable: "Des données protégées sont illisibles. Vérifiez que vous utilisez le compte Windows qui a créé le dossier.",
   invalid_name: "Saisissez un nom de dossier de 1 à 200 caractères.",
   stale_revision: "Le dictionnaire de ce dossier a changé. Analysez de nouveau le fichier et validez une nouvelle revue.",
-  stale_restore_revision: "Le dictionnaire du dossier a été mis à jour. Actualisez le dossier puis réessayez.",
   source_changed: "Le fichier source a changé. Analysez de nouveau le fichier.",
   destination_occupied: "Ce fichier existe déjà. Choisissez un autre nom ou un autre dossier de destination.",
   intervention_required: "Un export interrompu nécessite une intervention. Le fichier temporaire ou la destination n’a pas pu être vérifié.",
@@ -175,8 +174,8 @@ export async function connectBackend(): Promise<BackendConnection> {
           verify: (selection, operationId) => invoke("verify_case_export", { selection, operationId }),
           reveal: (selection, operationId) => invoke("reveal_in_folder", { selection, operationId }),
           copyFile: (selection, operationId) => invoke("copy_file_to_clipboard", { selection, operationId }),
-          restore: (selection, target, text) => invoke("deanonymize_text", { selection, target, text }),
-          copyText: (selection, target, text) => invoke("copy_text_to_clipboard", { selection, target, text }),
+          restore: (selection, text) => invoke("deanonymize_text", { selection, text }),
+          copyText: (selection, text) => invoke("copy_text_to_clipboard", { selection, text }),
         },
       };
     }
