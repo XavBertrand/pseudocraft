@@ -1190,6 +1190,18 @@ impl Store {
         Err(StoreError::ProtectionUnavailable.into())
     }
 
+    pub fn replaced_exports(
+        &self,
+        _: &str,
+    ) -> Result<std::collections::BTreeMap<String, Option<String>>, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn readable_since(&self, _: &str, _: &str) -> Result<Vec<String>, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn review_snapshot_too_large(&self, _: &str) -> Result<bool, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
