@@ -11,6 +11,12 @@ use serde::Serialize;
 const MAX_NAME_DECISIONS: usize = 4096;
 
 #[derive(Serialize)]
+pub(in crate::experimental) struct Passage {
+    start: usize,
+    end: usize,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::experimental) struct Decided {
     pub(super) review: Review,
@@ -21,6 +27,38 @@ pub(in crate::experimental) struct Decided {
 }
 
 impl Workspace {
+    /// What hiding a selection would mask. Nothing of the review changes.
+    pub(in crate::experimental) fn hidden_passage(
+        &self,
+        selection: &Selection,
+        token: &str,
+        revision: &str,
+        name_decisions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<Passage>, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() {
+            return Err(Error::ReviewExpired);
+        }
+        if !operation.draft.is_names()
+            || name_decisions.len() > MAX_NAME_DECISIONS
+            || operation.names_revision.as_deref() != Some(revision)
+        {
+            return Err(Error::InvalidReview);
+        }
+        let spans =
+            self.store()?
+                .names_hidden_passage(&operation.draft, name_decisions, start, end)?;
+        Ok(spans
+            .into_iter()
+            .map(|span| Passage {
+                start: span.start,
+                end: span.end,
+            })
+            .collect())
+    }
+
     /// Replace the name decisions of the current review. `revision` is that of
     /// the name map the user saw.
     pub(in crate::experimental) fn decide_names(

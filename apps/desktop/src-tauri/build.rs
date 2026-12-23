@@ -23,6 +23,7 @@ fn main() {
             "get_txt_review",
             "approve_txt_review",
             "decide_txt_names",
+            "preview_hidden_passage",
             "advise_txt_review",
             "start_txt_assistance",
             "poll_txt_assistance",

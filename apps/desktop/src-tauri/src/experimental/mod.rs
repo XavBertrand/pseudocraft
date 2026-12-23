@@ -744,6 +744,36 @@ async fn decide_txt_names() -> Result<(), Error> {
     Err(Error::OperationUnavailable)
 }
 
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn preview_hidden_passage(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    start: usize,
+    end: usize,
+) -> Result<Vec<workspace::names::Passage>, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.hidden_passage(
+            &selection,
+            &token,
+            &revision,
+            &name_decisions,
+            start,
+            end,
+        )
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn preview_hidden_passage() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
 #[tauri::command]
 async fn resume_txt_review(
     app: AppHandle,
@@ -1086,6 +1116,7 @@ pub fn run() {
             get_txt_review,
             approve_txt_review,
             decide_txt_names,
+            preview_hidden_passage,
             advise_txt_review,
             llm_assistance::start_txt_assistance,
             llm_assistance::poll_txt_assistance,

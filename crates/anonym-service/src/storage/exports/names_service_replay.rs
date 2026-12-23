@@ -1307,6 +1307,31 @@ fn a_correction_and_a_hidden_passage_are_offered_exported_and_restored() {
     .unwrap();
     assert_eq!((carried.len(), dropped), (answers.len(), 0));
 
+    // What a selection would hide is announced first: it grows to whole words,
+    // takes the identical writings and changes nothing.
+    let shown = |found: Vec<anonym_core::txt::ByteSpan>| -> Vec<String> {
+        found
+            .iter()
+            .map(|s| TEXT[s.start..s.end].to_owned())
+            .collect()
+    };
+    let part = at("orte bleu");
+    let announced = store
+        .names_hidden_passage(&draft, &[], part.0, part.1)
+        .unwrap();
+    assert_eq!(shown(announced), ["porte bleue", "porte bleue"]);
+    // What is already hidden adds nothing and is refused.
+    assert_eq!(
+        store
+            .names_hidden_passage(&draft, &actions, part.0, part.1)
+            .err(),
+        Some(TxtError::InvalidSpan.into())
+    );
+    assert_eq!(
+        store.names_review(&draft, &actions).unwrap().map.revision,
+        next.map.revision
+    );
+
     let output = names_export(&mut store, &case, folder, draft, &actions);
     for gone in ["Zarvil", "zarvil", "Brumanges", "porte bleue"] {
         assert!(!output.contains(gone), "{output}");

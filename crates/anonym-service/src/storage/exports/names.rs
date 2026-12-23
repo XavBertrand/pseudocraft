@@ -550,6 +550,33 @@ impl Store {
         })
     }
 
+    /// The passages which hiding this selection would mask beyond the current
+    /// choices: it grows to whole words and takes every identical writing.
+    /// Read only, so that the screen never applies this rule itself.
+    pub fn names_hidden_passage(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<Vec<ByteSpan>, ExportError> {
+        self.names_dictionary(draft)?;
+        let analysis = draft.analysis()?;
+        let base = analysis.base(&draft.input)?;
+        let mut chosen = decisions(base, actions)?;
+        let masked = |chosen: &[Decision]| -> Result<Vec<ByteSpan>, ExportError> {
+            Ok(analysis
+                .under(&draft.input, &draft.report, chosen)?
+                .plan()?
+                .masked)
+        };
+        let before = masked(&chosen)?;
+        chosen.extend(decisions(base, &[NameAction::HidePassage { start, end }])?);
+        let mut after = masked(&chosen)?;
+        after.retain(|span| !before.contains(span));
+        Ok(after)
+    }
+
     pub fn prepare_names_actions(
         &self,
         draft: &TxtDraft,
