@@ -10,7 +10,8 @@ const doc: DocumentRecord = {id:"export",state:"published",error:null,revisionId
 // "?noms": the saved copy keeps its names review; an older one does not.
 const namesCopy: DocumentRecord = {...doc, sourceName:"Note fictive.txt", destinationPath:String.raw`C:\Dossiers fictifs\Note fictive.anon.txt`, canEditMappings:true, namesReview:true};
 const documents = () => new URLSearchParams(location.search).has("noms")
-  ? [namesCopy, {...doc, id:"old", processedAt:lastUsedAt - 86_400_000}] : [doc];
+  ? [namesCopy, {...namesCopy, id:"replaced", processedAt:lastUsedAt - 3_600_000, replaced:true},
+    {...doc, id:"old", processedAt:lastUsedAt - 86_400_000}] : [doc];
 const view = (id: string): CaseView => ({selection:{caseId:id,generation:Number(id)+1},case:cases[Number(id)],documents:id==="0"?documents():[],mappingCount:id==="0"?4:0});
 const source = "Contrat de travail fictif\n\nEmployeur : Atelier Boréal\nReprésentante : Élise Martel\nCourriel : elise@example.invalid\nVille : Belrive\n\nRéférence de test : RH-EXEMPLE";
 const fields = [["Atelier Boréal","organization"],["Élise Martel","person"],["elise@example.invalid","email"],["Belrive","location"]] as const;

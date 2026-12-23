@@ -12,6 +12,9 @@ use platform::{Directory, Stamp};
 
 const PAYLOAD_VERSION: u32 = 1;
 const ADAPTER_VERSION: u32 = 1;
+/// Set on an export which replaced a file the user agreed to lose. It only
+/// changes how an interrupted export is settled and how history reads it.
+const REPLACED: &str = "replaced_existing";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -172,9 +175,19 @@ impl Store {
             std::iter::once(&source),
             extension,
         )?;
-        if destination.exists() {
-            return Err(ExportError::DestinationOccupied);
-        }
+        let replacing = if destination.exists() {
+            let confirmed = draft
+                .replacing
+                .as_deref()
+                .ok_or(ExportError::DestinationOccupied)?;
+            if *confirmed != destination {
+                return Err(files::Error::DestinationChanged.into());
+            }
+            self.check_replaceable(&destination)?;
+            Some(confirmed)
+        } else {
+            None
+        };
         let (dictionary, output) = draft.rewrite_txt(dictionary)?;
         let preview_sha256 = Sha256::digest(&output.bytes).into();
         if draft
@@ -229,6 +242,9 @@ impl Store {
         if draft.is_names() {
             statistics.insert("names_review".into(), 1);
         }
+        if replacing.is_some() {
+            statistics.insert(REPLACED.into(), 1);
+        }
         if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
@@ -255,7 +271,10 @@ impl Store {
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
         let _source_guard = verified_source(&document, source.identity)?;
-        ensure_missing(&document.destination_path)?;
+        match replacing {
+            Some(confirmed) => unchanged(confirmed)?,
+            None => ensure_missing(&document.destination_path)?,
+        }
 
         let operation_id = draft.operation_id;
         let document_id = random_id()?;
@@ -346,9 +365,66 @@ impl Store {
             file,
             &temporary,
             &directory,
+            replacing,
             &fault,
         )?;
         Ok(record)
+    }
+
+    /// Writing over `destination` must lose no original the application knows,
+    /// under any name, and the file must be writable.
+    fn check_replaceable(&self, destination: &files::Destination) -> Result<(), ExportError> {
+        let identity = destination.identity().ok_or(ExportError::FileSystem)?;
+        let mut query = self.connection.prepare("SELECT id FROM exports")?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            // A record which cannot be read refuses: its original is unknown.
+            let (record, intent) = load_export(&self.connection, &*self.protector, &id)?;
+            let original = &record.document.source_path;
+            if intent.source == identity
+                || files::same_path(original, &destination.path)
+                || files::identity_of(original).is_ok_and(|found| found == identity)
+            {
+                return Err(files::Error::OriginalDestination.into());
+            }
+        }
+        let metadata = fs::metadata(&destination.path).map_err(fs_error)?;
+        if metadata.permissions().readonly() {
+            return Err(ExportError::FileSystem);
+        }
+        // Another program holding the file would fail the rename later on.
+        platform::check_replaceable(&destination.path).map_err(fs_error)
+    }
+
+    /// The published copies of a case which a later export wrote over.
+    pub fn replaced_exports(&self, case_id: &str) -> Result<Vec<String>, ExportError> {
+        let mut query = self.connection.prepare("SELECT id FROM exports")?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let records: Vec<_> = ids
+            .iter()
+            .filter_map(|id| load_export(&self.connection, &*self.protector, id).ok())
+            .map(|(record, _)| record)
+            .filter(|record| record.state == ExportState::Published)
+            .collect();
+        Ok(records
+            .iter()
+            .filter(|old| old.case_id == case_id)
+            .filter(|old| {
+                records.iter().any(|new| {
+                    new.document.statistics.contains_key(REPLACED)
+                        && new.document.processed_at > old.document.processed_at
+                        && files::same_path(
+                            &new.document.destination_path,
+                            &old.document.destination_path,
+                        )
+                })
+            })
+            .map(|record| record.id.clone())
+            .collect())
     }
 
     /// Reconcile interrupted operations. Code-only failures for individual records are returned
@@ -626,6 +702,16 @@ impl Store {
         let directory = pin_destination(&record.document)?;
         check_directory(&directory, intent)?;
         let temporary = temporary_path(record)?;
+        if record.document.statistics.contains_key(REPLACED) {
+            // The consent was for a file as it was then: it is never used after
+            // an interruption. Before the rename that file is untouched.
+            if record.state == ExportState::Pending && missing(&temporary)? {
+                return self.save_intent(record, intent, ExportState::Aborted);
+            }
+            if !missing(&temporary)? && intent.temporary.is_some() {
+                return self.abandon(record, intent, &temporary);
+            }
+        }
         if let Some((_final_guard, final_stamp)) = hold_final(&record.document, intent)? {
             // A successful rename consumes the temporary name. Its presence makes this ambiguous.
             if record.state != ExportState::Ready || !missing(&temporary)? {
@@ -656,9 +742,26 @@ impl Store {
             self.save_intent(record, intent, ExportState::Ready)?;
             fault(Boundary::Ready);
         }
-        self.finish_export(record, intent, file, &temporary, &directory, fault)
+        self.finish_export(record, intent, file, &temporary, &directory, None, fault)
     }
 
+    /// Give up a replacement before its rename: only our temporary file goes.
+    fn abandon(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        temporary: &Path,
+    ) -> Result<(), ExportError> {
+        let file = platform::open_stage(temporary, false).map_err(fs_error)?;
+        if Some(platform::stamp(&file).map_err(fs_error)?) != intent.temporary {
+            return Err(ExportError::InterventionRequired);
+        }
+        drop(file);
+        fs::remove_file(temporary).map_err(fs_error)?;
+        self.save_intent(record, intent, ExportState::Aborted)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn finish_export(
         &mut self,
         record: &mut ExportRecord,
@@ -666,16 +769,28 @@ impl Store {
         file: File,
         temporary: &Path,
         directory: &Directory,
+        replacing: Option<&files::Destination>,
         fault: &impl Fn(Boundary),
     ) -> Result<(), ExportError> {
         fault(Boundary::BeforePublish);
-        platform::publish(
-            &file,
-            temporary,
-            &record.document.destination_path,
-            directory,
-        )
-        .map_err(fs_error)?;
+        let published = match replacing.map(unchanged).transpose() {
+            Ok(replaced) => platform::publish(
+                &file,
+                temporary,
+                &record.document.destination_path,
+                directory,
+                replaced.is_some(),
+            )
+            .map_err(fs_error),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = published {
+            if replacing.is_some() {
+                drop(file);
+                self.abandon(record, intent, temporary)?;
+            }
+            return Err(error);
+        }
         fault(Boundary::Published);
         drop(file);
         let (_final_guard, final_stamp) =
@@ -692,7 +807,8 @@ impl Store {
         state: ExportState,
     ) -> Result<(), ExportError> {
         let previous = intent.state;
-        if !matches!(
+        // Only a replacement may be given up once its file is ready.
+        let allowed = matches!(
             (previous, state),
             (
                 ExportState::Pending,
@@ -704,7 +820,11 @@ impl Store {
                 ExportState::Ready,
                 ExportState::Published | ExportState::Attention
             )
-        ) {
+        );
+        let given_up = previous == ExportState::Ready
+            && state == ExportState::Aborted
+            && record.document.statistics.contains_key(REPLACED);
+        if !(allowed || given_up) {
             return Err(StoreError::Integrity.into());
         }
         intent.state = state;
@@ -924,6 +1044,14 @@ fn missing(path: &Path) -> Result<bool, ExportError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(fs_error(error)),
     }
+}
+
+/// The file is still the one the user agreed to replace.
+fn unchanged(confirmed: &files::Destination) -> Result<(), ExportError> {
+    if !confirmed.is_unchanged()? {
+        return Err(files::Error::DestinationChanged.into());
+    }
+    Ok(())
 }
 
 fn ensure_missing(path: &Path) -> Result<(), ExportError> {

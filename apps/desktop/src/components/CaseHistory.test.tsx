@@ -51,3 +51,15 @@ it("leads a copy saved from a names review back to that review", () => {
   fireEvent.click(screen.getByRole("button", { name: "Corriger cette copie" }));
   expect(onReopen).toHaveBeenCalledWith(exportRecord.id);
 });
+
+it("never aims a file action of a replaced copy at the newer file", () => {
+  const onReopen = vi.fn();
+  render(<CaseHistory disabled={false} importDisabled={false} checks={{}} onAction={vi.fn()} onImport={vi.fn()}
+    onReopen={onReopen} documents={[{ ...exportRecord, replaced: true }]} />);
+  expect(screen.getByText(/Remplacée par une copie plus récente/)).toBeTruthy();
+  for (const name of ["Ouvrir le dossier", "Copier le fichier", "Vérifier le fichier"]) {
+    expect(screen.queryByRole("button", { name, hidden: true })).toBeNull();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Modifier les mappings" }));
+  expect(onReopen).toHaveBeenCalledWith(exportRecord.id);
+});

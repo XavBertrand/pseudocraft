@@ -417,6 +417,8 @@ export type DocumentRecord =
     canEditMappings?: boolean;
     historyHidden?: boolean;
     reviewSnapshotTooLarge?: boolean;
+    /** A later export wrote over the file of this copy. */
+    replaced?: boolean;
     /** A names review was saved with this copy. */
     namesReview?: boolean;
   };

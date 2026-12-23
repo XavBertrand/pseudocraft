@@ -206,6 +206,10 @@ pub struct TxtDraft {
     c11_review_evidence: Option<Arc<anonym_core::c11_trace::C11NominalLedger>>,
     #[cfg(any(windows, all(test, target_os = "linux")))]
     review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
+    /// The file the user agreed to replace, as it was then.
+    replacing: Option<Arc<files::Destination>>,
+    /// The destination of the copy being corrected, only to suggest it again.
+    corrects: Option<PathBuf>,
 }
 
 impl TxtDraft {
@@ -230,6 +234,28 @@ impl TxtDraft {
 
     pub fn operation_id(&self) -> &str {
         &self.operation_id
+    }
+
+    /// The user agreed to replace the file now at `destination`. Without this,
+    /// an existing file is never written over.
+    pub fn confirm_replacement(&mut self, destination: &Path) -> Result<(), ExportError> {
+        let extension = destination
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .ok_or(files::Error::UnsupportedFile)?
+            .to_ascii_lowercase();
+        let confirmed = files::inspect_destination_with_extension(
+            destination,
+            std::iter::once(&self.source),
+            &extension,
+        )?;
+        self.replacing = confirmed.exists().then(|| Arc::new(confirmed));
+        Ok(())
+    }
+
+    /// Where the copy this review corrects was saved.
+    pub fn corrects(&self) -> Option<&Path> {
+        self.corrects.as_deref()
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -725,6 +751,8 @@ impl TxtInspection {
             c11_review_evidence: None,
             #[cfg(any(windows, all(test, target_os = "linux")))]
             review_snapshot: None,
+            replacing: None,
+            corrects: None,
         })
     }
 }

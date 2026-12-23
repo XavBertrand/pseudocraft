@@ -158,9 +158,11 @@ pub(in crate::storage::exports::protocol) fn publish(
     _temporary: &Path,
     destination: &Path,
     _directory: &Directory,
+    replace: bool,
 ) -> io::Result<()> {
     // The pinned ancestors prevent path substitution. The source of the rename is the open
-    // file object, and the kernel checks destination absence inside the rename itself.
+    // file object. Unless a replacement was confirmed, the kernel checks destination absence
+    // inside the rename itself; either way the name holds one whole file or the other.
     let name: Vec<_> = destination.as_os_str().encode_wide().chain([0]).collect();
     let name_bytes = (name.len() - 1) * size_of::<u16>();
     let total = (offset_of!(FILE_RENAME_INFO, FileName) + name.len() * size_of::<u16>())
@@ -169,7 +171,8 @@ pub(in crate::storage::exports::protocol) fn publish(
     let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     unsafe {
         (*info).FileNameLength = name_bytes as u32;
-        // Zero-initialized ReplaceIfExists and RootDirectory.
+        // Zero-initialized RootDirectory.
+        (*info).Anonymous.ReplaceIfExists = replace;
         std::ptr::copy_nonoverlapping(name.as_ptr(), (*info).FileName.as_mut_ptr(), name.len());
         if SetFileInformationByHandle(
             file.as_raw_handle(),
@@ -182,4 +185,13 @@ pub(in crate::storage::exports::protocol) fn publish(
         }
     }
     file.sync_all()
+}
+
+/// Fails when another program holds the file without allowing its removal.
+pub(in crate::storage::exports::protocol) fn check_replaceable(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .access_mode(DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map(drop)
 }

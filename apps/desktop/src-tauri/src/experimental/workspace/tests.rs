@@ -2511,6 +2511,44 @@ mod names_dictionary {
             fs::read(root.path().join("safe.txt")).unwrap()
         );
 
+        // A correction suggests the same file, which only a confirmation replaces.
+        let again = workspace.reopen_mappings(&selection, &record.id).unwrap();
+        workspace
+            .approve(
+                &selection,
+                &again.token,
+                ReviewEdits {
+                    name_decisions: again.name_decisions.clone(),
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (directory, filename) = workspace
+            .corrected_destination(&selection, &again.token, "txt")
+            .unwrap();
+        assert_eq!(filename, "safe.txt");
+        let old = fs::read(root.path().join("safe.txt")).unwrap();
+        assert!(matches!(
+            workspace.export(&selection, &again.token, &directory, &filename),
+            Err(Error::DestinationOccupied)
+        ));
+        assert_eq!(fs::read(root.path().join("safe.txt")).unwrap(), old);
+        workspace
+            .export_replacing(&selection, &again.token, &directory, &filename)
+            .unwrap();
+        // Same choices, so the same bytes, in a new file which replaced the old.
+        assert_eq!(fs::read(root.path().join("safe.txt")).unwrap(), old);
+        let history = serde_json::to_value(workspace.snapshot(&selection).unwrap()).unwrap();
+        let replaced: Vec<_> = history["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|document| document["replaced"] == true)
+            .map(|document| document["id"].clone())
+            .collect();
+        assert_eq!(replaced, [serde_json::json!(record.id)]);
+
         fs::remove_file(&source).unwrap();
         assert!(matches!(
             workspace.reopen_mappings(&selection, &record.id),

@@ -222,11 +222,13 @@ fn interrupted_worker() {
     } else {
         let case = std::env::var("PC_C01C_CASE").unwrap();
         let head = std::env::var("PC_C01C_HEAD").unwrap();
-        let draft = store
+        let mut draft = store
             .txt_inspection(&case, &head)
             .unwrap()
             .inspect_txt(&root.join(SOURCE), &mut Fixture)
             .unwrap();
+        // Without an existing file this changes nothing.
+        draft.confirm_replacement(&root.join(TARGET)).unwrap();
         store
             .export_txt_at(&case, &head, draft, &root.join(TARGET), fault)
             .unwrap();
@@ -2383,4 +2385,163 @@ fn a_changed_pseudonym_leaves_every_saved_copy_restorable() {
         store.restore_pasted(&case, &edited).unwrap().plain_text,
         format!("{SOURCE_TEXT} Merci.")
     );
+}
+
+const PREVIOUS: &[u8] = b"an unrelated file the user agreed to lose";
+
+fn replace(setup: &Setup, store: &mut Store, target: &Path) -> Result<ExportRecord, ExportError> {
+    let head = store.case(&setup.case_id).unwrap().active_revision;
+    let mut draft = store
+        .txt_inspection(&setup.case_id, &head)
+        .unwrap()
+        .inspect_txt(&setup.root.path().join(SOURCE), &mut Fixture)
+        .unwrap();
+    draft.confirm_replacement(target)?;
+    store.export_txt(&setup.case_id, &head, draft, target)
+}
+
+#[test]
+fn a_confirmed_file_is_replaced_and_the_copy_it_held_is_marked() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let target = setup.old.document.destination_path.clone();
+    assert!(store.replaced_exports(&setup.case_id).unwrap().is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let record = replace(&setup, &mut store, &target).unwrap();
+    assert_eq!(record.state, ExportState::Published);
+    assert_eq!(record.document.statistics[REPLACED], 1);
+    let bytes = fs::read(&target).unwrap();
+    assert_ne!(bytes, setup.old_bytes);
+    store.verify_export(&record.id).unwrap();
+    // The old copy restores exactly, and none of its actions reaches the new file.
+    assert_eq!(
+        store.replaced_exports(&setup.case_id).unwrap(),
+        std::slice::from_ref(&setup.old.id)
+    );
+    assert!(store.verify_export(&setup.old.id).is_err());
+    let dictionary = store.open_case(&setup.case_id).unwrap().revision.dictionary;
+    assert_eq!(
+        dictionary
+            .restore(std::str::from_utf8(&setup.old_bytes).unwrap())
+            .plain_text,
+        FIRST
+    );
+    assert!(store.recover_exports().unwrap().is_empty());
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+}
+
+#[test]
+fn nothing_is_written_over_without_consent_or_over_a_protected_file() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let root = setup.root.path();
+    let target = root.join(TARGET);
+    let head = setup.old.revision_id.clone();
+    fs::write(&target, PREVIOUS).unwrap();
+    let untouched = |store: &Store| {
+        assert_eq!(store.case(&setup.case_id).unwrap().active_revision, head);
+        assert_eq!(store.list_exports(&setup.case_id).unwrap().len(), 1);
+    };
+    assert!(matches!(
+        export(&mut store, &setup.case_id, &head, root),
+        Err(ExportError::DestinationOccupied)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), PREVIOUS);
+    untouched(&store);
+
+    // Changed since the consent: asked again.
+    let mut draft = setup.inspect(&store, &root.join(SOURCE));
+    draft.confirm_replacement(&target).unwrap();
+    fs::write(&target, b"saved again by another program").unwrap();
+    assert!(matches!(
+        store.export_txt(&setup.case_id, &head, draft, &target),
+        Err(ExportError::File(files::Error::DestinationChanged))
+    ));
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"saved again by another program"
+    );
+    untouched(&store);
+
+    // The current original and one imported earlier, under any name.
+    let link = root.join("link.txt");
+    fs::hard_link(root.join("first.txt"), &link).unwrap();
+    let renamed = root.join("moved.txt");
+    for original in [
+        root.join(SOURCE),
+        root.join("first.txt"),
+        root.join(".").join("first.txt"),
+        link,
+    ] {
+        assert!(matches!(
+            replace(&setup, &mut store, &original),
+            Err(ExportError::File(files::Error::OriginalDestination))
+        ));
+    }
+    fs::rename(root.join("first.txt"), &renamed).unwrap();
+    assert!(matches!(
+        replace(&setup, &mut store, &renamed),
+        Err(ExportError::File(files::Error::OriginalDestination))
+    ));
+    assert_eq!(fs::read(&renamed).unwrap(), FIRST.as_bytes());
+    untouched(&store);
+
+    let mut permissions = fs::metadata(&target).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&target, permissions).unwrap();
+    assert!(replace(&setup, &mut store, &target).is_err());
+    untouched(&store);
+    let folder = root.join("folder.txt");
+    fs::create_dir(&folder).unwrap();
+    assert!(replace(&setup, &mut store, &folder).is_err());
+    untouched(&store);
+}
+
+#[test]
+fn an_interrupted_replacement_leaves_one_whole_file() {
+    use Boundary::*;
+    use ExportState::{Aborted, Attention};
+    for (boundary, expected) in [
+        (BeforeTransaction, None),
+        (InTransaction, None),
+        (Committed, Some(Aborted)),
+        (Created, Some(Attention)),
+        (Writing, Some(Aborted)),
+        (Written, Some(Aborted)),
+        (Ready, Some(Aborted)),
+        (BeforePublish, Some(Aborted)),
+        (Published, Some(ExportState::Published)),
+        (BeforeSuccess, Some(ExportState::Published)),
+    ] {
+        let setup = Setup::new();
+        let target = setup.root.path().join(TARGET);
+        fs::write(&target, PREVIOUS).unwrap();
+        setup.crash(boundary);
+        let mut store = setup.store();
+        let published = expected == Some(ExportState::Published);
+        let whole = |store: &Store| {
+            if published {
+                setup.assert_export(store, &setup.extra(store).unwrap());
+            } else {
+                assert_eq!(fs::read(&target).unwrap(), PREVIOUS);
+            }
+        };
+        whole(&store);
+        let results = store.recover_exports().unwrap();
+        assert_eq!(results.len(), usize::from(expected.is_some()));
+        if let Some(expected) = expected {
+            assert_eq!(results[0].outcome, Ok(expected));
+        }
+        whole(&store);
+        if expected == Some(Aborted) {
+            assert!(fs::read_dir(setup.root.path()).unwrap().all(|entry| {
+                !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            }));
+        }
+        setup.assert_history(&store);
+    }
 }

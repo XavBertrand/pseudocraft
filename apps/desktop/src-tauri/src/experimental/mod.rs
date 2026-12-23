@@ -867,6 +867,11 @@ async fn export_txt(
         let (directory, extension) = state
             .workspace()?
             .export_dialog_options(&selection, &token, &filename)?;
+        // A correction suggests the copy it corrects.
+        let (directory, filename) = state
+            .workspace()?
+            .corrected_destination(&selection, &token, extension)
+            .unwrap_or((directory, filename));
         let filter = match extension {
             "pdf" => "PDF",
             "md" => "Markdown",
@@ -896,10 +901,15 @@ async fn export_txt(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
-        state
-            .workspace()?
-            .export(&selection, &token, directory, filename)
-            .map(Some)
+        let mut workspace = state.workspace()?;
+        // The Windows save dialog returns an existing name only after the user
+        // confirmed, by name, that it is to be replaced.
+        if cfg!(windows) && directory.join(filename).exists() {
+            workspace.export_replacing(&selection, &token, directory, filename)
+        } else {
+            workspace.export(&selection, &token, directory, filename)
+        }
+        .map(Some)
     })
     .await
 }

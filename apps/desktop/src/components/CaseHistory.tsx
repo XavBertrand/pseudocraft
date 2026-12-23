@@ -82,11 +82,14 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               && <p className="result-note">{entry.reviewSnapshotTooLarge
                 ? "Correction impossible : la revue de cette copie était trop volumineuse pour être conservée."
                 : "Correction impossible : la revue de cette copie n’a pas été conservée."} La restauration reste disponible.</p>}
+            {entry.replaced && <p className="result-note">Remplacée par une copie plus récente au même emplacement. Sa restauration reste disponible.</p>}
             {entry.state === "published" && <div className="result-actions">
               {entry.canEditMappings && onReopen && <button type="button" className="button" disabled={disabled}
                 onClick={() => onReopen(entry.id)}>{entry.namesReview ? "Corriger cette copie" : "Modifier les mappings"}</button>}
-              <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
-              <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
+              {!entry.replaced && <>
+                <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
+                <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
+              </>}
               {onVisibility && <button type="button" className="button" disabled={disabled}
                 title="Le fichier reste sur le disque et sa restauration reste disponible."
                 onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>}
@@ -95,7 +98,7 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               <summary>Informations de traitement</summary>
               <p className="export-path">{entry.destinationPath}</p>
               {entry.substitutions !== null && <p>{entry.substitutions} substitutions</p>}
-              {entry.state === "published" && <button type="button" className="button" disabled={disabled}
+              {entry.state === "published" && !entry.replaced && <button type="button" className="button" disabled={disabled}
                 onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>}
 
             </details>

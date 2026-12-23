@@ -61,6 +61,7 @@ pub(in crate::storage::exports::protocol) fn publish(
     temporary: &Path,
     destination: &Path,
     directory: &Directory,
+    replace: bool,
 ) -> io::Result<()> {
     let basename = |path: &Path| {
         CString::new(
@@ -79,11 +80,15 @@ pub(in crate::storage::exports::protocol) fn publish(
             temporary.as_ptr(),
             fd,
             destination.as_ptr(),
-            libc::RENAME_NOREPLACE,
+            if replace { 0 } else { libc::RENAME_NOREPLACE },
         )
     } != 0
     {
         return Err(io::Error::last_os_error());
     }
     directory.0.sync_all()
+}
+
+pub(in crate::storage::exports::protocol) fn check_replaceable(_: &Path) -> io::Result<()> {
+    Ok(())
 }

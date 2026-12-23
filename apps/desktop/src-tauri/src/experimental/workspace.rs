@@ -77,6 +77,8 @@ struct DocumentViewDetails {
     can_edit_mappings: bool,
     review_snapshot_too_large: bool,
     history_hidden: bool,
+    /// A later export wrote over this copy's file.
+    replaced: bool,
     /// A names review was saved: its correction goes back to that screen.
     names_review: bool,
 }
@@ -97,6 +99,7 @@ impl From<ExportRecord> for DocumentView {
                 can_edit_mappings: false,
                 review_snapshot_too_large: false,
                 history_hidden: false,
+                replaced: false,
                 names_review: record.document.statistics.contains_key("names_review"),
             }),
             error: None,
@@ -744,6 +747,7 @@ impl Workspace {
         mapping_count: usize,
     ) -> Result<CaseView, Error> {
         let store = self.store()?;
+        let replaced = store.replaced_exports(&case.id)?;
         let mut documents: Vec<_> = store
             .list_exports(&case.id)?
             .into_iter()
@@ -755,6 +759,7 @@ impl Workspace {
                     if let Some(details) = &mut view.details {
                         details.can_edit_mappings = has_snapshot;
                         details.history_hidden = hidden;
+                        details.replaced = replaced.contains(&view.id);
                         details.review_snapshot_too_large = details.state == ExportState::Published
                             && store.review_snapshot_too_large(&id).unwrap_or_default();
                     }
@@ -1741,6 +1746,19 @@ impl Workspace {
         Ok((directory, export_extension(draft, suggestion)?))
     }
 
+    /// Where the copy being corrected was saved, under the chosen format.
+    pub fn corrected_destination(
+        &self,
+        selection: &Selection,
+        token: &str,
+        extension: &str,
+    ) -> Option<(PathBuf, String)> {
+        let draft = self.operation(selection, token).ok()?.approved.as_ref()?;
+        let path = draft.corrects()?.with_extension(extension);
+        let directory = path.parent().filter(|directory| directory.is_dir())?;
+        Some((directory.to_owned(), path.file_name()?.to_str()?.to_owned()))
+    }
+
     pub fn export(
         &mut self,
         selection: &Selection,
@@ -1748,9 +1766,34 @@ impl Workspace {
         directory: &Path,
         filename: &str,
     ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, false)
+    }
+
+    /// `export`, once the user has agreed to replace the file of that name.
+    pub fn export_replacing(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+    ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, true)
+    }
+
+    fn export_to(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+        replace: bool,
+    ) -> Result<DocumentView, Error> {
         let (_, format) = self.export_dialog_options(selection, token, filename)?;
         let operation = self.operation(selection, token)?;
-        let draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        let mut draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        if replace {
+            draft.confirm_replacement(&directory.join(filename))?;
+        }
         let revision = operation.revision_id.clone();
         let store = self.write_store()?;
         let destination = directory.join(filename);
