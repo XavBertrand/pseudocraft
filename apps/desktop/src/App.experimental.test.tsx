@@ -2229,17 +2229,23 @@ describe("NeMo desktop entry", () => {
       selection, importId: 7, stage: "nemo_validate", completed: 2, total: 3,
       backend: "cuda", retries: 1, retryReason: "duplicate_validation_aliases", elapsedMs: 65_000,
     }));
-    const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Validation locale NeMo…" });
-    expect(bar.max).toBe(3);
-    expect(bar.value).toBe(2);
-    expect(screen.getByText("2/3 lots")).toBeTruthy();
-    expect(screen.getByText(/GPU \(CUDA\)/)).toBeTruthy();
-    expect(screen.getByText(/1 min 5 s/)).toBeTruthy();
-    expect(screen.getByText(/Relance 1 · Alias de validation en double/)).toBeTruthy();
+    const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Chargement du document…" });
+    expect(bar.max).toBe(100);
+    expect(bar.value).toBe(60);
+    const status = bar.closest<HTMLElement>(".reading-progress")!;
+    expect(status.textContent).toBe("Chargement du document… 60\u00a0% · 1 min 5 sAnnuler");
 
-    act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment" }));
-    act(() => progress({ selection, importId: 6, stage: "nemo_augment" }));
-    expect(screen.queryByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" })).toBeNull();
+    // Another reading and an older one are ignored.
+    act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment", completed: 1, total: 1 }));
+    act(() => progress({ selection, importId: 6, stage: "nemo_augment", completed: 1, total: 1 }));
+    expect(bar.value).toBe(60);
+    // A smaller batch or a stage without a count does not move the figure back.
+    act(() => progress({ selection, importId: 7, stage: "nemo_validate", completed: 1, total: 12 }));
+    expect(bar.value).toBe(60);
+    act(() => progress({ selection, importId: 7, stage: "nemo_augment" }));
+    expect(bar.value).toBe(60);
+    act(() => progress({ selection, importId: 7, stage: "nemo", completed: 1, total: 1 }));
+    expect(bar.value).toBe(95);
     expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
 
     act(() => fail("nemo_analysis_incomplete"));
@@ -2285,7 +2291,7 @@ describe("NeMo desktop entry", () => {
     await openFirst(service);
     fireEvent.click(button(/Choisir un document/));
     act(() => progress({ selection, importId: 11, stage: "nemo_augment" }));
-    const pending = await screen.findByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" });
+    const pending = await screen.findByRole("progressbar", { name: "Chargement du document…" });
     expect(pending.hasAttribute("value")).toBe(false);
     fireEvent.click(button("Annuler"));
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 11));

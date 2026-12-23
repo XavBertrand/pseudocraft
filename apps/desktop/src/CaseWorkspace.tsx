@@ -1,3 +1,4 @@
+import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
@@ -55,8 +56,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [work, setWork] = useState<Work | null>(null);
   const running = useRef(false);
   const [dropping, setDropping] = useState(false);
-  const [importStage, setImportStage] = useState<ImportProgress | null>(null);
-  const latestImportProgress = useRef<ImportProgress | null>(null);
+  const [importStage, setImportStage] = useState<ImportProgress & { percent?: number } | null>(null);
+  const latestImportProgress = useRef<ImportProgress & { percent?: number } | null>(null);
   const completedImportId = useRef<number | null>(null);
   const [cancellingImport, setCancellingImport] = useState(false);
   const dropRunning = useRef(false);
@@ -241,8 +242,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (!sameSelection(selectionRef.current, event.selection) || (!running.current && !dropRunning.current)
       || (completedImportId.current !== null && event.importId <= completedImportId.current)
       || (latestImportProgress.current !== null && event.importId < latestImportProgress.current.importId)) return;
-    latestImportProgress.current = event;
-    setImportStage(event);
+    const before = latestImportProgress.current?.importId === event.importId ? latestImportProgress.current.percent : undefined;
+    const share = readingShare(event, model.contextual?.nemo_llm_enabled === true);
+    // The percentage never goes back, and an unknown stage keeps the last one.
+    const shown = share === undefined ? before : Math.max(share, before ?? 0);
+    latestImportProgress.current = { ...event, percent: shown };
+    setImportStage(latestImportProgress.current);
   });
   useEffect(() => {
     let watching = true;
@@ -682,32 +687,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [importStage]);
-  const retryLabel = importStage?.retryReason && {
-    cuda_memory: "Mémoire CUDA insuffisante, lot réduit",
-    cuda_fallback: "Repli sur le processeur",
-    invalid_validation_response: "Réponse de validation invalide",
-    duplicate_validation_aliases: "Alias de validation en double",
-    augmentation_grounding: "Recherche des mentions à rattacher au texte",
-  }[importStage.retryReason];
-  const progressValue = nemoStage && importStage && importStage.completed !== undefined && importStage.total !== undefined
-    && Number.isSafeInteger(importStage.completed) && Number.isSafeInteger(importStage.total)
-    && importStage.total > 0 && importStage.completed >= 0 && importStage.completed <= importStage.total
-    ? { max: importStage.total, value: importStage.completed } : undefined;
-  const stageLabel = cancellingImport ? "Annulation en cours…"
-    : importStage?.stage === "ocr" ? "Lecture du document…"
-    : importStage?.stage === "nemo_validate" ? "Validation locale NeMo…"
-    : importStage?.stage === "nemo_augment" ? "Recherche de mentions manquées avec NeMo…"
-    : nemoStage ? "Détection locale NeMo…"
-    : importStage?.stage === "review" ? "Préparation de la revue…"
-    : "Ouverture et identification du document…";
+  const percent = importStage?.percent;
+  const stageLabel = cancellingImport ? labels.cancellingLoad : labels.loading;
 
   const reading = importInProgress && importStage !== null;
   const progress: ReadingProgressProps | null = importStage && {
-    label: stageLabel, value: progressValue,
-    unit: importStage.stage === "nemo_detect" ? "fenêtres" : "lots",
-    device: importStage.backend && (importStage.backend === "cuda" ? "GPU (CUDA)" : "CPU"),
+    label: stageLabel, percent: cancellingImport ? undefined : percent,
+    written: cancellingImport || percent === undefined ? undefined : labels.percent(percent),
     elapsed: importStage.elapsedMs === undefined ? undefined : elapsedSeconds,
-    retry: retryLabel && `${importStage.retries ? `Relance ${importStage.retries} · ` : ""}${retryLabel}`,
     cancel: labels.cancel, cancelling: cancellingImport,
     onCancel: () => void cancelDocumentImport(),
   };
