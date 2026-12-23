@@ -1,13 +1,14 @@
 //! Reversible component pseudonyms of the nominal dictionary. One written
 //! occurrence, compound included, maps to one emitted value.
 use super::{
-    Category, Dictionary, Key, TxtError, canonical, fold_name,
+    Category, Dictionary, Key, TxtError, canonical, fold_name, holds,
     pools::{
         AMBIVALENT_NAMES, LIGATURE_NAMES, can_emit, generator_surface, matches_base,
         review::{FEMININE, MASCULINE, SURNAMES, UNISEX},
     },
     random, style,
 };
+use crate::txt::nominal_dictionary::lexicon::is_particle;
 use crate::txt::{
     ByteSpan,
     nominal_context::horizontal,
@@ -127,6 +128,18 @@ fn allocate(
         }
     }
     let start = |key: &str| random(seed, Category::Person, key, 0) as usize;
+    // No new name may hold a real one: "Bert" never becomes "Berthelot".
+    let readable: BTreeSet<String> = real
+        .iter()
+        .cloned()
+        .chain(
+            needed
+                .iter()
+                .flat_map(|key| key.split(|c: char| !c.is_alphabetic()))
+                .filter(|word| !is_particle(word))
+                .map(fold_name),
+        )
+        .collect();
     // A new name is also refused when only case or accents tell it apart from
     // the original. Saved names and their written variants keep the exact check.
     let unaccented = fold_name(original);
@@ -144,6 +157,7 @@ fn allocate(
                 && std::iter::once(folded.as_str())
                     .chain(folded.split(name_hyphen))
                     .all(|part| !unaccented.contains(part) && !real.contains(part))
+                && !readable.iter().any(|name| holds(word, name))
         },
     )
     .ok_or(TxtError::PseudonymExhausted)?;
@@ -597,6 +611,22 @@ mod original_word_tests {
         let mut seed = [0; 32];
         seed[..2].copy_from_slice(&number.to_le_bytes());
         seed
+    }
+
+    /// "Bert" is never replaced by "Lambert" or "Bertin".
+    #[test]
+    fn a_fictitious_name_never_contains_the_real_one() {
+        for name in ["Bert", "Mart", "Roux", "Anne"] {
+            for number in 0..512 {
+                for role in [Role::Surname, Role::Given(Gender::Feminine)] {
+                    let base = base_of(name, role, seed(number));
+                    assert!(
+                        !fold_name(&base).contains(&fold_name(name)),
+                        "{name} -> {base}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -236,7 +236,11 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         Date::from_calendar_date(year, Month::January, 1).map_err(|_| TxtError::Integrity)?;
     let length = u64::from(time::util::days_in_year(year));
     let mut shifted = first + Duration::days((number % length) as i64);
-    if shifted == date {
+    // Within the month, the real day, or a day ending with its figure, would
+    // hold the real date: "13 mars 1981" holds "3 mars 1981". Forty-one days
+    // later is always another month.
+    if shifted.month() == month && (shifted == date || day < 10 && shifted.day() % 10 == day as u8)
+    {
         shifted = first + Duration::days(((number + 41) % length) as i64);
     }
     if let Some(parsed) = ParsedDate::parse(surface) {
@@ -367,6 +371,7 @@ pub(super) fn assign(
             }
             let folded = fold_name(&candidate);
             if folded != fold_name(surface)
+                && !super::holds(&candidate, surface)
                 && !unaccented.contains(&folded)
                 && !dict.reverse.contains_key(&candidate)
             {
@@ -427,6 +432,24 @@ mod accent_tests {
             .filter(|word| word.chars().count() > 3 && fold_name(word) != word.to_lowercase())
             .map(str::to_owned)
             .collect()
+    }
+
+    /// "3 mars 1981" never becomes "13 mars 1981", whatever the draw and
+    /// however the same day is written later.
+    #[test]
+    fn a_fictitious_date_never_contains_the_real_one() {
+        for (key, writings) in [
+            ("1981-3-3", ["3 mars 1981", "3/3/1981", "3.3.81"]),
+            ("1950-5-1", ["1 mai 1950", "1/5/1950", "1-5-50"]),
+            ("1977-1-2", ["2 janvier 1977", "2/1/1977", "2 janv. 1977"]),
+        ] {
+            for number in 0..800 {
+                for surface in writings {
+                    let value = birth_date(surface, key, number).unwrap();
+                    assert!(!value.contains(surface), "{surface} -> {value}");
+                }
+            }
+        }
     }
 
     #[test]

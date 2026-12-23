@@ -1235,6 +1235,7 @@ fn assign(
             let owner = (detection.category, canonical(surface));
             if !candidate.is_empty()
                 && !original.contains(&folded)
+                && !holds(&candidate, surface)
                 && !dictionary.reverse.contains_key(&candidate)
                 && !reviewed_emitted.contains(&folded)
                 && emitted.get(&folded).is_none_or(|claimed| *claimed == owner)
@@ -1464,6 +1465,13 @@ pub(super) fn fold_name(name: &str) -> String {
 /// Whether a fictitious person name repeats a word of the name it replaces,
 /// ignoring case and accents. A name detected alone would otherwise stay
 /// readable inside its own pseudonym.
+/// Whether the real writing can still be read inside its replacement. A single
+/// letter, as in an initial, is read inside almost any word.
+pub(super) fn holds(replacement: &str, real: &str) -> bool {
+    let real = fold_name(real);
+    real.chars().count() > 1 && fold_name(replacement).contains(&real)
+}
+
 pub(super) fn repeats_a_word(fictitious: &str, replaced: &str) -> bool {
     let words = |value: &str| -> BTreeSet<String> {
         fold_name(value)
@@ -2293,6 +2301,18 @@ fn restore(
 
 #[cfg(test)]
 mod surname_allocator_tests {
+    /// Every shift a session can hold changes the year, so no shifted date
+    /// holds the real one.
+    #[test]
+    fn a_shifted_date_never_contains_the_real_one() {
+        for surface in ["3 mars 1981", "1 mai 1950", "2/1/1977", "3/3/1981"] {
+            for days in (366..=3652).flat_map(|days: i64| [days, -days]) {
+                let value = super::shifted_date_surface(surface, days).unwrap();
+                assert!(!value.contains(surface), "{days}: {surface} -> {value}");
+            }
+        }
+    }
+
     use super::*;
     use crate::txt::{Confidence, DetectionSource};
 
