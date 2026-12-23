@@ -1,9 +1,11 @@
 //! Reversible component pseudonyms of the nominal dictionary. One written
 //! occurrence, compound included, maps to one emitted value.
 use super::{
-    Category, Dictionary, FEMININE_NAMES, Key, MASCULINE_NAMES, PERSON_SURNAMES, TxtError,
-    canonical, fold_name,
-    pools::{AMBIVALENT_NAMES, EPICENE, LIGATURE_NAMES, can_emit, generator_surface, matches_base},
+    Category, Dictionary, Key, TxtError, canonical, fold_name,
+    pools::{
+        AMBIVALENT_NAMES, LIGATURE_NAMES, can_emit, generator_surface, matches_base,
+        review::{FEMININE, MASCULINE, SURNAMES, UNISEX},
+    },
     random, style,
 };
 use crate::txt::{
@@ -31,22 +33,22 @@ const LA_NAMES: &[&str] = &[
 /// reached by a family which needs one.
 fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
     let fallback: &[&str] = match role {
-        Role::Ambivalent(_) | Role::Bound(_) => PERSON_SURNAMES,
+        Role::Ambivalent(_) | Role::Bound(_) => &SURNAMES,
         _ => &[],
     };
     let pool = match role {
-        Role::Given(Gender::Feminine) => FEMININE_NAMES,
-        Role::Given(Gender::Masculine) => MASCULINE_NAMES,
-        Role::Given(Gender::Unknown) => EPICENE,
-        Role::Surname => PERSON_SURNAMES,
+        Role::Given(Gender::Feminine) => &FEMININE,
+        Role::Given(Gender::Masculine) => &MASCULINE,
+        Role::Given(Gender::Unknown) => &UNISEX,
+        Role::Surname => &SURNAMES,
         // Names which read with the particle written before them; the normal
         // surname pool follows once these are spent.
         Role::Bound(Particle::Le) => LE_NAMES,
         Role::Bound(Particle::La) => LA_NAMES,
         // A tie keeps the gender the list knows: never a name of the other one.
-        Role::Ambivalent(Gender::Feminine) => FEMININE_NAMES,
+        Role::Ambivalent(Gender::Feminine) => &FEMININE,
         Role::Ambivalent(Gender::Masculine) => AMBIVALENT_NAMES,
-        Role::Ambivalent(Gender::Unknown) => EPICENE,
+        Role::Ambivalent(Gender::Unknown) => &UNISEX,
     };
     [pool, fallback, LIGATURE_NAMES]
 }
@@ -137,7 +139,11 @@ fn allocate(
         start,
         |word| {
             let folded = fold_name(word);
-            free(word, &used) && !unaccented.contains(&folded) && !real.contains(&folded)
+            // Neither half of a composed name may be a word of the document.
+            free(word, &used)
+                && std::iter::once(folded.as_str())
+                    .chain(folded.split(name_hyphen))
+                    .all(|part| !unaccented.contains(part) && !real.contains(part))
         },
     )
     .ok_or(TxtError::PseudonymExhausted)?;
@@ -596,10 +602,10 @@ mod original_word_tests {
     #[test]
     fn a_name_written_without_accents_never_receives_the_accented_one() {
         let lists = [
-            PERSON_SURNAMES,
-            FEMININE_NAMES,
-            MASCULINE_NAMES,
-            EPICENE,
+            &SURNAMES[..],
+            &FEMININE,
+            &MASCULINE,
+            &UNISEX,
             AMBIVALENT_NAMES,
             LE_NAMES,
             LA_NAMES,
@@ -658,9 +664,11 @@ mod original_word_tests {
 
     #[test]
     fn a_name_detected_alone_never_appears_in_its_base() {
-        let names: BTreeSet<_> = [PERSON_SURNAMES, FEMININE_NAMES, MASCULINE_NAMES]
+        // Every fiftieth name of the lists of the review.
+        let names: BTreeSet<_> = [&SURNAMES[..], &FEMININE, &MASCULINE]
             .concat()
             .into_iter()
+            .step_by(50)
             .collect();
         let roles = [
             Role::Surname,

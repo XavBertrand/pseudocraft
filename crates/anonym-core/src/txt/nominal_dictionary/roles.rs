@@ -284,24 +284,35 @@ pub(in crate::txt) fn bases(
     };
     // Names which keep the elisions of the text come first, from both pools of
     // the role; the ligatured surnames stay the last resort.
+    let turned = |pool: &'static [&'static str], seed: usize| {
+        let from = seed % pool.len().max(1);
+        (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
+    };
     let walk = |key: &str, role: Role| {
         let seed = start(&typographic_key(key));
         let [pool, fallback, last] = reservoir(role);
-        let turned = move |pool: &'static [&'static str]| {
-            let from = seed % pool.len().max(1);
-            (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
-        };
         let key = heard(text, key).to_owned();
         // A given name in "M" comes last too: its initial would read "Monsieur".
         let given = matches!(role, Role::Given(_));
         (0..3)
             .flat_map(move |rank| {
                 let key = key.clone();
-                turned(pool)
-                    .chain(turned(fallback))
+                turned(pool, seed)
+                    .chain(turned(fallback, seed))
                     .filter(move |name| order(&key, name, given) == rank)
             })
-            .chain(turned(last))
+            .chain(turned(last, seed))
+    };
+    // Once every simple name of a role is taken, two of them make one more.
+    let composed = |key: &str, role: Role| {
+        let seed = start(&typographic_key(key));
+        let [pool, fallback, _] = reservoir(role);
+        let parts = if fallback.is_empty() { pool } else { fallback };
+        walk(key, role).flat_map(move |first| {
+            turned(parts, seed)
+                .filter(move |second| *second != first)
+                .map(move |second| format!("{first}-{second}"))
+        })
     };
     for (root, mut members) in families {
         if let Some(base) = known.get(root) {
@@ -340,15 +351,25 @@ pub(in crate::txt) fn bases(
                     }
                     break;
                 }
-                // Give up sharing for one spelling at a time.
-                None => alone.push(members.pop()?),
+                // Give up sharing for one spelling at a time, then the simple
+                // names altogether.
+                None => match members.pop() {
+                    Some(member) => alone.push(member),
+                    None => {
+                        alone.extend(roles.get_key_value(root).map(|(k, _)| k));
+                        break;
+                    }
+                },
             }
         }
     }
     for k in alone {
-        let base = walk(k, roles[k]).find(|base| open(base, &taken))?;
-        taken.insert(lexical_canonical(base));
-        chosen.insert(k.clone(), base.to_owned());
+        let base = walk(k, roles[k])
+            .map(str::to_owned)
+            .chain(composed(k, roles[k]))
+            .find(|base| open(base, &taken))?;
+        taken.insert(lexical_canonical(&base));
+        chosen.insert(k.clone(), base);
     }
     Some(chosen)
 }
@@ -551,5 +572,32 @@ mod tests {
         let chosen = choose(|word| word != "gerard" && word != "benoit").unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Martin", "Gérard"));
         assert!(choose(|_| false).is_none());
+    }
+
+    #[test]
+    fn a_spent_reservoir_composes_names_before_it_gives_up() {
+        const POOL: &[&str] = &["Arnal", "Brion", "Cazal"];
+        let keys = [
+            "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf",
+        ];
+        let roles: BTreeMap<_, _> = keys.map(|k| (k.to_owned(), Role::Surname)).into();
+        let chosen = bases(
+            "",
+            &roles,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            |_| [POOL, &[], &[]],
+            |_| 1,
+            |_| true,
+        )
+        .unwrap();
+        let distinct: BTreeSet<_> = chosen.values().collect();
+        assert_eq!(distinct.len(), keys.len(), "{chosen:?}");
+        let simple = chosen.values().filter(|v| !v.contains('-')).count();
+        assert_eq!(simple, POOL.len(), "{chosen:?}");
+        for value in chosen.values().filter(|v| v.contains('-')) {
+            let (first, second) = value.split_once('-').unwrap();
+            assert!(first != second && POOL.contains(&first) && POOL.contains(&second));
+        }
     }
 }

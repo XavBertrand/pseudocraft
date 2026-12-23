@@ -2,19 +2,19 @@
   "longer": {
     "accepted": 11,
     "bytes": 3427,
-    "digest": "fe802ec3219bf06586cac306412620be0c3cea7f4ad764d948109b58c3cb32a8",
+    "digest": "90b658aeebd7fc25614e800dca6a7162f25aa78497f598a5e0453733e856cb67",
     "refused": 6
   },
   "medium": {
     "accepted": 29,
     "bytes": 1711,
-    "digest": "16c0c93bcb2f6f46dca218f6dbb8bdaa9cd9bf227e809253ed5b66a3978e2fa8",
+    "digest": "99b74365491d8aef80d2727b88dcae3913896a97022f5d69c6b4e19ea1fe1d7e",
     "refused": 8
   },
   "short": {
     "accepted": 29,
     "bytes": 867,
-    "digest": "08b24b9545ff739e4d2ff2d6b11ec026e6fe86898244ad7c1c721470a4c9c0e2",
+    "digest": "dd6bc3059481911c6aee0b74247e21ddb1bd35ca29851fecbfc0c85f362107d8",
     "refused": 34
   }
 }
