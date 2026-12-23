@@ -13,7 +13,7 @@ use super::{
     occurrences::{self, Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
-    tokens, variants, wraps,
+    tokens, variants, wrapped, wraps,
 };
 use crate::txt::case_memory::CaseMemory;
 use crate::txt::{
@@ -603,6 +603,15 @@ pub(super) fn compute(
     }
     hide_cut_names(&mut standard, &mut policy, &cut.masked);
     let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
+    let wrapped = wrapped::hidden(
+        &report.case_memory,
+        text,
+        &standard,
+        &policy,
+        &occurrences,
+        &applied.values,
+    );
+    hide_cut_names(&mut standard, &mut policy, &wrapped);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -663,7 +672,7 @@ pub(super) fn compute(
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
         .chain(policy.towns_asked.iter().copied())
-        .chain(cut.masked.iter().chain(&rest).copied())
+        .chain(cut.masked.iter().chain(&rest).chain(&wrapped).copied())
         .collect();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)

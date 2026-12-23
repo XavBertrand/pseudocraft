@@ -16,6 +16,7 @@ mod standard_policy;
 mod standard_policy_tests;
 mod tokens;
 mod variants;
+mod wrapped;
 mod wraps;
 
 pub(in crate::txt) use admission::Status;

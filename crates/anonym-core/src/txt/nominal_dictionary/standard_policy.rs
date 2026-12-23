@@ -1242,7 +1242,7 @@ fn place_values(
 }
 
 /// What is left of `span` around the ranges already decided, trimmed.
-fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
+pub(super) fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
     let mut left = Vec::new();
     let mut at = span.start;
     let first = cuts.partition_point(|c| c.end <= span.start);
@@ -1268,6 +1268,34 @@ fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
 /// The key under which a town, a department or an organization is replaced.
 pub(super) fn place_key(written: &str) -> String {
     places::key(written)
+}
+
+/// What a line break can cut among what the names route reads by itself:
+/// organizations, addresses, case numbers and birth dates.
+pub(super) fn read_across(
+    memory: &CaseMemory,
+    text: &str,
+    blocked: &[ByteSpan],
+    names: &[ByteSpan],
+    choices: &Choices,
+) -> Vec<ByteSpan> {
+    let words = tokens::words(text);
+    let mut slots = Slots {
+        text,
+        blocked: blocked.to_vec(),
+        taken: BTreeMap::new(),
+    };
+    let asked = birth_dates(&mut slots, names);
+    case_numbers(&mut slots, &[], &memory.case_numbers);
+    addresses(&mut slots, &words, &mut BTreeSet::new());
+    let organizations = organizations::find(text, &words, &[], &choices.organizations);
+    slots
+        .taken
+        .values()
+        .map(|s| s.span)
+        .chain(organizations.found.iter().map(|&(span, _)| span))
+        .chain(asked)
+        .collect()
 }
 
 /// Rewrites the standard rows of the names route. `names` are the dictionary
