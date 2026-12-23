@@ -81,6 +81,9 @@ struct DocumentViewDetails {
     replaced: bool,
     /// A names review was saved: its correction goes back to that screen.
     names_review: bool,
+    /// Words the case hid after this copy which it still shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    readable_since: Vec<String>,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -101,6 +104,7 @@ impl From<ExportRecord> for DocumentView {
                 history_hidden: false,
                 replaced: false,
                 names_review: record.document.statistics.contains_key("names_review"),
+                readable_since: Vec::new(),
             }),
             error: None,
         }
@@ -760,6 +764,13 @@ impl Workspace {
                         details.can_edit_mappings = has_snapshot;
                         details.history_hidden = hidden;
                         details.replaced = replaced.contains(&view.id);
+                        // A notice only: a copy which cannot be read has
+                        // already said so through its correction.
+                        #[cfg(feature = "names-dictionary")]
+                        if has_snapshot && details.names_review && !details.replaced {
+                            details.readable_since =
+                                store.readable_since(&case.id, &id).unwrap_or_default();
+                        }
                         details.review_snapshot_too_large = details.state == ExportState::Published
                             && store.review_snapshot_too_large(&id).unwrap_or_default();
                     }

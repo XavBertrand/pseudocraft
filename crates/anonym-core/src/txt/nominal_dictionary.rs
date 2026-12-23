@@ -31,7 +31,7 @@ pub use report::{
     preview_pseudonyms, preview_values,
 };
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
-pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};
+pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end, written};
 pub use standard_policy::{ValueKind, ValueSlot};
 
 /// Whether an official place already bears this name.

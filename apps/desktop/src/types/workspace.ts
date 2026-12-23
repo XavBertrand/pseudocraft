@@ -421,6 +421,8 @@ export type DocumentRecord =
     replaced?: boolean;
     /** A names review was saved with this copy. */
     namesReview?: boolean;
+    /** Words the case hid after this copy which it still shows. */
+    readableSince?: string[];
   };
 
 export interface CaseView {

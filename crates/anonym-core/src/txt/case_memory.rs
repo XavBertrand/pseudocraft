@@ -28,6 +28,17 @@ impl CaseMemory {
             && self.case_numbers.is_empty()
     }
 
+    /// Leaves only what `known` does not hold.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn forget(&mut self, known: &Self) {
+        self.names.retain(|v| !known.names.contains(v));
+        self.places.retain(|v| !known.places.contains(v));
+        self.organizations
+            .retain(|v| !known.organizations.contains(v));
+        self.case_numbers
+            .retain(|v| !known.case_numbers.contains(v));
+    }
+
     #[cfg(feature = "nominal-dictionary")]
     pub fn add(&mut self, category: Category, original: &str) {
         match category {

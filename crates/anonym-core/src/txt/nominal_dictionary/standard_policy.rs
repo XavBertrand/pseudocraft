@@ -915,6 +915,50 @@ fn written_again<'a>(
     found
 }
 
+/// Every writing of a remembered value in these pieces of text, once each, in
+/// the order met.
+pub(in crate::txt) fn written(memory: &CaseMemory, pieces: &[&str]) -> Vec<String> {
+    let mut found = Vec::<String>::new();
+    let numbers: Vec<_> = memory
+        .case_numbers
+        .iter()
+        .map(|value| (value, groups(value)))
+        .collect();
+    for text in pieces {
+        let words = tokens::words(text);
+        let mut here: Vec<ByteSpan> = words
+            .iter()
+            .flat_map(|&word| std::iter::once(word).chain(tokens::parts(text, word)))
+            .filter(|word| {
+                let surface = &text[word.start..word.end];
+                tokens::upper_initial(surface) && memory.names.contains(&tokens::key(surface))
+            })
+            .collect();
+        for values in [&memory.places, &memory.organizations] {
+            here.extend(written_again(text, &words, values).iter().map(|v| v.0));
+        }
+        here.sort_unstable();
+        for span in here {
+            let surface = &text[span.start..span.end];
+            if !found.iter().any(|known| known == surface) {
+                found.push(surface.to_owned());
+            }
+        }
+        for (value, parts) in &numbers {
+            if words.windows(parts.len()).any(|window| {
+                window
+                    .iter()
+                    .map(|w| text[w.start..w.end].to_uppercase())
+                    .eq(parts.iter().cloned())
+            }) && !found.contains(value)
+            {
+                found.push((*value).clone());
+            }
+        }
+    }
+    found
+}
+
 /// A town name which may as well be something else: ordinary words ("Tours",
 /// "La Réunion"), a given name, or too short to tell. Read as written: the
 /// word lists keep their accents, place keys do not.

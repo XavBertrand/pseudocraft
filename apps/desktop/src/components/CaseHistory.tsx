@@ -82,6 +82,9 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               && <p className="result-note">{entry.reviewSnapshotTooLarge
                 ? "Correction impossible : la revue de cette copie était trop volumineuse pour être conservée."
                 : "Correction impossible : la revue de cette copie n’a pas été conservée."} La restauration reste disponible.</p>}
+            {entry.readableSince && <p className="result-note" role="note">
+              Des mots cachés depuis dans ce dossier restent lisibles dans cette copie : {entry.readableSince.join(", ")}.
+              Utilisez « Corriger cette copie » pour les cacher.</p>}
             {entry.replaced && <p className="result-note">Remplacée par une copie plus récente au même emplacement. Sa restauration reste disponible.</p>}
             {entry.state === "published" && <div className="result-actions">
               {entry.canEditMappings && onReopen && <button type="button" className="button" disabled={disabled}

@@ -336,6 +336,15 @@ impl TxtSession {
         memory
     }
 
+    /// The words of `visible` which this dictionary replaces and `then` did
+    /// not know yet, as they are written.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn learned_since(&self, then: &Self, visible: &[&str]) -> Vec<String> {
+        let mut learned = self.case_memory();
+        learned.forget(&then.case_memory());
+        super::nominal_dictionary::written(&learned, visible)
+    }
+
     #[cfg(feature = "nominal-dictionary")]
     pub(in crate::txt) fn nominal_preview(
         &self,

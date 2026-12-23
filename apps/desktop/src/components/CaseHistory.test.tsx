@@ -63,3 +63,14 @@ it("never aims a file action of a replaced copy at the newer file", () => {
   fireEvent.click(screen.getByRole("button", { name: "Modifier les mappings" }));
   expect(onReopen).toHaveBeenCalledWith(exportRecord.id);
 });
+
+it("names the words a copy still shows after the case hid them, beside its correction", () => {
+  const onReopen = vi.fn();
+  render(<CaseHistory disabled={false} importDisabled={false} checks={{}} onAction={vi.fn()} onImport={vi.fn()}
+    onReopen={onReopen}
+    documents={[{ ...exportRecord, namesReview: true, readableSince: ["Zorvany", "Quorlune"] }]} />);
+  expect(screen.getByRole("note").textContent)
+    .toContain("restent lisibles dans cette copie : Zorvany, Quorlune.");
+  fireEvent.click(screen.getByRole("button", { name: "Corriger cette copie" }));
+  expect(onReopen).toHaveBeenCalledWith(exportRecord.id);
+});
