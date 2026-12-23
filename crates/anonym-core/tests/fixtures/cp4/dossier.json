@@ -1,0 +1,99 @@
+{
+ "source": "M. Armand Solvaret écrit à Mme Odile Varnel. Armand Solvaret signe.\r\nSolvaret confirme le rendez-vous du 4 mai 2020. Courriel : armand@exemple.invalid\r\n",
+ "export": "M. Gustave Blanc écrit à Mme Anne Michel. [IDENTITE_A_VERIFIER_7782ba4561b688c5] [IDENTITE_A_VERIFIER_33f349b3b6ae69c2] signe.\r\n[IDENTITE_A_VERIFIER_aff053c9677a62ae] confirme le rendez-vous du 4 mai 2020. Courriel : contact.7068680673@courrier.invalid\r\n",
+ "dictionary": {
+  "version": 7,
+  "seed": [
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11
+  ],
+  "date_shift": null,
+  "substitutions": [
+   {
+    "category": "person",
+    "original": "Armand",
+    "pseudonym": "Gustave"
+   },
+   {
+    "category": "person",
+    "original": "Odile",
+    "pseudonym": "Anne"
+   },
+   {
+    "category": "person",
+    "original": "Solvaret",
+    "pseudonym": "Blanc"
+   },
+   {
+    "category": "person",
+    "original": "Varnel",
+    "pseudonym": "Michel"
+   },
+   {
+    "category": "email",
+    "original": "armand@exemple.invalid",
+    "pseudonym": "contact.7068680673@courrier.invalid"
+   }
+  ],
+  "name_bases": [],
+  "reviewed": [
+   {
+    "category": "person",
+    "original": "Armand",
+    "owner": "\u0000mask-7782ba4561b688c59ce52d27fb009b48c29eb48a536fde1f8ecfde08de100e42",
+    "form": "full",
+    "pseudonym": "[IDENTITE_A_VERIFIER_7782ba4561b688c5]"
+   },
+   {
+    "category": "person",
+    "original": "Solvaret",
+    "owner": "\u0000mask-33f349b3b6ae69c2281a7601533b65dfaafe7b30b2fbe8133d31dd96c2190f9f",
+    "form": "full",
+    "pseudonym": "[IDENTITE_A_VERIFIER_33f349b3b6ae69c2]"
+   },
+   {
+    "category": "person",
+    "original": "Solvaret",
+    "owner": "\u0000mask-aff053c9677a62aec860830d41fc25ec319a0bd20163c1b15d6fd723b56cfa8b",
+    "form": "full",
+    "pseudonym": "[IDENTITE_A_VERIFIER_aff053c9677a62ae]"
+   }
+  ],
+  "lexical_bases": {
+   "armand": "Gustave",
+   "odile": "Anne",
+   "solvaret": "Blanc",
+   "varnel": "Michel"
+  }
+ }
+}

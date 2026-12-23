@@ -25,7 +25,9 @@ cuda = ["native", "nemo-gliner2-qualification?/cuda"]
 native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []
 local-llm = ["dep:llama-cpp-2"]
-nemo-live-s2 = ["nemo-runtime"]
+nemo-live-s2 = ["nemo-runtime", "nemo-c11"]
+nominal-dictionary = ["nemo-c11"]
+nemo-c11 = ["native", "dep:nemo-gliner2-qualification", "nemo-gliner2-qualification/c11-boundary"]
 nemo-runtime = ["native", "local-llm", "dep:nemo-gliner2-qualification"]
 nemo-replay = ["dep:nemo-gliner2-qualification", "nemo-gliner2-qualification/experimental-capture"]
 nemo-qualification = ["nemo-runtime", "nemo-gliner2-qualification/qualification-diagnostics"]
@@ -41,3 +43,7 @@ required-features = ["native"]
 [[example]]
 name = "m7_qualification"
 required-features = ["native"]
+
+[[example]]
+name = "names_bench"
+required-features = ["nemo-replay", "identity-diagnostics", "nominal-dictionary"]

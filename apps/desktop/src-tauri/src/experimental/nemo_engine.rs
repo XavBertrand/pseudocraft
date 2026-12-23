@@ -14,12 +14,19 @@ use anonym_service::{ExportError, TxtDraft};
 use serde::Serialize;
 use std::{cell::Cell, sync::atomic::AtomicBool};
 
+/// Which inspection entry point the selected detector needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InspectRoute {
+    Standard,
+    Names,
+}
+
 pub(super) fn inspect(
     state: &State,
     window: &tauri::Window,
     job: Option<&Job<'_>>,
     revision: &str,
-    inspect: impl FnOnce(&mut dyn InferenceEngine) -> Result<TxtDraft, ExportError>,
+    inspect: impl FnOnce(&mut dyn InferenceEngine, InspectRoute) -> Result<TxtDraft, ExportError>,
 ) -> Result<TxtDraft, Error> {
     let selected_generation = state.model_generation();
     let preferences = state.model_preferences();
@@ -57,9 +64,11 @@ pub(super) fn inspect(
             ort_library: runtime_path(&binary_assets()?),
             qwen,
         };
+        #[cfg(feature = "s2-portable")]
+        let c11_review_evidence = Cell::new(None);
         let last_progress = Cell::new(None);
         let diagnostic = Cell::new(None);
-        let draft = inspect(&mut Engine {
+        let engine = Engine {
             #[cfg(not(test))]
             state,
             models,
@@ -73,8 +82,30 @@ pub(super) fn inspect(
             },
             last_progress: &last_progress,
             diagnostic: &diagnostic,
-        })
-        .map_err(|error| {
+        };
+        let route = if preferences.uses_names() {
+            InspectRoute::Names
+        } else {
+            InspectRoute::Standard
+        };
+        #[cfg(feature = "s2-portable")]
+        let draft = if preferences.uses_c11() {
+            let mut engine = C11Engine {
+                engine,
+                review_evidence: &c11_review_evidence,
+                functional_nominal: Default::default(),
+            };
+            inspect(&mut engine, route)
+        } else {
+            let mut engine = engine;
+            inspect(&mut engine, route)
+        };
+        #[cfg(not(feature = "s2-portable"))]
+        let draft = {
+            let mut engine = engine;
+            inspect(&mut engine, route)
+        };
+        let draft = draft.map_err(|error| {
             if matches!(
                 error,
                 ExportError::Txt(anonym_core::txt::TxtError::Inference(
@@ -100,6 +131,14 @@ pub(super) fn inspect(
         if state.model_generation() != generation {
             return Err(Error::NemoAnalysisIncomplete);
         }
+        #[cfg(feature = "s2-portable")]
+        let draft = {
+            let mut draft = draft;
+            if let Some(evidence) = c11_review_evidence.into_inner() {
+                draft.set_c11_review_evidence(evidence);
+            }
+            draft
+        };
         Ok(draft)
     } else {
         match state.status() {
@@ -115,7 +154,7 @@ pub(super) fn inspect(
         }
         let model = state.model.get().ok_or(Error::ModelLoading)?;
         let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-        let draft = inspect(&mut *model)?;
+        let draft = inspect(&mut *model, InspectRoute::Standard)?;
         if state.model_preferences().detection_engine != model_preferences::DetectionEngine::M8 {
             return Err(Error::NemoAnalysisIncomplete);
         }
@@ -212,7 +251,66 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
                 total: Some(total),
                 retries: 0,
             }),
+            stage: None,
+            cause: None,
         }));
+    }
+}
+
+/// The C11 detector. It wraps `Engine`, whose fields the legal acceptance
+/// probes construct by name, and replaces only the S2 detection.
+#[cfg(feature = "s2-portable")]
+struct C11Engine<'a, F> {
+    engine: Engine<'a, F>,
+    review_evidence: &'a Cell<Option<anonym_core::c11_trace::C11NominalLedger>>,
+    functional_nominal: anonym_core::inference::nominal_evidence::NominalEvidence,
+}
+
+#[cfg(feature = "s2-portable")]
+impl<F: FnMut(NemoProgress)> InferenceEngine for C11Engine<'_, F> {
+    fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        self.engine.infer(request)
+    }
+
+    fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        self.functional_nominal = Default::default();
+        if self.engine.profile != NemoProfile::ExperimentalS2 {
+            return self.engine.final_nemo_entities(source);
+        }
+        let last_progress = self.engine.last_progress;
+        let diagnostic = self.engine.diagnostic;
+        let result = nemo_runtime::analyze_c11_s2_cpu(
+            source,
+            &self.engine.models,
+            self.engine.cancel,
+            &mut self.engine.progress,
+            |reason| {
+                diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
+            },
+        )
+        .map(|mut analysis| {
+            self.review_evidence
+                .set(analysis.take_c11_nominal_hypotheses());
+            self.functional_nominal = analysis.take_c11_functional_nominal();
+            analysis
+        });
+        finish_native_analysis(self.engine.profile, result)
+    }
+
+    fn take_c11_functional_nominal(
+        &mut self,
+    ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.functional_nominal)
+    }
+
+    fn report_nemo_product_failure(
+        &mut self,
+        reason: NemoProductFailure,
+        completed: usize,
+        total: usize,
+    ) {
+        self.engine
+            .report_nemo_product_failure(reason, completed, total);
     }
 }
 
@@ -254,6 +352,21 @@ pub(super) struct Diagnostic {
     phase: Phase,
     reason: Reason,
     progress: Option<Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<ReviewStage>,
+    /// Static variant name only, see `TxtError::code`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<&'static str>,
+}
+
+/// The review preparation step which failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(dead_code)]
+pub(super) enum ReviewStage {
+    NamesReview,
+    StandardReview,
+    ReviewView,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -333,6 +446,8 @@ impl Diagnostic {
             phase,
             reason: Reason::Runtime(reason),
             progress,
+            stage: None,
+            cause: None,
         }
     }
 }
@@ -343,9 +458,31 @@ pub(super) fn review_error(is_nemo: bool, error: Error) -> Error {
             phase: Phase::Review,
             reason: Reason::Review(ReviewFailure::ReviewPreparation),
             progress: None,
+            stage: None,
+            cause: None,
         })
     } else {
         error
+    }
+}
+
+/// Label a review preparation failure with its first failing step. Errors which
+/// `review_error` leaves unchanged stay unchanged.
+pub(super) fn review_step_error(
+    is_nemo: bool,
+    stage: ReviewStage,
+    cause: &'static str,
+    error: Error,
+) -> Error {
+    match review_error(is_nemo, error) {
+        Error::NemoFailure(mut diagnostic)
+            if diagnostic.stage.is_none() && matches!(diagnostic.reason, Reason::Review(_)) =>
+        {
+            diagnostic.stage = Some(stage);
+            diagnostic.cause = Some(cause);
+            Error::NemoFailure(diagnostic)
+        }
+        other => other,
     }
 }
 
@@ -380,6 +517,21 @@ mod diagnostic_tests {
             Error::StaleRevision
         );
         assert_eq!(review_error(false, Error::Integrity), Error::Integrity);
+        let staged = review_step_error(
+            true,
+            ReviewStage::NamesReview,
+            "stale_report",
+            Error::Integrity,
+        );
+        // A later step never relabels the first failure.
+        let relabeled = review_step_error(true, ReviewStage::ReviewView, "integrity", staged);
+        assert_eq!(
+            serde_json::to_value(relabeled).unwrap(),
+            serde_json::json!({"nemo_failure":{
+                "phase":"review","reason":"review_preparation","progress":null,
+                "stage":"names_review","cause":"stale_report"
+            }})
+        );
     }
 }
 

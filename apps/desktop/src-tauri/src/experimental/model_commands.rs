@@ -322,7 +322,7 @@ pub(super) async fn import_model_pack(
                 .contextual_model
                 .lock()
                 .expect("contextual model mutex");
-            if model.preferences.needs_nemo_model() {
+            if model.preferences.needs_nemo_model() && !model.preferences.uses_c11() {
                 model.nemo_cache = Some(path);
                 model.nemo_status = ModelStatus::Ready;
             }
@@ -385,6 +385,15 @@ impl Default for ContextualModel {
 pub(super) struct ContextualStatus {
     #[cfg(feature = "s2-portable")]
     s2_portable: bool,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(rename = "namesDictionaryAvailable")]
+    names_dictionary_available: bool,
+    /// The saved detector is not part of this build.
+    #[serde(
+        rename = "detectorUnavailable",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    detector_unavailable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
     runtime_available: bool,
@@ -430,6 +439,12 @@ impl State {
             .contextual_model
             .lock()
             .expect("contextual model mutex");
+        if model.preferences.needs_nemo_model()
+            && model.preferences.nemo_detector
+                == super::model_preferences::NemoDetector::Unavailable
+        {
+            return Err(Error::DetectorUnavailable);
+        }
         if !model.preferences.needs_nemo_model()
             || (model.preferences.needs_nemo_llm() && !contextual_runtime_available())
         {
@@ -462,6 +477,10 @@ impl State {
         ContextualStatus {
             #[cfg(feature = "s2-portable")]
             s2_portable: true,
+            #[cfg(feature = "names-dictionary")]
+            names_dictionary_available: true,
+            detector_unavailable: model.preferences.nemo_detector
+                == super::model_preferences::NemoDetector::Unavailable,
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,
@@ -496,7 +515,9 @@ impl State {
         let mut unload_assistance = false;
         if let Some(preferences) = preferences {
             let preferences = preferences.for_distribution();
-            clear_device = model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
+            let detector_changed = model.preferences.nemo_detector != preferences.nemo_detector;
+            clear_device = detector_changed
+                || model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
                 || model.preferences.detection_engine != preferences.detection_engine
                 || model.preferences.nemo_llm != preferences.nemo_llm;
             if import.is_some()
@@ -505,6 +526,9 @@ impl State {
                 return Err(Error::Busy);
             }
             preferences.write()?;
+            if detector_changed {
+                model.nemo_cache = None;
+            }
             #[cfg(feature = "local-llm")]
             {
                 unload_assistance = preferences.needs_nemo_model() && !preferences.needs_nemo_llm();
@@ -616,7 +640,7 @@ fn refresh_qwen3(state: &State, generation: u64) {
 }
 
 fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(), Error> {
-    {
+    let use_c11 = {
         let model = state
             .contextual_model
             .lock()
@@ -627,27 +651,32 @@ fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(
         if model.nemo_cache.is_some() {
             return Ok(());
         }
-    }
-    let result = model_cache::gliner2(
-        || {
-            let model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            allow_network
-                && model.generation == generation
-                && model_registry::automatic(ModelKind::Gliner2, model.preferences)
-        },
-        |received, total| {
-            let mut model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            if model.generation == generation {
-                model.nemo_status = ModelStatus::Downloading { received, total };
-            }
-        },
-    );
+        model.preferences.uses_c11()
+    };
+    let result = if use_c11 {
+        model_cache::gliner25_c11()
+    } else {
+        model_cache::gliner2(
+            || {
+                let model = state
+                    .contextual_model
+                    .lock()
+                    .expect("contextual model mutex");
+                allow_network
+                    && model.generation == generation
+                    && model_registry::automatic(ModelKind::Gliner2, model.preferences)
+            },
+            |received, total| {
+                let mut model = state
+                    .contextual_model
+                    .lock()
+                    .expect("contextual model mutex");
+                if model.generation == generation {
+                    model.nemo_status = ModelStatus::Downloading { received, total };
+                }
+            },
+        )
+    };
     let mut model = state
         .contextual_model
         .lock()
@@ -775,5 +804,51 @@ mod tests {
                 }
         ));
         assert!(matches!(model.nemo_status, ModelStatus::Ready));
+    }
+
+    /// A detector this build does not know is readable, refuses the import, and
+    /// stops refusing once the user selects another one in Options.
+    #[cfg(feature = "s2-portable")]
+    #[test]
+    fn an_unknown_saved_detector_is_readable_blocks_import_and_is_replaceable() {
+        use super::super::model_preferences::NemoDetector;
+        let state = State::default();
+        {
+            let mut model = state.contextual_model.lock().unwrap();
+            model.preferences = serde_json::from_str::<ModelPreferences>(
+                r#"{"contextual_enabled":false,"automatic_downloads":false,"nemo_detector":"from_a_newer_build"}"#,
+            )
+            .unwrap()
+            .for_distribution();
+            // A verified model cache is present: only the detector blocks.
+            model.nemo_cache = Some(PathBuf::from("verified-gliner2"));
+            reset_generation(&mut model);
+        }
+        let status = serde_json::to_value(state.contextual_status()).unwrap();
+        assert_eq!(status["nemo_detector"], "unavailable");
+        assert_eq!(status["detectorUnavailable"], true);
+        assert_eq!(status["cache"]["state"], "idle");
+        assert_eq!(state.nemo_models().err(), Some(Error::DetectorUnavailable));
+
+        // What `begin_contextual` does after the selector sends a valid detector.
+        {
+            let mut model = state.contextual_model.lock().unwrap();
+            let chosen = ModelPreferences {
+                nemo_detector: NemoDetector::C11,
+                ..model.preferences
+            }
+            .for_distribution();
+            assert_eq!(chosen.nemo_detector, NemoDetector::C11);
+            model.preferences = chosen;
+            model.nemo_cache = Some(PathBuf::from("verified-c11"));
+            reset_generation(&mut model);
+        }
+        let status = serde_json::to_value(state.contextual_status()).unwrap();
+        assert_eq!(status["nemo_detector"], "c11");
+        assert!(status.get("detectorUnavailable").is_none());
+        assert_eq!(
+            state.nemo_models().unwrap().1,
+            PathBuf::from("verified-c11")
+        );
     }
 }

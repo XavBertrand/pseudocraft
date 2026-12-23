@@ -9,6 +9,11 @@ pub mod pdf;
 mod pdf_output;
 mod storage;
 
+#[cfg(feature = "nominal-dictionary")]
+pub use storage::exports::names::{
+    KeptValue, NameAction, NameCandidate, NameEntry, NameMap, NamesReview, ReplacedValue,
+    carry_decisions,
+};
 pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,

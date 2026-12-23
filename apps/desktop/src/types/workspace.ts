@@ -46,7 +46,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "nemo_analysis_incomplete" | "nemo_model_missing"
+  | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
@@ -79,6 +79,7 @@ export interface ModelPreferences {
   inference_device?: "auto" | "cpu" | "cuda";
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
+  nemo_detector?: "n0" | "c11" | "gliner25_c11_names" | "unavailable";
   nemo_llm?: NemoLlm;
   nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
@@ -89,7 +90,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean } };
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -112,6 +113,7 @@ export interface IdentityCandidate {
   pseudonym: string;
   saved: boolean;
   compatible: boolean;
+  individualOnly?: boolean;
 }
 
 export interface PendingOccurrence extends ManualSpan {
@@ -120,6 +122,8 @@ export interface PendingOccurrence extends ManualSpan {
   canMaskAmbiguousPerson?: boolean;
   canExcludeAsFalsePositive?: boolean;
   canReclassifyIdentity?: boolean;
+  /** Native rule: false when the export refuses to leave this passage in clear. */
+  canKeepInClear?: boolean;
 }
 
 export type ReviewDecision =
@@ -164,7 +168,116 @@ export interface ReviewAssistance {
   poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
   cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
 }
+// Advisory React snapshot only. Numeric positions are versioned in the
+// native diagnostic serializer; there are no document spans or free strings.
+export interface FrontendGroupWorkload {
+  pendingDistinct: number;
+  pendingInUsableGroup: number;
+  pendingProposedButUnavailable: number;
+  pendingNeverProposed: number;
+  collectiveGroups: number;
+  selectionGroups: number;
+  overlappingGroups: number;
+}
+export interface FrontendGroupProjection {
+  reviewEditingView: boolean;
+  workload?: FrontendGroupWorkload;
+  proposedGroups: number;
+  proposedDistinct: number;
+  actionableGroups: number;
+  coveredDistinct: number;
+  notCoveredDistinct: number;
+  exclusive: number[];
+  globalReasons: number[];
+  memberReasons: number[];
+  uiReasons: number[];
+}
+export interface GroupedReview {
+  id: number;
+  kind: "person" | "organization";
+  explicitSelection?: boolean;
+  titledSurname?: boolean;
+  draftTarget?: MappingTarget;
+  draftTargetLabel?: string;
+  vetoes: string[];
+  members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[]; candidate?: number }[];
+}
+
+export type NameAction =
+  | { action: "is_name" | "not_a_name" | "detach"; key: string }
+  | { action: "add_name"; start: number; end: number }
+  | { action: "attach"; variant: string; base: string }
+  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number };
+
+export interface NameEntry {
+  key: string;
+  original: string;
+  pseudonym: string;
+  role: "given" | "surname" | "ambivalent";
+  status: "auto" | "ask";
+  /** Where the name is written: UTF-8 byte ranges of the document body. */
+  occurrences: { start: number; end: number }[];
+  attachedTo?: string;
+  attachedAutomatically: boolean;
+  /** Added by the user: only undo applies. */
+  added?: boolean;
+}
+
+export interface NameCandidate {
+  key: string;
+  surface: string;
+  reason: "capitalized_unknown" | "model_person_not_admitted" | "near_variant";
+  near?: string;
+  occurrences: { start: number; end: number }[];
+  /** A common word which is not a listed given name (informational). */
+  commonWord?: boolean;
+  /** Native rule: false when "it is a name" and "attach" cannot apply to this key. */
+  attach?: boolean;
+  /** The occurrence "add as a name" accepts when the key itself cannot be decided. */
+  add?: { start: number; end: number };
+}
+
+/** An information other than a name which the export replaces. */
+export interface ReplacedValue {
+  kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
+    | "department" | "department_code" | "organization" | "masked";
+  original: string;
+  replacement: string;
+  occurrences: { start: number; end: number }[];
+  canKeep: boolean;
+}
+
+/** A value left in clear without a question, with its reason. */
+export interface KeptValue {
+  original: string;
+  reason: "model_birth_label" | "not_a_birth_date" | "temporal" | "ordinary_words"
+    | "public_number" | "geography" | "user_kept";
+  occurrences: { start: number; end: number }[];
+  canReplace: boolean;
+}
+
+export interface NameMap {
+  names: NameEntry[];
+  candidates: NameCandidate[];
+  replaced?: ReplacedValue[];
+  kept?: KeptValue[];
+  /** Indices of standard questions about one same value: one answer each. */
+  questionGroups?: number[][];
+  revision: string;
+}
+
+/** Response of `decide_txt_names`: both views are recomputed together. */
+export interface NameDecisionResult {
+  review: ReviewDraft;
+  decisions: (ReviewDecision | { action: "automatic" })[];
+  droppedDecisions: number;
+}
+
 export interface ReviewDraft {
+  analysisRoute?: "n0_standard" | "c11_standard" | "c11_names";
+  names?: NameMap;
+  nameDecisions?: NameAction[];
+  groupedReview?: GroupedReview[];
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
   nemoLlmEnabled?: boolean;
@@ -191,6 +304,7 @@ export interface ReviewDraft {
     separated: number[];
     decisions: (ReviewDecision | null)[];
     mapping: MappingEdit[];
+    iterationProofs?: MappingEdit[];
     reclassified?: ManualSpan[];
     merged?: MergedReviewMention[];
     canonical_labels?: CanonicalLabel[];
@@ -219,10 +333,12 @@ export interface MergedReviewMention extends ManualSpan {
 }
 
 export interface ReviewEdits {
+  nameDecisions?: NameAction[];
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
   mapping?: MappingEdit[];
+  iterationProofs?: MappingEdit[];
   reclassified?: ManualSpan[];
   merged?: MergedReviewMention[];
   canonical_labels?: CanonicalLabel[];
@@ -312,7 +428,13 @@ export interface ReviewConflict {
 
 export interface PreparedReview {
   stamp: string;
+  groupedReview?: GroupedReview[];
   replacements: (ManualSpan & { replacement: string })[];
+}
+
+export interface ConfirmedGroupLink {
+  span: Pick<ManualSpan, "start" | "end">;
+  candidate: number;
 }
 
 export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
@@ -424,6 +546,15 @@ export interface CaseBackend {
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   assistance?: ReviewAssistance;
+  /** Only in builds with the name dictionary. One call replaces the whole review. */
+  decideNames?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
+  suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
+    spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
+  confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: MappingEdit["span"][], edits: ReviewEdits): Promise<MappingEdit[]>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;
@@ -431,6 +562,7 @@ export interface CaseBackend {
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
+  saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;

@@ -34,6 +34,10 @@ pub enum ReviewReason {
     IdentityConflict,
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityCandidate {
@@ -42,6 +46,9 @@ pub struct IdentityCandidate {
     pub pseudonym: String,
     pub saved: bool,
     pub compatible: bool,
+    /// A plausible documentary option is not authority for repeated forms.
+    #[serde(skip_serializing_if = "is_false")]
+    pub individual_only: bool,
     #[serde(skip)]
     pub(super) identity: Identity,
 }
@@ -56,6 +63,10 @@ pub struct PendingReview {
     pub(super) can_exclude_as_false_positive: bool,
     #[serde(rename = "canReclassifyIdentity")]
     pub(super) can_reclassify_identity: bool,
+    /// Whether "leave in clear" is an answer the export accepts: a category with
+    /// mandatory masking is never left in clear.
+    #[serde(rename = "canKeepInClear")]
+    pub(super) can_keep_in_clear: bool,
     #[serde(skip)]
     pub(super) span: ByteSpan,
 }
@@ -75,6 +86,18 @@ pub struct ReviewPlan {
     pub(super) identities: BTreeMap<usize, (Category, String)>,
     pub(super) source_digest: [u8; 32],
     pub(super) dictionary_digest: Option<[u8; 32]>,
+}
+
+#[cfg(all(
+    test,
+    feature = "nemo-c11",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+impl ReviewPlan {
+    pub(crate) fn benchmark_identity_key(&self, group: usize) -> Option<&(Category, String)> {
+        self.identities.get(&group)
+    }
 }
 
 /// Links are scoped to one prepared review. A new group is anchored to a
@@ -146,6 +169,74 @@ pub(super) fn mapping_category(category: Category) -> bool {
 }
 
 impl DetectionReport {
+    /// Apply role-specific rendering to already explicitly mapped C11 draft
+    /// continuations. The ordinary mapping is still responsible for owner
+    /// selection; this step cannot introduce a link or release a protection.
+    /// Earlier saved ordinary mappings retain their original rendering.
+    pub fn apply_c11_declared_name_forms(
+        &mut self,
+        text: &str,
+        original: &DetectionReport,
+        links: &[MappingEdit],
+    ) -> Result<(), TxtError> {
+        if links.is_empty() {
+            return Ok(());
+        }
+        if self.source_digest != original.source_digest
+            || self.dictionary_digest != original.dictionary_digest
+            || !original.c11_functional_nominal().checked_for_source(text)
+        {
+            return Err(TxtError::StaleReport);
+        }
+        let evidence = super::nemo_identity::DocumentNominalEvidence::from_report(text, original);
+        let mut forms = BTreeMap::new();
+        for edit in links {
+            let anchor = match edit.target {
+                MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => anchor,
+                MappingTarget::Existing { .. } => continue,
+            };
+            let declared = match (
+                evidence.declared_name_for_review(text, anchor),
+                evidence.declared_name_for_review(text, edit.span),
+            ) {
+                (Some((a, anchor_form)), Some((b, member_form))) if a == b => {
+                    Some((anchor_form, member_form))
+                }
+                _ => None,
+            };
+            let Some((anchor_form, member_form)) = declared.or_else(|| {
+                evidence
+                    .draft_full_component(text, anchor, edit.span)
+                    .map(|form| (Form::Full, form))
+            }) else {
+                continue;
+            };
+            let owner = |span| {
+                self.review_choices
+                    .get(&span)
+                    .map(IdentityChoice::owner_and_form)
+                    .map(|(owner, _)| owner)
+            };
+            let Some(anchor_owner) = owner(anchor) else {
+                return Err(TxtError::StaleReport);
+            };
+            if owner(edit.span) != Some(anchor_owner) || masked_owner_id(anchor_owner).is_some() {
+                return Err(TxtError::StaleReport);
+            }
+            forms.insert(anchor, anchor_form);
+            forms.insert(edit.span, member_form);
+        }
+        for (span, form) in forms {
+            match self.review_choices.get_mut(&span) {
+                Some(IdentityChoice::Link(identity) | IdentityChoice::Custom { identity, .. }) => {
+                    identity.form = form
+                }
+                _ => return Err(TxtError::StaleReport),
+            }
+        }
+        Ok(())
+    }
+
     /// Apply one explicit choice per pending range, bound to the workspace's review plan.
     pub fn resolve_review(
         &mut self,
@@ -196,14 +287,21 @@ impl DetectionReport {
                     continue;
                 }
                 ReviewDecision::Substitute if !name => None,
-                ReviewDecision::Link { candidate } if name => Some(IdentityChoice::Link(
-                    pending
-                        .candidates
-                        .get(candidate)
-                        .ok_or(TxtError::InvalidSpan)?
-                        .identity
-                        .clone(),
-                )),
+                ReviewDecision::Link { candidate }
+                    if name
+                        && plan.source_digest == self.source_digest
+                        && plan.dictionary_digest == self.dictionary_digest =>
+                {
+                    Some(IdentityChoice::Link(
+                        pending
+                            .candidates
+                            .get(candidate)
+                            .filter(|candidate| candidate.compatible)
+                            .ok_or(TxtError::InvalidSpan)?
+                            .identity
+                            .clone(),
+                    ))
+                }
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
                 ReviewDecision::MaskAmbiguousPerson

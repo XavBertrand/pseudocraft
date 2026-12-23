@@ -171,3 +171,97 @@ it("shows only CPU in a CPU-only build without rewriting an older CUDA request",
   rerender(tools({ ...model, cuda_compiled: true }));
   expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
 });
+
+it("keeps each wrapped download label associated with its own checkbox", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  render(<ModelTools
+    model={{
+      state: "ready",
+      ocr: { state: "ready" },
+      contextual: {
+        cache: { state: "idle" },
+        contextual_enabled: false,
+        automatic_downloads: false,
+        provision_orientation: false,
+        provision_tables: false,
+      },
+    }}
+    disabled={false}
+    onDownload={vi.fn()}
+    onImport={vi.fn()}
+    onPreferences={onPreferences}
+  />);
+  const downloads = within(screen.getByRole("group", { name: "Téléchargements de modèles" }));
+  const label = "Préparer automatiquement l’aide à la lecture des tableaux";
+  const checkbox = downloads.getByRole<HTMLInputElement>("checkbox", { name: label });
+  const caption = downloads.getByText(label);
+  expect(checkbox.labels?.[0]?.contains(caption)).toBe(true);
+  fireEvent.click(caption);
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
+    contextual_enabled: false,
+    augmentation_enabled: false,
+    automatic_downloads: false,
+    provision_orientation: false,
+    provision_tables: true,
+  }));
+});
+
+it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const props = { disabled: false, onDownload: vi.fn(), onImport: vi.fn(), onPreferences };
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_llm_enabled: false,
+      s2_portable: true,
+    },
+  };
+  const { rerender } = render(<ModelTools {...props} model={model} />);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("n0");
+  fireEvent.change(detector, { target: { value: "c11" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_detector: "c11", nemo_profile: "experimental_s2", automatic_downloads: false,
+  })));
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_detector: "c11" } }} />);
+  expect(screen.getByText(/Aucun repli automatique sur N0/)).toBeTruthy();
+
+  expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_profile: "legal_fr" } }} />);
+  expect(screen.queryByLabelText("Modèle de détection")).toBeNull();
+});
+
+it("lets the user replace a saved detector this build does not provide", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm_enabled: false,
+      s2_portable: true, nemo_detector: "unavailable", detectorUnavailable: true,
+    },
+  };
+  render(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences} model={model} />);
+  expect(screen.getByRole("alert").textContent).toMatch(/n’existe pas dans cette version/);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("unavailable");
+  fireEvent.change(detector, { target: { value: "n0" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nemo_detector: "n0" })));
+});
+
+it("offers the name dictionary detector only when the build provides it", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const contextual = {
+    cache: { state: "idle" as const }, contextual_enabled: false, automatic_downloads: false,
+    detection_engine: "nemo" as const, nemo_profile: "experimental_s2" as const, nemo_llm_enabled: false, s2_portable: true,
+  };
+  const { rerender } = render(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences}
+    model={{ state: "ready", ocr: { state: "ready" }, contextual }} />);
+  expect(screen.queryByRole("option", { name: /dictionnaire des noms/ })).toBeNull();
+  rerender(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences}
+    model={{ state: "ready", ocr: { state: "ready" }, contextual: { ...contextual, namesDictionaryAvailable: true } }} />);
+  fireEvent.change(screen.getByLabelText("Modèle de détection"), { target: { value: "gliner25_c11_names" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_detector: "gliner25_c11_names", nemo_profile: "experimental_s2" })));
+});

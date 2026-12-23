@@ -1,11 +1,22 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+#[cfg(feature = "nominal-dictionary")]
+mod staging;
+#[cfg(feature = "nominal-dictionary")]
+mod temporal_lexical;
+
 mod arbitration;
 pub mod augmentation;
 pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
-#[cfg(feature = "nemo-live-s2")]
+#[cfg(all(
+    feature = "nemo-c11",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+pub mod dynamic_c11;
+#[cfg(any(feature = "nemo-live-s2", feature = "nemo-c11"))]
 pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
@@ -13,14 +24,26 @@ mod identity;
 pub mod identity_diagnostics;
 mod name_recovery;
 mod nemo_adapter;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_exact_group_research;
 mod nemo_identity;
-pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
+pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
+#[cfg(feature = "nominal-dictionary")]
+pub mod nominal_dictionary;
+#[cfg(feature = "identity-diagnostics")]
+mod nominal_summary;
+#[cfg(feature = "identity-diagnostics")]
+pub use nominal_summary::NominalSummary;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_organization_group_research;
+mod nominal_context;
+pub use nemo_adapter::{NemoDisposition, NemoObservationMeaning, NemoProductObservation};
 pub mod observations;
 mod protected;
 mod pseudonyms;
 mod review;
 mod review_snapshot;
-pub use review_snapshot::ReviewBasis;
+pub use review_snapshot::{ReviewBasis, ReviewEvidenceAvailability};
 mod rules;
 mod surface;
 mod validation;
@@ -167,6 +190,15 @@ pub struct RecoveryBudget {
     pub reread_windows: usize,
 }
 
+/// Surface-free provenance for an additional safety mask. The anchor is one
+/// deterministic representative of the matching key, not an identity claim.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GuardAddition {
+    pub span: ByteSpan,
+    pub representative_anchor: ByteSpan,
+    pub contextual_conflict: bool,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
@@ -180,10 +212,20 @@ pub struct DetectionReport {
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
     #[serde(skip)]
+    c11_functional_nominal: std::sync::Arc<crate::inference::nominal_evidence::NominalEvidence>,
+    #[serde(skip)]
+    family_attribution_proofs: std::sync::Arc<[FamilyAttributionProof]>,
+    #[serde(skip)]
     nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
+    #[cfg(feature = "nominal-dictionary")]
+    #[serde(skip)]
+    lexical_staging: Option<staging::ExportStaging>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
+    /// Ordinary words left of a cut line, which the user may keep in clear.
+    #[serde(skip)]
+    keepable_remainders: std::collections::BTreeSet<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
@@ -196,6 +238,10 @@ pub struct DetectionReport {
     export_guard: Vec<ByteSpan>,
     #[serde(skip)]
     guard_context_conflicts: Vec<ByteSpan>,
+    #[serde(skip)]
+    guard_additions: Vec<GuardAddition>,
+    #[serde(skip)]
+    guard_additions_count: usize,
     #[serde(skip)]
     source_digest: [u8; 32],
     // Restored reviews keep their own occurrence namespace while their
@@ -221,8 +267,27 @@ impl DetectionReport {
         &self.nemo_native_evidence
     }
 
+    /// Initial documentary family links that actually produced an automatic assignment.
+    /// Exact pre-review geometry, retained by bounded protected snapshots.
+    pub fn family_attribution_proofs(&self) -> &[FamilyAttributionProof] {
+        &self.family_attribution_proofs
+    }
+
+    pub fn c11_functional_nominal(&self) -> &crate::inference::nominal_evidence::NominalEvidence {
+        &self.c11_functional_nominal
+    }
+
     pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {
         &self.nemo_product_observations
+    }
+
+    /// Classify a staged replacement for local diagnostics only. No replacement
+    /// value, dictionary entry or identity is exposed.
+    pub fn is_prepared_neutral_mask(&self, span: ByteSpan) -> bool {
+        matches!(
+            self.review_choices.get(&span),
+            Some(review::IdentityChoice::Mask(_))
+        )
     }
 
     /// Original analysis evidence stays available for local, in-memory review.
@@ -235,6 +300,11 @@ impl DetectionReport {
     /// These are diagnostic source spans; they never waive a protection.
     pub fn guard_context_conflicts(&self) -> &[ByteSpan] {
         &self.guard_context_conflicts
+    }
+
+    /// Bounded local diagnostic only; the count includes rows after the cap.
+    pub fn guard_additions(&self) -> (&[GuardAddition], usize) {
+        (&self.guard_additions, self.guard_additions_count)
     }
 
     pub fn recovery_budget(&self) -> RecoveryBudget {
@@ -329,11 +399,46 @@ pub enum TxtError {
     ReviewRequired,
     UnmaskedSensitive,
     UnmaskedCritical,
+    /// An exported nominal key is still written in clear.
+    #[cfg(feature = "nominal-dictionary")]
+    NameResidual,
+    /// An information the names route replaces is still written.
+    #[cfg(feature = "nominal-dictionary")]
+    ValueResidual,
+}
+impl TxtError {
+    /// Stable variant name for diagnostics; never carries document content.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidEncoding => "invalid_encoding",
+            Self::InvalidSpan => "invalid_span",
+            Self::StaleReport => "stale_report",
+            Self::Inference(_) => "inference",
+            Self::RandomnessUnavailable => "randomness_unavailable",
+            Self::InvalidPseudonymSurface => "invalid_pseudonym_surface",
+            Self::PseudonymExhausted => "pseudonym_exhausted",
+            Self::PseudonymCollision => "pseudonym_collision",
+            Self::IdentityConflict => "identity_conflict",
+            Self::Integrity => "integrity",
+            Self::UnsupportedDictionaryVersion => "unsupported_dictionary_version",
+            Self::ReviewRequired => "review_required",
+            Self::UnmaskedSensitive => "unmasked_sensitive",
+            Self::UnmaskedCritical => "unmasked_critical",
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => "name_residual",
+            #[cfg(feature = "nominal-dictionary")]
+            Self::ValueResidual => "value_residual",
+        }
+    }
 }
 
 impl std::fmt::Display for TxtError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => f.write_str("a dictionary name is still written in clear"),
+            #[cfg(feature = "nominal-dictionary")]
+            Self::ValueResidual => f.write_str("a replaced information is still written in clear"),
             Self::InvalidEncoding => {
                 f.write_str("TXT requires UTF-8 with an optional UTF-8 BOM and no NUL bytes")
             }

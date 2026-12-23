@@ -14,4 +14,33 @@
 | Images et médias Office | C12 pour images Office, C16 pour documents image autonomes. | Formats ciblés, OCR, pixels pseudonymisés, recompression sans résidus, relations multiples. | Refuser codecs, trames, pistes ou transformations hors profil. |
 | DOC/XLS/PPT, ODT/ODS, CSV/RTF/Markdown/HTML, autres | C16 ou ultérieur. | Une qualification par format et sens de conversion. | Actifs, effets externes, profils chiffrés et variantes historiques ont des gates dédiés. |
 
+## Dictionnaire des noms (expérimental)
+
+Variante de construction distincte (`names-dictionary`, processeur uniquement),
+non qualifiée pour la production. Elle détecte avec GLiNER2.5 C11, réunit les
+noms, lieux, organismes, numéros et dates de naissance dans une carte à revoir,
+puis exporte et restaure localement.
+
+Limites connues :
+
+- **TXT seulement.** Les autres formats sont refusés sur cette voie.
+- **Homonymes confondus** : deux personnes au même nom ou prénom reçoivent le
+  même pseudonyme.
+- **Organisme sans mot de type** (société, association, cabinet…) : il est
+  signalé, pas remplacé d’office. Un nom coupé par plus d’un retour à la ligne
+  peut ne pas être reconnu.
+- **Date sans mot de naissance** : elle reste en clair et figure dans la liste
+  des valeurs gardées, où l’utilisateur peut la faire remplacer. Les dates
+  incomplètes restent également en clair et listées.
+- **Exports successifs d’un même dossier** : un pseudonyme attribué plus tard
+  peut coïncider avec un texte laissé en clair dans un export antérieur. La
+  restauration de cet ancien export avec le dictionnaire courant le
+  transformerait alors. Vérifiez le texte restauré.
+- **La détection peut manquer une information.** La relecture du document
+  pseudonymisé reste nécessaire avant toute transmission.
+
+L’ancienne revue « hybride CP4 » a été retirée. Un dossier qu’elle a créé
+s’ouvre et se restaure toujours ; un réglage qui la désignait revient au
+détecteur par défaut.
+
 Une version n’annonce que les opérations, profils et limites validés sur le package proposé. La cible historique TXT + DOCX + XLSX + PPTX demeure le minimum de la première release multiformat. La roadmap place PDF en tête et l’ajoute à cette qualification. Une distribution de validation TXT ou PDF ne constitue pas cette release.

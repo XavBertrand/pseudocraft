@@ -1,0 +1,1220 @@
+//! What the names route does with information which is not a name: birth
+//! dates, addresses, places, case numbers and organizations are replaced under
+//! one key per value; model-only ordinary rows stay in clear; the rest keeps
+//! its standard review.
+use super::{
+    super::{ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource},
+    clear::{self, ClearReason},
+    decisions::Choices,
+    lexicon,
+    occurrences::Occurrence,
+    organizations, places, tokens,
+};
+use crate::txt::{date::ParsedDate, surface::lexical_canonical};
+use regex::Regex;
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueKind {
+    BirthDate,
+    /// A date the user asked to replace.
+    Date,
+    CaseId,
+    PostalCode,
+    Street,
+    Place,
+    Department,
+    DepartmentCode,
+    Organization,
+}
+
+impl ValueKind {
+    /// Whether the user may leave such a value in clear.
+    pub fn keepable(self) -> bool {
+        matches!(
+            self,
+            Self::BirthDate
+                | Self::Date
+                | Self::CaseId
+                | Self::Place
+                | Self::Department
+                | Self::Organization
+        )
+    }
+
+    pub(in crate::txt) fn category(self) -> Category {
+        match self {
+            Self::BirthDate | Self::Date => Category::Date,
+            Self::CaseId => Category::CaseId,
+            Self::PostalCode | Self::Street => Category::Address,
+            Self::Place | Self::Department | Self::DepartmentCode => Category::Location,
+            Self::Organization => Category::Organization,
+        }
+    }
+}
+
+/// One replaced occurrence. Equal keys of a kind share their pseudonym.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ValueSlot {
+    pub span: ByteSpan,
+    pub kind: ValueKind,
+    pub key: String,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Policy {
+    pub slots: Vec<ValueSlot>,
+    pub kept: Vec<(ByteSpan, ClearReason)>,
+    /// Distinct questions this policy adds: values, not occurrences.
+    pub questions: usize,
+    /// Writings of a replaced organization left to the possible misses.
+    pub unwritten: Vec<ByteSpan>,
+    /// Ranges a temporal certificate no longer covers: asked dates, and what
+    /// the user chose to keep or to replace.
+    pub uncertified: Vec<ByteSpan>,
+    /// A choice of the user names nothing in this plan.
+    pub unmatched: bool,
+    /// What the user asked to replace and only a neutral mask can.
+    pub masked: Vec<ByteSpan>,
+}
+
+fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+struct Slots<'a> {
+    text: &'a str,
+    /// Ranges an independent identifier rule or a name already owns.
+    blocked: Vec<ByteSpan>,
+    taken: BTreeMap<usize, ValueSlot>,
+}
+
+impl Slots<'_> {
+    fn free(&self, span: ByteSpan) -> bool {
+        !self.blocked.iter().any(|&b| overlaps(b, span))
+            && self
+                .taken
+                .range(..span.end)
+                .next_back()
+                .is_none_or(|(_, s)| s.span.end <= span.start)
+    }
+
+    fn add(&mut self, span: ByteSpan, kind: ValueKind, key: String) {
+        let surface = &self.text[span.start..span.end];
+        if !key.is_empty() && surface.trim() == surface && self.free(span) {
+            self.taken.insert(span.start, ValueSlot { span, kind, key });
+        }
+    }
+}
+
+fn pattern(source: &str) -> Regex {
+    Regex::new(source).expect("fixed pattern")
+}
+
+/// "né" and what may stand between it and its "le": a maiden or given name,
+/// then a place introduced by "à", "au" or "en". Any other word stops it.
+static BIRTH: LazyLock<Regex> = LazyLock::new(|| {
+    let space = r"(?:[\p{Zs}\t]+|[\p{Zs}\t]*\r?\n[\p{Zs}\t]*)";
+    let proper = r"(?-i:\p{Lu}[\p{L}'’.\-]*)";
+    let name = format!(r"(?:,?{space}(?:(?:de|du|des|de{space}la|d['’]){space}?)?{proper}){{0,6}}");
+    let place = format!(
+        concat!(
+            r"(?:,?{space}(?:à|au|aux|en|dans){space}(?:(?:la|le|les|l['’]){space}?)?",
+            r"(?:(?:hôpital|clinique|maternité){space}(?:de{space}|d['’])(?:la{space}|l['’])?)?{proper}",
+            r"(?:(?:{space}|-)(?:(?:sur|sous|les|lès|lez|en|de|des|du|la|le|aux|d['’]|l['’])(?:{space}|-)?){{0,2}}{proper}){{0,5}}",
+            r"(?:{space}[0-9]{{1,2}}(?:er|e|ème|eme|ᵉ)(?:{space}arrondissement)?)?",
+            r"(?:{space}?\([^()\n]{{1,40}}\))?)?",
+        ),
+        space = space,
+        proper = proper,
+    );
+    pattern(&format!(
+        concat!(
+            r"(?i)(?:\bn(?:é|e\x{{301}})(?:\(e\)s?|(?:[·.]e)?e?s?\b){name}{place},?{space}(?:le|en)\b",
+            r"|\bdate(?:{space}et{space}lieu)?{space}de{space}naissance\b(?:[\p{{Zs}}]*:?[\p{{Zs}}]*{proper},{space}le\b)?",
+            r"|\bddn\b|\bnaissance[\p{{Zs}}]*:(?:[\p{{Zs}}]*le\b)?)",
+            r"[\p{{Zs}}\t]*:?[\p{{Zs}}\t]*(?:\r?\n[\p{{Zs}}\t]*)?",
+            r"(?:(?:le{space})?(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche),?{space}(?:le{space})?)?",
+        ),
+        name = name,
+        place = place,
+        space = space,
+        proper = proper,
+    ))
+});
+/// What was born without being a person, right before its "né".
+static NOT_HUMAN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:litige|différend|conflit|créance|obligation|dette|droit|contentieux)s?",
+        r"(?-i:(?:[\p{Zs}]+(?:de|du|d['’]|entre)[\p{Zs}]*(?:la[\p{Zs}]+|les[\p{Zs}]+|l['’])?\p{Ll}+){0,2})",
+        r"(?:[\p{Zs}]+(?:est|sont|était|serait|a[\p{Zs}]+été))?[\p{Zs}]+$",
+    ))
+});
+macro_rules! months {
+    () => {
+        r"janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre"
+    };
+}
+macro_rules! abbreviated {
+    () => {
+        r"(?:janv|févr|fevr|avr|juil|sept|oct|nov|déc|dec)\b\.?"
+    };
+}
+/// The usual short forms, by month number.
+pub(in crate::txt) const MONTH_ABBREVIATIONS: [&str; 12] = [
+    "janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc",
+];
+/// Two-digit years above this one can only belong to the last century.
+const YEAR_OF_REVIEW: i32 = 26;
+/// What may follow a birth marker: a full date or an incomplete one.
+static BIRTH_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
+        r"|[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{1,2}(?:[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{2,4})?",
+        r"|[0-9]{1,2}[\p{Zs}][0-9]{1,2}[\p{Zs}](?:19|20)[0-9]{2}",
+        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")\b|",
+        abbreviated!(),
+        r")(?:[\p{Zs}]+[0-9]{4})?",
+        r"|(?:(?:",
+        months!(),
+        r")[\p{Zs}]+)?(?:19|20)[0-9]{2})",
+    ))
+});
+/// Something like a date which nothing above reads.
+static UNREAD_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)^(?:(?:\p{L}+[\p{Zs}\-]){0,3}(?:",
+        months!(),
+        r")\b|[0-9]+)",
+        r"(?:(?:[\p{Zs}./\-]+\p{L}+)?[\p{Zs}./\-]+[0-9]{2,4})?",
+    ))
+});
+/// A full date, months with or without their accents.
+static DATE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
+        r"|[0-9]{1,2}(?:[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}[0-9]{1,2}[\p{Zs}]{0,8}[/.\-][\p{Zs}]{0,8}",
+        r"|[\p{Zs}][0-9]{2}[\p{Zs}]",
+        r"|(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")|",
+        abbreviated!(),
+        r")[\p{Zs}]+)[0-9]{4})",
+    ))
+});
+static SHORT_DATE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?P<d>[0-9]{1,2})[/.\-](?P<m>[0-9]{1,2})[/.\-](?P<y>[0-9]{2})"));
+
+fn delimited(text: &str, start: usize, end: usize) -> bool {
+    let inner = |a: Option<char>, b: Option<char>| {
+        a.is_some_and(char::is_alphanumeric)
+            || matches!(a, Some('/' | '-' | '.')) && b.is_some_and(char::is_alphanumeric)
+    };
+    let mut before = text[..start].chars().rev();
+    let mut after = text[end..].chars();
+    !inner(before.next(), before.next()) && !inner(after.next(), after.next())
+}
+
+/// The day a writing names: accented or not, abbreviated, spaced, or with a
+/// two-digit year which can only mean one century.
+fn read_date(written: &str) -> Option<time::Date> {
+    let accented = accented(written);
+    if let Some(parsed) = ParsedDate::parse(&accented) {
+        return Some(parsed.date);
+    }
+    let parts: Vec<&str> = accented
+        .split(|c: char| c.is_whitespace() || matches!(c, '/' | '.' | '-'))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let [day, month, year] = parts.as_slice() else {
+        return None;
+    };
+    let month = match month.parse::<u8>() {
+        Ok(number) => number,
+        Err(_) => {
+            let folded = month
+                .to_lowercase()
+                .replace("fevr", "févr")
+                .replace("dec", "déc");
+            MONTH_ABBREVIATIONS.iter().position(|m| *m == folded)? as u8 + 1
+        }
+    };
+    let year = match year.len() {
+        4 => year.parse().ok()?,
+        2 => {
+            let short: i32 = year.parse().ok()?;
+            (short > YEAR_OF_REVIEW).then_some(1900 + short)?
+        }
+        _ => return None,
+    };
+    time::Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day.parse().ok()?).ok()
+}
+
+/// The day a writing names, when it can be read.
+pub(super) fn day_written(written: &str) -> Option<time::Date> {
+    read_date(written)
+}
+
+/// Every writing of one day, two-digit years included.
+pub(super) fn writings(text: &str, date: time::Date) -> Vec<ByteSpan> {
+    let full = DATE
+        .find_iter(text)
+        .filter(|found| read_date(found.as_str()) == Some(date))
+        .map(|found| (found.start(), found.end()));
+    let short = SHORT_DATE
+        .captures_iter(text)
+        .filter(|found| {
+            let number = |name: &str| found[name].parse::<i32>().unwrap_or(-1);
+            i32::from(date.day()) == number("d")
+                && i32::from(u8::from(date.month())) == number("m")
+                && date.year() % 100 == number("y")
+        })
+        .map(|found| {
+            let whole = found.get(0).expect("match");
+            (whole.start(), whole.end())
+        });
+    full.chain(short)
+        .filter(|&(start, end)| delimited(text, start, end))
+        .map(|(start, end)| ByteSpan { start, end })
+        .collect()
+}
+
+/// What stands before "né" says who was born.
+fn person_before(text: &str, at: usize, names: &[ByteSpan]) -> bool {
+    const PERSONS: [&str; 56] = [
+        "il",
+        "elle",
+        "ils",
+        "elles",
+        "je",
+        "tu",
+        "nous",
+        "vous",
+        "lui",
+        "iel",
+        "enfant",
+        "fils",
+        "fille",
+        "garçon",
+        "époux",
+        "épouse",
+        "conjoint",
+        "conjointe",
+        "mineur",
+        "mineure",
+        "majeur",
+        "majeure",
+        "père",
+        "mère",
+        "frère",
+        "sœur",
+        "soeur",
+        "bébé",
+        "homme",
+        "femme",
+        "personne",
+        "intéressé",
+        "intéressée",
+        "requérant",
+        "requérante",
+        "demandeur",
+        "demanderesse",
+        "défendeur",
+        "défenderesse",
+        "salarié",
+        "salariée",
+        "patient",
+        "patiente",
+        "victime",
+        "prévenu",
+        "prévenue",
+        "aîné",
+        "aînée",
+        "cadet",
+        "cadette",
+        "jumeau",
+        "jumelle",
+        "neveu",
+        "nièce",
+        "concubin",
+        "compagne",
+    ];
+    const BETWEEN: [&str; 9] = [
+        "est", "sont", "était", "a", "été", "qui", "donc", "bien", "s",
+    ];
+    let mut head = &text[..at];
+    loop {
+        head = head.trim_end_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+        let Some(last) = head.chars().next_back() else {
+            return true;
+        };
+        // A comma, a bracket, a dash or the start of a line.
+        if !last.is_alphanumeric() {
+            return true;
+        }
+        let start = head
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_alphanumeric())
+            .last()
+            .map_or(head.len(), |(i, _)| i);
+        let word = &head[start..];
+        let folded = lexical_canonical(word);
+        if BETWEEN.contains(&folded.as_str()) {
+            head = head[..start].trim_end_matches(['\'', '’']);
+            continue;
+        }
+        let span = ByteSpan {
+            start,
+            end: head.len(),
+        };
+        return PERSONS.contains(&folded.trim_end_matches('s'))
+            || PERSONS.contains(&folded.as_str())
+            || lexicon::is_civil_title(&folded)
+            || names.iter().any(|&n| overlaps(n, span))
+            || tokens::upper_initial(word)
+                && (!lexicon::is_common_word(&folded) || lexicon::female_share(&folded).is_some());
+    }
+}
+
+/// Words which announce a birth, for the safety net.
+static BIRTH_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:n(?:é|e\x{301})(?:\(e\)s?|(?:[·.]e)?e?s?\b)|naissances?\b",
+        r"|nati(?:f|fs|ve|ves)[\p{Zs}]+(?:de\b|du\b|d['’])|venue?s?[\p{Zs}]+au[\p{Zs}]+monde\b",
+        r"|a[\p{Zs}]+vu[\p{Zs}]+le[\p{Zs}]+jour\b|anniversaire\b)",
+    ))
+});
+/// Any date, complete or not.
+static ANY_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:[0-9]{4}-[0-9]{2}-[0-9]{2}",
+        r"|[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{1,2}[\p{Zs}]?[/.\-][\p{Zs}]?[0-9]{2,4}",
+        r"|[0-9]{1,2} [0-9]{2} (?:19|20)[0-9]{2}",
+        r"|[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+(?:(?:",
+        months!(),
+        r")\b|",
+        abbreviated!(),
+        r")(?:[\p{Zs}]+(?:(?:19|20)[0-9]{2}|[0-9]{2}\b))?",
+        r"|(?:",
+        months!(),
+        r")[\p{Zs}]+(?:19|20)[0-9]{2}",
+        r"|(?:19|20)[0-9]{2})\b",
+    ))
+});
+/// Another verb or participle between the birth word and the date: the date
+/// belongs to it.
+static OTHER_VERB: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)(?:\b(?:marié|pacsé|divorcé|décédé|entendu|reçu|enregistré|établi|délivré|signé|daté",
+        r"|adressé|dressé|organisé|fêté|célébré|hospitalisé|placé|arrivé|inscrit|embauché|engagé)e?(?:\s|$)",
+        r"|(?:[,;]|\bet\b|\bpuis\b)[\p{Zs}]+\p{Ll}+(?:é|ée|és|ées)\b",
+        r"|\b(?:a|ont|est|sont|était|avait|sera|fut)\b",
+        r"|\b(?:il|elle|ils|elles|on)[\p{Zs}]+\p{Ll}+)",
+    ))
+});
+
+/// Where the sentence holding `from` ends.
+fn sentence_end(text: &str, from: usize) -> usize {
+    static END: LazyLock<Regex> = LazyLock::new(|| pattern(r"[.!?;](?:\s|$)|\n[\p{Zs}\t\r]*\n"));
+    static SHORTENED: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)\b(?:M|MM|Me|Dr|St|Ste|janv|févr|fevr|avr|juil|sept|oct|nov|déc|dec|av|r|ch|bât)$",
+        )
+    });
+    END.find_iter(&text[from..])
+        .map(|found| from + found.start())
+        .find(|&at| !(text[at..].starts_with('.') && SHORTENED.is_match(&text[..at])))
+        .unwrap_or(text.len())
+}
+
+/// Every date following a birth word in its sentence is asked, unless it is
+/// replaced or an explicit reason sets it aside.
+fn birth_net(slots: &Slots, unclear: &mut Vec<ByteSpan>) -> Vec<ByteSpan> {
+    let text = slots.text;
+    let mut aside = BTreeSet::new();
+    let mut asked = BTreeSet::new();
+    for word in BIRTH_WORD.find_iter(text) {
+        let before = &text[..word.start()];
+        let born_of_another =
+            before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before);
+        let end = sentence_end(text, word.end());
+        for date in ANY_DATE.find_iter(&text[word.end()..end]) {
+            let span = ByteSpan {
+                start: word.end() + date.start(),
+                end: word.end() + date.end(),
+            };
+            if !delimited(text, span.start, span.end) || !slots.free(span) {
+                continue;
+            }
+            if born_of_another || OTHER_VERB.is_match(&text[word.end()..span.start]) {
+                aside.insert(span);
+            } else {
+                asked.insert(span);
+            }
+        }
+    }
+    for &span in &asked {
+        if !unclear.iter().any(|&u| overlaps(u, span)) {
+            unclear.push(span);
+        }
+    }
+    aside
+        .into_iter()
+        .filter(|&span| !unclear.iter().any(|&u| overlaps(u, span)))
+        .collect()
+}
+
+/// Birth dates, then every other writing of the same day. Returns the ranges
+/// too incomplete to be replaced, which are asked.
+fn birth_dates(slots: &mut Slots, names: &[ByteSpan]) -> Vec<ByteSpan> {
+    let text = slots.text;
+    let mut born = BTreeSet::new();
+    let mut unclear = Vec::new();
+    for marker in BIRTH.find_iter(text) {
+        let before = &text[..marker.start()];
+        let born_word = marker.as_str().starts_with(['n', 'N'])
+            && !marker.as_str().to_lowercase().starts_with("naissance");
+        // "dernier-né", "nouveau-né" and a dispute born one day are no one.
+        if born_word
+            && (before.ends_with(['-', '\u{2010}', '\u{2011}']) || NOT_HUMAN.is_match(before))
+        {
+            continue;
+        }
+        // Born after a common noun which is no person: asked, not changed.
+        let unknown = born_word && !person_before(text, marker.start(), names);
+        let rest = &text[marker.end()..];
+        let Some(value) = BIRTH_VALUE.find(rest) else {
+            if let Some(unread) = UNREAD_VALUE.find(rest) {
+                unclear.push(ByteSpan {
+                    start: marker.end(),
+                    end: marker.end() + unread.end(),
+                });
+            }
+            continue;
+        };
+        let span = ByteSpan {
+            start: marker.end(),
+            end: marker.end() + value.end(),
+        };
+        if unknown {
+            unclear.push(span);
+            continue;
+        }
+        match read_date(value.as_str()).filter(|_| delimited(text, span.start, span.end)) {
+            Some(date) => {
+                born.insert(date);
+                slots.add(span, ValueKind::BirthDate, date.to_string());
+            }
+            None => unclear.push(span),
+        }
+    }
+    for date in born {
+        for span in writings(text, date) {
+            slots.add(span, ValueKind::BirthDate, date.to_string());
+        }
+    }
+    unclear.retain(|&span| slots.free(span));
+    unclear
+}
+
+/// The months written without their accents, restored for the date reader of
+/// the other profiles, which stays as it is.
+pub(in crate::txt) fn accented(written: &str) -> std::borrow::Cow<'_, str> {
+    static BARE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\b(?:fevrier|aout|decembre)\b"));
+    BARE.replace_all(written, |found: &regex::Captures| {
+        let month = &found[0];
+        let upper = month.chars().all(char::is_uppercase);
+        let letters = month.to_owned();
+        match letters.to_lowercase().as_str() {
+            "aout" => letters.replace('u', if upper { "Û" } else { "û" }),
+            _ => letters.replacen(['e', 'E'], if upper { "É" } else { "é" }, 1),
+        }
+    })
+}
+
+static CASE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:dossier|affaire|r\.?[\p{Zs}]?g\.?|répertoire[\p{Zs}]+général|parquet|minute|portalis)",
+        r"(?:[\p{Zs}]+(?:n[\p{Zs}]?[°º]|numéro|num\.))?(?:[\p{Zs}]+(?:r\.?g\.?|parquet))?",
+        r"[\p{Zs}]*:?[\p{Zs}]*(?:n[°º][\p{Zs}]*)?",
+        r"(?P<v>(?:[A-Z][\p{Zs}\-]?)?[0-9]{1,8}(?:[\p{Zs}]?[/.\-][\p{Zs}]?[A-Z0-9]{1,8}){0,4})",
+    ))
+});
+
+fn groups(value: &str) -> Vec<String> {
+    value
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|g| !g.is_empty())
+        .map(str::to_uppercase)
+        .collect()
+}
+
+/// A case number seen with its announcing word is one wherever it is written,
+/// even where an identifier rule only had a doubt about it.
+fn case_numbers(slots: &mut Slots, doubts: &[ByteSpan]) {
+    let text = slots.text;
+    let mut known = BTreeSet::new();
+    for found in CASE.captures_iter(text) {
+        let value = found.name("v").expect("value");
+        let digits = value.as_str().chars().filter(char::is_ascii_digit).count();
+        if digits < 5
+            || ParsedDate::parse(value.as_str()).is_some()
+            || !delimited(text, value.start(), value.end())
+        {
+            continue;
+        }
+        known.insert(groups(value.as_str()));
+    }
+    // A suffix glued to the number belongs to the same reference.
+    let suffix = pattern(r"^(?:[/.\-][A-Za-z0-9]{1,8})*");
+    for parts in known {
+        let body: Vec<_> = parts.iter().map(|p| regex::escape(p)).collect();
+        let every = pattern(&format!(
+            r"(?i){}",
+            body.join(r"[\p{Zs}]?[/.\-\x20]?[\p{Zs}]?")
+        ));
+        for found in every.find_iter(text) {
+            let tail = suffix.find(&text[found.end()..]).map_or(0, |m| m.end());
+            if delimited(text, found.start(), found.end() + tail) {
+                let span = ByteSpan {
+                    start: found.start(),
+                    end: found.end() + tail,
+                };
+                let covered =
+                    |b: ByteSpan| doubts.contains(&b) && span.start <= b.start && b.end <= span.end;
+                let held: Vec<ByteSpan> = slots.blocked.clone();
+                slots.blocked.retain(|&b| !covered(b));
+                slots.add(span, ValueKind::CaseId, parts.join("/"));
+                slots.blocked = held;
+            }
+        }
+    }
+}
+
+static STREET: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)(?:\b(?P<number>[0-9]{1,4})(?:[\p{Zs}]?(?:bis|ter|quater))?[\p{Zs}]*,?[\p{Zs}]+)?",
+        r"\b(?P<way>(?:rue|avenue|boulevard|bd|impasse|allée|chemin|route|place|quai|passage|cours|square|sentier",
+        r"|lotissement|lieu-dit|hameau|résidence)\b|(?:av|ch)\.|(?-i:r\.|ZA\b|ZI\b))",
+    ))
+});
+/// A street name closed by its postcode, whatever its case.
+static TO_POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"^(?P<name>[^\n,;:0-9]{2,80}?(?:[\p{Zs}][0-9]{1,2}[\p{Zs}]\p{L}+(?:[\p{Zs}][0-9]{4})?)?)",
+        r"(?:,[\p{Zs}]*(?:bât\.?|bâtiment|entrée|appartement|apt\.?|escalier|esc\.?)[\p{Zs}]*[0-9A-Z]{1,4})*",
+        r"(?:[\p{Zs}]*[,\-–][\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*|[\p{Zs}]+)[0-9]{2}[\p{Zs}]?[0-9]{3}[\p{Zs}]+\p{Lu}",
+    ))
+});
+static DWELLING: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)\b(?:demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant)|adresse)\b[^.;\n]{0,30}$",
+    )
+});
+static POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)")
+});
+
+/// Where the way word of a street surface ends.
+pub(in crate::txt) fn way_end(surface: &str) -> Option<usize> {
+    STREET
+        .captures(surface)
+        .and_then(|c| c.name("way"))
+        .map(|way| way.end())
+}
+
+/// Capitalized words and particles following a way type.
+fn street_end(
+    text: &str,
+    words: &[ByteSpan],
+    mut at: usize,
+    from: usize,
+    gap: usize,
+) -> Option<(usize, bool)> {
+    let (mut end, mut named) = (None, false);
+    let mut previous = from;
+    let mut content = 0;
+    while let Some(word) = words.get(at) {
+        let surface = &text[word.start..word.end];
+        let first = previous == from && word.start == from + gap;
+        let between = &text[previous..word.start];
+        let wrapped =
+            content == 0 && between.trim().is_empty() && between.matches('\n').count() == 1;
+        if !(first || wrapped || places::joined(between)) || content > 5 {
+            break;
+        }
+        let folded = lexical_canonical(surface);
+        let particle = matches!(
+            folded.as_str(),
+            "de" | "des" | "du" | "d" | "la" | "le" | "les" | "l" | "aux" | "au"
+        );
+        let numbered = surface.chars().all(|c| c.is_ascii_digit())
+            && surface.len() <= 2
+            && words
+                .get(at + 1)
+                .is_some_and(|w| tokens::upper_initial(&text[w.start..w.end]));
+        if tokens::upper_initial(surface)
+            || numbered
+            || (!particle && content == 0 && !surface.chars().any(|c| c.is_numeric()))
+        {
+            named |= tokens::upper_initial(surface);
+            content += 1;
+            end = Some(word.end);
+        } else if !particle {
+            break;
+        }
+        previous = word.end;
+        at += 1;
+    }
+    end.map(|end| (end, named))
+}
+
+/// Streets and postcodes. The town which follows is a place like any other.
+fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>) {
+    let text = slots.text;
+    let mut streets = Vec::new();
+    for found in STREET.captures_iter(text) {
+        let whole = found.get(0).expect("match");
+        let way = found.name("way").expect("way");
+        let at = words.partition_point(|w| w.start < way.end());
+        let rest = &text[way.end()..];
+        let blank = &rest[..rest.len() - rest.trim_start().len()];
+        let gap = if blank.matches('\n').count() <= 1 {
+            blank.len()
+        } else {
+            0
+        };
+        let closed = TO_POSTCODE
+            .captures(&text[way.end() + gap..])
+            .map(|c| way.end() + gap + c.name("name").expect("name").as_str().trim_end().len());
+        let walked = (gap > 0)
+            .then(|| street_end(text, words, at, way.end(), gap))
+            .flatten();
+        let Some(end) = closed.or(walked.map(|(end, _)| end)) else {
+            continue;
+        };
+        let numbered = found.name("number").is_some();
+        let announced = DWELLING.is_match(&text[..whole.start()]);
+        let named = walked.is_some_and(|(_, named)| named);
+        if closed.is_none() && !(named && (numbered || announced)) {
+            continue;
+        }
+        let name = places::key(&text[way.start()..end]);
+        streets.push(name.clone());
+        let span = ByteSpan {
+            start: whole.start(),
+            end,
+        };
+        slots.add(span, ValueKind::Street, name);
+    }
+    // The same street written again without its number.
+    for found in STREET.find_iter(text) {
+        for name in &streets {
+            let count = name.split(' ').count();
+            let from = words.partition_point(|w| w.start < found.start());
+            let start = (from..words.len().min(from + 3)).find(|&i| {
+                places::key(&text[words[i].start..words[i].end])
+                    == name.split(' ').next().unwrap_or("")
+            });
+            let Some(start) = start else { continue };
+            for last in start..words.len().min(start + count + 2) {
+                let span = ByteSpan {
+                    start: words[start].start,
+                    end: words[last].end,
+                };
+                if places::key(&text[span.start..span.end]) == *name {
+                    slots.add(span, ValueKind::Street, name.clone());
+                    break;
+                }
+            }
+        }
+    }
+    for found in POSTCODE.captures_iter(text) {
+        let code = found.name("code").expect("code");
+        let whole = found.get(0).expect("match");
+        if !delimited(text, code.start(), code.end()) {
+            continue;
+        }
+        let at = words.partition_point(|w| w.start < whole.end());
+        if words.get(at).is_none_or(|w| w.start != whole.end()) {
+            continue;
+        }
+        let after_street = slots
+            .taken
+            .range(..code.start())
+            .next_back()
+            .is_some_and(|(_, s)| {
+                s.kind == ValueKind::Street
+                    && text[s.span.end..code.start()]
+                        .chars()
+                        .all(|c| c.is_whitespace() || matches!(c, ',' | '-' | '–'))
+            });
+        let town = match places::listed_at(text, words, at) {
+            Some(_) => places::written_at(text, words, at),
+            None if after_street => places::written_at(text, words, at),
+            None => None,
+        };
+        if let Some(town) = town {
+            let span = ByteSpan {
+                start: code.start(),
+                end: code.end(),
+            };
+            slots.add(span, ValueKind::PostalCode, code.as_str().to_owned());
+            towns.insert(places::key(&text[town.start..town.end]));
+        }
+    }
+}
+
+static BORN_OR_LIVING_AT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:n(?:é|e\x{301})(?:e|\(e\))?s?|demeurant|domicili[ée]e?s?|résid(?:e|ent|ant)|habit(?:e|ent|ant))\b",
+        r"(?:\b(?:M|MM|Me|Dr|St)\.|[^.;:\n]){0,60}?(?:\bà|\bau)[\p{Zs}]+",
+    ))
+});
+/// Living somewhere admits a listed town.
+static LIVING: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:habit(?:e|ent|ant)(?:[\p{Zs}]+(?:à|au|aux))?",
+        r"|(?:vit|vivent|réside|résident|résidant|situ(?:é|ée|és|ées))[\p{Zs}]+(?:à|au|aux))[\p{Zs}]+",
+    ))
+});
+static SEAT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"(?i)\b(?:tribunal(?:[\p{Zs}]+(?:judiciaire|de[\p{Zs}]+grande[\p{Zs}]+instance|de[\p{Zs}]+commerce|pour[\p{Zs}]+enfants))?",
+        r"|cour[\p{Zs}]+d['’]appel|cour[\p{Zs}]+d['’]assises|barreau|conseil[\p{Zs}]+de[\p{Zs}]+prud['’]hommes",
+        r"|mairie|préfecture|commune|ville|chu|hôpital|clinique|lycée|université|rectorat|académie)",
+        r"[\p{Zs}]+(?:de[\p{Zs}]+(?:la[\p{Zs}]+|l['’])?|d['’]|du[\p{Zs}]+|des[\p{Zs}]+)",
+    ))
+});
+/// Regions and departments follow "en" or "dans le".
+static WITHIN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)\b(?:en(?:[\p{Zs}]+région)?[\p{Zs}]+|dans[\p{Zs}]+(?:(?:le|la|les)[\p{Zs}]+|l['’]))",
+    )
+});
+static CODE_AFTER: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^[\p{Zs}]*\([\p{Zs}]*(?P<code>[0-9]{2,3}|2[ABab])[\p{Zs}]*\)"));
+
+/// Places admitted by a context or a listed observation, then replaced
+/// wherever they are written with a capital.
+fn place_values(
+    slots: &mut Slots,
+    words: &[ByteSpan],
+    proposed: &[ByteSpan],
+    mut admitted: BTreeSet<String>,
+) -> BTreeSet<String> {
+    let text = slots.text;
+    let word_at = |offset: usize| {
+        let at = words.partition_point(|w| w.start < offset);
+        words.get(at).filter(|w| w.start == offset).map(|_| at)
+    };
+    for found in BORN_OR_LIVING_AT.find_iter(text) {
+        if let Some(span) = word_at(found.end()).and_then(|at| places::written_at(text, words, at))
+        {
+            admitted.insert(places::key(&text[span.start..span.end]));
+        }
+    }
+    for found in SEAT.find_iter(text).chain(LIVING.find_iter(text)) {
+        if let Some((span, _)) =
+            word_at(found.end()).and_then(|at| places::listed_at(text, words, at))
+        {
+            admitted.insert(places::key(&text[span.start..span.end]));
+        }
+    }
+    for found in WITHIN.find_iter(text) {
+        if let Some((span, _)) =
+            word_at(found.end()).and_then(|at| places::listed_at(text, words, at))
+        {
+            let key = places::key(&text[span.start..span.end]);
+            if places::known(&key).is_some_and(|k| k.region || k.department) {
+                admitted.insert(key);
+            }
+        }
+    }
+    for row in proposed {
+        let from = words.partition_point(|w| w.end <= row.start);
+        let mut at = from;
+        while at < words.len() && words[at].start < row.end {
+            match places::listed_at(text, words, at) {
+                Some((span, next)) if span.end <= row.end => {
+                    let surface = &text[span.start..span.end];
+                    if !lexicon::is_common_word(&lexical_canonical(surface))
+                        || !super::admission::sentence_initial(text, span.start)
+                    {
+                        admitted.insert(places::key(surface));
+                    }
+                    at = next;
+                }
+                _ => at += 1,
+            }
+        }
+    }
+    admitted.retain(|key| !places::is_country(key));
+    let longest = admitted
+        .iter()
+        .map(|k| k.split(' ').count())
+        .max()
+        .unwrap_or(0);
+    let heads: BTreeSet<&str> = admitted
+        .iter()
+        .filter_map(|k| k.split(' ').next())
+        .collect();
+    let mut at = 0;
+    while at < words.len() {
+        let mut next = at + 1;
+        let word = &text[words[at].start..words[at].end];
+        let head = places::key(word);
+        if tokens::upper_initial(word) && head.split(' ').next().is_some_and(|h| heads.contains(h))
+        {
+            let mut best = None;
+            for last in at..words.len().min(at + longest + 1) {
+                if last > at && !places::together(text, words[last - 1], words[last].start) {
+                    break;
+                }
+                let span = ByteSpan {
+                    start: words[at].start,
+                    end: words[last].end,
+                };
+                let key = places::key(&text[span.start..span.end]);
+                if admitted.contains(&key) {
+                    best = Some((span, key, last + 1));
+                }
+            }
+            if let Some((span, key, after)) = best {
+                let kind = match places::known(&key) {
+                    Some(k) if k.department && !k.commune => ValueKind::Department,
+                    _ => ValueKind::Place,
+                };
+                slots.add(span, kind, key);
+                if let Some(code) = CODE_AFTER.captures(&text[span.end..]) {
+                    let code = code.name("code").expect("code");
+                    let span = ByteSpan {
+                        start: span.end + code.start(),
+                        end: span.end + code.end(),
+                    };
+                    slots.add(
+                        span,
+                        ValueKind::DepartmentCode,
+                        code.as_str().to_uppercase(),
+                    );
+                }
+                next = after;
+            }
+        }
+        at = next;
+    }
+    admitted
+}
+
+/// What is left of `span` around the ranges already decided, trimmed.
+fn around(text: &str, span: ByteSpan, cuts: &[ByteSpan]) -> Vec<ByteSpan> {
+    let mut left = Vec::new();
+    let mut at = span.start;
+    let first = cuts.partition_point(|c| c.end <= span.start);
+    for cut in cuts[first..].iter().take_while(|c| c.start < span.end) {
+        left.push((at, cut.start));
+        at = at.max(cut.end);
+    }
+    left.push((at, span.end));
+    left.into_iter()
+        .filter(|(start, end)| start < end)
+        .filter_map(|(start, end)| {
+            let gap = &text[start..end];
+            let kept = gap.trim_matches(|c: char| !c.is_alphanumeric());
+            let offset = gap.find(kept)?;
+            (!kept.is_empty()).then(|| ByteSpan {
+                start: start + offset,
+                end: start + offset + kept.len(),
+            })
+        })
+        .collect()
+}
+
+/// Rewrites the standard rows of the names route. `names` are the dictionary
+/// occurrences, which win over a place or an organization; `split` are the
+/// neutral rows already left around them, which stay as they are.
+pub(super) fn apply(
+    text: &str,
+    standard: &mut DetectionReport,
+    independent: &[ByteSpan],
+    names: &[Occurrence],
+    split: &[ByteSpan],
+    choices: &Choices,
+) -> Policy {
+    let words = tokens::words(text);
+    // Identifier rules of other categories are never cut or replaced here.
+    let owned = |category| {
+        matches!(
+            category,
+            Category::Address
+                | Category::Date
+                | Category::CaseId
+                | Category::Organization
+                | Category::Location
+        )
+    };
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
+    let iban = crate::txt::rules::iban_amount_boundaries(text);
+    let (verified, suspicious) = iban
+        .as_ref()
+        .map(|iban| crate::txt::rules::account_identifiers(text, iban))
+        .unwrap_or_default();
+    let mut blocked: Vec<ByteSpan> = crate::txt::rules::detections_observed(text, None)
+        .iter()
+        .chain(&verified)
+        .chain(&suspicious)
+        .chain(rows().filter(|d| d.source == DetectionSource::Rule))
+        .filter(|d| !owned(d.category))
+        .map(|d| d.span)
+        .collect();
+    let doubts: Vec<ByteSpan> = rows()
+        .chain(&suspicious)
+        .filter(|d| d.category == Category::SensitiveData && d.source == DetectionSource::Rule)
+        .map(|d| d.span)
+        .collect();
+    let proposed = |categories: &[Category]| -> Vec<ByteSpan> {
+        rows()
+            .filter(|d| d.source == DetectionSource::Nemo && categories.contains(&d.category))
+            .map(|d| d.span)
+            .collect()
+    };
+    let places_proposed = proposed(&[Category::Location, Category::Address]);
+    let organizations_proposed = proposed(&[Category::Organization]);
+
+    let mut slots = Slots {
+        text,
+        blocked: blocked.clone(),
+        taken: BTreeMap::new(),
+    };
+    let name_spans: Vec<ByteSpan> = names.iter().map(|o| o.span).collect();
+    let mut unclear_births = birth_dates(&mut slots, &name_spans);
+    let aside = birth_net(&slots, &mut unclear_births);
+    case_numbers(&mut slots, &doubts);
+    let mut towns = BTreeSet::new();
+    addresses(&mut slots, &words, &mut towns);
+    towns.extend(
+        choices
+            .places
+            .iter()
+            .filter_map(|&span| text.get(span.start..span.end))
+            .map(places::key),
+    );
+    // A dictionary name wins over a town or an organization name.
+    blocked.extend(names.iter().map(|o| o.span));
+    blocked.sort_unstable();
+    slots.blocked = blocked.clone();
+    place_values(&mut slots, &words, &places_proposed, towns);
+
+    let organizations = organizations::find(
+        text,
+        &words,
+        &organizations_proposed,
+        &choices.organizations,
+    );
+    let mut cuts: Vec<ByteSpan> = slots
+        .taken
+        .values()
+        .map(|s| s.span)
+        .chain(blocked.iter().copied())
+        .collect();
+    cuts.sort_unstable();
+    for (span, key) in &organizations.found {
+        for part in around(text, *span, &cuts) {
+            if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
+                let key = if part == *span {
+                    key.clone()
+                } else {
+                    places::key(&text[part.start..part.end])
+                };
+                slots.add(part, ValueKind::Organization, key);
+            }
+        }
+    }
+
+    let mut unmatched = choices
+        .places
+        .iter()
+        .chain(&choices.organizations)
+        .any(|&span| !slots.taken.values().any(|s| overlaps(s.span, span)));
+    let mut user_kept = Vec::new();
+    for &span in &choices.keep {
+        let Some((kind, key)) = slots
+            .taken
+            .get(&span.start)
+            .filter(|s| s.span == span && s.kind.keepable())
+            .map(|s| (s.kind, s.key.clone()))
+        else {
+            unmatched = true;
+            continue;
+        };
+        let same: Vec<ByteSpan> = slots
+            .taken
+            .values()
+            .filter(|s| s.kind == kind && s.key == key)
+            .map(|s| s.span)
+            .collect();
+        for span in same {
+            slots.taken.remove(&span.start);
+            user_kept.push(span);
+            // The code written after a kept place stays with it.
+            let code = slots
+                .taken
+                .range(span.end..)
+                .next()
+                .filter(|(_, s)| {
+                    s.kind == ValueKind::DepartmentCode
+                        && text[span.end..s.span.start].trim() == "("
+                })
+                .map(|(&at, s)| (at, s.span));
+            if let Some((at, code)) = code {
+                slots.taken.remove(&at);
+                user_kept.push(code);
+            }
+        }
+    }
+    user_kept.sort_unstable();
+    let mut policy = Policy {
+        unmatched,
+        unwritten: organizations
+            .unwritten
+            .iter()
+            .copied()
+            .filter(|&span| slots.free(span))
+            .collect(),
+        slots: slots.taken.values().cloned().collect(),
+        ..Policy::default()
+    };
+    // A kept value is cut out of the other rows like a replaced one.
+    let mut decided: Vec<ByteSpan> = policy
+        .slots
+        .iter()
+        .map(|s| s.span)
+        .chain(user_kept.iter().copied())
+        .collect();
+    decided.sort_unstable();
+    let model_only = |d: &Detection| {
+        d.source == DetectionSource::Nemo && !independent.iter().any(|&s| overlaps(s, d.span))
+    };
+    let mut asked = BTreeMap::<String, Vec<(ByteSpan, Category)>>::new();
+    let mut kept = BTreeSet::new();
+    let mut keepable = BTreeSet::new();
+    // A date set aside for an explicit reason is not replaced by the birth
+    // rule of the other routes either.
+    let set_aside =
+        |d: &Detection| d.category == Category::Date && aside.iter().any(|&s| overlaps(s, d.span));
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|d| !set_aside(d));
+    }
+    kept.extend(aside.iter().map(|&span| (span, ClearReason::NotABirthDate)));
+    kept.extend(user_kept.iter().map(|&span| (span, ClearReason::UserKept)));
+    for (reviews, list) in [
+        (false, &mut standard.entities),
+        (true, &mut standard.identifier_reviews),
+    ] {
+        let mut remaining = Vec::new();
+        for row in std::mem::take(list) {
+            let parts = around(text, row.span, &decided);
+            let cut = parts != [row.span] && decided.iter().any(|&d| overlaps(d, row.span));
+            let parts = if cut { parts } else { vec![row.span] };
+            for span in parts {
+                // Beside a name, only ordinary words may stay.
+                let beside = split.iter().any(|&s| overlaps(s, row.span));
+                if model_only(&row) && beside && clear::beside_a_name(text, span.start, span.end) {
+                    kept.insert((span, ClearReason::OrdinaryWords));
+                    continue;
+                }
+                if model_only(&row)
+                    && let Some(reason) = clear::reason(text, span.start, span.end)
+                    && (!beside || reason == ClearReason::OrdinaryWords)
+                {
+                    kept.insert((span, reason));
+                    continue;
+                }
+                // Ordinary words left of a cut line may still be a name: they
+                // are asked, and the user may answer that they stay.
+                if model_only(&row)
+                    && (beside || cut)
+                    && clear::common_words(&text[span.start..span.end])
+                {
+                    keepable.insert(span);
+                }
+                let part = Detection {
+                    span,
+                    category: if cut {
+                        Category::SensitiveData
+                    } else {
+                        row.category
+                    },
+                    ..row.clone()
+                };
+                // An unconfirmed place is one question, not a silent mask.
+                if !reviews && !cut && model_only(&row) && row.category == Category::Location {
+                    asked
+                        .entry(places::key(&text[span.start..span.end]))
+                        .or_default()
+                        .push((span, Category::Location));
+                    continue;
+                }
+                remaining.push(part);
+            }
+        }
+        *list = remaining;
+    }
+    standard.keepable_remainders = keepable;
+    for span in organizations.asked {
+        if !decided.iter().any(|&d| overlaps(d, span)) {
+            asked
+                .entry(places::key(&text[span.start..span.end]))
+                .or_default()
+                .push((span, Category::Organization));
+        }
+    }
+    for span in unclear_births {
+        asked
+            .entry(format!("date {}", &text[span.start..span.end]))
+            .or_default()
+            .push((span, Category::Date));
+    }
+    policy.questions = asked.len();
+    policy.uncertified = asked
+        .values()
+        .flatten()
+        .filter(|(_, category)| *category == Category::Date)
+        .map(|(span, _)| *span)
+        .chain(user_kept.iter().copied())
+        .collect();
+    let questioned: Vec<(ByteSpan, Category)> = asked.into_values().flatten().collect();
+    // A question replaces any other row on the same bytes.
+    standard
+        .entities
+        .retain(|d| !questioned.iter().any(|&(s, _)| overlaps(s, d.span)));
+    standard
+        .identifier_reviews
+        .retain(|d| !questioned.iter().any(|&(s, _)| overlaps(s, d.span)));
+    standard
+        .identifier_reviews
+        .extend(questioned.iter().map(|&(span, category)| Detection {
+            span,
+            category,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
+        }));
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.sort_by_key(Detection::span);
+        list.dedup_by_key(|d| d.span);
+    }
+    standard
+        .identity_claims
+        .retain(|span, _| standard.identifier_reviews.iter().any(|r| r.span == *span));
+    policy.kept = kept.into_iter().collect();
+    policy
+}

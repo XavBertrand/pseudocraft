@@ -690,6 +690,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
+    onDecideNames={backend.decideNames && draft.names ? async (nameDecisions, decisions) => {
+      const result = await backend.decideNames!(draft.selection, draft.token, draft.names!.revision, nameDecisions, decisions);
+      // The single reply replaces the whole review, unless the user moved on meanwhile.
+      if (sameSelection(selectionRef.current, draft.selection))
+        setDraft(current => current?.token === draft.token ? { ...result.review, selection: current.selection, revisionId: current.revisionId } : current);
+      return result;
+    } : undefined}
     assistance={draft.detectionEngine !== "nemo" && model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
     assistanceSelection={draft.selection}
     augmentationEnabled={draft.detectionEngine !== "nemo" && model.contextual?.augmentation_enabled === true}
@@ -697,6 +704,15 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
+    onSaveDiagnostic={backend.saveReviewDiagnostic && draft.nemoProfile === "experimental_s2" && draft.nemoLlmEnabled === false
+      ? (advanced, clientProjection) => backend.saveReviewDiagnostic!(draft.selection, draft.token, advanced, clientProjection) : undefined}
+    onSuggestGroupAlias={backend.suggestGroupAlias && backend.prepareReview ?
+      (groupId, spans, detached, currentAliases, expectedAlias) =>
+        backend.suggestGroupAlias!(draft.selection, draft.token, groupId, spans, detached, currentAliases, expectedAlias) : undefined}
+    onConfirmCandidateGroup={backend.confirmCandidateGroup && backend.prepareReview ?
+      (groupId, spans, edits) => backend.confirmCandidateGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
+    onConfirmDraftIdentityGroup={backend.confirmDraftIdentityGroup && backend.prepareReview ?
+      (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>

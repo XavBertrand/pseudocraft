@@ -6,9 +6,16 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 backend=cpu
 backend_seen=false
 python_args=(-PythonExe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe' -AllowPythonLauncherFallback)
-usage() { fail "Usage : ${0##*/} [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
+usage() { fail "Usage : ${0##*/} [--names] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
 python_seen=false
+names=false
 while (($#)); do
+    if [[ $1 == --names ]]; then
+        ! "$names" || usage
+        names=true
+        shift
+        continue
+    fi
     (( $# >= 2 )) && [[ -n $2 && $2 != --* ]] || usage
     case "$1" in
         --backend)
@@ -25,6 +32,11 @@ while (($#)); do
     esac
     shift 2
 done
+profile_args=(-S2)
+if "$names"; then
+    [[ $backend == cpu ]] || fail "Le dictionnaire des noms nécessite le backend CPU."
+    profile_args=(-S2 -Names)
+fi
 [[ -n ${WSL_DISTRO_NAME:-} ]] || fail "Lancez ce script dans le terminal WSL."
 for tool in git rsync wslpath mktemp sha256sum stat pwsh.exe; do
     command -v "$tool" >/dev/null || fail "Outil introuvable : $tool. Vérifiez le PATH WSL et, pour pwsh.exe, l’installation de PowerShell 7.4 ou supérieur côté Windows."
@@ -65,7 +77,7 @@ git ls-files -z --cached --others --exclude-standard --deduplicate |
 (
     cd -- "$snapshot"
     helper=$(wslpath -w "$PWD/scripts/build-portable-windows.ps1")
-    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${python_args[@]}"
+    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${profile_args[@]}" "${python_args[@]}"
 ) || fail "Le build Windows a échoué. Consultez le diagnostic ci-dessus."
 
 zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip
@@ -79,4 +91,6 @@ cp -- "$source_zip" "$run/.zip-en-cours" &&
     mv -- "$run/.zip-en-cours" "$zip" || fail "Impossible de copier le ZIP dans $run."
 size=$(stat -c %s -- "$zip") || fail "Impossible de lire la taille du ZIP."
 hash=$(sha256sum < "$zip") || fail "Impossible de calculer le SHA-256 du ZIP."
-printf '\nVariante : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$zip" "$size" "${hash%% *}"
+profile=S2
+"$names" && profile='S2 + dictionnaire des noms (names-dictionary)'
+printf '\nVariante : %s\nProfil : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$profile" "$zip" "$size" "${hash%% *}"

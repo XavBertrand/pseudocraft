@@ -112,12 +112,51 @@ pub(super) fn detect_with_history(
     history: Option<&Dictionary>,
     ocr_nir_fields: &[OcrNirField],
 ) -> Result<DetectionReport, TxtError> {
+    detect_with_policy(input, model, history, ocr_nir_fields, false, false)
+}
+
+pub(super) fn detect_with_policy(
+    input: &[u8],
+    model: &mut dyn InferenceEngine,
+    history: Option<&Dictionary>,
+    ocr_nir_fields: &[OcrNirField],
+    lexical: bool,
+    hybrid_temporal: bool,
+) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
-    let protected = ProtectedRanges::find(text);
+    let iban = rules::iban_amount_boundaries(text)?;
+    let protected = ProtectedRanges::find_with_iban_splits(text, &iban.splits);
+    if iban.malformed.iter().any(|&span| protected.overlaps(span)) {
+        return Err(TxtError::UnmaskedCritical);
+    }
     let mut observations = ObservationRegistry::default();
     let mut candidates = rules::detections_observed(text, Some(&mut observations));
-    let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
+    let (mut verified_identifiers, mut identifier_reviews) =
+        rules::account_identifiers(text, &iban);
+    if iban.malformed.iter().any(|span| {
+        verified_identifiers
+            .iter()
+            .chain(&identifier_reviews)
+            .any(|d| {
+                d.span.start < span.end
+                    && span.start < d.span.end
+                    && !(d.span == *span && d.category == Category::SensitiveData)
+            })
+    }) {
+        return Err(TxtError::UnmaskedCritical);
+    }
+    // A deterministic candidate crossing a newly reserved malformed field
+    // must not be discarded by ordinary overlap reconciliation.
+    if iban.malformed.iter().any(|field| {
+        candidates.iter().any(|d| {
+            field.start < d.span.end
+                && d.span.start < field.end
+                && !(field.start <= d.span.start && d.span.end <= field.end)
+        })
+    }) {
+        return Err(TxtError::UnmaskedCritical);
+    }
     for (items, admission) in [
         (&verified_identifiers, Admission::Accepted),
         (&identifier_reviews, Admission::ReviewRequired),
@@ -241,22 +280,49 @@ pub(super) fn detect_with_history(
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
     if let Some(output) = model.final_nemo_entities(text)? {
+        let functional_nominal = model.take_c11_functional_nominal();
+        let checked_c11_source = output.profile == crate::inference::NemoProfile::ExperimentalS2
+            && !output.llm_enabled
+            && functional_nominal.is_available()
+            && functional_nominal.checked_for_source(text);
+        if lexical && !checked_c11_source {
+            return Err(TxtError::StaleReport);
+        }
         let mut report = super::nemo_adapter::integrate(
             input,
             text,
             output,
             candidates,
-            identifier_reviews,
+            super::nemo_adapter::IndependentReviews {
+                pending: identifier_reviews,
+                malformed_ibans: &iban.malformed,
+                checked_c11_source,
+                lexical_temporal: lexical && cfg!(feature = "nominal-dictionary"),
+                hybrid_temporal: hybrid_temporal && lexical && cfg!(feature = "nominal-dictionary"),
+            },
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
-            super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
-            if let Some(history) = history {
-                suggest_nemo_history(text, &protected, history, &mut report);
+            if checked_c11_source {
+                report.c11_functional_nominal = functional_nominal.into();
+            }
+            if !lexical {
+                super::nemo_identity::assign_established_people(
+                    text,
+                    &protected,
+                    history,
+                    &mut report,
+                );
+                if let Some(history) = history {
+                    suggest_nemo_history(text, &protected, history, &mut report);
+                }
             }
         }
         return Ok(report);
+    }
+    if lexical {
+        return Err(TxtError::StaleReport);
     }
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
@@ -410,6 +476,15 @@ pub(super) fn detect_with_history(
             trace_detection!(&detection, ModelAdmission, InvalidByteSpan);
             continue;
         };
+        // A malformed-field review covers its own bytes, never a competing
+        // admitted model observation extending outside its proved boundary.
+        if iban.malformed.iter().any(|field| {
+            field.start < detection.span.end
+                && detection.span.start < field.end
+                && !(field.start <= detection.span.start && detection.span.end <= field.end)
+        }) {
+            return Err(TxtError::UnmaskedCritical);
+        }
         if protected.overlaps(detection.span) {
             observation.reject(ObservationEvidence::ProtectedRange);
             trace_detection!(&detection, ModelAdmission, ProtectedRange);
@@ -561,18 +636,25 @@ pub(super) fn detect_with_history(
         nemo_profile: None,
         nemo_llm_enabled: None,
         nemo_product_observations: Default::default(),
+        c11_functional_nominal: Default::default(),
+        family_attribution_proofs: Default::default(),
+        #[cfg(feature = "nominal-dictionary")]
+        lexical_staging: None,
         nemo_native_evidence: Default::default(),
         entities,
         observations: observations.into_observations(),
         recovery_budget,
         identifier_reviews,
         homonym_reviews,
+        keepable_remainders: Default::default(),
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),
         review_prepared: false,
         export_guard: Vec::new(),
         guard_context_conflicts: Vec::new(),
+        guard_additions: Vec::new(),
+        guard_additions_count: 0,
         source_digest: Sha256::digest(input).into(),
         historical_occurrence_scope: None,
         dictionary_digest: None,
@@ -661,7 +743,7 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
         _ => None,
     };
     let prefix = (detection.category == Category::Person)
-        .then(|| super::identity::person_title_end(surface))
+        .then(|| super::identity::historical_person_title_end(surface))
         .flatten()
         .or_else(|| pattern.and_then(|pattern| pattern.find(surface).map(|prefix| prefix.end())))
         .or_else(|| {
@@ -2415,6 +2497,78 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
                 && (in_list
                     || ((surname_context(text, start) || spelled_medical_title(text, start))
                         && no_name_continuation()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod c11_nominal_carrier_tests {
+    use crate::inference::{
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+        NemoProfile,
+        nominal_evidence::{NominalEvidence, NominalHypothesis, NominalRole},
+    };
+    struct Injected {
+        profile: NemoProfile,
+        llm_enabled: bool,
+        pool: NominalEvidence,
+    }
+    impl InferenceEngine for Injected {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            unreachable!()
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: self.profile,
+                llm_enabled: self.llm_enabled,
+                evidence: Default::default(),
+                entities: vec![NemoEntity {
+                    start: 5,
+                    end: 15,
+                    label: "person_name".into(),
+                    source: "fallback".into(),
+                    score: Some(0.9),
+                }],
+            }))
+        }
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            std::mem::take(&mut self.pool)
+        }
+    }
+
+    #[test]
+    fn c11_nominal_pool_attaches_only_for_current_no_llm_s2_source() {
+        let source = "Mme. Lion Aubry répond.";
+        let observation = NominalHypothesis {
+            start: 5,
+            end: 9,
+            role: NominalRole::FirstName,
+            score: 0.9,
+        };
+        for (pool_source, profile, llm_enabled, expected) in [
+            (source, NemoProfile::ExperimentalS2, false, true),
+            (
+                "Mme. Lise Aubry répond.",
+                NemoProfile::ExperimentalS2,
+                false,
+                false,
+            ),
+            (source, NemoProfile::ExperimentalS2, true, false),
+            (source, NemoProfile::LegalFr, false, false),
+        ] {
+            let mut inference = Injected {
+                profile,
+                llm_enabled,
+                pool: NominalEvidence::from_source(pool_source, [observation]).unwrap(),
+            };
+            let report = super::detect(source.as_bytes(), &mut inference).unwrap();
+            assert_eq!(report.c11_functional_nominal().is_available(), expected);
+            if expected {
+                assert_eq!(
+                    report.c11_functional_nominal().roles_at(5, 9),
+                    &[observation]
+                );
+            }
         }
     }
 }

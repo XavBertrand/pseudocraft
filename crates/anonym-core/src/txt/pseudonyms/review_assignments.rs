@@ -1,12 +1,16 @@
 use super::{
     AssignmentConflicts, Category, Detection, DetectionReport, Dictionary, Form, Identity, Key,
-    TxtError, TxtSession, assign, canonical, decode, fold_name, given_name, given_name_gender,
-    name, name_attempt, organization_name_candidate, random, render_name, separate_owner,
-    set_date_shift, surname,
+    TxtError, TxtSession, assign, canonical, component_policy, decode, fold_name, given_name,
+    given_name_gender, name, name_attempt, organization_name_candidate, random, render_name,
+    repeats_a_word, separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
-    IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
-    identity::{following_legal_form, preceding_legal_form},
+    DetectionSource, IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
+    identity::{following_legal_form, person_name, preceding_legal_form},
+    nemo_identity::{
+        DocumentNominalEvidence, FamilyOwners, product_name_rows, unresolved_given_family_context,
+    },
+    nominal_context::title_before,
     protected::ProtectedRanges,
     review::{IdentityChoice, identity_category},
     rules,
@@ -36,6 +40,7 @@ impl TxtSession {
         let mut conflicts = AssignmentConflicts {
             collect: true,
             review: true,
+            s2_components: component_policy(report),
             spans: Vec::new(),
         };
         // Date allocation can retry during the verified preview. Probe names even
@@ -157,6 +162,45 @@ impl TxtSession {
                     );
             }
         }
+        let documentary_roles = (report.nemo_profile
+            == Some(crate::inference::NemoProfile::ExperimentalS2)
+            && report.nemo_llm_enabled == Some(false))
+        .then(|| DocumentNominalEvidence::from_report(text, report));
+        let has_c11_pool = report.c11_functional_nominal().is_available();
+        let product_roles = product_name_rows(text, report);
+        let typed_surnames = product_roles
+            .iter()
+            .filter(|(_, (_, _, label))| *label == "last_name")
+            .map(|(span, _)| *span)
+            .collect();
+        let family = FamilyOwners::build(text, report, &BTreeMap::new(), &typed_surnames);
+        let protected = ProtectedRanges::find(text);
+        let mut historical_roles: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        if documentary_roles.is_some() {
+            for (category, value, owner, form) in prior.identity_surfaces() {
+                if category != Category::Person {
+                    continue;
+                }
+                let historic = match form {
+                    Some(Form::Full) => {
+                        let Some(parts) = person_name(value) else {
+                            continue;
+                        };
+                        [
+                            (Some(Form::Given), parts.given),
+                            (Some(Form::Surname), parts.surname),
+                        ]
+                    }
+                    _ => [(form, value), (form, value)],
+                };
+                for (form, component) in historic {
+                    historical_roles
+                        .entry((form, canonical(component)))
+                        .or_default()
+                        .insert(owner);
+                }
+            }
+        }
         let pending = report
             .identifier_reviews
             .iter()
@@ -200,6 +244,70 @@ impl TxtSession {
                             claims.insert(owner.clone(), *form);
                         }
                     }
+                    // Advisory only: keep the occurrence mandatory, even if a
+                    // single owner survives. Alternatives use established
+                    // dictionary bases, never new or inferred owners.
+                    let documentary_claims = documentary_roles.as_ref().and_then(|document| {
+                        if item.source != DetectionSource::Nemo
+                            || item.category != Category::Person
+                            || item.identity.is_some()
+                            || !claims.is_empty()
+                            || report.homonym_reviews.contains(&item.span)
+                            || report.guard_context_conflicts.iter()
+                                .any(|guard| guard.start < item.span.end && item.span.start < guard.end)
+                            || !complete_person_surface(text, item.span, surface)
+                            || protected.overlaps(item.span)
+                        {
+                            return None;
+                        }
+                        let (ordinary, _, label) = product_roles.get(&item.span)?;
+                        let form = document.component_role_for_review(text, item.span, label)?;
+                        let title = title_before(text, item.span.start);
+                        let (gender, title_start) = title.map_or(
+                            (None, item.span.start), |title| (title.gender, title.span[0]),
+                        );
+                        let individual_only = has_c11_pool && (!*ordinary
+                            || document.component_role(text, item.span, label) != Some(form));
+                        if !*ordinary && (!has_c11_pool || form != Form::Surname || gender.is_none()
+                            || !family.assess(text, surface, gender, title_start).0
+                                .blocks_collective_surname_confirmation())
+                        {
+                            // Existing confirmable groups from a simple
+                            // title partition take priority over new options.
+                            return None;
+                        }
+                        let owners: BTreeSet<_> = document.established_component_owners(form, surface).collect();
+                        let key = canonical(surface);
+                        // Do not mistake a new document for the entire history.
+                        // A historical competing owner outside this evidence
+                        // set remains a reason to require targeted review.
+                        if [Some(form), None].into_iter().any(|form| {
+                            historical_roles.get(&(form, key.clone()))
+                                .is_some_and(|peers| peers.iter().any(|peer| !owners.contains(peer)))
+                        }) {
+                            return None;
+                        }
+                        let candidates = owners.into_iter().filter_map(|owner| {
+                            if form == Form::Surname
+                                && !family.candidate_owner_compatibility(
+                                    text, surface, gender, title_start, owner,
+                                )
+                            {
+                                return None;
+                            }
+                            let identity = Identity { canonical: owner.to_owned(), form };
+                            (!staged.identity_conflict(item.category, surface, &identity)).then_some(identity)
+                        });
+                        Some((candidates.collect::<Vec<_>>(), individual_only))
+                    });
+                    let (options, individual_only) = documentary_claims.unwrap_or_default();
+                    let mut individual_owners = BTreeSet::new();
+                    for id in options {
+                        if individual_only {
+                            individual_owners.insert(id.canonical.clone());
+                        }
+                        claims.insert(id.canonical, id.form);
+                    }
                     for (owner, form) in claims {
                         let owner_key = (item.category, owner.clone());
                         let Some(base) = staged.names.get(&owner_key) else {
@@ -213,6 +321,17 @@ impl TxtSession {
                             continue;
                         };
                         protection_candidate_count += 1;
+                        // An automatic occurrence elsewhere may have staged
+                        // this given-name alias. It does not resolve a
+                        // written family role at the current occurrence.
+                        if documentary_roles.is_some()
+                            && item.source == DetectionSource::Nemo
+                            && item.category == Category::Person
+                            && form == Form::Given
+                            && unresolved_given_family_context(text, item.span)
+                        {
+                            continue;
+                        }
                         let location = (item.span, item.category);
                         if report.homonym_reviews.contains(&item.span) {
                             continue;
@@ -250,6 +369,7 @@ impl TxtSession {
                             pseudonym: base.clone(),
                             saved: prior.names.contains_key(&owner_key),
                             compatible: !separate_owner(&owner) && !conflicts.contains(&item.span),
+                            individual_only: individual_owners.contains(&owner),
                             identity: Identity {
                                 canonical: owner,
                                 form,
@@ -309,6 +429,8 @@ impl TxtSession {
                     can_exclude_as_false_positive,
                     can_reclassify_identity: identity_category(item.category)
                         && complete_person_surface(text, item.span, surface),
+                    can_keep_in_clear: !item.category.requires_masking()
+                        || report.keepable_remainders.contains(&item.span),
                 })
             })
             .collect::<Result<_, TxtError>>()?;
@@ -338,6 +460,129 @@ fn complete_person_surface(text: &str, span: crate::txt::ByteSpan, surface: &str
                 )
         })
         && restoration_boundary(text, span.start, span.end)
+}
+
+#[cfg(all(test, feature = "nemo-replay"))]
+#[test]
+fn established_documentary_alternatives_stay_pending_and_link_to_the_selected_owner() {
+    use crate::{
+        inference::NemoProfile,
+        nemo_replay::{Entity, EntityMap, ProductPhase, replay},
+        txt::{ReviewDecision, TxtError},
+    };
+
+    let source = "Mme Élodie Varmont confirme. Mme Cécile Varmont signe.\nMadame\nVarmont notifie.";
+    let mut map = EntityMap::new();
+    for (start, name, label) in [
+        (
+            source.find("Élodie Varmont").unwrap(),
+            "Élodie Varmont",
+            "person_name",
+        ),
+        (
+            source.find("Cécile Varmont").unwrap(),
+            "Cécile Varmont",
+            "person_name",
+        ),
+        (source.rfind("Varmont").unwrap(), "Varmont", "last_name"),
+    ] {
+        let utf8 = [start, start + name.len()];
+        let char = utf8.map(|i| source[..i].chars().count());
+        map.insert(
+            (char, label.to_owned()),
+            Entity {
+                label: label.to_owned(),
+                utf8,
+                char,
+                score: 0.81,
+            },
+        );
+    }
+    let baseline = TxtSession::with_seed([42; 32]);
+    let ProductPhase::Ready { report, review } = replay(
+        source.as_bytes(),
+        &map,
+        &baseline,
+        &[],
+        NemoProfile::ExperimentalS2,
+    )
+    .unwrap()
+    .product
+    else {
+        panic!("requires review")
+    };
+    assert_eq!(report.entities.len(), 2);
+    assert_eq!(review.pending.len(), 1);
+    let row = &review.pending[0];
+    assert!(matches!(row.reason, ReviewReason::IdentityConflict));
+    assert_eq!(row.candidates.len(), 2);
+    assert!(row.candidates.iter().all(|c| c.compatible));
+    assert_eq!(
+        row.candidates
+            .iter()
+            .map(|c| c.original.as_str())
+            .collect::<BTreeSet<_>>(),
+        ["Cécile Varmont", "Élodie Varmont"].into_iter().collect()
+    );
+
+    let mut baseline = baseline;
+    assert!(matches!(
+        baseline.rewrite(source.as_bytes(), (*report).clone()),
+        Err(TxtError::ReviewRequired)
+    ));
+
+    let mut invalid_plan = review.clone();
+    invalid_plan.pending[0].candidates[0].compatible = false;
+    let mut staged = (*report).clone();
+    assert!(matches!(
+        staged.resolve_export_review(
+            source.as_bytes(),
+            &invalid_plan,
+            &[ReviewDecision::Link { candidate: 0 }],
+            &report
+        ),
+        Err(TxtError::InvalidSpan)
+    ));
+    let mut invalid_plan = review.clone();
+    invalid_plan.source_digest = [0; 32];
+    let mut staged = (*report).clone();
+    assert!(matches!(
+        staged.resolve_export_review(
+            source.as_bytes(),
+            &invalid_plan,
+            &[ReviewDecision::Link { candidate: 0 }],
+            &report
+        ),
+        Err(TxtError::InvalidSpan)
+    ));
+
+    for candidate in 0..row.candidates.len() {
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut staged = (*report).clone();
+        staged
+            .resolve_export_review(
+                source.as_bytes(),
+                &review,
+                &[ReviewDecision::Link { candidate }],
+                &report,
+            )
+            .unwrap();
+        let exported = session.rewrite(source.as_bytes(), staged).unwrap();
+        let text = std::str::from_utf8(&exported.bytes).unwrap();
+        assert_eq!(
+            exported.restore(text).plain_text.as_bytes(),
+            source.as_bytes()
+        );
+        let surname = row.candidates[candidate]
+            .pseudonym
+            .split_once(' ')
+            .unwrap()
+            .1;
+        assert!(text.contains(&format!("Madame\n{surname} notifie.")));
+        assert_eq!(exported.replacement_spans.len(), 3);
+        assert!(matches!(exported.detections.review_choices.get(&row.span),
+            Some(IdentityChoice::Link(selected)) if selected == &row.candidates[candidate].identity));
+    }
 }
 
 #[cfg(test)]
@@ -594,6 +839,7 @@ pub(super) fn assign_reviewed(
     let root_start = organization_roots
         .as_ref()
         .map(|_| random(seed, category, owner, 0));
+    let owner_start = random(seed, category, owner, 0);
     for attempt in 0..512 {
         let base = match (saved, &organization_roots, root_start) {
             (Some(base), _, _) => base.clone(),
@@ -608,13 +854,21 @@ pub(super) fn assign_reviewed(
                 };
                 base
             }
-            (None, _, _) => name(category, random(seed, category, owner, attempt), gender),
+            (None, _, _) => name(
+                category,
+                random(seed, category, owner, attempt),
+                gender,
+                owner_start,
+                attempt,
+            ),
         };
         if saved.is_none()
             && (original.contains(&canonical(&base))
                 || dictionary.reserved_names.contains(&canonical(&base))
                 || (category == Category::Person
-                    && (given_name(&base).map(fold_name) == first
+                    && (repeats_a_word(&base, surface)
+                        || repeats_a_word(&base, name_source)
+                        || given_name(&base).map(fold_name) == first
                         || dictionary
                             .person_surnames
                             .contains(&canonical(surname(&base))))))

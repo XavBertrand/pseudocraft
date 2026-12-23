@@ -1,5 +1,5 @@
 use super::{
-    ByteSpan, Category, Confidence, Detection, DetectionSource,
+    ByteSpan, Category, Confidence, Detection, DetectionSource, TxtError,
     date::{ParsedDate, date_value_pattern},
     identity::person_name,
     observations::{Admission, Evidence, ObservationRegistry},
@@ -522,23 +522,13 @@ fn student_id_value(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'/'))
 }
 
-/// Deterministic account and personal identifier candidates. A checksum can
-/// confirm a format, but its failure does not make an otherwise unmistakable
-/// identifier public. Only high-specificity shapes bypass the manual queue.
-pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>) {
-    // Tabs separate projected PDF cells. Never consume a tab, blank line or
-    // unbounded indentation as part of a candidate.
-    const INLINE: &str = r"[\p{Zs}]{0,8}";
-    const WRAP: &str = r"[\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
-    fn nir(gap: &str) -> String {
-        format!(
-            r"[1-8]{gap}[0-9]{{2}}{gap}[0-9]{{2}}{gap}(?:2[AB]|[0-9]{{2}}){gap}[0-9]{{3}}{gap}[0-9]{{3}}{gap}[0-9]{{2}}"
-        )
-    }
-    fn iban(gap: &str) -> String {
-        // Keep the country and check pair attached. Permit local grouping
-        // inside BBAN, using only the verified national profiles below.
-        let alternatives = IBAN_PROFILES
+const ACCOUNT_INLINE: &str = r"[\p{Zs}]{0,8}";
+const ACCOUNT_WRAP: &str = r"[\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
+fn iban_pattern(gap: &str) -> String {
+    // Keep the country and check pair attached. Permit local grouping
+    // inside BBAN, using only the verified national profiles below.
+    let alternatives =
+        IBAN_PROFILES
             .iter()
             .map(|(country, format)| {
                 std::iter::once(format!("{country}[0-9]{{2}}"))
@@ -550,7 +540,203 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
             })
             .collect::<Vec<_>>()
             .join("|");
-        format!("(?:{alternatives})")
+    format!("(?:{alternatives})")
+}
+static IBAN_INLINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?i)(?<v>{})", iban_pattern(ACCOUNT_INLINE))).unwrap());
+static IBAN_WRAPPED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)\bIBAN(?:[\p{{Zs}}]+\p{{L}}+){{0,4}}[\p{{Zs}}]*[:=]{ACCOUNT_WRAP}(?<v>{})",
+        iban_pattern(ACCOUNT_WRAP)
+    ))
+    .unwrap()
+});
+
+#[derive(Default)]
+pub(super) struct IbanBoundaries {
+    pub(super) splits: Vec<ByteSpan>,
+    pub(super) malformed: Vec<ByteSpan>,
+}
+
+/// An explicitly labelled, whole overlength field with an invalid
+/// national-length prefix. The added characters must be digits and horizontal
+/// spaces only, bounded by the end of the field, never an amount or other
+/// token. This is a mandatory neutral review, not IBAN validation.
+fn bounded_malformed_iban(text: &str, field_start: usize, prefix: ByteSpan) -> Option<ByteSpan> {
+    let line_prefix = text[..field_start].rsplit(['\r', '\n']).next()?;
+    if !line_prefix.trim().is_empty() || text[field_start..prefix.end].contains(['\r', '\n', '\t'])
+    {
+        return None;
+    }
+    static DIGITS_AND_SPACES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[0-9]*(?:[\p{Zs}]{1,8}[0-9]+)*$").unwrap());
+    static HORIZONTAL_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Zs}]+$").unwrap());
+    let rest = &text[prefix.end..];
+    let tail = rest.split(['\r', '\n', ';', '\t']).next()?;
+    let after_field = &rest[tail.len()..];
+    // A neighbouring numeric line can be a wrapped continuation, not a
+    // separate field. Never truncate that uncertain geometry.
+    if let Some(next_line) = after_field
+        .strip_prefix("\r\n")
+        .or_else(|| after_field.strip_prefix(['\r', '\n']))
+        && next_line
+            .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'))
+            .starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let tail = &tail[..HORIZONTAL_END.find(tail).map_or(tail.len(), |m| m.start())];
+    if !DIGITS_AND_SPACES.is_match(tail) || !tail.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole = ByteSpan {
+        start: prefix.start,
+        end: prefix.end + tail.len(),
+    };
+    let value = compact(whole.slice(text).ok()?);
+    // Keep the existing model-identifier review length contract, and
+    // require a genuine national-length overflow rather than a short token.
+    if value.len() > 40
+        || value.len() <= compact(prefix.slice(text).ok()?).len()
+        || !super::surface::restoration_boundary(text, whole.start, whole.end)
+    {
+        return None;
+    }
+    Some(whole)
+}
+
+/// A complete national IBAN followed by an independently delimited monetary
+/// value. This exception is deliberately narrower than ordinary IBAN
+/// recognition: it requires the checksum, a horizontal separator, and an
+/// entire, conventional number followed by an explicit currency.
+pub(super) fn iban_amount_boundaries(text: &str) -> Result<IbanBoundaries, TxtError> {
+    static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+        let n = r"[+-]?(?:[0-9]{1,3}(?:[\p{Zs}][0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})?";
+        let c = r"(?:€|euros?|EUR|CHF|USD|GBP|\$|£)";
+        Regex::new(&format!(
+            r"(?i)^[\p{{Zs}}\t]+(?:{n}[\p{{Zs}}\t]*{c}|{c}[\p{{Zs}}\t]*{n})"
+        ))
+        .unwrap()
+    });
+    static GLUED_CURRENCY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:€|euros?|EUR|CHF|USD|GBP|\$|£)(?:$|[\p{Zs}\t0-9+.,-])").unwrap()
+    });
+    let amount_is_bounded = |tail: &str| {
+        let Some(m) = AMOUNT.find(tail) else {
+            return false;
+        };
+        let rest = &tail[m.end()..];
+        let first = rest.chars().next();
+        let boundary = first.is_none_or(|c| c.is_whitespace() || ".;,:!?()".contains(c));
+        // A numeric continuation (including another decimal digit after
+        // punctuation) is not proof of an entire monetary token.
+        let after =
+            rest.trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'));
+        boundary
+            && !after.starts_with(|c: char| c.is_ascii_digit())
+            && !rest
+                .strip_prefix(['.', ','])
+                .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let mut result = IbanBoundaries::default();
+    let lexical_amounts = std::cell::OnceCell::<Vec<ByteSpan>>::new();
+    for (pattern, explicit) in [(&*IBAN_WRAPPED, true), (&*IBAN_INLINE, false)] {
+        for captures in pattern.captures_iter(text) {
+            let item = captures.name("v").unwrap();
+            let span = ByteSpan {
+                start: item.start(),
+                end: item.end(),
+            };
+            // Same candidate geometry and normalisation as account_identifiers.
+            let value = compact(item.as_str()).to_ascii_uppercase();
+            let checksum = valid_iban(&value);
+            let tail = &text[item.end()..];
+            let after_space = tail.trim_start_matches(|c: char| {
+                c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')
+            });
+            let continues_digits = after_space.starts_with(|c: char| c.is_ascii_digit());
+            let monetary = amount_is_bounded(tail);
+            let glued = GLUED_CURRENCY.is_match(tail)
+                || tail
+                    .strip_prefix(['.', ',', '-', '+'])
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+            // A currency immediately after the final IBAN group may be
+            // merely an account-currency suffix. If the monetary recognizer
+            // actually overlaps the IBAN but there is no separate amount,
+            // that is an unresolved conflict, not permission to release it.
+            let lexical_conflict = (monetary || GLUED_CURRENCY.is_match(after_space))
+                && lexical_amounts
+                    .get_or_init(|| super::protected::monetary_spans(text).collect())
+                    .iter()
+                    .any(|m| m.start < span.end && span.start < m.end);
+            if !continues_digits && !monetary && !glued && !lexical_conflict {
+                continue;
+            }
+            // Unlabelled prefixes require a checksum and a genuine left
+            // boundary; do not reinterpret a substring of a reference code.
+            let left_connected = text[..span.start].chars().next_back().is_some_and(|c| {
+                super::surface::word(c) || super::surface::name_hyphen(c) || matches!(c, '\'' | '’')
+            });
+            if !explicit && (!checksum || left_connected) {
+                continue;
+            }
+            let certain = checksum
+                && boundary(text, span.start, span.end, true)
+                && text[captures.get(0).unwrap().start()..span.end]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
+                    <= 1
+                && monetary;
+            if certain {
+                result.splits.push(span);
+            } else if explicit
+                && !checksum
+                && continues_digits
+                && !monetary
+                && !glued
+                && !lexical_conflict
+                && let Some(whole) =
+                    bounded_malformed_iban(text, captures.get(0).unwrap().start(), span)
+                && !lexical_amounts
+                    .get_or_init(|| super::protected::monetary_spans(text).collect())
+                    .iter()
+                    .any(|m| m.start < whole.end && whole.start < m.end)
+            {
+                result.malformed.push(whole);
+            } else if lexical_conflict
+                || glued
+                || continues_digits
+                || (explicit && !tail.starts_with('\t'))
+            {
+                // Do not truncate a questionable numeric continuation of an
+                // explicit field or a checksum-valid, bounded IBAN prefix.
+                return Err(TxtError::UnmaskedCritical);
+            }
+        }
+    }
+    result.splits.sort_unstable();
+    result.splits.dedup();
+    result.malformed.sort_unstable();
+    result.malformed.dedup();
+    Ok(result)
+}
+
+/// Deterministic account and personal identifier candidates. A checksum can
+/// confirm a format, but its failure does not make an otherwise unmistakable
+/// identifier public. Only high-specificity shapes bypass the manual queue.
+pub(super) fn account_identifiers(
+    text: &str,
+    iban: &IbanBoundaries,
+) -> (Vec<Detection>, Vec<Detection>) {
+    // Tabs separate projected PDF cells. Never consume a tab, blank line or
+    // unbounded indentation as part of a candidate.
+    const INLINE: &str = r"[\p{Zs}]{0,8}";
+    const WRAP: &str = r"[\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
+    fn nir(gap: &str) -> String {
+        format!(
+            r"[1-8]{gap}[0-9]{{2}}{gap}[0-9]{{2}}{gap}(?:2[AB]|[0-9]{{2}}){gap}[0-9]{{3}}{gap}[0-9]{{3}}{gap}[0-9]{{2}}"
+        )
     }
     static NIR_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -560,16 +746,6 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
     });
     static NIR_INLINE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"(?i)(?<v>{})", nir(INLINE))).unwrap());
-    static IBAN_INLINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r"(?i)(?<v>{})", iban(INLINE))).unwrap());
-    static IBAN_WRAPPED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"(?i)\bIBAN(?:[\p{{Zs}}]+\p{{L}}+){{0,4}}[\p{{Zs}}]*[:=]{WRAP}(?<v>{})",
-            iban(WRAP)
-        ))
-        .unwrap()
-    });
-
     static CREDIT_CARD_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?carte[\p{Zs}]+(?:bancaire|de[\p{Zs}]+crédit|de[\p{Zs}]+débit)[\p{Zs}]*[:=][\p{Zs}]*(?<v>[3-6][0-9]{3}(?:[\p{Zs}-]?[0-9]{4}){3})").unwrap()
     });
@@ -619,7 +795,15 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
                         (c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')) || c == '-'
                     })
                     .starts_with(|c: char| c.is_ascii_digit());
-            if follows_digits || card_has_more_digits {
+            let proven_split = category == Category::Iban
+                && iban
+                    .splits
+                    .binary_search(&ByteSpan {
+                        start: item.start(),
+                        end: item.end(),
+                    })
+                    .is_ok();
+            if (follows_digits && !proven_split) || card_has_more_digits {
                 continue;
             }
             let confident = match category {
@@ -704,6 +888,13 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
     automatic.retain(|item| !covers(item));
     pending.retain(|item| !covers(item));
     automatic.extend(direct);
+    pending.extend(iban.malformed.iter().map(|&span| Detection {
+        span,
+        category: Category::SensitiveData,
+        confidence: Confidence(0.0),
+        source: DetectionSource::Rule,
+        identity: None,
+    }));
     for items in [&mut automatic, &mut pending] {
         items.sort_by_key(|item| (item.span, item.category));
         items.dedup_by_key(|item| (item.span, item.category));

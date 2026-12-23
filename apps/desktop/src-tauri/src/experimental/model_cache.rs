@@ -636,6 +636,90 @@ fn stage_raw<R: Read>(
     Ok(path)
 }
 
+/// Only a pack produced by the local C11 exporter and marked parity-checked
+/// may run. There is deliberately no network or fallback here.
+pub(super) fn gliner25_c11() -> Result<PathBuf, Error> {
+    #[cfg(not(feature = "s2-portable"))]
+    return Err(Error::OperationUnavailable);
+    #[cfg(feature = "s2-portable")]
+    {
+        let dir = directory("gliner25-c11")?.join("v1");
+        validate_local(&dir, false).map_err(|_| Error::ModelCache)?;
+        let manifest = dir.join("pseudocraft-c11.json");
+        validate_local(&manifest, true).map_err(|_| Error::ModelCache)?;
+        let mut contents = Vec::new();
+        fs::File::open(manifest)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Error::ModelMissing
+                } else {
+                    Error::ModelCache
+                }
+            })?
+            .take(32769)
+            .read_to_end(&mut contents)
+            .map_err(|_| Error::ModelCache)?;
+        if contents.len() > 32768 {
+            return Err(Error::ModelCache);
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&contents).map_err(|_| Error::ModelCache)?;
+        if manifest["schema"] != 1
+            || manifest["model"] != "gliner25-c11"
+            || manifest["precision"] != "fp32"
+            || manifest["base_revision"] != "7b005274e82da37dcf1f5fd9d6a2ef413c6a004c"
+            || manifest["parity"]["status"] != "passed"
+        {
+            return Err(Error::ModelCache);
+        }
+        let files = manifest["files"].as_object().ok_or(Error::ModelCache)?;
+        let required = [
+            "tokenizer.json",
+            "boundary_manifest.json",
+            "encoder_fp32.onnx",
+            "boundary_head_L64_fp32.onnx",
+            "boundary_head_L128_fp32.onnx",
+            "boundary_head_L256_fp32.onnx",
+            "routed_gather_fp32.onnx",
+        ];
+        if required.iter().any(|name| !files.contains_key(*name)) {
+            return Err(Error::ModelCache);
+        }
+        for entry in fs::read_dir(&dir).map_err(|_| Error::ModelCache)? {
+            let entry = entry.map_err(|_| Error::ModelCache)?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or(Error::ModelCache)?;
+            if name != "pseudocraft-c11.json" && !files.contains_key(name) {
+                return Err(Error::ModelCache);
+            }
+        }
+        for (name, info) in files {
+            if !(required.contains(&name.as_str())
+                || name
+                    .strip_suffix(".data")
+                    .is_some_and(|onnx| onnx.ends_with(".onnx") && required.contains(&onnx)))
+            {
+                return Err(Error::ModelCache);
+            }
+            let bytes = info["bytes"]
+                .as_u64()
+                .filter(|n| (1..=1_610_612_736).contains(n))
+                .ok_or(Error::ModelCache)?;
+            let expected = info["sha256"]
+                .as_str()
+                .filter(|s| s.len() == 64)
+                .ok_or(Error::ModelCache)?;
+            let path = dir.join(name);
+            if needs_repair(&path, expected, bytes)?
+                || fs::metadata(path).map_err(|_| Error::ModelCache)?.len() != bytes
+            {
+                return Err(Error::ModelCache);
+            }
+        }
+        Ok(dir)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

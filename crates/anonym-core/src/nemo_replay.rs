@@ -130,6 +130,9 @@ pub fn replay(
     Ok(Replay { native, product })
 }
 
+#[cfg(all(feature = "nemo-c11", feature = "identity-diagnostics"))]
+pub mod c11_archive;
+
 #[cfg(test)]
 mod tests {
     use super::*;

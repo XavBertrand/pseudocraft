@@ -71,6 +71,14 @@ impl TxtDraft {
         if self.input.len() > files::MAX_INPUT {
             return Err(StoreError::Integrity.into());
         }
+        #[cfg(feature = "c11-review-evidence")]
+        let basis = {
+            let mut basis = basis;
+            if self.c11_review_evidence.is_some() {
+                basis.record_c11_diagnostic_omission();
+            }
+            basis
+        };
         self.review_snapshot = Some(Arc::new(ReviewSnapshot {
             basis,
             inspection_revision: self.revision_id.clone(),
@@ -145,14 +153,22 @@ fn seal_with_evidence_fallback(
     if let Some(protected) = seal(basis)? {
         return Ok(Some(protected));
     }
-    // Preserve the pre-P1 availability boundary. An evidence ledger is not
-    // necessary to reopen, and must not turn a valid snapshot into an omission.
-    for record_omission in [true, false] {
-        let Some(smaller) = basis.without_large_nemo_evidence(record_omission) else {
-            break;
-        };
-        if let Some(protected) = seal(&smaller)? {
-            return Ok(Some(protected));
+    // Prefer exact product rows used by reopening over diagnostic ledgers.
+    // The exported document must not lose all historical mapping support
+    // because new optional metadata no longer fits the original limits.
+    let mut smallest = None;
+    let fallbacks: [fn(&ReviewBasis) -> Option<ReviewBasis>; 4] = [
+        |b: &ReviewBasis| b.without_large_nemo_evidence(true),
+        ReviewBasis::without_large_functional_nominal_evidence,
+        ReviewBasis::without_large_functional_evidence,
+        ReviewBasis::without_review_evidence_metadata,
+    ];
+    for drop in fallbacks {
+        if let Some(smaller) = drop(smallest.as_ref().unwrap_or(basis)) {
+            if let Some(protected) = seal(&smaller)? {
+                return Ok(Some(protected));
+            }
+            smallest = Some(smaller);
         }
     }
     Ok(None)
@@ -347,7 +363,11 @@ impl Store {
                 std::mem::take(&mut payload.text).into_bytes(),
             )),
             report,
+            #[cfg(feature = "nominal-dictionary")]
+            names: false,
             preview_digest: None,
+            #[cfg(feature = "c11-review-evidence")]
+            c11_review_evidence: None,
             review_snapshot: None,
         };
         Ok((
@@ -382,6 +402,40 @@ mod tests {
         inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
         txt::TxtSession,
     };
+
+    #[test]
+    fn oversized_native_ledger_does_not_displace_functional_product_rows() {
+        struct NoModel;
+        impl InferenceEngine for NoModel {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                Ok(vec![])
+            }
+        }
+        let session = TxtSession::new().unwrap();
+        let report = session
+            .detect(b"Contact: test@example.invalid", &mut NoModel)
+            .unwrap();
+        let basis = ReviewBasis::capture(&report).unwrap();
+        let mut wire = serde_json::to_value(&basis).unwrap();
+        wire["nemo_native_evidence"] =
+            serde_json::json!({"availability":"complete","observations":[]});
+        wire["functional_review_evidence"] = serde_json::json!({
+            "availability":"complete","data":{"product":[],"family_attributions":[]}
+        });
+        let basis: ReviewBasis = serde_json::from_value(wire).unwrap();
+        let protected = seal_with_evidence_fallback(&basis, |candidate| {
+            let value = serde_json::to_value(candidate).unwrap();
+            Ok((value["nemo_native_evidence"]["availability"] == "omitted")
+                .then(|| serde_json::to_vec(&value).unwrap()))
+        })
+        .unwrap()
+        .unwrap();
+        let retained: ReviewBasis = serde_json::from_slice(&protected).unwrap();
+        assert_eq!(
+            retained.persisted_functional_availability(),
+            anonym_core::txt::ReviewEvidenceAvailability::Complete,
+        );
+    }
 
     #[test]
     fn optional_ledger_and_even_omission_marker_never_displace_a_valid_snapshot() {

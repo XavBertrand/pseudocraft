@@ -1,0 +1,1097 @@
+//! From a sealed C11 report to an export plan: the model's person rows are
+//! replaced by dictionary occurrences, every other row keeps its standard
+//! review, and the result is bound to a new seal.
+use super::{
+    super::{
+        ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource,
+        ReviewDecision, ReviewPlan, TxtError, TxtSession, decode,
+        staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
+    },
+    admission::{Status, admit},
+    decisions::{Applied, Decision, KeyId, resolve},
+    occurrences::{Occurrence, find},
+    roles::{Role, roles},
+    standard_policy::{self, Policy, ValueKind, ValueSlot},
+    tokens, variants,
+};
+use crate::txt::{rules, surface::name_hyphen};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Everything besides the report that shapes the output.
+#[derive(Clone, Serialize)]
+pub(in crate::txt) struct NominalStaging {
+    /// Each replaced occurrence with its `(part, key)` pairs.
+    pub slots: Vec<(ByteSpan, Vec<(ByteSpan, String)>)>,
+    pub roles: BTreeMap<String, Role>,
+    pub attached: BTreeMap<String, String>,
+    /// Keys that must not remain anywhere in the output.
+    pub residual: BTreeMap<String, Status>,
+    pub decisions: Vec<Decision>,
+    /// Replaced informations which are not names, one key per value.
+    pub values: Vec<ValueSlot>,
+    /// Source ranges left to a question, which may repeat a replaced value.
+    pub asked: Vec<ByteSpan>,
+}
+
+pub(in crate::txt) fn staging_seal(
+    report: &DetectionReport,
+    plan: &NominalStaging,
+) -> Result<[u8; 32], TxtError> {
+    let mut sha = Sha256::new();
+    sha.update(export_state_seal(report)?);
+    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::Integrity)?;
+    Ok(sha.finalize().into())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CandidateReason {
+    /// A capitalized word outside every list, seen by neither model nor rule.
+    Unlisted,
+    ModelPersonNotAdmitted,
+    /// One edit away from another key, not attached to it.
+    NearVariant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct Candidate {
+    pub span: ByteSpan,
+    pub reason: CandidateReason,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlanKey {
+    pub key: String,
+    /// Its most frequent written form, for local display only.
+    pub original: String,
+    /// `given`, `surname` or `ambivalent`: the reservoir it draws from.
+    pub role: &'static str,
+    /// "Is this a person's name here?" must be answered before export.
+    pub question: bool,
+    pub occurrences: Vec<ByteSpan>,
+    /// Which kinds of seed proposed the key.
+    pub origins: Vec<&'static str>,
+    pub common_word: bool,
+    pub listed_given_name: bool,
+    /// The key whose pseudonym this spelling shares.
+    pub attached_to: Option<KeyId>,
+    pub attached_automatically: bool,
+}
+
+/// The inspected plan. It holds document text: never log or persist it.
+#[derive(Clone)]
+pub struct NominalPlan {
+    pub revision: [u8; 32],
+    pub keys: Vec<PlanKey>,
+    pub candidates: Vec<Candidate>,
+    /// `(variant, base)` pairs the user may attach.
+    pub near_variants: Vec<(KeyId, KeyId)>,
+    /// Occurrences replaced without any question.
+    pub automatic: Vec<ByteSpan>,
+    /// Occurrences waiting for an answer.
+    pub pending: Vec<ByteSpan>,
+    /// The non-nominal report and the review it still requires.
+    pub standard: DetectionReport,
+    pub review: ReviewPlan,
+    /// Model-only rows cut around a name; `standard` holds their remainders.
+    pub split: Vec<ByteSpan>,
+    /// Model-proposed keys refused by the lists.
+    pub filtered: usize,
+}
+
+struct Computed {
+    policy: Policy,
+    originals: BTreeMap<String, String>,
+    attached: BTreeMap<String, String>,
+    automatic_attachments: BTreeSet<String>,
+    near: Vec<(String, String)>,
+    origins: BTreeMap<String, BTreeSet<&'static str>>,
+    statuses: BTreeMap<String, Status>,
+    occurrences: Vec<Occurrence>,
+    roles: BTreeMap<String, Role>,
+    standard: DetectionReport,
+    split: Vec<ByteSpan>,
+    candidates: Vec<Candidate>,
+    filtered: usize,
+}
+
+/// Whether the line holding `at` is running text rather than a heading.
+fn lowercase_line(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    text[start..end]
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_lowercase()).count() > 1)
+        .count()
+        >= 2
+}
+
+fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Ranges found by rules that do not depend on the model.
+fn independent_spans(text: &str, standard: &DetectionReport) -> Result<Vec<ByteSpan>, TxtError> {
+    let iban = rules::iban_amount_boundaries(text)?;
+    let (verified, suspicious) = rules::account_identifiers(text, &iban);
+    Ok(rules::detections_observed(text, None)
+        .iter()
+        .chain(&verified)
+        .chain(&suspicious)
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .filter(|d| d.source == DetectionSource::Rule),
+        )
+        .filter(|d| d.category != Category::Person)
+        .map(|d| d.span)
+        .collect())
+}
+
+/// Digits, an address sign or a domain make an identifier, never split.
+fn identifier_shaped(surface: &str) -> bool {
+    let domain = || {
+        !surface.contains(char::is_whitespace)
+            && surface.split('.').collect::<Vec<_>>().windows(2).any(|w| {
+                w[0].ends_with(char::is_alphanumeric) && w[1].starts_with(char::is_lowercase)
+            })
+    };
+    surface.chars().any(|c| c.is_numeric() || c == '@')
+        || surface.contains("://")
+        || surface.starts_with("www.")
+        || domain()
+}
+
+/// What is left of a split row around the names, as neutral rows.
+fn remainder(text: &str, row: &Detection, occurrences: &[Occurrence]) -> Vec<Detection> {
+    let mut gaps = Vec::new();
+    let mut at = row.span.start;
+    for occurrence in occurrences.iter().filter(|o| overlaps(o.span, row.span)) {
+        gaps.push((at, occurrence.span.start));
+        at = occurrence.span.end;
+    }
+    gaps.push((at, row.span.end));
+    gaps.into_iter()
+        .filter(|(start, end)| start < end)
+        .filter_map(|(start, end)| {
+            let gap = &text[start..end];
+            let kept = gap.trim();
+            if !kept.chars().any(char::is_alphanumeric) {
+                return None;
+            }
+            let start = start + gap.len() - gap.trim_start().len();
+            Some(Detection {
+                span: ByteSpan {
+                    start,
+                    end: start + kept.len(),
+                },
+                category: Category::SensitiveData,
+                confidence: row.confidence,
+                source: row.source,
+                identity: None,
+            })
+        })
+        .collect()
+}
+
+/// Written words of `span` that could name someone.
+fn name_words(text: &str, words: &[ByteSpan], span: ByteSpan) -> Vec<ByteSpan> {
+    let from = words.partition_point(|w| w.end <= span.start);
+    words[from..]
+        .iter()
+        .take_while(|w| w.start < span.end)
+        .copied()
+        .filter(|&w| {
+            !super::lexicon::is_particle(&tokens::key(&text[w.start..w.end]))
+                && tokens::title_end(text, w).is_none()
+        })
+        .collect()
+}
+
+fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
+    let parts = occurrences
+        .iter()
+        .flat_map(|o| &o.parts)
+        .filter(|p| overlaps(p.span, word));
+    parts.map(|p| p.span.end - p.span.start).sum::<usize>() > 0
+}
+
+/// Lists the dates the model saw which stay in clear: those a temporal
+/// certificate covers, and the incomplete ones the profile preserves.
+fn list_dates_left_in_clear(
+    report: &DetectionReport,
+    standard: &DetectionReport,
+    policy: &mut standard_policy::Policy,
+) {
+    use super::clear::ClearReason;
+    use crate::txt::NemoDisposition;
+    for row in report.nemo_product_observations() {
+        let span = ByteSpan {
+            start: row.raw.start,
+            end: row.raw.end,
+        };
+        let born = row.raw.label == "date_of_birth";
+        if born
+            && let Some(listed) = policy
+                .kept
+                .iter_mut()
+                .find(|k| k.0 == span && k.1 == ClearReason::Temporal)
+        {
+            listed.1 = ClearReason::ModelBirthLabel;
+        }
+        let dated = born
+            || matches!(
+                row.raw.label.as_str(),
+                "sensitive_date"
+                    | "document_date"
+                    | "expiration_date"
+                    | "transaction_date"
+                    | "date"
+                    | "date_time"
+                    | "time"
+            );
+        let left = row.disposition == NemoDisposition::PreservedHybridTemporal
+            || dated && row.disposition == NemoDisposition::PreservedByProfile;
+        let listed = policy
+            .slots
+            .iter()
+            .map(|s| s.span)
+            .chain(policy.uncertified.iter().copied())
+            .chain(policy.kept.iter().map(|k| k.0))
+            .any(|other| overlaps(other, span))
+            || standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .any(|d| overlaps(d.span, span));
+        if left && !listed {
+            let reason = if born {
+                ClearReason::ModelBirthLabel
+            } else {
+                ClearReason::Temporal
+            };
+            policy.kept.push((span, reason));
+        }
+    }
+}
+
+/// Replaces every writing of what the user no longer wants in clear: a date
+/// which can be read becomes another date, the rest a neutral mask.
+fn replace_kept(
+    text: &str,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+    requested: &[ByteSpan],
+) {
+    for &span in requested {
+        let Some(written) = policy
+            .kept
+            .iter()
+            .find(|k| k.0 == span && k.1 != super::clear::ClearReason::UserKept)
+            .map(|k| &text[k.0.start..k.0.end])
+        else {
+            policy.unmatched = true;
+            continue;
+        };
+        if let Some(date) = standard_policy::day_written(written) {
+            for span in standard_policy::writings(text, date) {
+                let taken = standard
+                    .entities
+                    .iter()
+                    .chain(&standard.identifier_reviews)
+                    .map(|d| d.span)
+                    .chain(policy.slots.iter().map(|v| v.span))
+                    .chain(
+                        policy
+                            .kept
+                            .iter()
+                            .filter(|k| k.1 == super::clear::ClearReason::UserKept)
+                            .map(|k| k.0),
+                    )
+                    .any(|other| overlaps(other, span));
+                if !taken {
+                    policy.kept.retain(|k| !overlaps(k.0, span));
+                    policy.uncertified.push(span);
+                    policy.slots.push(ValueSlot {
+                        span,
+                        kind: ValueKind::Date,
+                        key: date.to_string(),
+                    });
+                }
+            }
+            policy.slots.sort_by_key(|s| s.span);
+            continue;
+        }
+        // Every writing of it, listed or not, outside what is already decided.
+        let chosen: Vec<ByteSpan> = text
+            .match_indices(written)
+            .map(|(start, found)| ByteSpan {
+                start,
+                end: start + found.len(),
+            })
+            .filter(|s| {
+                let glued = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                !glued(text[..s.start].chars().next_back())
+                    && !glued(text[s.end..].chars().next())
+                    && !standard
+                        .entities
+                        .iter()
+                        .chain(&standard.identifier_reviews)
+                        .map(|d| d.span)
+                        .chain(policy.slots.iter().map(|v| v.span))
+                        .any(|other| overlaps(other, *s))
+            })
+            .collect();
+        policy
+            .kept
+            .retain(|k| !chosen.iter().any(|&s| overlaps(s, k.0)));
+        for span in chosen {
+            policy.uncertified.push(span);
+            policy.masked.push(span);
+            standard.entities.push(Detection {
+                span,
+                category: Category::SensitiveData,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Nemo,
+                identity: None,
+            });
+        }
+    }
+    standard.entities.sort_by_key(Detection::span);
+}
+
+fn compute(
+    input: &[u8],
+    report: &DetectionReport,
+    applied: &Applied,
+) -> Result<Computed, TxtError> {
+    let (text, _) = decode(input)?;
+    let evidence = report.c11_functional_nominal();
+    if !evidence.is_available() {
+        return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
+    }
+    let mut admission = admit(text, evidence, &applied.added)?;
+    admission.keys.retain(|k, _| !applied.rejected.contains(k));
+    for (k, status) in &mut admission.keys {
+        if *status == Status::Ask && applied.accepted.contains(k) {
+            *status = Status::AutoHomograph;
+        }
+    }
+
+    // A range only the model proposed is no identifier: a name found in it
+    // gets its dictionary pseudonym and the rest keeps a neutral mask.
+    let mut standard = standard_unprepared(report);
+    let independent = independent_spans(text, &standard)?;
+    let splittable = |d: &Detection| {
+        d.source == DetectionSource::Nemo
+            && !identifier_shaped(&text[d.span.start..d.span.end])
+            && !independent.iter().any(|&s| overlaps(s, d.span))
+    };
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
+    let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    let occurrences = find(text, &admission.keys, &protected)?;
+    let split: BTreeSet<ByteSpan> = rows()
+        .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
+        .map(|d| d.span)
+        .collect();
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        *list = list
+            .iter()
+            .flat_map(|d| {
+                if split.contains(&d.span) {
+                    remainder(text, d, &occurrences)
+                } else {
+                    vec![d.clone()]
+                }
+            })
+            .collect();
+        list.sort_by_key(Detection::span);
+        list.dedup_by_key(|d| d.span);
+    }
+    standard
+        .identity_claims
+        .retain(|span, _| !split.contains(span));
+
+    let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
+    let mut policy = standard_policy::apply(
+        text,
+        &mut standard,
+        &independent,
+        &occurrences,
+        &split_rows,
+        &applied.values,
+    );
+    // What a temporal certificate leaves in clear is listed too.
+    list_dates_left_in_clear(report, &standard, &mut policy);
+    replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
+    if policy.unmatched {
+        return Err(TxtError::InvalidSpan);
+    }
+
+    let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
+    for part in occurrences.iter().flat_map(|o| &o.parts) {
+        written.entry(part.key.clone()).or_default().push(part.span);
+    }
+    let roles = roles(text, &admission, &written);
+    let originals = written
+        .iter()
+        .filter_map(|(key, spans)| {
+            let mut forms = BTreeMap::<&str, usize>::new();
+            for span in spans {
+                *forms.entry(&text[span.start..span.end]).or_default() += 1;
+            }
+            // The smallest of the most frequent forms, for a stable display.
+            let best = forms
+                .iter()
+                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
+            best.map(|(form, _)| (key.clone(), (*form).to_owned()))
+        })
+        .collect();
+
+    let counts: BTreeMap<String, usize> = written
+        .iter()
+        .filter(|(k, _)| admission.keys.get(*k) != Some(&Status::Ask))
+        .map(|(k, spans)| (k.clone(), spans.len()))
+        .collect();
+    let families = variants::families(&counts);
+    let mut attached = families.automatic;
+    attached.retain(|variant, _| !applied.detached.contains(variant));
+    let mut automatic_attachments: BTreeSet<String> = attached.keys().cloned().collect();
+    for (variant, base) in &applied.attached {
+        let root = attached.get(base).unwrap_or(base).clone();
+        if root == *variant {
+            return Err(TxtError::InvalidSpan);
+        }
+        for other in attached.values_mut() {
+            if other == variant {
+                other.clone_from(&root);
+            }
+        }
+        attached.insert(variant.clone(), root);
+        automatic_attachments.remove(variant);
+    }
+    let near: Vec<_> = families
+        .near
+        .into_iter()
+        .filter(|(variant, base)| attached.get(variant) != Some(base))
+        .collect();
+
+    // Nothing the model called a person disappears without a trace.
+    let words = tokens::words(text);
+    let mut candidates = BTreeMap::new();
+    let decided: Vec<ByteSpan> = policy
+        .slots
+        .iter()
+        .map(|s| s.span)
+        .chain(policy.kept.iter().map(|k| k.0))
+        .collect();
+    let outside = |word: ByteSpan| {
+        !replaced(&occurrences, word)
+            && !protected.iter().any(|&p| overlaps(p, word))
+            && !decided.iter().any(|&d| overlaps(d, word))
+    };
+    // An unknown proper name is shown, never missed in silence: it may be an
+    // organization or a place written without any announcing word.
+    for &word in &words {
+        let surface = &text[word.start..word.end];
+        let key = tokens::key(surface);
+        if tokens::upper_initial(surface)
+            && surface.chars().count() > 1
+            && surface.chars().any(char::is_alphabetic)
+            && !super::lexicon::is_common_word(&key)
+            && !super::lexicon::is_function_word(&key)
+            && !super::lexicon::is_civil_title(&key)
+            && !super::lexicon::is_legal_stopword(&key)
+            && super::lexicon::female_share(&key).is_none()
+            && !super::clear::is_general(&key)
+            && !admission.keys.contains_key(&key)
+            && outside(word)
+        {
+            candidates.insert(word, CandidateReason::Unlisted);
+        }
+    }
+    // A word in capitals inside a lowercase sentence may name something,
+    // common word or not.
+    for &word in &words {
+        let surface = &text[word.start..word.end];
+        let key = tokens::key(surface);
+        if surface.chars().filter(|c| c.is_alphabetic()).count() > 1
+            && !surface.chars().any(char::is_lowercase)
+            && !super::admission::sentence_initial(text, word.start)
+            && lowercase_line(text, word.start)
+            && !super::lexicon::is_function_word(&key)
+            && !super::lexicon::is_civil_title(&key)
+            && !super::lexicon::is_legal_stopword(&key)
+            && super::lexicon::female_share(&key).is_none()
+            && !super::clear::is_general(&key)
+            && !admission.keys.contains_key(&key)
+            && outside(word)
+        {
+            candidates.insert(word, CandidateReason::Unlisted);
+        }
+    }
+    for &span in &policy.unwritten {
+        if outside(span) {
+            candidates.insert(span, CandidateReason::Unlisted);
+        }
+    }
+    for &span in &admission.candidates {
+        if outside(span) {
+            candidates.insert(span, CandidateReason::Unlisted);
+        }
+    }
+    for person in report
+        .entities
+        .iter()
+        .chain(&report.identifier_reviews)
+        .filter(|d| d.category == Category::Person)
+    {
+        for word in name_words(text, &words, person.span) {
+            if outside(word) {
+                candidates.insert(word, CandidateReason::ModelPersonNotAdmitted);
+            }
+        }
+    }
+    for (variant, _) in &near {
+        if let Some(&span) = written.get(variant).and_then(|spans| spans.first()) {
+            candidates.insert(span, CandidateReason::NearVariant);
+        }
+    }
+    let mut origins = BTreeMap::<String, BTreeSet<&'static str>>::new();
+    for seed in &admission.seeds {
+        for &word in &seed.words {
+            for span in std::iter::once(word).chain(tokens::parts(text, word)) {
+                origins
+                    .entry(tokens::key(&text[span.start..span.end]))
+                    .or_default()
+                    .insert(seed.source.name());
+            }
+        }
+    }
+    Ok(Computed {
+        originals,
+        attached,
+        automatic_attachments,
+        near,
+        origins,
+        statuses: admission.keys,
+        occurrences,
+        roles,
+        standard,
+        policy,
+        split: split.into_iter().collect(),
+        candidates: candidates
+            .into_iter()
+            .map(|(span, reason)| Candidate { span, reason })
+            .collect(),
+        filtered: admission.filtered.len(),
+    })
+}
+
+impl Computed {
+    fn pending(&self, occurrence: &Occurrence) -> bool {
+        !occurrence.proven_compound
+            && occurrence
+                .parts
+                .iter()
+                .any(|p| self.statuses.get(&p.key) == Some(&Status::Ask))
+    }
+
+    fn id(&self, key: &str) -> Option<KeyId> {
+        self.statuses
+            .keys()
+            .filter(|k| !k.chars().any(name_hyphen))
+            .position(|k| k == key)
+            .map(KeyId)
+    }
+
+    fn near_ids(&self) -> Vec<(KeyId, KeyId)> {
+        self.near
+            .iter()
+            .filter_map(|(v, b)| Some((self.id(v)?, self.id(b)?)))
+            .collect()
+    }
+
+    fn keys(&self) -> Vec<PlanKey> {
+        self.statuses
+            .keys()
+            .filter(|k| !k.chars().any(name_hyphen))
+            .map(|k| {
+                let holds = |o: &&Occurrence| o.parts.iter().any(|p| p.key == *k);
+                PlanKey {
+                    key: k.clone(),
+                    original: self.originals.get(k).cloned().unwrap_or_else(|| k.clone()),
+                    role: match self.roles.get(k) {
+                        Some(Role::Given(_)) => "given",
+                        Some(Role::Surname | Role::Bound(_)) => "surname",
+                        Some(Role::Ambivalent(_)) | None => "ambivalent",
+                    },
+                    question: self.statuses[k] == Status::Ask
+                        && self
+                            .occurrences
+                            .iter()
+                            .filter(holds)
+                            .any(|o| !o.proven_compound),
+                    occurrences: self
+                        .occurrences
+                        .iter()
+                        .filter(holds)
+                        .map(|o| o.span)
+                        .collect(),
+                    origins: self.origins.get(k).into_iter().flatten().copied().collect(),
+                    common_word: super::lexicon::is_common_word(k),
+                    listed_given_name: super::lexicon::female_share(k).is_some(),
+                    attached_to: self.attached.get(k).and_then(|root| self.id(root)),
+                    attached_automatically: self.automatic_attachments.contains(k),
+                }
+            })
+            .collect()
+    }
+
+    fn staging(&self, decisions: &[Decision]) -> NominalStaging {
+        NominalStaging {
+            slots: self
+                .occurrences
+                .iter()
+                .map(|o| {
+                    let parts = o.parts.iter().map(|p| (p.span, p.key.clone())).collect();
+                    (o.span, parts)
+                })
+                .collect(),
+            roles: self.roles.clone(),
+            attached: self.attached.clone(),
+            residual: self.statuses.clone(),
+            decisions: decisions.to_vec(),
+            values: self.policy.slots.clone(),
+            asked: self
+                .standard
+                .identifier_reviews
+                .iter()
+                .map(Detection::span)
+                .chain(self.policy.unwritten.iter().copied())
+                .collect(),
+        }
+    }
+
+    fn revision(&self, report: &DetectionReport) -> Result<[u8; 32], TxtError> {
+        staging_seal(report, &self.staging(&[]))
+    }
+}
+
+/// What the user decides about names, without the standard review.
+#[derive(Clone)]
+pub struct NamePlan {
+    pub revision: [u8; 32],
+    pub keys: Vec<PlanKey>,
+    pub candidates: Vec<Candidate>,
+    pub near_variants: Vec<(KeyId, KeyId)>,
+    /// Occurrences replaced without any question.
+    pub automatic: Vec<ByteSpan>,
+    /// Occurrences blocked until a name question is answered.
+    pub pending: Vec<ByteSpan>,
+    /// Replaced informations which are not names.
+    pub values: Vec<ValueSlot>,
+    /// Model rows left in clear without a question, with the reason.
+    pub kept_clear: Vec<(ByteSpan, super::clear::ClearReason)>,
+    /// Occurrences the user had replaced by a neutral mask.
+    pub masked: Vec<ByteSpan>,
+    /// Distinct non-name values asked by this policy.
+    pub value_questions: usize,
+}
+
+/// Only an untouched C11 inspection may be planned.
+fn check_sealed(report: &DetectionReport) -> Result<(), TxtError> {
+    let seal = export_state_seal(report)?;
+    if !matches!(report.lexical_staging, Some(ExportStaging::Unprepared(state)) if state == seal) {
+        return Err(TxtError::StaleReport);
+    }
+    Ok(())
+}
+
+/// The same, for the session which made it.
+fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError> {
+    session.check_inspection(report)?;
+    check_sealed(report)
+}
+
+/// The name plan alone, under `decisions`. It approves nothing, and export
+/// re-checks the session. `KeyId`s in decisions always refer to the plan
+/// without decisions; `revision` is that plan's too.
+pub fn inspect_names(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<NamePlan, TxtError> {
+    check_sealed(report)?;
+    let computed = decided(input, report, decisions)?.0;
+    let spans = |pending: bool| {
+        computed
+            .occurrences
+            .iter()
+            .filter(|o| computed.pending(o) == pending)
+            .map(|o| o.span)
+            .collect()
+    };
+    Ok(NamePlan {
+        revision: compute(input, report, &Applied::default())?.revision(report)?,
+        keys: computed.keys(),
+        candidates: computed.candidates.clone(),
+        near_variants: computed.near_ids(),
+        automatic: spans(false),
+        pending: spans(true),
+        values: computed.policy.slots.clone(),
+        kept_clear: computed.policy.kept.clone(),
+        masked: computed.policy.masked.clone(),
+        value_questions: computed.policy.questions,
+    })
+}
+
+/// The standard review of the inspection with no name plan: what a bench
+/// compares protections against.
+#[cfg(feature = "identity-diagnostics")]
+pub fn reference_review(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+    check(session, report)?;
+    let mut standard = standard_unprepared(report);
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok((standard, review))
+}
+
+/// The non-name review as it stands under the name `decisions`: rows are cut
+/// around the accepted names, so the list to answer depends on them.
+pub fn inspect_standard_review(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+    check(session, report)?;
+    let mut standard = decided(input, report, decisions)?.0.standard;
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok((standard, review))
+}
+
+/// The base pseudonym each name key would get now, for a preview. Nothing is
+/// bound in the session.
+pub fn preview_pseudonyms(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<BTreeMap<String, String>, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let plan = decided(input, report, decisions)?.0.staging(decisions);
+    session.nominal_preview(text, &plan)
+}
+
+/// The pseudonym each replaced value would get now, for a preview.
+pub fn preview_values(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let plan = decided(input, report, decisions)?.0.staging(decisions);
+    session.value_preview(text, &plan)
+}
+
+/// The plan under `decisions`, refused when they belong to another plan.
+fn decided(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<(Computed, Applied), TxtError> {
+    let (text, _) = decode(input)?;
+    let base = compute(input, report, &Applied::default())?;
+    let keys = base.keys();
+    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+    let applied = resolve(decisions, base.revision(report)?, &names)?;
+    for &span in &applied.added {
+        span.slice(text)?;
+    }
+    Ok((compute(input, report, &applied)?, applied))
+}
+
+/// Displays the plan and its obligations; nothing is approved.
+pub fn inspect(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+) -> Result<NominalPlan, TxtError> {
+    check(session, report)?;
+    let computed = compute(input, report, &Applied::default())?;
+    let keys = computed.keys();
+    let spans = |pending: bool| {
+        computed
+            .occurrences
+            .iter()
+            .filter(|o| computed.pending(o) == pending)
+            .map(|o| o.span)
+            .collect()
+    };
+    let mut standard = computed.standard.clone();
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok(NominalPlan {
+        revision: computed.revision(report)?,
+        keys,
+        candidates: computed.candidates.clone(),
+        near_variants: computed.near_ids(),
+        automatic: spans(false),
+        pending: spans(true),
+        standard,
+        review,
+        split: computed.split.clone(),
+        filtered: computed.filtered,
+    })
+}
+
+/// Recomputes the plan from the sealed report with `decisions`, applies the
+/// standard decisions `other` and every existing guard, and seals the result
+/// for `TxtSession::rewrite`.
+pub fn prepare_export(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+    other: &[ReviewDecision],
+) -> Result<DetectionReport, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let (computed, _) = decided(input, report, decisions)?;
+    if computed.occurrences.iter().any(|o| computed.pending(o)) {
+        return Err(TxtError::ReviewRequired);
+    }
+    let slot = |span| Detection {
+        span,
+        category: Category::Person,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    };
+    let mut staged = computed.standard.clone();
+    let mut source = staged.clone();
+    let normal_plan = session.prepare_review(input, &mut staged)?;
+    let replaced: Vec<Detection> = computed
+        .occurrences
+        .iter()
+        .map(|o| slot(o.span))
+        .chain(computed.policy.slots.iter().map(|s| Detection {
+            category: s.kind.category(),
+            ..slot(s.span)
+        }))
+        .collect();
+    for row in &replaced {
+        if staged
+            .entities
+            .iter()
+            .chain(&staged.identifier_reviews)
+            .any(|r| overlaps(r.span, row.span))
+        {
+            return Err(TxtError::UnmaskedCritical);
+        }
+        source.entities.push(row.clone());
+    }
+    staged.entities.extend(replaced);
+    staged.entities.sort_by_key(Detection::span);
+    source.entities.sort_by_key(Detection::span);
+    staged.resolve_export_review(input, &normal_plan, other, &source)?;
+    // A temporal certificate is not an export-guard exemption.
+    for proof in report
+        .nemo_product_observations()
+        .iter()
+        .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
+    {
+        let span = ByteSpan {
+            start: proof.raw.start,
+            end: proof.raw.end,
+        };
+        // The certificate only covers dates left in clear: a birth date is
+        // replaced whatever it says.
+        if computed
+            .policy
+            .slots
+            .iter()
+            .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
+            || computed
+                .policy
+                .uncertified
+                .iter()
+                .any(|&s| overlaps(s, span))
+        {
+            continue;
+        }
+        if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
+            || staged.entities.iter().any(|d| overlaps(span, d.span))
+        {
+            return Err(TxtError::UnmaskedCritical);
+        }
+    }
+    let plan = computed.staging(decisions);
+    let state = staging_seal(&staged, &plan)?;
+    staged.lexical_staging = Some(ExportStaging::Nominal {
+        plan: std::sync::Arc::new(plan),
+        state,
+    });
+    Ok(staged)
+}
+
+#[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]
+mod tests {
+    use super::*;
+    use crate::nemo_replay::c11_archive::replay_c11_hybrid_before_s2;
+
+    const TEXT: &str = "M. Xyzor Qorvex signe. Xyzor paie.";
+
+    fn prepared() -> (TxtSession, DetectionReport) {
+        prepared_for(TEXT)
+    }
+
+    fn prepared_for(text: &str) -> (TxtSession, DetectionReport) {
+        let archive = serde_json::to_vec(&serde_json::json!({
+            "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+            "source_sha256": format!("{:x}", Sha256::digest(text)),
+            "complete": true, "window_count": 1, "decoded_unique_rows": 0, "rows": [],
+        }))
+        .unwrap();
+        let session = TxtSession::with_seed([7; 32]);
+        let report = replay_c11_hybrid_before_s2(text.as_bytes(), &archive, &session, &[]).unwrap();
+        let report = prepare_export(&session, text.as_bytes(), &report, &[], &[]).unwrap();
+        (session, report)
+    }
+
+    /// The particle stays, the surname after it reads with it, and the
+    /// original comes back exactly.
+    #[test]
+    fn a_surname_bound_to_a_particle_is_replaced_by_one_which_reads_with_it() {
+        const LE: &[&str] = &[
+            "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux",
+            "Brun", "Bras", "Du", "Henaff", "Lay", "Quéré",
+        ];
+        for text in [
+            "Mme Le Xzarvec signe. Mme Le Xzarvec conteste. Le juge statue.\n",
+            "Mme LE XZARVEC signe. Mme Le Xzarvec conteste. Le juge statue.\n",
+            // Not bound: the article stays an article, the plain reservoir serves.
+            "Mme Xzarvec signe. Le juge statue. M. le Xzarvec répond.\n",
+        ] {
+            let (mut session, report) = prepared_for(text);
+            let result = session.rewrite(text.as_bytes(), report).unwrap();
+            let output = String::from_utf8(result.bytes.clone()).unwrap();
+            assert!(!output.to_lowercase().contains("xzarvec"), "{text}");
+            assert!(output.contains("Le juge statue."), "{text}");
+            let bound = text.matches("Le Xzarvec").count() + text.matches("LE XZARVEC").count()
+                > text.matches("Xzarvec").count() / 2;
+            let after: Vec<&str> = output
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|pair| {
+                    pair[0].eq_ignore_ascii_case("le") && pair[0] != "le" && pair[1] != "juge"
+                })
+                .map(|pair| pair[1].trim_end_matches(['.', ',']))
+                .collect();
+            if bound {
+                assert!(!after.is_empty(), "{text}");
+                for word in &after {
+                    assert!(
+                        LE.iter().any(|n| n.eq_ignore_ascii_case(word)),
+                        "{text}: {word}"
+                    );
+                }
+            }
+            assert_eq!(result.restore(&output).plain_text, text, "{text}");
+        }
+    }
+
+    fn plan(report: &DetectionReport) -> NominalStaging {
+        let Some(ExportStaging::Nominal { plan, .. }) = &report.lexical_staging else {
+            panic!("a prepared nominal report")
+        };
+        plan.as_ref().clone()
+    }
+
+    #[test]
+    fn a_plan_changed_after_its_seal_blocks_the_export() {
+        type Change = fn(&mut NominalStaging);
+        let changes: [Change; 4] = [
+            |plan| drop(plan.slots.pop()),
+            |plan| drop(plan.residual.pop_first()),
+            |plan| {
+                // Whatever the role was, the altered plan holds another one.
+                plan.roles.values_mut().for_each(|r| {
+                    *r = if *r == Role::Surname {
+                        Role::Given(crate::txt::nominal_dictionary::Gender::Feminine)
+                    } else {
+                        Role::Surname
+                    }
+                })
+            },
+            |plan| {
+                plan.attached.insert("xyzor".into(), "qorvex".into());
+            },
+        ];
+        for change in changes {
+            let (mut session, mut report) = prepared();
+            let mut altered = plan(&report);
+            change(&mut altered);
+            let Some(ExportStaging::Nominal { plan, .. }) = &mut report.lexical_staging else {
+                unreachable!()
+            };
+            *plan = std::sync::Arc::new(altered);
+            assert_eq!(
+                session.rewrite(TEXT.as_bytes(), report).map(|_| ()),
+                Err(TxtError::UnmaskedSensitive)
+            );
+        }
+    }
+
+    /// Even a correctly sealed plan that forgot one occurrence is refused.
+    #[test]
+    fn a_name_left_in_clear_blocks_the_export() {
+        let (mut session, mut report) = prepared();
+        let mut altered = plan(&report);
+        let (span, _) = altered.slots.pop().unwrap();
+        report.entities.retain(|d| d.span != span);
+        report.export_guard.retain(|&s| s != span);
+        report.lexical_staging = None;
+        let state = staging_seal(&report, &altered).unwrap();
+        report.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(altered),
+            state,
+        });
+        let error = session
+            .rewrite(TEXT.as_bytes(), report)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error, TxtError::NameResidual);
+        assert_eq!(error.code(), "name_residual");
+    }
+
+    /// The word scan of the output catches what a blind finder lets through.
+    #[test]
+    fn the_second_control_blocks_a_residual_the_finder_misses() {
+        let (mut session, mut report) = prepared();
+        let mut altered = plan(&report);
+        let (span, _) = altered.slots.pop().unwrap();
+        report.entities.retain(|d| d.span != span);
+        report.export_guard.retain(|&s| s != span);
+        report.lexical_staging = None;
+        let state = staging_seal(&report, &altered).unwrap();
+        report.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(altered),
+            state,
+        });
+        crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(true);
+        let result = session.rewrite(TEXT.as_bytes(), report).map(|_| ());
+        crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(false);
+        assert_eq!(result, Err(TxtError::NameResidual));
+    }
+}

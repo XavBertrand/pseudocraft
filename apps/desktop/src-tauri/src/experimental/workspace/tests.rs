@@ -1297,6 +1297,7 @@ fn historical_markdown_round_trip(recategorize: bool) {
         merged: edits.merged,
         canonical_labels: edits.canonical_labels,
         unassigned: vec![],
+        ..ReviewEdits::default()
     };
     let unchanged = workspace
         .approve(&reopened_case.selection, &reopened.token, edits.clone())
@@ -1967,4 +1968,847 @@ fn advisory_snapshot_does_not_add_a_span_then_explicit_manual_add_restores() {
         )
         .unwrap();
     assert_eq!(restored.plain_text, original);
+}
+
+/// Seed the real DPAPI store on a disposable Windows runner. The desktop
+/// subsequently reads it via production IPC; there is no fixture IPC command.
+#[cfg(windows)]
+#[test]
+#[ignore = "only the hosted WebView2 regression runner may seed its temporary profile"]
+fn seed_native_historical_restore_probe() {
+    use anonym_service::{OcrReviewedPage, document::OcrReviewSource};
+    let hosted = |key| std::env::var(key).unwrap_or_default();
+    assert_eq!(hosted("GITHUB_ACTIONS"), "true");
+    assert_eq!(hosted("RUNNER_ENVIRONMENT"), "github-hosted");
+    let temp = PathBuf::from(hosted("RUNNER_TEMP")).canonicalize().unwrap();
+    let root = temp.join("pc57-restore-witness").canonicalize().unwrap();
+    assert_eq!(root.parent(), Some(temp.as_path()));
+    let db_root = dirs::data_local_dir().unwrap().join("PseudoCraft");
+    assert!(!db_root.exists(), "the hosted profile must be fresh");
+    let scenario = hosted("PC57_RESTORE_SCENARIO");
+    assert!(matches!(scenario.as_str(), "minimal" | "extended"));
+    let extended = scenario == "extended";
+    let original =
+        "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
+    let source = if extended {
+        let pdf = root.join("synthetic-webview.pdf");
+        fs::write(
+            &pdf,
+            include_bytes!(
+                "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf"
+            ),
+        )
+        .unwrap();
+        pdf
+    } else {
+        let txt = root.join("synthetic-witness.txt");
+        fs::write(&txt, original.as_bytes()).unwrap();
+        txt
+    };
+    let spans: Vec<_> = original
+        .match_indices("gabarit")
+        .map(|(start, word)| ByteSpan {
+            start,
+            end: start + word.len(),
+        })
+        .collect();
+    let edits = |alias: &str, generation| ReviewEdits {
+        added: spans
+            .iter()
+            .map(|span| ManualSpan {
+                start: span.start,
+                end: span.end,
+                category: Category::Person,
+                separate: false,
+            })
+            .collect(),
+        mapping: spans
+            .iter()
+            .map(|&span| MappingEdit {
+                span,
+                target: MappingTarget::Replacement {
+                    anchor: spans[0],
+                    generation,
+                    alias: Some(alias.into()),
+                },
+            })
+            .collect(),
+        ..ReviewEdits::default()
+    };
+    let mut workspace = Workspace::default();
+    workspace.initialize(false).unwrap();
+    let case = workspace.create("PC57 témoin restauration").unwrap();
+    let inspection = workspace.import_revision(&case.selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = if extended {
+        inspection
+            .inspect_ocr(
+                OcrReviewSource::from_test_fixture(&source).unwrap(),
+                vec![OcrReviewedPage::Transcribed(original.into())],
+                &mut Fixture,
+            )
+            .unwrap()
+    } else {
+        inspection.inspect_txt(&source, &mut Fixture).unwrap()
+    };
+    let mut review = workspace.begin(&case.selection, revision, draft).unwrap();
+    let mut selection = case.selection.clone();
+    let mut exports = Vec::new();
+    for (index, base) in ["Luc Valdepin", "Emma Brumeflor"].into_iter().enumerate() {
+        let approved = workspace
+            .approve(&selection, &review.token, edits(base, index as u32 + 1))
+            .unwrap();
+        let emitted = approved
+            .text
+            .strip_prefix("Le ")
+            .unwrap()
+            .split_once(" reste")
+            .unwrap()
+            .0;
+        assert_ne!(emitted, "gabarit");
+        assert_eq!(approved.text.matches(emitted).count(), 2);
+        let extension = if extended { "md" } else { "txt" };
+        let name = format!("probe-{}.{extension}", index + 1);
+        let record = workspace
+            .export(&selection, &review.token, &root, &name)
+            .unwrap();
+        let target = RestoreTarget {
+            revision_id: record.details.unwrap().revision_id,
+            operation_id: Some(record.id.clone()),
+        };
+        let artifact = fs::read_to_string(root.join(&name)).unwrap();
+        assert_eq!(artifact.matches(emitted).count(), 2);
+        let alias_matches = workspace
+            .restore(&selection, &target, emitted)
+            .unwrap()
+            .plain_text
+            == "gabarit";
+        let bytes_match = workspace
+            .restore(&selection, &target, &artifact)
+            .unwrap()
+            .plain_text
+            == original;
+        exports.push(serde_json::json!({"name": name, "id": record.id, "alias": emitted, "projection": approved.text,
+            "backend_alias_exact": alias_matches, "backend_file_exact": bytes_match}));
+        if index == 0 {
+            drop(workspace);
+            workspace = Workspace::default();
+            workspace.initialize(false).unwrap();
+            selection = workspace
+                .open(Some(case.case.id.clone()))
+                .unwrap()
+                .unwrap()
+                .selection;
+            review = workspace
+                .reopen_mappings(&selection, target.operation_id.as_deref().unwrap())
+                .unwrap();
+        }
+    }
+    fs::write(
+        root.join("witness.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "source": original, "exports": exports, "scenario": scenario
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
+    use anonym_core::inference::{NemoEntity, NemoOutput, NemoProfile};
+
+    const NAME: &str = "Édith Verna";
+    const SOURCE: &str = "Édith Verna signe.\r\nÉdith Verna confirme.\r\nÉdith Verna répond.\r\n";
+    const CHILD: &str = "PSEUDOCRAFT_NATIVE_S2_RESTART_TEST_DIR";
+    const RESTART_TEST: &str = "experimental::workspace::tests::exact_group_confirmation_uses_scoped_members_and_restores_after_reopening";
+
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let directory = PathBuf::from(directory);
+        let (case_id, revision_id, operation_id): (String, String, String) =
+            serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
+        let mut workspace = open(&directory.join("cases.sqlite3"));
+        let case = workspace.open(Some(case_id)).unwrap().unwrap();
+        let selection = &case.selection;
+        let output = fs::read(directory.join("group-output.txt")).unwrap();
+        let restored = workspace
+            .restore(
+                selection,
+                &RestoreTarget {
+                    revision_id,
+                    operation_id: Some(operation_id.clone()),
+                },
+                std::str::from_utf8(&output).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(restored.plain_text.as_bytes(), SOURCE.as_bytes());
+        let reopened = workspace.reopen_mappings(selection, &operation_id).unwrap();
+        let wire = |advanced| {
+            workspace
+                .review_diagnostic(selection, &reopened.token, advanced)
+                .unwrap()
+        };
+        let aggregate: serde_json::Value = serde_json::from_slice(&wire(false)).unwrap();
+        assert_eq!(aggregate["evidence_status"]["review_origin"], "reopened");
+        assert_eq!(
+            aggregate["evidence_status"]["product_and_automatic_family_proofs"],
+            "complete"
+        );
+        assert_eq!(aggregate["rust_initial_review_rows"], 3);
+        assert!(aggregate.get("geometry").is_none());
+        let detail = wire(true);
+        let text = std::str::from_utf8(&detail).unwrap();
+        for secret in [
+            NAME,
+            "group-source.txt",
+            reopened.token.as_str(),
+            operation_id.as_str(),
+        ] {
+            assert!(!text.contains(secret));
+        }
+        let trace: serde_json::Value = serde_json::from_slice(&detail).unwrap();
+        assert_eq!(trace["evidence_status"]["review_origin"], "reopened");
+        assert_eq!(trace["product_rows_total"], 3);
+        assert_eq!(trace["initial_pending_total"], 3);
+        assert_eq!(trace["proposal_groups"][0]["members_total"], 3);
+        assert!(
+            trace["proposal_groups"][0]["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|member| {
+                    !member["vetoes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|veto| veto == "non_exact_native_range")
+                })
+        );
+        // A historical export does not authorize or certify a new preview.
+        assert!(trace["approved_preview"].is_null());
+        fs::write(directory.join("native-restart-verified"), b"verified").unwrap();
+        return;
+    }
+
+    struct GroupFixture;
+
+    impl InferenceEngine for GroupFixture {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Err(InferenceError::InvalidInput)
+        }
+
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: text
+                    .match_indices(NAME)
+                    .map(|(start, name)| NemoEntity {
+                        start,
+                        end: start + name.len(),
+                        label: "person_name".into(),
+                        source: "fallback".into(),
+                        score: Some(0.9),
+                    })
+                    .collect(),
+            }))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("group-source.txt");
+    fs::write(&source, SOURCE).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let scope = &case.selection;
+    let review = import_document(&mut workspace, scope, &source, &mut GroupFixture).unwrap();
+    assert_eq!(review.identifier_reviews.len(), 3);
+    let summary: serde_json::Value = serde_json::from_slice(
+        &workspace
+            .review_diagnostic(scope, &review.token, false)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(summary["rust_initial_review_rows"], 3);
+    assert!(summary.get("geometry").is_none());
+    let initial: serde_json::Value = serde_json::from_slice(
+        &workspace
+            .review_diagnostic(scope, &review.token, true)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(initial["initial_pending_total"], 3);
+    assert!(initial["approved_preview"].is_null());
+    assert_eq!(initial["proposal_groups"][0]["members_total"], 3);
+    let proposal = &review.grouped_review[0];
+    assert!(proposal.vetoes.is_empty());
+    assert_eq!(proposal.members.len(), 3);
+    let spans: Vec<_> = proposal.members.iter().map(|member| member.span).collect();
+    let preview = workspace
+        .suggest_group_alias(
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            None,
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[1..],
+            false,
+            &[],
+            Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope,
+            "stale-token",
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    let confirmed = workspace
+        .suggest_group_alias(
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias),
+        )
+        .unwrap();
+    assert_eq!(confirmed.alias, preview.alias);
+    assert_eq!(confirmed.rendered, preview.rendered);
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope,
+            &review.token,
+            proposal.id,
+            &spans[..2],
+            false,
+            &[],
+            Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    assert_eq!(workspace.snapshot(scope).unwrap().mapping_count, 0);
+    assert_eq!(
+        workspace
+            .review(scope, Some(&review.token))
+            .unwrap()
+            .unwrap()
+            .identifier_reviews
+            .len(),
+        3
+    );
+
+    // Mirror one front-end group confirmation, then decide separately about
+    // the third member. The unselected span gets no target from that group.
+    let target = MappingTarget::Replacement {
+        anchor: spans[0],
+        generation: 1,
+        alias: Some(confirmed.alias),
+    };
+    let edits = ReviewEdits {
+        decisions: vec![ReviewDecision::Separate; 3],
+        mapping: spans[..2]
+            .iter()
+            .map(|span| MappingEdit {
+                span: *span,
+                target: target.clone(),
+            })
+            .collect(),
+        ..ReviewEdits::default()
+    };
+    let Approval::Prepared { prepared } = workspace
+        .approve_review(scope, &review.token, edits.clone(), true, None)
+        .unwrap()
+    else {
+        panic!("preparation must be non-authorizing");
+    };
+    assert_eq!(prepared.replacements.len(), 3);
+    let planned: serde_json::Value = serde_json::from_slice(
+        &workspace
+            .review_diagnostic(scope, &review.token, true)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(planned["approved_preview"].is_null());
+    assert_eq!(planned["product_rows"], initial["product_rows"]);
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "unapproved.txt"),
+        Err(Error::ReviewPending)
+    ));
+    assert!(!root.path().join("unapproved.txt").exists());
+    let Approval::Approved(approved) = workspace
+        .approve_review(scope, &review.token, edits, false, Some(&prepared.stamp))
+        .unwrap()
+    else {
+        panic!("unchanged prepared preview must approve");
+    };
+    assert_eq!(approved.substitutions, 3);
+    assert!(!approved.text.contains(NAME));
+    assert_eq!(approved.text.matches(&confirmed.rendered).count(), 2);
+
+    let trace = workspace
+        .review_diagnostic(scope, &review.token, true)
+        .unwrap();
+    let wire = std::str::from_utf8(&trace).unwrap();
+    for secret in [NAME, &confirmed.rendered, "group-source.txt", &review.token] {
+        assert!(!wire.contains(secret));
+    }
+    let trace: serde_json::Value = serde_json::from_str(wire).unwrap();
+    let final_plan = &trace["approved_preview"];
+    assert_eq!(final_plan["stage"], "rust_approved_preview_not_published");
+    assert_eq!(final_plan["verified_preview_replacements_total"], 3);
+    assert_eq!(final_plan["final_plan_rows_total"], 3);
+    assert_eq!(final_plan["mapping_edits_total"], 2);
+    assert_eq!(final_plan["decisions_total"], 3);
+    assert_eq!(final_plan["guard_additions_total"], 0);
+    assert_eq!(
+        trace["initial_pending"][0]["span_id"],
+        initial["initial_pending"][0]["span_id"]
+    );
+
+    let operation = workspace
+        .export(scope, &review.token, root.path(), "group-output.txt")
+        .unwrap();
+    let revision_id = operation.details.unwrap().revision_id;
+    assert_eq!(
+        fs::read(root.path().join("group-output.txt")).unwrap(),
+        approved.text.as_bytes()
+    );
+    assert!(
+        workspace
+            .review_diagnostic(scope, &review.token, false)
+            .is_err()
+    );
+    fs::write(
+        root.path().join("fixture-ids.json"),
+        serde_json::to_vec(&(&scope.case_id, &revision_id, &operation.id)).unwrap(),
+    )
+    .unwrap();
+    drop(workspace);
+
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture"])
+        .env(CHILD, root.path())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "new process did not complete the DPAPI witness: {} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+    assert_eq!(
+        fs::read(root.path().join("native-restart-verified")).unwrap(),
+        b"verified",
+    );
+}
+
+/// The names fixtures, imported through the native draft entry point.
+#[cfg(feature = "names-dictionary")]
+mod names_dictionary {
+    use super::*;
+    use anonym_core::inference::{
+        NemoEntity, NemoOutput, NemoProfile, nominal_evidence::NominalEvidence,
+    };
+    use anonym_service::NameAction;
+    use sha2::{Digest, Sha256};
+
+    /// Stands in for the native C11 engine: every `(surface, label, role)` is one
+    /// final row, a role marking the person evidence. The service tests run the same
+    /// fixture on Linux.
+    struct Injected(
+        &'static [(&'static str, &'static str, &'static str)],
+        Option<NominalEvidence>,
+    );
+
+    impl InferenceEngine for Injected {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("a names inspection uses the injected NeMo output")
+        }
+
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            let (mut entities, mut rows) = (Vec::new(), Vec::new());
+            for &(surface, label, role) in self.0 {
+                let start = text.find(surface).unwrap();
+                let end = start + surface.len();
+                entities.push(NemoEntity {
+                    start,
+                    end,
+                    label: label.into(),
+                    score: Some(0.91),
+                    source: "fallback".into(),
+                });
+                if !role.is_empty() {
+                    rows.push(serde_json::json!(
+                        {"start": start, "end": end, "role": role, "score": 0.91}
+                    ));
+                }
+            }
+            entities.sort_by_key(|e| e.start);
+            let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+            self.1 = Some(
+                serde_json::from_value(serde_json::json!({"source_sha256": digest, "rows": rows}))
+                    .unwrap(),
+            );
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities,
+            }))
+        }
+
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            self.1.take().unwrap()
+        }
+    }
+
+    const NAMES_DOSSIER: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n\
+        Le zarbu Solvaret conseille.\r\nLa société Brumelle Conseil facture vers Zorvany.\r\n";
+
+    fn begin(
+        workspace: &mut Workspace,
+        selection: &Selection,
+        source: &Path,
+        engine: &mut Injected,
+    ) -> Review {
+        let anonym_service::document::Loaded::Review(input) =
+            anonym_service::document::load(source).unwrap()
+        else {
+            panic!("this fixture must enter the TXT import path")
+        };
+        let inspection = workspace.import_revision(selection).unwrap();
+        let revision = inspection.revision_id().to_owned();
+        let draft = inspection.inspect_loaded_names(input, engine).unwrap();
+        assert!(draft.is_names());
+        workspace.begin(selection, revision, draft).unwrap()
+    }
+
+    fn masks(count: usize) -> ReviewEdits {
+        ReviewEdits {
+            decisions: vec![ReviewDecision::Mask; count],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn names_review_decides_exports_reopens_and_restores_exactly() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("cases.sqlite3");
+        let mut workspace = open(&database);
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, NAMES_DOSSIER).unwrap();
+        let mut engine = Injected(
+            &[
+                ("Armand Solvaret", "person_name", "full_name"),
+                ("zarbu Solvaret", "city", ""),
+                ("Brumelle Conseil", "organization_name", ""),
+                ("Zorvany", "city", ""),
+            ],
+            None,
+        );
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        assert_eq!(opened.analysis_route, Some("c11_names"));
+        assert!(opened.grouped_review.is_empty());
+        let map = opened.names.as_ref().unwrap();
+        assert!(!map.names.is_empty());
+        assert!(map.names.iter().all(|name| name.status == "auto"));
+        assert_eq!(opened.identifier_reviews.len(), 2);
+        let refreshed = workspace
+            .review(&selection, Some(&opened.token))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&opened).unwrap(),
+            serde_json::to_value(&refreshed).unwrap()
+        );
+
+        let actions = vec![NameAction::NotAName {
+            key: "solvaret".into(),
+        }];
+        // A decision made against another name map is refused.
+        assert!(matches!(
+            workspace.decide_names(&selection, &opened.token, "stale", actions.clone(), &[]),
+            Err(Error::InvalidReview)
+        ));
+        let decided = workspace
+            .decide_names(
+                &selection,
+                &opened.token,
+                &map.revision,
+                actions.clone(),
+                &[ReviewDecision::Mask, ReviewDecision::Mask],
+            )
+            .unwrap();
+        assert_eq!(decided.dropped_decisions, 1);
+        assert!(matches!(
+            decided.decisions[..],
+            [ReviewDecision::Automatic, ReviewDecision::Mask]
+        ));
+        assert_ne!(
+            decided.review.names.as_ref().unwrap().revision,
+            map.revision
+        );
+        assert_eq!(decided.review.name_decisions, actions);
+        let reopened = workspace
+            .review(&selection, Some(&opened.token))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reopened.name_decisions, actions);
+        assert_eq!(
+            reopened.names.as_ref().unwrap().revision,
+            decided.review.names.as_ref().unwrap().revision
+        );
+        // Approval must carry the decisions the displayed review depends on.
+        assert!(matches!(
+            workspace.approve(&selection, &opened.token, masks(2)),
+            Err(Error::InvalidReview)
+        ));
+        let approved = workspace
+            .approve(
+                &selection,
+                &opened.token,
+                ReviewEdits {
+                    name_decisions: actions,
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(approved.text.contains("Solvaret signe"));
+        assert!(!approved.text.contains("Armand"));
+        assert!(!approved.text.contains("Brumelle"));
+        assert!(!approved.text.contains("premier@bureau.invalid"));
+        let exported = workspace
+            .export(&selection, &opened.token, root.path(), "safe.txt")
+            .unwrap();
+        let revision = exported.details.unwrap().revision_id;
+        drop(workspace);
+
+        let mut workspace = open(&database);
+        let selection = workspace
+            .open(Some(selection.case_id))
+            .unwrap()
+            .unwrap()
+            .selection;
+        let restored = workspace
+            .restore(
+                &selection,
+                &active_target(&revision),
+                &fs::read_to_string(root.path().join("safe.txt")).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(restored.plain_text.as_bytes(), NAMES_DOSSIER.as_bytes());
+    }
+
+    #[test]
+    fn a_names_review_keeps_a_listed_value_in_clear_until_undone() {
+        let text = "M. Armand Solvaret demeurant \u{e0} Quimper.\r\nIl revient \u{e0} Quimper.\r\n";
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, text).unwrap();
+        let mut engine = Injected(&[("Armand Solvaret", "person_name", "full_name")], None);
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let map = opened.names.as_ref().unwrap();
+        assert_eq!(map.replaced.len(), 1);
+        assert_eq!(map.replaced[0].occurrences.len(), 2);
+        let start = text.find("Quimper").unwrap();
+        let actions = vec![NameAction::KeepValue {
+            start,
+            end: start + "Quimper".len(),
+        }];
+        let decided = workspace
+            .decide_names(
+                &selection,
+                &opened.token,
+                &map.revision,
+                actions.clone(),
+                &[],
+            )
+            .unwrap();
+        let kept = decided.review.names.as_ref().unwrap();
+        assert!(kept.replaced.is_empty());
+        assert!(kept.kept.iter().any(|v| v.original == "Quimper"));
+        let approved = workspace
+            .approve(
+                &selection,
+                &opened.token,
+                ReviewEdits {
+                    name_decisions: actions,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(approved.text.contains("revient \u{e0} Quimper"));
+        assert!(!approved.text.contains("Armand"));
+    }
+
+    #[test]
+    fn the_diagnostic_names_the_last_refused_preparation_and_its_stage() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, NAMES_DOSSIER).unwrap();
+        let mut engine = Injected(
+            &[
+                ("Armand Solvaret", "person_name", "full_name"),
+                ("zarbu Solvaret", "city", ""),
+                ("Brumelle Conseil", "organization_name", ""),
+                ("Zorvany", "city", ""),
+            ],
+            None,
+        );
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let refused = |workspace: &Workspace| -> serde_json::Value {
+            let bytes = workspace
+                .review_diagnostic(&selection, &opened.token, false)
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["lastRefusedPreparation"]
+                .clone()
+        };
+        assert!(refused(&workspace).is_null());
+        let bytes = workspace
+            .review_diagnostic(&selection, &opened.token, false)
+            .unwrap();
+        let diagnostic: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(diagnostic["timings"]["namesPlanMs"].is_u64());
+        let unanswered = ReviewEdits {
+            decisions: vec![ReviewDecision::Automatic; 2],
+            ..Default::default()
+        };
+        assert!(
+            workspace
+                .approve_review(&selection, &opened.token, unanswered, true, None)
+                .is_err()
+        );
+        assert_eq!(
+            refused(&workspace),
+            serde_json::json!({"code": "identifier_review_required",
+                "stage": "preparation", "succeededSince": false})
+        );
+        // The first question accepts only a substitution.
+        let answered = ReviewEdits {
+            decisions: vec![ReviewDecision::Substitute, ReviewDecision::Substitute],
+            ..Default::default()
+        };
+        assert!(matches!(
+            workspace.approve_review(&selection, &opened.token, answered, true, None),
+            Ok(Approval::Prepared { .. })
+        ));
+        assert_eq!(refused(&workspace)["succeededSince"], true);
+    }
+
+    #[test]
+    fn a_prepared_names_review_gives_the_automatic_phone_its_replacement() {
+        let text = "M. Armand Solvaret signe.\r\nTel : 09.12.34.56.78.\r\n\
+            Le zarbu Solvaret conseille.\r\nLa societe Brumelle Conseil facture.\r\n\
+            Dossier 4521 ouvert vers Zorvany.\r\n";
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, text).unwrap();
+        let mut engine = Injected(
+            &[
+                ("Armand Solvaret", "person_name", "full_name"),
+                ("zarbu Solvaret", "city", ""),
+                ("Brumelle Conseil", "organization_name", ""),
+                ("4521", "employee_id", ""),
+                ("Zorvany", "city", ""),
+            ],
+            None,
+        );
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        let view = serde_json::to_value(&opened).unwrap();
+        let questions = view["identifierReviews"].as_array().unwrap();
+        assert!(questions.len() >= 3, "{} questions", questions.len());
+        // Answered as on screen: only what each question declares it accepts.
+        let decisions: Vec<_> = questions
+            .iter()
+            .enumerate()
+            .map(|(i, question)| {
+                if question["reason"] == "identifier" {
+                    if question["canKeepInClear"] == true {
+                        ReviewDecision::Keep
+                    } else {
+                        ReviewDecision::Substitute
+                    }
+                } else if i % 2 == 0 {
+                    ReviewDecision::Mask
+                } else {
+                    ReviewDecision::Separate
+                }
+            })
+            .collect();
+        let edits = ReviewEdits {
+            decisions,
+            ..Default::default()
+        };
+        let Approval::Prepared { prepared } = workspace
+            .approve_review(&selection, &opened.token, edits, true, None)
+            .unwrap()
+        else {
+            panic!("a dry run returns the prepared replacements")
+        };
+        let prepared = serde_json::to_value(&prepared).unwrap();
+        let start = text.find("09.12").unwrap();
+        let phone = prepared["replacements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["start"] == start)
+            .expect("the phone has a replacement");
+        assert_eq!(phone["category"], "phone_number");
+        assert_ne!(phone["replacement"], "09.12.34.56.78");
+    }
+
+    #[test]
+    fn an_open_name_question_refuses_approval_and_export() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, "Rose signe le bail.\r\n").unwrap();
+        let mut engine = Injected(&[("Rose", "person_name", "full_name")], None);
+        let opened = begin(&mut workspace, &selection, &source, &mut engine);
+        assert_eq!(opened.names.as_ref().unwrap().names[0].status, "ask");
+        assert!(matches!(
+            workspace.approve(&selection, &opened.token, ReviewEdits::default()),
+            Err(Error::IdentifierReviewRequired)
+        ));
+        assert!(matches!(
+            workspace.export(&selection, &opened.token, root.path(), "unsafe.txt"),
+            Err(Error::ReviewPending)
+        ));
+        assert!(!root.path().join("unsafe.txt").exists());
+    }
 }

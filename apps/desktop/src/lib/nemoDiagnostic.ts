@@ -42,6 +42,12 @@ const reasons = {
   review_preparation: ["revue indisponible après analyse", "review unavailable after analysis"],
 } as const;
 
+const stages = {
+  names_review: ["revue des noms", "name review"],
+  standard_review: ["revue standard", "standard review"],
+  review_view: ["affichage de la revue", "review view"],
+} as const;
+
 export function isNemoFailure(error: unknown): error is { nemo_failure: unknown } {
   return typeof error === "object" && error !== null && Object.hasOwn(error, "nemo_failure");
 }
@@ -63,6 +69,10 @@ export function nemoFailureMessage(error: unknown, language: "fr" | "en"): strin
     : "The NeMo analysis could not be completed. This analysis cannot be exported.";
   if (!detail || !known(phases, detail.phase) || !known(reasons, detail.reason)) return label;
   let result = label + " " + phases[detail.phase][i] + " : " + reasons[detail.reason][i] + " [" + detail.reason + "].";
+  // Both codes are closed identifiers; anything else is not echoed.
+  if (known(stages, detail.stage) && typeof detail.cause === "string" && /^[a-z_]{1,40}$/.test(detail.cause)) {
+    result += (language === "fr" ? " Étape : " : " Step: ") + stages[detail.stage][i] + " [" + detail.stage + " / " + detail.cause + "].";
+  }
   const progress = detail.progress as Record<string, unknown> | null;
   if (progress && known(phases, progress.phase) && count(progress.completed)
       && count(progress.total) && progress.total > 0 && progress.completed <= progress.total) {

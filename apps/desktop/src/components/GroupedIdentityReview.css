@@ -1,0 +1,11 @@
+.identity-field-replacement .identity-inline-proposal { width: 100%; min-width: 0; padding: .2rem 0; }
+.identity-inline-proposal button { white-space: normal; }
+.identity-inline-proposal [data-group-context-scroll] { max-height: min(20rem, 38vh); }
+[data-grouped-review] { display: grid; gap: .55rem; margin-block-end: 1rem; }
+[data-identity-group] { display: grid; gap: .35rem; padding: .6rem .8rem; }
+[data-identity-group] p { margin: .2rem 0; }
+[data-group-toggle] { text-align: start; white-space: normal; }
+[data-group-context-scroll] { max-height: 24rem; max-height: min(24rem, 42vh); overflow: auto; margin: .25rem 0; padding: .4rem .8rem .5rem 1.8rem; }
+[data-group-context-scroll] li { padding: .3rem .1rem .6rem; }
+[data-group-context] { margin: .25rem 0; padding-inline-start: .55rem; border-inline-start: 2px solid currentColor; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-group-context] mark { border-radius: .15rem; padding-inline: .12em; }

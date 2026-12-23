@@ -8,8 +8,30 @@ use std::sync::LazyLock;
 /// Original UTF-8 ranges reserved for TXT structure and monetary values.
 pub(super) struct ProtectedRanges(Vec<ByteSpan>);
 
+pub(super) fn monetary_spans(text: &str) -> impl Iterator<Item = ByteSpan> + '_ {
+    static MONEY: LazyLock<Regex> = LazyLock::new(|| {
+        let number = r"(?:[0-9]{1,3}(?:[\p{Zs}\t][0-9]{3})+|[0-9]+)(?:[,.][0-9]+)?";
+        let currency = r"(?:€|euros?|EUR|CHF|USD|GBP|\$|£)";
+        Regex::new(&format!(
+            r"(?i)(?:{number}[\p{{Zs}}\t]*(?:k[\p{{Zs}}\t]*)?{currency}|(?:€|EUR|CHF|USD|GBP|\$|£)[\p{{Zs}}\t]*{number})"
+        ))
+        .unwrap()
+    });
+    MONEY
+        .find_iter(text)
+        .filter(|v| boundary(text, v.start(), v.end(), false))
+        .map(|v| ByteSpan {
+            start: v.start(),
+            end: v.end(),
+        })
+}
+
 impl ProtectedRanges {
     pub(super) fn find(text: &str) -> Self {
+        Self::find_with_iban_splits(text, &[])
+    }
+
+    pub(super) fn find_with_iban_splits(text: &str, iban_splits: &[ByteSpan]) -> Self {
         static ORDINAL: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?m)^[\p{Zs}\t]*(?<v>(?:#{1,6}[\p{Zs}\t]+)?[0-9]+(?:\.[0-9]+)*[.)])(?:[\p{Zs}\t]|\r?$)")
                 .unwrap()
@@ -25,14 +47,6 @@ impl ProtectedRanges {
                 r"établissement(?: scolaire)?|date de naissance|ine|",
                 r"(?:identifiant|matricule)(?:[\p{Zs}]+national)?(?:[\p{Zs}]+de[\p{Zs}]+l[’']|[\p{Zs}]+)élève(?:[\p{Zs}]+\(ine\))?)",
                 r"[\p{Zs}\t]*:|cabinet)[\p{Zs}\t]*",
-            ))
-            .unwrap()
-        });
-        static MONEY: LazyLock<Regex> = LazyLock::new(|| {
-            let number = r"(?:[0-9]{1,3}(?:[\p{Zs}\t][0-9]{3})+|[0-9]+)(?:[,.][0-9]+)?";
-            let currency = r"(?:€|euros?|EUR|CHF|USD|GBP|\$|£)";
-            Regex::new(&format!(
-                r"(?i)(?:{number}[\p{{Zs}}\t]*(?:k[\p{{Zs}}\t]*)?{currency}|(?:€|EUR|CHF|USD|GBP|\$|£)[\p{{Zs}}\t]*{number})"
             ))
             .unwrap()
         });
@@ -84,15 +98,29 @@ impl ProtectedRanges {
                 });
             }
         }
-        spans.extend(
-            MONEY
-                .find_iter(text)
-                .filter(|value| boundary(text, value.start(), value.end(), false))
-                .map(|value| ByteSpan {
-                    start: value.start(),
-                    end: value.end(),
-                }),
-        );
+        for value in monetary_spans(text) {
+            let mut start = value.start;
+            // The proof applies only to the monetary exclusion, never to any
+            // other structural guard, and keeps the remaining amount reserved.
+            for iban in iban_splits
+                .iter()
+                .filter(|iban| iban.start < value.end && value.start < iban.end)
+            {
+                if start < iban.start {
+                    spans.push(ByteSpan {
+                        start,
+                        end: iban.start,
+                    });
+                }
+                start = start.max(iban.end);
+            }
+            if start < value.end {
+                spans.push(ByteSpan {
+                    start,
+                    end: value.end,
+                });
+            }
+        }
         spans.extend(NON_ENTITY.find_iter(text).map(|item| ByteSpan {
             start: item.start(),
             end: item.end(),

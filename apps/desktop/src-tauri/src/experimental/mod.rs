@@ -79,6 +79,7 @@ enum Error {
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    DetectorUnavailable,
     NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
     InputLimit,
@@ -471,6 +472,67 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
     .await
 }
 
+// Each argument is a field of the command the interface sends.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn suggest_group_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    detached: bool,
+    current_aliases: Vec<String>,
+    expected_alias: Option<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_group_alias(
+            &selection,
+            &token,
+            group_id,
+            &spans,
+            detached,
+            &current_aliases,
+            expected_alias.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn confirm_candidate_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::nemo_exact_group_research::CandidateGroupMember>, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .confirm_candidate_group(&selection, &token, group_id, &spans, edits)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn confirm_draft_identity_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::MappingEdit>, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .confirm_draft_identity_group(&selection, &token, group_id, &spans, edits)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn suggest_mapping_alias(
     app: AppHandle,
@@ -657,6 +719,31 @@ async fn approve_txt_review(
     .await
 }
 
+/// One response carries the name map and the standard review it implies.
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn decide_txt_names(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    decisions: Vec<anonym_core::txt::ReviewDecision>,
+) -> Result<workspace::names::Decided, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .decide_names(&selection, &token, &revision, name_decisions, &decisions)
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn decide_txt_names() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
 #[tauri::command]
 async fn resume_txt_review(
     app: AppHandle,
@@ -690,6 +777,50 @@ async fn deanonymize_text(
 ) -> Result<DeanonymizeResult, Error> {
     worker(app, move |state| {
         state.workspace()?.restore(&selection, &target, &text)
+    })
+    .await
+}
+
+mod diagnostic_projection;
+
+#[tauri::command]
+async fn save_txt_review_diagnostic(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: String,
+    advanced: Option<bool>,
+    client_projection: Option<diagnostic_projection::FrontendGroupProjection>,
+) -> Result<bool, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let advanced = advanced.unwrap_or(false);
+        let bytes = state
+            .workspace()?
+            .review_diagnostic(&selection, &token, advanced)?;
+        let bytes = if advanced {
+            bytes
+        } else {
+            diagnostic_projection::append_aggregate(bytes, client_projection)?
+        };
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Enregistrer le diagnostic local / Save local diagnostic")
+            .set_file_name(if advanced {
+                "pseudocraft-trace-revue-locale.json"
+            } else {
+                "pseudocraft-diagnostic-revue.json"
+            })
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        workspace::review_diagnostic::write_new(&path, &bytes)?;
+        Ok(true)
     })
     .await
 }
@@ -944,6 +1075,9 @@ pub fn run() {
             case_history,
             reopen_case_mappings,
             suggest_mapping_alias,
+            suggest_group_alias,
+            confirm_candidate_group,
+            confirm_draft_identity_group,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,
@@ -951,12 +1085,14 @@ pub fn run() {
             ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
+            decide_txt_names,
             advise_txt_review,
             llm_assistance::start_txt_assistance,
             llm_assistance::poll_txt_assistance,
             llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
+            save_txt_review_diagnostic,
             export_txt,
             verify_case_export,
             set_experimental_export_history_hidden,
@@ -1011,48 +1147,51 @@ mod tests {
             ),
             nemo: ModelStatus::Idle,
         };
-        assert_eq!(
-            serde_json::to_value(status).unwrap(),
-            serde_json::json!({
-                "state": "downloading",
-                "received": 10,
-                "total": 40,
-                "ocr": { "state": "failed", "error": "ocr_model_download" },
-                "orientation": { "state": "idle" },
-                "slanet": { "state": "failed", "error": "model_missing" },
-                "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
-                "accelerator_probe": { "state": "checking" },
-                "inference_devices": [
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
-                ],
-                "nemo": { "state": "idle" },
-                "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
-                "contextual": if cfg!(feature = "s2-portable") {
-                    serde_json::json!({
-                        "contextual_enabled": false,
-                        "augmentation_enabled": false,
-                        "automatic_downloads": false,
-                        "provision_orientation": false,
-                        "provision_tables": false,
-                        "inference_device": "cpu",
-                        "detection_engine": "nemo",
-                        "nemo_profile": "experimental_s2",
-                        "nemo_llm": "qwen_2_5_1_5b",
-                        "nemo_llm_enabled": false,
-                        "qwen3_cache": {"state":"idle"},
-                        "runtime_available": false,
-                        "s2_portable": true,
-                        "cache": {"state":"loading"}
-                    })
-                } else {
-                    serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
-                }
-            })
-        );
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+        let mut expected = serde_json::json!({
+            "state": "downloading",
+            "received": 10,
+            "total": 40,
+            "ocr": { "state": "failed", "error": "ocr_model_download" },
+            "orientation": { "state": "idle" },
+            "slanet": { "state": "failed", "error": "model_missing" },
+            "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
+            "accelerator_probe": { "state": "checking" },
+            "inference_devices": [
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
+            ],
+            "nemo": { "state": "idle" },
+            "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
+            "contextual": if cfg!(feature = "s2-portable") {
+                serde_json::json!({
+                    "contextual_enabled": false,
+                    "augmentation_enabled": false,
+                    "automatic_downloads": false,
+                    "provision_orientation": false,
+                    "provision_tables": false,
+                    "inference_device": "cpu",
+                    "detection_engine": "nemo",
+                    "nemo_profile": "experimental_s2",
+                    "nemo_llm": "qwen_2_5_1_5b",
+                    "nemo_llm_enabled": false,
+                    "qwen3_cache": {"state":"idle"},
+                    "runtime_available": false,
+                    "s2_portable": true,
+                    "cache": {"state":"loading"}
+                })
+            } else {
+                serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
+            }
+        });
+        #[cfg(feature = "names-dictionary")]
+        {
+            expected["contextual"]["namesDictionaryAvailable"] = true.into();
+        }
+        assert_eq!(serde_json::to_value(status).unwrap(), expected);
     }
 
     #[test]

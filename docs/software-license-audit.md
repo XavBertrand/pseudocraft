@@ -742,3 +742,29 @@ conditions d’acceptation doivent encore être confirmés. La clause CPL
 applicable à une offre commerciale LZMA reste distincte. Aucun binaire
 public ; le [parcours local d’essai](windows-private-validation.md)
 reste la voie proposée.
+
+## 9. Listes de noms embarquées (21 décembre 2026)
+
+Le profil expérimental « dictionnaire des noms » embarque deux listes dérivées
+de données ouvertes, décrites dans
+[LICENSES.md](../crates/anonym-core/data/names/LICENSES.md) :
+
+| Fichier | Source | Licence | Obligation |
+| --- | --- | --- | --- |
+| `given_names.tsv` | Insee, fichier des prénoms, édition 2025 | Licence Ouverte 2.0 | Mentionner la source et la date de mise à jour |
+| `common_words.txt` | Lexique 3.83 | CC BY-SA 4.0 | Attribution ; le fichier dérivé reste sous CC BY-SA 4.0 ; signaler les modifications |
+| `function_words.txt` | Lexique 3.83 | CC BY-SA 4.0 | Mêmes obligations que `common_words.txt` |
+
+Le partage à l’identique porte sur `common_words.txt`, `function_words.txt` et
+leurs adaptations. Ils sont distribués comme fichiers de données distincts dans le dépôt ; leur inclusion
+dans l’exécutable n’a pas fait l’objet d’un avis juridique, à obtenir avant une
+diffusion officielle. Le collecteur de notices copie `LICENSES.md` dans la
+distribution sous `NAME-LISTS-LICENSES.md`.
+
+Les listes de lieux sont décrites dans
+[leur notice](../crates/anonym-core/data/places/LICENSES.md) : communes,
+départements, régions et pays viennent du Code officiel géographique de l’Insee
+(Licence Ouverte 2.0, mentionner la source et le millésime) ; les abréviations,
+institutions et numéros publics sont rédigés pour PseudoCraft. Le collecteur la
+copie sous `PLACE-LISTS-LICENSES.md`. Ce point complète l’audit ci-dessus,
+qui ne couvrait pas ces données.

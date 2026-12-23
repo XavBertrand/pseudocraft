@@ -341,10 +341,18 @@ pub(super) async fn approve_ocr_review(
         } else {
             None
         };
-        let draft =
-            super::nemo_engine::inspect(state, &window, job.as_ref(), &revision, |model| {
+        let draft = super::nemo_engine::inspect(
+            state,
+            &window,
+            job.as_ref(),
+            &revision,
+            |model, route| {
+                if route != super::nemo_engine::InspectRoute::Standard {
+                    return Err(anonym_service::ExportError::InterventionRequired);
+                }
                 inspection.inspect_ocr(session.original.clone(), pages, model)
-            })?;
+            },
+        )?;
         if let Some(job) = job.as_mut() {
             job.finish()?;
         }

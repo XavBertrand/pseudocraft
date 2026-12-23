@@ -1,0 +1,331 @@
+//! What may stay in clear without a question, when only the model proposed it:
+//! temporal expressions, ordinary words, general abbreviations, public short
+//! numbers, countries. Any doubt keeps the row.
+use super::{places, tokens};
+use crate::txt::{date::ParsedDate, surface::lexical_canonical};
+use regex::Regex;
+use serde::Serialize;
+use std::{collections::HashSet, sync::LazyLock};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearReason {
+    Temporal,
+    OrdinaryWords,
+    PublicNumber,
+    Geography,
+    /// A date the model calls a birth date, after no birth word.
+    ModelBirthLabel,
+    /// A date after a birth word which explicitly belongs to something else.
+    NotABirthDate,
+    UserKept,
+}
+
+const ABBREVIATIONS: &str = include_str!("../../../data/places/abbreviations.tsv");
+const INSTITUTIONS: &str = include_str!("../../../data/places/institutions.txt");
+const PUBLIC_NUMBERS: &str = include_str!("../../../data/places/public_numbers.txt");
+
+static GENERAL: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    ABBREVIATIONS
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(a, _)| a))
+        .chain(INSTITUTIONS.lines())
+        .collect()
+});
+
+pub(super) fn is_general(key: &str) -> bool {
+    GENERAL.contains(key)
+}
+
+const CARDINALS: [&str; 10] = [
+    "nord",
+    "sud",
+    "est",
+    "ouest",
+    "centre",
+    "nord est",
+    "nord ouest",
+    "sud est",
+    "sud ouest",
+    "métropole",
+];
+
+const MARKERS: [&str; 46] = [
+    "janvier",
+    "février",
+    "fevrier",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "aout",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+    "decembre",
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+    "noël",
+    "noel",
+    "pâques",
+    "toussaint",
+    "ascension",
+    "pentecôte",
+    "printemps",
+    "été",
+    "automne",
+    "hiver",
+    "an",
+    "ans",
+    "année",
+    "années",
+    "mois",
+    "semaine",
+    "semaines",
+    "jour",
+    "jours",
+    "heure",
+    "heures",
+    "minute",
+    "minutes",
+    "h",
+];
+
+/// Documents and meetings a date may introduce.
+const DATED: [&str; 10] = [
+    "mail", "courriel", "courrier", "lettre", "sms", "message", "appel", "audience", "réunion",
+    "séance",
+];
+
+/// Words of correspondence: beside a name they are what was sent, not who.
+const CORRESPONDENCE: [&str; 11] = [
+    "mail", "email", "e-mail", "mél", "courriel", "courrier", "lettre", "sms", "texto", "message",
+    "appel",
+];
+
+/// "cf", "voir": what introduces a reference.
+const REFERRALS: [&str; 2] = ["cf", "voir"];
+
+const LINKS: [&str; 34] = [
+    "le",
+    "la",
+    "les",
+    "l",
+    "de",
+    "d",
+    "du",
+    "des",
+    "au",
+    "aux",
+    "à",
+    "en",
+    "et",
+    "ou",
+    "depuis",
+    "pendant",
+    "durant",
+    "vers",
+    "environ",
+    "début",
+    "fin",
+    "mi",
+    "courant",
+    "dernier",
+    "dernière",
+    "prochain",
+    "prochaine",
+    "vacances",
+    "rentrée",
+    "scolaire",
+    "matin",
+    "soir",
+    "midi",
+    "âgé",
+];
+
+static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?x)^(?:",
+        r"[0-9]{1,2}[/.\-][0-9]{1,2}(?:[/.\-](?:[0-9]{2}|[0-9]{4}))? |",
+        r"(?:19|20)[0-9]{2}(?:[/\-](?:19|20)?[0-9]{2})? |",
+        r"[0-9]{1,2}[h:](?:[0-9]{2})? |",
+        r"[0-9]{1,2}(?:er|ᵉʳ)?)$"
+    ))
+    .unwrap()
+});
+
+/// A recognised time expression: every token is a marker, a linking word or a
+/// bounded number, and at least one of them says it is about time.
+fn temporal(surface: &str) -> bool {
+    if ParsedDate::parse(surface).is_some() {
+        return true;
+    }
+    let mut marked = false;
+    let mut counts = false;
+    let mut numbers = 0;
+    for token in surface
+        .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | ',' | '(' | ')'))
+        .filter(|t| !t.is_empty())
+    {
+        let folded = lexical_canonical(token.trim_end_matches('.'));
+        if MARKERS.contains(&folded.as_str()) {
+            marked = true;
+        } else if SHAPE.is_match(&folded) {
+            numbers += 1;
+            // A full or yearly form marks itself; a bare 1–31 does not.
+            counts |= folded.len() >= 4;
+        } else if !LINKS.contains(&folded.as_str())
+            && !DATED.contains(&folded.as_str())
+            && folded != "âgée"
+        {
+            return false;
+        }
+    }
+    marked || counts && numbers > 0
+}
+
+fn listed(folded: &str) -> bool {
+    folded
+        .split(crate::txt::surface::name_hyphen)
+        .all(|p| super::lexicon::is_common_word(p) || super::lexicon::is_function_word(p))
+}
+
+fn correspondence(folded: &str) -> bool {
+    CORRESPONDENCE.contains(&folded)
+        || folded
+            .strip_suffix('s')
+            .is_some_and(|one| CORRESPONDENCE.contains(&one))
+        || REFERRALS.contains(&folded)
+}
+
+/// Every written word of `surface` passes `accepted`, which gets where it starts
+/// in `surface`, how it is written and its folded form. A number or an address
+/// never does.
+fn every_word(surface: &str, accepted: impl Fn(usize, &str, &str) -> bool) -> bool {
+    if surface.chars().any(|c| c.is_numeric() || c == '@') {
+        return false;
+    }
+    let words = tokens::words(surface);
+    !words.is_empty()
+        && words.iter().all(|word| {
+            let written = &surface[word.start..word.end];
+            accepted(word.start, written, &lexical_canonical(written))
+        })
+}
+
+/// An ordinary word where it stands.
+fn plain(text: &str, at: usize, written: &str, folded: &str) -> bool {
+    GENERAL.contains(folded)
+        // A capital in the middle of a sentence may be a proper name.
+        || listed(folded)
+            && (!tokens::upper_initial(written) || super::admission::sentence_initial(text, at))
+}
+
+fn ordinary(text: &str, start: usize, surface: &str) -> bool {
+    every_word(surface, |at, written, folded| {
+        plain(text, start + at, written, folded)
+    })
+}
+
+/// What is left of a line beside a name and needs no question: words of
+/// correspondence, however written, and ordinary words.
+pub(super) fn beside_a_name(text: &str, start: usize, end: usize) -> bool {
+    every_word(&text[start..end], |at, written, folded| {
+        correspondence(folded) || plain(text, start + at, written, folded)
+    })
+}
+
+/// Ordinary words whatever their capitals: possibly a name, never an identifier.
+pub(super) fn common_words(surface: &str) -> bool {
+    every_word(surface, |_, _, folded| {
+        correspondence(folded) || GENERAL.contains(folded) || listed(folded)
+    })
+}
+
+fn isolated(text: &str, start: usize, end: usize) -> bool {
+    let glued = |c: char| c.is_alphanumeric() || matches!(c, '/' | '-' | '+');
+    !text[..start]
+        .trim_end()
+        .ends_with(|c: char| c.is_numeric() || c == '+')
+        && !text[end..].trim_start().starts_with(char::is_numeric)
+        && !text[..start].chars().next_back().is_some_and(glued)
+        && !text[end..].chars().next().is_some_and(glued)
+}
+
+/// The caller has already established that no independent rule touches the
+/// fragment `text[start..end]`, proposed by the model alone.
+pub(super) fn reason(text: &str, start: usize, end: usize) -> Option<ClearReason> {
+    let surface = &text[start..end];
+    let compact: String = surface.split_whitespace().collect();
+    if PUBLIC_NUMBERS.lines().any(|n| n == compact) && isolated(text, start, end) {
+        return Some(ClearReason::PublicNumber);
+    }
+    let folded = places::key(surface);
+    if places::is_country(&folded) || CARDINALS.iter().any(|c| places::key(c) == folded) {
+        return Some(ClearReason::Geography);
+    }
+    if temporal(surface) {
+        return Some(ClearReason::Temporal);
+    }
+    ordinary(text, start, surface).then_some(ClearReason::OrdinaryWords)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(text: &str, part: &str) -> Option<ClearReason> {
+        let start = text.find(part).unwrap();
+        reason(text, start, start + part.len())
+    }
+
+    #[test]
+    fn ordinary_temporal_and_public_values_stay_in_clear() {
+        for (text, part) in [
+            ("Le père appelle.", "père"),
+            ("Un sms arrive.", "sms"),
+            ("Le mail du 4 août suit.", "mail du 4 août"),
+            ("Vu à noël 2017.", "noël 2017"),
+            ("Depuis 3 ans déjà.", "3 ans"),
+            ("Saisir le TGI compétent.", "TGI"),
+            ("Il faut appeler le 119 vite.", "119"),
+            ("Un voyage en France.", "France"),
+        ] {
+            assert!(of(text, part).is_some(), "{text}");
+        }
+    }
+
+    #[test]
+    fn any_doubt_keeps_the_row() {
+        for (text, part) in [
+            ("Il voit Xyzor demain.", "Xyzor"),
+            ("Il habite chez Petit depuis.", "Petit"),
+            ("Le code 4521 suit.", "4521"),
+            ("Compte 119 222 ouvert.", "119"),
+            ("Note 12 reçue.", "12"),
+            (
+                "Écrire à jean@exemple.invalid vite.",
+                "jean@exemple.invalid",
+            ),
+        ] {
+            assert_eq!(of(text, part), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn every_abbreviation_says_what_it_means() {
+        for line in ABBREVIATIONS.lines() {
+            let (short, meaning) = line.split_once('\t').expect("short and meaning");
+            assert!(!short.is_empty() && !meaning.is_empty());
+            assert_eq!(short.to_lowercase(), short);
+        }
+    }
+}

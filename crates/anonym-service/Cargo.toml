@@ -5,7 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
+nominal-dictionary = ["anonym-core/nominal-dictionary"]
 s2-storage = []
+c11-review-evidence = ["anonym-core/nemo-c11"]
 pdf-compat-research = ["ocr-preview"]
 native-test-support = []
 neural-replay = ["anonym-core/nemo-replay"]
@@ -40,6 +42,10 @@ serde_json = "1"
 sha2 = "0.10"
 zeroize = "1"
 tempfile = "3"
+
+[dev-dependencies]
+unicode-normalization-alignments = "0.1"
+anonym-core = { path = "../anonym-core", features = ["identity-diagnostics"] }
 
 [target.'cfg(windows)'.dependencies]
 pseudocraft-windows-sandbox-probe = { path = "../windows-sandbox", optional = true }

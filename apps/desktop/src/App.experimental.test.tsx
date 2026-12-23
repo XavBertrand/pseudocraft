@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, ModelPreferences, OcrPreviewPage, ReviewEdits,
+  AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, MappingTarget, ModelPreferences, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -1117,7 +1117,7 @@ describe("persistent TXT desktop workspace", () => {
           const start = new TextEncoder().encode(text.slice(0, match.index)).length;
           return {
             start, end: start + 5, category: "person" as const, reason: "identity_conflict" as const,
-            candidates: index === 2 ? [b] : [a, b],
+            candidates: index === 2 ? [b] : [a],
           };
         }),
       ],
@@ -1426,6 +1426,9 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
 
     const correspondence = within(workspace).getByRole("combobox", { name: "Correspondances à utiliser" });
+    // WebDriver cannot click an option inside a closed <details>: the Windows
+    // probes need this menu outside any.
+    expect(correspondence.closest("details:not([open])")).toBeNull();
     fireEvent.change(correspondence, { target: { value: published.id } });
     expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
     expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
@@ -1731,6 +1734,7 @@ it("keeps the selection open and reports a native alias error where the Add acti
 
 it("resolves several ambiguities from the map without requiring a recommended identity or reopening their questions", async () => {
   const service = backend();
+  service.suggestGroupAlias = vi.fn(async () => ({ alias: "Unice Valombre", rendered: "Unice Valombre" }));
   const values = ["Noé Brumel", "Léo Brumel", "M. Brumel", "N. Brumel", "Jeune Brumel"];
   const text = values.join("\n");
   const spans = values.map(value => {
@@ -1740,6 +1744,7 @@ it("resolves several ambiguities from the map without requiring a recommended id
   const targets = ["Adrien Hivernal", "Bastien Clerval"];
   vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
     ...draft, text,
+    groupedReview: [{ id: 1, kind: "person", vetoes: [], members: spans.slice(2, 4).map(span => ({ span, vetoes: [] })) }],
     entities: spans.slice(0, 2).map((span, i) => ({ ...span, index: i, source: "model", group: i, pseudonym: targets[i] })),
     identifierReviews: spans.slice(2).map(span => ({
       ...span, reason: "ambiguous_identity",
@@ -1756,6 +1761,8 @@ it("resolves several ambiguities from the map without requiring a recommended id
   fireEvent.click(button(/Glisser un fichier TXT/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   await map.findByText("Adrien Hivernal");
+  expect(screen.queryByText("Identités candidates")).toBeNull();
+  expect(service.suggestGroupAlias).not.toHaveBeenCalled();
   const picks = [2, 3].map(i => {
     const { start, end } = spans[i];
     return (screen.getByRole("region", { name: "Carte des identités" })
@@ -1777,6 +1784,70 @@ it("resolves several ambiguities from the map without requiring a recommended id
   expect(map.queryByRole("button", { name: "Suggestions facultatives" })).toBeNull();
   expect(button("Exporter le TXT").disabled).toBe(true);
   expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("creates an identity for just one selected short name and can re-attach it immediately after undo", async () => {
+  const service = backend();
+  const text = "Solène Quermel signe. Quermel précise. Maud Quermel écrit. Quermel reçoit.";
+  const span = (value: string, last = false) => {
+    const index = last ? text.lastIndexOf(value) : text.indexOf(value);
+    const start = new TextEncoder().encode(text.slice(0, index)).length;
+    return { start, end: start + new TextEncoder().encode(value).length, category: "person" as const };
+  };
+  const full = [span("Solène Quermel"), span("Maud Quermel")];
+  const short = [
+    { ...span("Quermel précise"), end: span("Quermel précise").start + "Quermel".length },
+    span("Quermel", true),
+  ];
+  const aliases = ["Micheline Durand", "Françoise Rivet"];
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text, detectionEngine: "nemo",
+    entities: full.map((value, i) => ({ ...value, index: i, group: i, source: "model", pseudonym: aliases[i] })),
+    identifierReviews: short.map(value => ({ ...value, reason: "ambiguous_identity", candidates: [] })),
+  }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "undo-scope", replacements: [
+      ...full.map((value, i) => ({ ...value, replacement: aliases[i] })),
+      ...(edits.mapping ?? []).map(edit => ({
+        ...edit.span, category: "person" as const,
+        replacement: edit.target.kind === "existing" ? aliases[edit.target.group] : "Agnès Ardent",
+      })),
+    ] },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const graph = await screen.findByRole("region", { name: "Carte des identités" });
+  const map = within(graph);
+  await map.findByText(aliases[0]);
+  const mention = (i: number) => graph.querySelector<HTMLButtonElement>(
+    '[data-mention-key="' + short[i].start + ':' + short[i].end + '"]')!;
+  const edits = () => vi.mocked(service.prepareReview!).mock.lastCall?.[2];
+  fireEvent.click(mention(0));
+  fireEvent.click(map.getByRole("button", { name: "Nouvelle identité" }));
+  await waitFor(() => expect(edits()?.mapping).toEqual([
+    { span: { start: short[0].start, end: short[0].end }, target: { kind: "new", anchor: { start: short[0].start, end: short[0].end } } },
+  ]));
+  expect(mention(1).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+
+  // A transient selection and a picker opened after the edit must not survive undo.
+  fireEvent.click(mention(1));
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
+  fireEvent.change(map.getByLabelText("Rechercher une identité"), { target: { value: "non affiché" } });
+  fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+  expect(map.queryByLabelText("Rechercher une identité")).toBeNull();
+  expect(mention(1).getAttribute("aria-pressed")).toBe("false");
+  await waitFor(() => expect(edits()?.mapping ?? []).toHaveLength(0));
+  expect(mention(0).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+
+  fireEvent.click(mention(0));
+  expect(mention(0).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
+  fireEvent.click(map.getByRole("button", { name: /Solène Quermel.*Micheline Durand/ }));
+  await waitFor(() => expect(edits()?.mapping).toEqual([
+    { span: { start: short[0].start, end: short[0].end }, target: { kind: "existing", group: 0 } },
+  ]));
+  expect(mention(1).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+  expect(button("Exporter le TXT").disabled).toBe(true);
 });
 
 it("shares selection across text and a filtered map, and blocks export after alias removal until undo", async () => {
@@ -2176,5 +2247,341 @@ describe("NeMo desktop entry", () => {
     expect(screen.queryByText(/Pistes du modèle local à vérifier/)).toBeNull();
     expect(service.assistance.start).not.toHaveBeenCalled();
     expect(service.approve).not.toHaveBeenCalled();
+  });
+});
+
+describe("Rust-proposed identity groups in the production review map", () => {
+  const name = "Édith Verna";
+  const sample = ["a signé", "a confirmé", "a répondu"].map(action => name + " " + action + ".").join("\r\n");
+  const spans = Array.from(sample.matchAll(/Édith Verna/g), result => {
+    const start = new TextEncoder().encode(sample.slice(0, result.index)).length;
+    return { start, end: start + new TextEncoder().encode(name).length };
+  });
+  const groupedDraft: CaseReview = {
+    ...draft, token: "group-review-token", detectionEngine: "nemo", text: sample, entities: [],
+    identifierReviews: spans.map(span => ({ ...span, category: "person", reason: "ambiguous_identity", candidates: [] })),
+    groupedReview: [{ id: 8, kind: "person", vetoes: [], members: spans.map(span => ({ span, vetoes: [] })) }],
+  };
+
+  async function setup(current = groupedDraft) {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(reviewResult(current));
+    service.prepareReview = vi.fn(async (_selection, _token, edits: ReviewEdits) => ({
+      prepared: { stamp: "fictive-preparation", replacements: (edits.mapping ?? []).map(edit =>
+        ({ ...edit.span, category: "person" as const, replacement: "Agnès Martin" })) },
+    }));
+    service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
+    if (current.nemoProfile === "experimental_s2") service.saveReviewDiagnostic = vi.fn(async () => true);
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
+  }
+
+  it("uses the current case token, links only selected members in one update, and undoes both", async () => {
+    const { service, map } = await setup();
+    expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 1")).toBeTruthy();
+    expect(screen.getByText("Mentions détectées dans le plan : 3")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
+    fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
+    const proposal = within(map.getByRole("article"));
+    expect(proposal.getAllByRole("blockquote")).toHaveLength(3);
+    await proposal.findByText("Agnès Martin");
+    expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans, false, [], undefined);
+    expect(service.approve).not.toHaveBeenCalled();
+    fireEvent.click(proposal.getAllByRole("checkbox")[2]);
+    await proposal.findByText("Agnès Martin");
+    fireEvent.click(proposal.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    const target = { kind: "replacement", anchor: spans[0], generation: 1, alias: "Agnès Martin" };
+    await waitFor(() => expect(service.prepareReview).toHaveBeenLastCalledWith(selection, groupedDraft.token, {
+      excluded: [], added: [],
+      mapping: spans.slice(0, 2).map(span => ({ span, target })),
+      decisions: [{ action: "separate" }, { action: "separate" }, { action: "automatic" }],
+    }));
+    expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans.slice(0, 2), false, [], "Agnès Martin");
+    expect(map.getByRole("button", { name: /À décider \(1\)/ })).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 1")).toBeTruthy();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+    expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].mapping).toBeUndefined());
+  });
+
+  it("starts explicit selection empty, excludes a vetoed member and applies nothing when Rust rejects confirmation", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({ ...groupedDraft, groupedReview: [{
+      ...group, explicitSelection: true,
+      members: group.members.map((member, index) => index === 2 ? { ...member, vetoes: ["UnresolvedFamilyRole"] } : member),
+    }] });
+    fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
+    const proposal = within(map.getByRole("article"));
+    const members = proposal.getAllByRole<HTMLInputElement>("checkbox");
+    expect(screen.getByText("Propositions à sélectionner : 1 · concurrentes : 0")).toBeTruthy();
+    expect(screen.getByText("Décisions (borne basse si les groupes sont acceptés) : 2")).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
+    expect(members.every(member => !member.checked)).toBe(true);
+    expect(members[2].disabled).toBe(true);
+    expect(proposal.getByText("Relation familiale non résolue")).toBeTruthy();
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+
+    fireEvent.click(members[0]); fireEvent.click(members[1]);
+    fireEvent.click(proposal.getByRole("button", { name: "Voir le pseudonyme proposé" }));
+    await proposal.findByText("Agnès Martin");
+    vi.mocked(service.suggestGroupAlias!).mockRejectedValueOnce("review_expired");
+    fireEvent.click(proposal.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    await proposal.findByRole("alert");
+    expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    expect(vi.mocked(service.prepareReview!).mock.calls.every(([, , edit]) => !edit.mapping?.length)).toBe(true);
+  });
+
+  it("keeps the two numeric counters the Windows probe reads when one group member is answered", async () => {
+    const { map } = await setup({ ...groupedDraft, nemoProfile: "experimental_s2", nemoLlmEnabled: false });
+    const counts = () => Array.from(document.querySelector(".review-counts")!.children,
+      node => Number.parseInt(node.textContent!, 10)).slice(0, 2);
+    const [active, remaining] = counts();
+    expect([active, remaining]).toEqual([0, 3]);
+    const estimate = "Décisions restantes (estimation prudente) : 1";
+    expect(screen.getByText(estimate)).toBeTruthy();
+    fireEvent.click(button("Décisions (3)"));
+    fireEvent.click(map.getByRole("button", { name: "Créer une nouvelle identité" }));
+    await waitFor(() => expect(counts()).toEqual([1, 2]));
+    // Two members of the group remain: one collective gesture is still the estimate.
+    expect(screen.getByText(estimate)).toBeTruthy();
+  });
+
+  it("reconciles an incompatible category with renderer and aggregate export", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({
+      ...groupedDraft,
+      nemoProfile: "experimental_s2", nemoLlmEnabled: false,
+      groupedReview: [{ ...group, kind: "organization" }],
+    });
+    expect(map.queryByRole("button", { name: /^Groupe à vérifier/ })).toBeNull();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
+    expect(screen.getByText("Couvertes par un groupe utilisable (sélection incluse, sans doublon) : 0 / 3")).toBeTruthy();
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Exporter le diagnostic JSON" }));
+    expect(service.saveReviewDiagnostic).toHaveBeenCalledExactlyOnceWith(selection, groupedDraft.token, false,
+      expect.objectContaining({ proposedDistinct: 3, coveredDistinct: 0, notCoveredDistinct: 3,
+        exclusive: [0, 0, 0, 3, 0], uiReasons: [0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0] }));
+    expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
+  });
+
+  it("offers multiple compatible holders as an explicit per-occurrence decision", async () => {
+    const candidates = [
+      { id: 1, original: "Édith Verna", pseudonym: "Agnès Martin", saved: false, compatible: true },
+      { id: 2, original: "Édith Verna-Lume", pseudonym: "Hélène Colomb", saved: false, compatible: true },
+      { id: 3, original: "Édith Verrin", pseudonym: "Élodie Moreau", saved: false, compatible: false },
+    ];
+    const { service, map } = await setup({
+      ...groupedDraft, groupedReview: [],
+      identifierReviews: groupedDraft.identifierReviews!.map(review => ({ ...review, candidates })),
+    });
+    const first = map.getAllByRole("button").find(button => button.hasAttribute("data-decision-key"))!;
+    fireEvent.click(first);
+    expect(screen.getByText(/Plusieurs titulaires possibles/)).toBeTruthy();
+    // The Windows probes look for both kinds of action inside this one element.
+    expect(document.querySelectorAll("#review-inline-decision")).toHaveLength(1);
+    const inline = within(document.getElementById("review-inline-decision")!);
+    for (const name of [/Associer à une identité existante/, /Créer une nouvelle identité/, /Créer une identité distincte/]) {
+      expect(inline.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(map.queryByRole("button", { name: /Associer les .* occurrences/ })).toBeNull();
+    expect(map.getByRole("button", { name: /Associer à Édith Verrin/ })).toHaveProperty("disabled", true);
+    expect(map.getByRole("button", { name: /Associer à Édith Verna-Lume/ }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(map.getByRole("button", { name: /Associer à Édith Verna-Lume/ }));
+    await waitFor(() => {
+      const decisions = vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions;
+      expect(decisions?.filter(decision => decision.action === "link")).toEqual([{ action: "link", candidate: 1 }]);
+      expect(decisions?.filter(decision => decision.action === "automatic")).toHaveLength(2);
+    });
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  const candidateText = "Mme Édith Verna a signé. Madame Verna confirme. Verna répond. Verna conteste.";
+  const candidateSpans = Array.from(candidateText.matchAll(/Verna/g), hit => {
+    const start = new TextEncoder().encode(candidateText.slice(0, hit.index)).length;
+    return { start, end: start + 5 };
+  });
+  const heldBy = { id: 2, original: "Édith Verna", pseudonym: "Agnès Martin", saved: false, compatible: true, individualOnly: true };
+  const existingGroup = (id: number, indices: number[]): NonNullable<CaseReview["groupedReview"]>[number] => ({
+    id, kind: "person", titledSurname: true, vetoes: [],
+    members: indices.map(index => ({ span: candidateSpans[index], vetoes: [], candidate: 0 })),
+  });
+  const iterativeDraft: CaseReview = {
+    ...groupedDraft, token: "iterative-token", text: candidateText, groupedReview: [],
+    identifierReviews: candidateSpans.map(span => ({
+      ...span, category: "person", reason: "ambiguous_identity", candidates: [heldBy],
+    })),
+  };
+
+  async function setupIterative() {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(reviewResult(iterativeDraft));
+    service.prepareReview = vi.fn(async (_selection, _token, edits: ReviewEdits) => {
+      const confirmed = (edits.decisions ?? []).flatMap((decision, index) => decision.action === "link" ? [index] : []);
+      const firstGroup = existingGroup(30, [0, 1]);
+      // Reusing the ID in a new revision must not reuse the previous preview or selection.
+      const nextGroup = existingGroup(30, [2, 3]);
+      return { prepared: { stamp: "fictive-iteration-" + confirmed.join(","),
+        groupedReview: confirmed.length === 0 ? [firstGroup] : confirmed.length === 2 ? [nextGroup] : [],
+        replacements: confirmed.map(index => ({
+          ...candidateSpans[index], category: "person" as const, replacement: "Martin",
+        })) } };
+    });
+    service.confirmCandidateGroup = vi.fn(async (_selection, _token, _id, spans: typeof candidateSpans) =>
+      spans.map(span => ({ span, candidate: 0 })));
+    service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
+  }
+
+  it("confirms two Rust groups in succession, refreshes after undo, and never generates a fresh alias", async () => {
+    const { service, map } = await setupIterative();
+    fireEvent.click(await map.findByRole("button", { name: /^Groupe à vérifier/ }));
+    expect(map.getByText("Rattacher au pseudonyme existant :")).toBeTruthy();
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    await waitFor(() => expect(service.confirmCandidateGroup).toHaveBeenLastCalledWith(selection, iterativeDraft.token, 30,
+      candidateSpans.slice(0, 2), expect.objectContaining({ decisions: Array(4).fill({ action: "automatic" }) })));
+    const second = await map.findByRole("button", { name: /^Groupe à vérifier/ });
+    expect(second.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(second);
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    await waitFor(() => expect(service.confirmCandidateGroup).toHaveBeenLastCalledWith(selection, iterativeDraft.token, 30,
+      candidateSpans.slice(2), expect.objectContaining({ decisions: [
+        { action: "link", candidate: 0 }, { action: "link", candidate: 0 }, { action: "automatic" }, { action: "automatic" },
+      ] })));
+    await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions)
+      .toEqual(Array(4).fill({ action: "link", candidate: 0 })));
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+    expect((await map.findByRole("button", { name: /^Groupe à vérifier/ })).getAttribute("aria-expanded")).toBe("false");
+    expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions?.filter(d => d.action === "link")).toHaveLength(2);
+  });
+
+  it("records nothing when the bridge returns a different candidate and cannot export on that reply", async () => {
+    const { service, map } = await setupIterative();
+    vi.mocked(service.confirmCandidateGroup!).mockResolvedValueOnce([
+      { span: candidateSpans[0], candidate: 2 }, { span: candidateSpans[1], candidate: 0 },
+    ]);
+    fireEvent.click(await map.findByRole("button", { name: /^Groupe à vérifier/ }));
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    expect(await map.findByRole("alert")).toBeTruthy();
+    expect(map.getByRole("button", { name: /À décider \(4\)/ })).toBeTruthy();
+    expect(map.getByRole("button", { name: "Annuler l’action" })).toHaveProperty("disabled", true);
+    expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions?.some(d => d.action === "link")).toBe(false);
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  const newAnchorTarget: MappingTarget = { kind: "replacement", anchor: spans[0], generation: 1, alias: "Agnès Martin" };
+  const draftIdentity: CaseReview = { ...groupedDraft, token: "draft-identity-iteration",
+    groupedReview: [{ ...groupedDraft.groupedReview![0], members: groupedDraft.groupedReview![0].members.slice(0, 2) }] };
+
+  async function setupDraftIdentity() {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(reviewResult(draftIdentity));
+    service.prepareReview = vi.fn(async (_selection, _token, edits: ReviewEdits) => {
+      const confirmedLinks = [...(edits.mapping ?? []), ...(edits.iterationProofs ?? [])];
+      return { prepared: {
+        stamp: JSON.stringify(confirmedLinks), groupedReview: !edits.mapping?.length ? draftIdentity.groupedReview
+          : !edits.iterationProofs?.length && edits.mapping[0].target.kind === "replacement"
+            && edits.mapping[0].target.alias === "Agnès Martin" ? [{
+              id: 33, kind: "person" as const, vetoes: [], draftTarget: edits.mapping[0].target, explicitSelection: true,
+              members: [{ span: spans[2], vetoes: [] }],
+            }, {
+              id: 34, kind: "person" as const, vetoes: ["RetainedExplicitDraftAnchor"],
+              members: [{ span: spans[2], vetoes: [] }, { span: spans[1], vetoes: [] }],
+            }] : [],
+        replacements: confirmedLinks.map(({ span, target }) =>
+          ({ ...span, category: "person" as const, replacement: target.kind === "replacement" ? target.alias ?? "Agnès Martin" : "Agnès Martin" })),
+      } };
+    });
+    service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
+    service.confirmDraftIdentityGroup = vi.fn(async (_selection, _token, _id, selected: typeof spans) =>
+      selected.map(span => ({ span, target: newAnchorTarget })));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+    // The first preparation re-keys the proposal cards: a card opened before it
+    // lands closes again, so wait until it is applied.
+    await waitFor(() => expect(service.prepareReview).toHaveBeenCalled());
+    await act(async () => { await vi.mocked(service.prepareReview!).mock.results[0].value; });
+    fireEvent.click(await map.findByRole("button", { name: /^Groupe à vérifier/ }));
+    await map.findByText("Agnès Martin");
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    const continuation = await map.findByRole("button", { name: /Groupe à vérifier · 1 occurrence/ });
+    expect(map.getAllByRole("button", { name: /^Groupe à vérifier/ })).toHaveLength(1);
+    fireEvent.click(continuation);
+    const include = map.getByRole<HTMLInputElement>("checkbox", { name: "Inclure cette occurrence" });
+    expect(include.checked).toBe(false);
+    expect(map.queryByRole("button", { name: "Confirmer les occurrences sélectionnées" })).toBeNull();
+    fireEvent.click(include);
+    return { service, map };
+  }
+
+  it("links a singleton to the separately proved draft anchor, clears its proof after an alias edit, and restores it on undo", async () => {
+    const { service, map } = await setupDraftIdentity();
+    expect(map.getByText("Rattacher au pseudonyme existant :")).toBeTruthy();
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    await waitFor(() => expect(service.confirmDraftIdentityGroup).toHaveBeenLastCalledWith(selection, draftIdentity.token, 33,
+      [spans[2]], expect.objectContaining({ mapping: spans.slice(0, 2).map(span => ({ span, target: newAnchorTarget })) })));
+    const proof = { span: spans[2], target: newAnchorTarget };
+    await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2]).toMatchObject({
+      mapping: spans.slice(0, 2).map(span => ({ span, target: newAnchorTarget })),
+      decisions: Array(3).fill({ action: "separate" }),
+      iterationProofs: [proof],
+    }));
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    fireEvent.click(await map.findByRole("button", { name: "Modifier le pseudonyme : Agnès Martin" }));
+    fireEvent.change(map.getByRole("textbox", { name: "Nouveau pseudonyme" }), { target: { value: "Léa Dumas" } });
+    fireEvent.click(map.getByRole("button", { name: "Valider" }));
+    await waitFor(() => {
+      const edits = vi.mocked(service.prepareReview!).mock.lastCall?.[2];
+      expect(edits?.iterationProofs).toBeUndefined();
+      expect(edits?.decisions?.[2]).toEqual({ action: "automatic" });
+      expect(edits?.mapping).toHaveLength(2);
+      expect(edits?.mapping?.[0].target).toMatchObject({ alias: "Léa Dumas" });
+    });
+    fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+    await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].iterationProofs).toEqual([proof]));
+  });
+
+  it("refuses a different draft alias even when the response uses the proposed anchor and span", async () => {
+    const { service, map } = await setupDraftIdentity();
+    vi.mocked(service.confirmDraftIdentityGroup!).mockResolvedValueOnce([{
+      span: spans[2], target: { kind: "replacement", anchor: spans[0], generation: 1, alias: "Léa Dumas" },
+    }]);
+    fireEvent.click(map.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    expect(await map.findByRole("alert")).toBeTruthy();
+    expect(map.getByRole("button", { name: /À décider \(1\)/ })).toBeTruthy();
+    expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].iterationProofs).toBeUndefined();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("reports competing proposal mentions once and never proposes a globally-vetoed group", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({ ...groupedDraft, groupedReview: [
+      group,
+      { ...group, id: 9, members: group.members.slice(1) },
+      { ...group, id: 10, vetoes: ["ExplicitCoordination"] },
+    ] });
+    expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();
+    expect(screen.getByText("En attente : jamais proposées en groupe : 0")).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
+    const card = map.getAllByRole("article").find(item => item.getAttribute("data-identity-group") === "10")!;
+    expect(card).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: /^Groupe à vérifier/ }));
+    expect(within(card).getAllByRole<HTMLInputElement>("checkbox").every(control => control.disabled)).toBe(true);
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
   });
 });
