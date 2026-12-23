@@ -12,7 +12,7 @@ use crate::txt::{
     nominal_dictionary::{
         Gender, NominalStaging, Particle, Role, bases, derive, related, typographic_key,
     },
-    surface::{lexical_canonical, name_hyphen},
+    surface::{lexical_canonical, name_hyphen, unbroken},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -184,6 +184,99 @@ fn assemble(
     Ok(value)
 }
 
+/// `assemble` for the writing without its line breaks.
+fn whole(
+    text: &str,
+    occurrence: ByteSpan,
+    parts: &[(ByteSpan, String)],
+    chosen: &BTreeMap<String, String>,
+    render: impl Fn(&str, &str) -> String,
+) -> Result<String, TxtError> {
+    let value = assemble(text, occurrence, parts, chosen, |part, base| {
+        render(&unbroken(part), base)
+    })?;
+    Ok(unbroken(&value).into_owned())
+}
+
+/// The replacement of a name cut inside a word: the replacement of the whole
+/// name, cut the same way, so that it restores this writing and no other. The
+/// place nearest the original one which is free.
+fn cut(
+    dict: &mut Dictionary,
+    written: &str,
+    value: &str,
+    used: &BTreeSet<String>,
+    unaccented: &str,
+) -> Result<String, TxtError> {
+    let dict_key: Key = (Category::Person, written.to_owned());
+    if let Some(value) = dict.forward.get(&dict_key) {
+        if dict.reverse.get(value) != Some(&dict_key) {
+            return Err(TxtError::IdentityConflict);
+        }
+        return Ok(value.clone());
+    }
+    let start = written.find(['\r', '\n']).ok_or(TxtError::InvalidSpan)?;
+    let head = written[..start].trim_end();
+    let tail = written[start..].trim_start();
+    // The hyphen and the white space around the break, as written.
+    let hyphen = head.chars().next_back().ok_or(TxtError::InvalidSpan)?;
+    let gap = &written[head.len() - hyphen.len_utf8()..written.len() - tail.len()];
+    let before = head.chars().count() - 1;
+    // A capital after the break: the hyphen is the name's own, and the break
+    // goes after the replacement's.
+    let compound = tail.starts_with(char::is_uppercase);
+    let kept = if compound {
+        &gap[hyphen.len_utf8()..]
+    } else {
+        gap
+    };
+    // A short replacement has few places: numbers then keep writings apart.
+    for number in 1..=64 {
+        let value = match number {
+            1 => value.to_owned(),
+            _ => format!("{value}-{number}"),
+        };
+        let mut places: Vec<usize> = if compound {
+            value
+                .chars()
+                .enumerate()
+                .filter(|&(_, c)| name_hyphen(c))
+                .map(|(at, _)| at + 1)
+                .collect()
+        } else {
+            (1..value.chars().count()).collect()
+        };
+        places.sort_by_key(|&at| (at.abs_diff(before), at));
+        for at in places {
+            let split = value.char_indices().nth(at).map_or(value.len(), |c| c.0);
+            let candidate = format!("{}{kept}{}", &value[..split], &value[split..]);
+            if can_emit(dict, &dict_key, &candidate)
+                && !used.contains(&canonical(&candidate))
+                && !unaccented.contains(&fold_name(&candidate))
+            {
+                dict.forward.insert(dict_key.clone(), candidate.clone());
+                dict.reverse.insert(candidate.clone(), dict_key);
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(TxtError::PseudonymExhausted)
+}
+
+/// `base` with the break of `original`, at the nearest place.
+fn recut(original: &str, base: &str) -> String {
+    let start = original.find(['\r', '\n']).unwrap_or(original.len());
+    let head = original[..start].trim_end();
+    let tail = original[start..].trim_start();
+    let Some(hyphen) = head.chars().next_back() else {
+        return base.to_owned();
+    };
+    let gap = &original[head.len() - hyphen.len_utf8()..original.len() - tail.len()];
+    let at = (head.chars().count() - 1).clamp(1, base.chars().count().max(2) - 1);
+    let split = base.char_indices().nth(at).map_or(base.len(), |c| c.0);
+    format!("{}{gap}{}", &base[..split], &base[split..])
+}
+
 /// What `assign` would choose as bases, without binding anything.
 pub(super) fn preview(
     seed: &[u8; 32],
@@ -211,7 +304,11 @@ pub(super) fn assign(
         if plan.initials.contains_key(&span.start) {
             continue;
         }
-        let surface = span.slice(text)?;
+        let written = span.slice(text)?;
+        // A writing cut at a line end follows the whole name, which an answer
+        // pasted back writes: both are entries of the dictionary.
+        let surface = unbroken(written);
+        let surface = surface.as_ref();
         if !generator_surface(surface) {
             return Err(TxtError::InvalidPseudonymSurface);
         }
@@ -225,7 +322,7 @@ pub(super) fn assign(
         {
             return Err(TxtError::IdentityConflict);
         }
-        let base = assemble(text, *span, parts, &chosen, |_, base| base.to_owned())?;
+        let base = whole(text, *span, parts, &chosen, |_, base| base.to_owned())?;
         dict.lexical_bases
             .entry(key.clone())
             .or_insert_with(|| base.clone());
@@ -238,7 +335,7 @@ pub(super) fn assign(
         if bases.contains(&canonical(&base)) {
             return Err(TxtError::IdentityConflict);
         }
-        let rendered = assemble(text, *span, parts, &chosen, style)?;
+        let rendered = whole(text, *span, parts, &chosen, style)?;
         let value = if let Some(value) = dict.forward.get(&dict_key) {
             if dict.reverse.get(value) != Some(&dict_key) || !matches_base(value, &base) {
                 return Err(TxtError::IdentityConflict);
@@ -260,6 +357,12 @@ pub(super) fn assign(
             dict.reverse.insert(value.clone(), dict_key);
             value
         };
+        let value = if surface == written {
+            value
+        } else {
+            cut(dict, written, &value, &used, &unaccented)?
+        };
+        used.insert(canonical(&value));
         emitted.insert(*span, value);
     }
     for (span, parts) in &plan.slots {
@@ -423,7 +526,11 @@ fn abbreviated(
         let mut value = assemble(text, span, &all, &bases, |original, base| {
             match original.chars().count() {
                 1 => base.to_owned(),
-                _ => style(original, base),
+                // A name both abbreviated and cut keeps its break.
+                _ => match original.find(['\r', '\n']) {
+                    Some(_) => recut(original, base),
+                    None => style(original, base),
+                },
             }
         })?;
         // Past every letter, a number keeps two writings apart.

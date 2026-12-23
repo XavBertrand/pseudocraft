@@ -1673,3 +1673,40 @@ fn a_copy_reports_the_words_hidden_after_it_which_it_still_shows() {
     assert_eq!(store.readable_since(&case, &first.id).unwrap(), ["Zorvany"]);
     assert!(store.readable_since(&case, &second.id).unwrap().is_empty());
 }
+
+/// A name cut at a line end is kept with its break: the folder restores it
+/// after a restart, and correcting the copy writes the same one.
+#[test]
+fn a_cut_name_survives_a_restart_and_a_correction() {
+    let text = "Vu M. Armand Kes-\r\ntrel au greffe. M. Kestrel signe.\r\n";
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("un.txt");
+    fs::write(&path, text).unwrap();
+    let draft = import(&store, &case, &path, &capture(text, &[]));
+    let first = save(
+        &mut store,
+        draft,
+        Vec::new(),
+        &temp.path().join("copie.txt"),
+    );
+    let written = String::from_utf8(first.bytes.clone()).unwrap();
+    assert!(
+        !written.contains("Kes") && !written.contains("trel"),
+        "{written:?}"
+    );
+
+    drop(store);
+    let mut store = open(&database);
+    assert_eq!(restored(&mut store, &case, &written), text);
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &first.id).unwrap();
+    assert_eq!(
+        shown(&store.names_review(&draft, &[]).unwrap()),
+        first.shown
+    );
+    let again = save(&mut store, draft, Vec::new(), &temp.path().join("bis.txt"));
+    assert!(again.bytes == first.bytes);
+}

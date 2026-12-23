@@ -4,7 +4,7 @@
 #[cfg(feature = "nominal-dictionary")]
 use super::{
     Category,
-    surface::{lexical_canonical, name_hyphen},
+    surface::{lexical_canonical, name_hyphen, unbroken},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -44,7 +44,7 @@ impl CaseMemory {
         match category {
             // Words only: an initial or a particle says nothing alone.
             Category::Person => self.names.extend(
-                original
+                unbroken(original)
                     .split(|c: char| !c.is_alphabetic() || name_hyphen(c))
                     .filter(|word| word.chars().count() > 1)
                     .map(lexical_canonical),

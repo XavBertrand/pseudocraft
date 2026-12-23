@@ -111,3 +111,19 @@ pub(super) fn restoration_boundary(text: &str, start: usize, end: usize) -> bool
     let mut suffix = text[end..].chars();
     !joined(prefix.next(), prefix.next()) && !joined(suffix.next(), suffix.next())
 }
+
+/// A writing without the line breaks which cut it: a hyphen before a lowercase
+/// letter only cut the word, one before a capital belongs to the name.
+#[cfg(feature = "nominal-dictionary")]
+pub(super) fn unbroken(surface: &str) -> std::borrow::Cow<'_, str> {
+    static CUT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(\p{Pd}|\u{AD})[\s&&[^\r\n]]*\r?\n\s*(\p{L})").expect("fixed pattern")
+    });
+    CUT.replace_all(surface, |found: &regex::Captures<'_>| {
+        if found[2].chars().all(char::is_lowercase) {
+            found[2].to_owned()
+        } else {
+            format!("{}{}", &found[1], &found[2])
+        }
+    })
+}

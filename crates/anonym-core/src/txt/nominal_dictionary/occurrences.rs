@@ -141,6 +141,45 @@ fn compound(text: &str, hit: ByteSpan) -> ByteSpan {
     ByteSpan { start, end }
 }
 
+/// The names a hyphen cut at a line end, one occurrence each.
+pub(in crate::txt) fn add_cut(
+    text: &str,
+    occurrences: &mut Vec<Occurrence>,
+    cut: &[(ByteSpan, Vec<(ByteSpan, String)>)],
+    keys: &BTreeMap<String, Status>,
+    protected: &[ByteSpan],
+) {
+    let free = |s: ByteSpan| !protected.iter().any(|p| p.start < s.end && s.start < p.end);
+    for (span, parts) in cut {
+        // The user may have said that this is no name.
+        if !free(*span) || !parts.iter().all(|(_, key)| keys.contains_key(key)) {
+            continue;
+        }
+        let initials = initials(text, *span).filter(|&i| {
+            free(i)
+                && !occurrences
+                    .iter()
+                    .any(|o| o.span.start < i.end && i.start < o.span.end)
+        });
+        occurrences.push(Occurrence {
+            span: initials.map_or(*span, |i| ByteSpan {
+                start: span.start.min(i.start),
+                end: span.end.max(i.end),
+            }),
+            parts: parts
+                .iter()
+                .map(|(span, key)| Part {
+                    span: *span,
+                    key: key.clone(),
+                })
+                .collect(),
+            proven_compound: false,
+            initials,
+        });
+    }
+    occurrences.sort_by_key(|o| o.span);
+}
+
 /// `protected` holds the non-nominal detections: they always win.
 pub(in crate::txt) fn find(
     text: &str,

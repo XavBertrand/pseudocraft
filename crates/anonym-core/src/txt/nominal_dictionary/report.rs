@@ -10,13 +10,16 @@ use super::{
     admission::{Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
-    occurrences::{Occurrence, find},
+    occurrences::{self, Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
     tokens, variants, wraps,
 };
 use crate::txt::case_memory::CaseMemory;
-use crate::txt::{rules, surface::name_hyphen};
+use crate::txt::{
+    rules,
+    surface::{name_hyphen, unbroken},
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -529,7 +532,7 @@ pub(super) fn compute(
     let mut admission = admit(text, evidence, &applied.added)?;
     remember(text, &report.case_memory, &mut admission.keys);
     // Before the user's answers, which apply to what a break made us ask.
-    let cut = wraps::apply(text, &mut admission.keys);
+    let cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {
@@ -551,7 +554,15 @@ pub(super) fn compute(
     let mut held = protected.clone();
     held.extend(&applied.held);
     held.extend(&cut.masked);
-    let occurrences = find(text, &admission.keys, &held)?;
+    held.extend(cut.names.iter().map(|n| n.0));
+    let mut occurrences = find(text, &admission.keys, &held)?;
+    occurrences::add_cut(
+        text,
+        &mut occurrences,
+        &cut.names,
+        &admission.keys,
+        &protected,
+    );
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -601,15 +612,17 @@ pub(super) fn compute(
     let originals = written
         .iter()
         .filter_map(|(key, spans)| {
-            let mut forms = BTreeMap::<&str, usize>::new();
+            let mut forms = BTreeMap::<Cow<'_, str>, usize>::new();
             for span in spans {
-                *forms.entry(&text[span.start..span.end]).or_default() += 1;
+                *forms
+                    .entry(unbroken(&text[span.start..span.end]))
+                    .or_default() += 1;
             }
             // The smallest of the most frequent forms, for a stable display.
             let best = forms
                 .iter()
-                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
-            best.map(|(form, _)| (key.clone(), (*form).to_owned()))
+                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(form.clone())));
+            best.map(|(form, _)| (key.clone(), form.to_string()))
         })
         .collect();
 
