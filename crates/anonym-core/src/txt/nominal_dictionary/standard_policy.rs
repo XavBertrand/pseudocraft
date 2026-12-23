@@ -872,6 +872,11 @@ static TOWARDS: LazyLock<Regex> = LazyLock::new(|| {
         r"|d['’])$",
     ))
 });
+/// Those of them which alone show a place: "de" and "sur" announce anything.
+static CLEARLY_TOWARDS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)(?:^|[^\p{L}])(?:à|vers|entre|depuis|jusqu['’]à|près[\p{Zs}]+de)\s+$")
+});
+
 /// What separates two members of a list.
 static LISTED_WITH: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"^(?:\s*(?:[,/–—]|\s-\s)\s*(?:(?:et|ou|puis)\s+)?|\s+(?:et|ou|puis)\s+)$")
@@ -987,15 +992,38 @@ fn doubtful(written: &str) -> bool {
             })
 }
 
+/// A town whose name is also an ordinary word, and nothing else: "Tours",
+/// "Bordeaux". A given name or a title stays a question.
+fn ordinary_word(written: &str) -> bool {
+    doubtful(written)
+        && written.chars().count() >= 3
+        && lexical_canonical(written)
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| !word.is_empty())
+            .all(|word| {
+                lexicon::female_share(word).is_none()
+                    && !lexicon::is_civil_title(word)
+                    && !lexicon::is_legal_stopword(word)
+            })
+}
+
+/// Whether the whole line of `at` is written in capitals.
+fn capitals_line(text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    !text[start..end].contains(char::is_lowercase)
+}
+
 /// The listed communes the words around them show as places, whatever the
 /// model said of this document: a preposition, or a list one member of which
 /// is a place. Returns those admitted nowhere, to be asked: every town which is
-/// nothing else, and the others only where a place is shown.
+/// nothing else, and the others only where a place is shown; then the towns,
+/// also ordinary words, admitted here by a clear context alone.
 fn towns_in_context(
     slots: &Slots,
     words: &[ByteSpan],
     admitted: &mut BTreeSet<String>,
-) -> Vec<ByteSpan> {
+) -> (Vec<ByteSpan>, BTreeSet<String>) {
     let text = slots.text;
     let mut towns = Vec::new();
     let mut at = 0;
@@ -1015,6 +1043,12 @@ fn towns_in_context(
         at = next;
     }
     let mut shown = vec![false; towns.len()];
+    // A preposition or a list member which leaves no doubt.
+    let mut sure = vec![false; towns.len()];
+    let clearly = |span: ByteSpan| {
+        !capitals_line(text, span.start)
+            && CLEARLY_TOWARDS.is_match(last_chars(&text[..span.start], 16))
+    };
     let mut from = 0;
     while from < towns.len() {
         let mut to = from + 1;
@@ -1027,6 +1061,13 @@ fn towns_in_context(
             admitted.contains(key) || TOWARDS.is_match(last_chars(&text[..span.start], 16))
         });
         shown[from..to].fill(listed);
+        let certain = towns[from..to].iter().any(|(span, key)| {
+            let surface = &text[span.start..span.end];
+            admitted.contains(key)
+                || clearly(*span)
+                || (listed && !doubtful(surface) && !capitals_line(text, span.start))
+        });
+        sure[from..to].fill(certain);
         from = to;
     }
     for ((span, key), &shown) in towns.iter().zip(&shown) {
@@ -1034,14 +1075,28 @@ fn towns_in_context(
             admitted.insert(key.clone());
         }
     }
-    towns
+    let mut cautious = BTreeSet::new();
+    for ((span, key), &sure) in towns.iter().zip(&sure) {
+        let surface = &text[span.start..span.end];
+        if sure
+            && ordinary_word(surface)
+            && !capitals_line(text, span.start)
+            && !super::admission::sentence_initial(text, span.start)
+            && admitted.insert(key.clone())
+        {
+            cautious.insert(key.clone());
+        }
+    }
+    let unsure = towns
         .into_iter()
         .zip(shown)
         .filter(|((span, key), shown)| {
-            !admitted.contains(key) && (*shown || !doubtful(&text[span.start..span.end]))
+            let surface = &text[span.start..span.end];
+            !admitted.contains(key) && (*shown || !doubtful(surface))
         })
         .map(|((span, _), _)| span)
-        .collect()
+        .collect();
+    (unsure, cautious)
 }
 
 /// Places admitted by a context or a listed observation, then replaced
@@ -1098,7 +1153,7 @@ fn place_values(
             }
         }
     }
-    let unsure = towns_in_context(slots, words, &mut admitted);
+    let (mut unsure, cautious) = towns_in_context(slots, words, &mut admitted);
     admitted.retain(|key| !places::is_country(key));
     let longest = admitted
         .iter()
@@ -1129,6 +1184,17 @@ fn place_values(
                 if admitted.contains(&key) {
                     best = Some((span, key, last + 1));
                 }
+            }
+            // Where it opens a sentence, such a town may be the word itself.
+            if let Some((span, _, after)) = best.take_if(|(span, key, _)| {
+                cautious.contains(key)
+                    && super::admission::sentence_initial(text, span.start)
+                    && !capitals_line(text, span.start)
+            }) {
+                if slots.free(span) {
+                    unsure.push(span);
+                }
+                next = after;
             }
             if let Some((span, key, after)) = best {
                 let kind = match places::known(&key) {

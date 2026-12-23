@@ -1004,17 +1004,20 @@ fn a_town_without_context_is_asked_never_left_to_the_possible_misses() {
 }
 
 #[test]
-fn a_town_which_is_also_a_common_word_is_asked_where_a_place_is_shown() {
+fn a_town_which_is_also_a_common_word_needs_more_than_a_capital() {
     for text in [
         "La réunion à Tours est maintenue.\n",
         "Des déplacements vers Bordeaux sont prévus.\n",
     ] {
         let (replaced, asked) = towns(text);
         assert!(
-            replaced.is_empty() && asked.len() == 1,
+            replaced.len() == 1 && asked.is_empty(),
             "{replaced:?} {asked:?}"
         );
     }
+    // "de" announces anything: the question stays.
+    let (replaced, asked) = towns("Le dossier de Tours est clos.\n");
+    assert!(replaced.is_empty() && asked.len() == 1, "{asked:?}");
     for text in [
         "Tours de table et Plan de charge.\n",
         "Orange est la couleur retenue.\n",
