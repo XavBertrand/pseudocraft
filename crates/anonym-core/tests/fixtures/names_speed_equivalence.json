@@ -1,0 +1,20 @@
+{
+  "longer": {
+    "accepted": 11,
+    "bytes": 3427,
+    "digest": "1b4f4e150ed69d0abbe1e22d505f66a5db672d8c6c3b87996553368f0b95f5db",
+    "refused": 6
+  },
+  "medium": {
+    "accepted": 29,
+    "bytes": 1711,
+    "digest": "99655a8de2b78d570f315acc4f56cb55157f6277266faf81940397121a455ddf",
+    "refused": 8
+  },
+  "short": {
+    "accepted": 29,
+    "bytes": 867,
+    "digest": "121e6f0ab37d9d5cfe4c1f032be0d23b67b3ca8c5a6d23255d4f9c2f489cb751",
+    "refused": 34
+  }
+}
