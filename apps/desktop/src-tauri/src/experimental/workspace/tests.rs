@@ -1252,10 +1252,7 @@ fn historical_markdown_round_trip(recategorize: bool) {
     drop(workspace);
     let mut workspace = open(&database);
     let reopened_case = workspace.open(Some(id)).unwrap().unwrap();
-    for (id, revision_id, output) in [
-        (first.id, first_revision, first_bytes),
-        (second.id, second_revision, second_bytes),
-    ] {
+    for output in [first_bytes, second_bytes] {
         let restored = workspace
             .restore(&reopened_case.selection, &output)
             .unwrap();
@@ -1958,9 +1955,7 @@ fn seed_native_historical_restore_probe() {
                 .unwrap()
                 .unwrap()
                 .selection;
-            review = workspace
-                .reopen_mappings(&selection, target.operation_id.as_deref().unwrap())
-                .unwrap();
+            review = workspace.reopen_mappings(&selection, &record.id).unwrap();
         }
     }
     fs::write(
