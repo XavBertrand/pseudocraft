@@ -24,6 +24,33 @@ pub(in crate::txt) fn elision_rank(real: &str, fictitious: &str) -> u8 {
     }
 }
 
+/// The word to read for elisions in place of `word`: a consonant when the text
+/// writes a real "H" as one, "de Hugo" and never "d'Hugo".
+pub(in crate::txt) fn heard<'a>(text: &str, word: &'a str) -> &'a str {
+    let lower = word.to_lowercase();
+    if !lower.starts_with('h') {
+        return word;
+    }
+    let text = text.to_lowercase();
+    let mut full = false;
+    for (at, _) in text.match_indices(&lower) {
+        let before = &text[..at];
+        if text[at + lower.len()..].starts_with(char::is_alphabetic)
+            || before.ends_with(char::is_alphabetic)
+        {
+            continue;
+        }
+        if before.ends_with(['\'', '’']) {
+            return word;
+        }
+        full |= matches!(
+            before.split_whitespace().next_back(),
+            Some("de" | "que" | "le" | "la")
+        );
+    }
+    if full { "b" } else { word }
+}
+
 pub(in crate::txt) fn typographic_key(key: &str) -> String {
     accent_key(key).replace('œ', "oe").replace('æ', "ae")
 }

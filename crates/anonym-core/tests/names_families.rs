@@ -90,3 +90,19 @@ fn a_replacement_never_takes_a_real_name_of_the_case() {
         }
     }
 }
+
+/// A real "H" sounds as the document writes it: "de Hugo" keeps a consonant,
+/// "d'Hervé" a vowel.
+#[test]
+fn a_real_h_follows_the_elision_the_text_writes() {
+    let text = "La demande de Hugo Lemaire et l'avis d'Hervé Caron sont joints.\n";
+    for seed in 0..64 {
+        let output = export(&mut TxtSession::with_seed([seed; 32]), text);
+        let after = |lead: &str| {
+            let rest = &output[output.find(lead).expect(lead) + lead.len()..];
+            rest.chars().next().unwrap().to_string()
+        };
+        assert!(!vowel(&after("demande de ")), "{output}");
+        assert!(vowel(&after("avis d'")), "{output}");
+    }
+}

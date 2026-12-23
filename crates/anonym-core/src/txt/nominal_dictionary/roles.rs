@@ -5,7 +5,7 @@ use super::{
     admission::{Admission, title_key},
     lexicon,
     tokens::{self, key},
-    variants::{derive, elision_rank, related, typographic_key},
+    variants::{derive, elision_rank, heard, related, typographic_key},
 };
 use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
@@ -249,6 +249,7 @@ pub(super) fn roles(
 /// the walk through them, and `free` accepts a base whose canonical form
 /// collides with nothing. A variant no base can render gets its own.
 pub(in crate::txt) fn bases(
+    text: &str,
     roles: &BTreeMap<String, Role>,
     attached: &BTreeMap<String, String>,
     known: &BTreeMap<String, String>,
@@ -280,7 +281,7 @@ pub(in crate::txt) fn bases(
             let from = seed % pool.len().max(1);
             (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
         };
-        let key = key.to_owned();
+        let key = heard(text, key).to_owned();
         (0..3)
             .flat_map(move |rank| {
                 let key = key.clone();
@@ -519,7 +520,15 @@ mod tests {
         let attached: BTreeMap<_, _> = [("herve".to_owned(), "hervé".to_owned())].into();
         let choose = |free: fn(&str) -> bool| {
             let none = BTreeMap::new();
-            bases(&roles, &attached, &none, |_| [POOL, &[], &[]], |_| 0, free)
+            bases(
+                "",
+                &roles,
+                &attached,
+                &none,
+                |_| [POOL, &[], &[]],
+                |_| 0,
+                free,
+            )
         };
         let chosen = choose(|_| true).unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Gérard", "Gerard"));

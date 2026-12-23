@@ -44,4 +44,4 @@ pub fn name_key(surface: &str) -> String {
     tokens::key(surface)
 }
 pub(in crate::txt) use roles::{Gender, Particle, Role, bases};
-pub(in crate::txt) use variants::{derive, elision_rank, related, typographic_key};
+pub(in crate::txt) use variants::{derive, elision_rank, heard, related, typographic_key};

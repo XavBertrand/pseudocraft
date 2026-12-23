@@ -128,10 +128,18 @@ fn allocate(
     // A new name is also refused when only case or accents tell it apart from
     // the original. Saved names and their written variants keep the exact check.
     let unaccented = fold_name(original);
-    let new = bases(&roles, &plan.attached, &chosen, reservoir, start, |word| {
-        let folded = fold_name(word);
-        free(word, &used) && !unaccented.contains(&folded) && !real.contains(&folded)
-    })
+    let new = bases(
+        original,
+        &roles,
+        &plan.attached,
+        &chosen,
+        reservoir,
+        start,
+        |word| {
+            let folded = fold_name(word);
+            free(word, &used) && !unaccented.contains(&folded) && !real.contains(&folded)
+        },
+    )
     .ok_or(TxtError::PseudonymExhausted)?;
     used.extend(new.values().map(|s| canonical(s)));
     for (key, value) in new {

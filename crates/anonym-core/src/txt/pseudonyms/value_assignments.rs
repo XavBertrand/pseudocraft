@@ -1,7 +1,7 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
 use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
-use crate::txt::nominal_dictionary::elision_rank;
+use crate::txt::nominal_dictionary::{elision_rank, heard};
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
@@ -318,12 +318,13 @@ pub(super) fn assign(
         }
         let owner = format!("{:?}:{}", slot.kind, slot.key);
         let mut chosen = None;
+        let sounded = heard(original, surface);
         for attempt in 0..512u32 {
             let number = random(seed, category, &owner, attempt);
             let fixed = dict.value_bases.get(&owner).cloned();
             let words = fixed
                 .clone()
-                .unwrap_or_else(|| base(slot.kind, surface, number));
+                .unwrap_or_else(|| base(slot.kind, sounded, number));
             // A new name keeps the elisions written before the real one, as
             // long as the lists can: the other family beats a failure.
             if fixed.is_none()
@@ -331,7 +332,7 @@ pub(super) fn assign(
                     slot.kind,
                     ValueKind::Place | ValueKind::Department | ValueKind::Organization
                 )
-                && elision_rank(surface, &words) > (attempt / 256) as u8
+                && elision_rank(sounded, &words) > (attempt / 256) as u8
             {
                 continue;
             }
