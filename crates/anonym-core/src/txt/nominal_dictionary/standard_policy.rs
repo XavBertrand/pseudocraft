@@ -1092,7 +1092,11 @@ fn towns_in_context(
         .zip(shown)
         .filter(|((span, key), shown)| {
             let surface = &text[span.start..span.end];
-            !admitted.contains(key) && (*shown || !doubtful(surface))
+            // In a line of capitals an ordinary word needs a clear clue.
+            let proves_nothing = capitals_line(text, span.start)
+                && ordinary_word(surface)
+                && !CLEARLY_TOWARDS.is_match(last_chars(&text[..span.start], 16));
+            !admitted.contains(key) && (*shown || !doubtful(surface)) && !proves_nothing
         })
         .map(|((span, _), _)| span)
         .collect();

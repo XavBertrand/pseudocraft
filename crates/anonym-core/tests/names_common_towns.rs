@@ -84,3 +84,18 @@ fn a_recognized_person_wins_over_the_town() {
     let (hidden, _) = review("Le pli est remis à M. Paul Tours ce jour.");
     assert!(hidden.is_empty(), "{hidden:?}");
 }
+
+#[test]
+fn capitals_of_a_whole_line_prove_nothing_for_an_ordinary_word() {
+    for text in [
+        "NOTE DE FRAIS\nLe montant reste dû.",
+        "ÉTAT SUR FRAIS ET DÉPENS\nLe montant reste dû.",
+    ] {
+        let (hidden, asked) = review(text);
+        assert!(hidden.is_empty() && asked.is_empty(), "{text}: {asked:?}");
+    }
+    // With another clue it is still asked, never silently hidden.
+    let (hidden, asked) = review("DÉPLACEMENT À TOURS\nLe montant reste dû.");
+    assert!(hidden.is_empty(), "{hidden:?}");
+    assert_eq!(asked, ["TOURS"]);
+}
