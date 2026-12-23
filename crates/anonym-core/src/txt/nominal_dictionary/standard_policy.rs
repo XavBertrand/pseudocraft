@@ -1007,6 +1007,15 @@ fn ordinary_word(written: &str) -> bool {
             })
 }
 
+/// What may follow the first word of a longer name: "Forges de la Clairière",
+/// "Bordeaux Métropole", "Sens & Fils".
+static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"^[\p{Zs}]+(?:(?:&|(?:de|des|du)(?:[\p{Zs}]+(?:la|les|l['’]))?|d['’])[\p{Zs}]*)?",
+        r"\p{Lu}",
+    ))
+});
+
 /// Whether the whole line of `at` is written in capitals.
 fn capitals_line(text: &str, at: usize) -> bool {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -1080,6 +1089,7 @@ fn towns_in_context(
         let surface = &text[span.start..span.end];
         if sure
             && ordinary_word(surface)
+            && !GOES_ON.is_match(&text[span.end..])
             && !capitals_line(text, span.start)
             && !super::admission::sentence_initial(text, span.start)
             && admitted.insert(key.clone())
@@ -1189,11 +1199,13 @@ fn place_values(
                     best = Some((span, key, last + 1));
                 }
             }
-            // Where it opens a sentence, such a town may be the word itself.
+            // Where it opens a sentence or a longer name, such a town may be
+            // the word itself.
             if let Some((span, _, after)) = best.take_if(|(span, key, _)| {
                 cautious.contains(key)
-                    && super::admission::sentence_initial(text, span.start)
                     && !capitals_line(text, span.start)
+                    && (super::admission::sentence_initial(text, span.start)
+                        || GOES_ON.is_match(&text[span.end..]))
             }) {
                 if slots.free(span) {
                     unsure.push(span);

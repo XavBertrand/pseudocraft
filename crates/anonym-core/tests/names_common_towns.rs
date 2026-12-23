@@ -99,3 +99,18 @@ fn capitals_of_a_whole_line_prove_nothing_for_an_ordinary_word() {
     assert!(hidden.is_empty(), "{hidden:?}");
     assert_eq!(asked, ["TOURS"]);
 }
+
+#[test]
+fn a_word_which_heads_a_longer_name_is_not_taken_for_the_town() {
+    // "Forges" is a town and a word: here it opens the name of a company.
+    let (hidden, _) = review("Demander à Forges de la Clairière Sèche un canal unique.");
+    assert!(!hidden.contains(&"Forges"), "{hidden:?}");
+    let text = "La société Forges de la Clairière Sèche écrit. Demander à Forges de la \
+                Clairière Sèche un canal.";
+    let (hidden, _) = review(text);
+    assert_eq!(hidden, ["Forges de la Clairière Sèche"; 2]);
+    // Shown as a town elsewhere, the longer name still stays whole.
+    let text = "Il roule vers Forges ce soir. La société Forges de la Clairière Sèche écrit.";
+    let (hidden, _) = review(text);
+    assert_eq!(hidden, ["Forges", "Forges de la Clairière Sèche"]);
+}
