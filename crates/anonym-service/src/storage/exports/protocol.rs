@@ -226,6 +226,9 @@ impl Store {
             "substitutions".into(),
             output.substitution_count as u64,
         )]);
+        if draft.is_names() {
+            statistics.insert("names_review".into(), 1);
+        }
         if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);

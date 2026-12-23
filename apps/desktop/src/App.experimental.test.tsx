@@ -117,7 +117,7 @@ describe("persistent TXT desktop workspace", () => {
     } satisfies CaseReview);
     await openFirst(service);
     goTo("dossier");
-    expect(screen.getByText(/Mappings non modifiables : la revue de cet ancien export n’a pas été conservée/)).toBeTruthy();
+    expect(screen.getByText(/Correction impossible : la revue de cette copie n’a pas été conservée/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Modifier les mappings" }));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.reopenMappings).toHaveBeenCalledWith(selection, published.id);
@@ -775,6 +775,22 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Copier le résultat"));
     await screen.findByText("Résultat copié.");
     expect(service.copyText).toHaveBeenCalledWith(selection, "Léo");
+  });
+
+  it("offers to correct a names copy right after saving it", async () => {
+    const service = backend();
+    const saved = { ...published, canEditMappings: true, namesReview: true } as DocumentRecord;
+    vi.mocked(service.exportFile).mockResolvedValue(saved);
+    service.reopenMappings = vi.fn().mockRejectedValueOnce("source_changed")
+      .mockResolvedValue({ ...draft, token: "again" } satisfies CaseReview);
+    await openFirst(service);
+    await approveByPicker();
+    fireEvent.click(button("Exporter le TXT"));
+    await screen.findByText("Fichier TXT exporté.");
+    fireEvent.click(button("Corriger"));
+    await screen.findByText(/Le document d’origine a été modifié, déplacé ou supprimé/);
+    expect(service.reopenMappings).toHaveBeenCalledWith(selection, saved.id);
+    expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
   });
 
   it("automatically advances through every identifier explicitly flagged for review", async () => {

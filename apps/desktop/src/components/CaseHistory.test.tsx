@@ -38,7 +38,16 @@ it("prioritizes the last published export, keeps verification in details, and ex
   expect(details.open).toBe(true);
   fireEvent.click(within(details).getByRole("button", { name: "Vérifier le fichier" }));
   expect(onAction).toHaveBeenCalledWith("verify", exportRecord.id);
-  expect(screen.getByText(/la revue de cet ancien export n’a pas été conservée/)).toBeTruthy();
+  expect(screen.getByText(/la revue de cette copie n’a pas été conservée/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Nouveau document" }));
   expect(onImport).toHaveBeenCalledTimes(1);
+});
+
+it("leads a copy saved from a names review back to that review", () => {
+  const onReopen = vi.fn();
+  render(<CaseHistory disabled={false} importDisabled={false} checks={{}} onAction={vi.fn()} onImport={vi.fn()}
+    onReopen={onReopen} documents={[{ ...exportRecord, namesReview: true }]} />);
+  expect(screen.queryByRole("button", { name: "Modifier les mappings" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Corriger cette copie" }));
+  expect(onReopen).toHaveBeenCalledWith(exportRecord.id);
 });

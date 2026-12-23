@@ -77,6 +77,8 @@ struct DocumentViewDetails {
     can_edit_mappings: bool,
     review_snapshot_too_large: bool,
     history_hidden: bool,
+    /// A names review was saved: its correction goes back to that screen.
+    names_review: bool,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -95,6 +97,7 @@ impl From<ExportRecord> for DocumentView {
                 can_edit_mappings: false,
                 review_snapshot_too_large: false,
                 history_hidden: false,
+                names_review: record.document.statistics.contains_key("names_review"),
             }),
             error: None,
         }
@@ -923,6 +926,16 @@ impl Workspace {
                 }
                 outcome => outcome?,
             };
+        if draft.is_names() {
+            #[cfg(feature = "names-dictionary")]
+            {
+                return self.reopen_names(selection, revision_id, draft, &serialized);
+            }
+            #[cfg(not(feature = "names-dictionary"))]
+            {
+                return Err(Error::HistoricalReviewUnavailable);
+            }
+        }
         let basis =
             ReviewBasis::recapture_reopened(draft.report(), &historical_basis, draft.text())?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
@@ -1534,15 +1547,24 @@ impl Workspace {
             if !unassigned.is_empty() {
                 return Err(Error::ReviewPending);
             }
-            // Historical map reopen lacks a sealed names inspection; do not record a potentially unusable legacy snapshot.
-            if !draft.is_names() {
-                draft.record_review(
-                    operation.legacy_basis.clone().ok_or(Error::Integrity)?,
-                    zeroize::Zeroizing::new(
-                        serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
-                    ),
-                )?;
-            }
+            let basis = if draft.is_names() {
+                #[cfg(feature = "names-dictionary")]
+                {
+                    names::basis(operation.draft.report())?
+                }
+                #[cfg(not(feature = "names-dictionary"))]
+                {
+                    return Err(Error::InvalidReview);
+                }
+            } else {
+                operation.legacy_basis.clone().ok_or(Error::Integrity)?
+            };
+            draft.record_review(
+                basis,
+                zeroize::Zeroizing::new(
+                    serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
+                ),
+            )?;
         }
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;

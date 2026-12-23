@@ -80,11 +80,11 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
             {(entry.state === "pending" || entry.state === "ready") && <p>Utilisez la vérification des exports interrompus pour contrôler cette opération.</p>}
             {entry.state === "published" && onReopen && !entry.canEditMappings
               && <p className="result-note">{entry.reviewSnapshotTooLarge
-                ? "Mappings non modifiables : la revue dépassait la taille maximale d’enregistrement."
-                : "Mappings non modifiables : la revue de cet ancien export n’a pas été conservée."} La restauration reste disponible.</p>}
+                ? "Correction impossible : la revue de cette copie était trop volumineuse pour être conservée."
+                : "Correction impossible : la revue de cette copie n’a pas été conservée."} La restauration reste disponible.</p>}
             {entry.state === "published" && <div className="result-actions">
               {entry.canEditMappings && onReopen && <button type="button" className="button" disabled={disabled}
-                onClick={() => onReopen(entry.id)}>Modifier les mappings</button>}
+                onClick={() => onReopen(entry.id)}>{entry.namesReview ? "Corriger cette copie" : "Modifier les mappings"}</button>}
               <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
               <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
               {onVisibility && <button type="button" className="button" disabled={disabled}

@@ -2452,9 +2452,22 @@ mod names_dictionary {
         assert!(!approved.text.contains("Armand"));
         assert!(!approved.text.contains("Brumelle"));
         assert!(!approved.text.contains("premier@bureau.invalid"));
-        workspace
+        let record = workspace
             .export(&selection, &opened.token, root.path(), "safe.txt")
             .unwrap();
+        let saved = serde_json::to_value(&record).unwrap();
+        assert_eq!(saved["canEditMappings"], true);
+        assert_eq!(saved["namesReview"], true);
+        // What the screen showed when the copy was saved.
+        let shown = |review: &Review| {
+            let mut view = serde_json::to_value(review).unwrap();
+            for field in ["token", "selection", "revisionId", "historicalEdits"] {
+                view.as_object_mut().unwrap().remove(field);
+            }
+            view["names"].as_object_mut().unwrap().remove("revision");
+            view
+        };
+        let before = shown(&decided.review);
         drop(workspace);
 
         let mut workspace = open(&database);
@@ -2470,6 +2483,39 @@ mod names_dictionary {
             )
             .unwrap();
         assert_eq!(restored.plain_text.as_bytes(), NAMES_DOSSIER.as_bytes());
+
+        // Back to the same screen, with every choice and without the model.
+        let again = workspace.reopen_mappings(&selection, &record.id).unwrap();
+        assert_eq!(shown(&again), before);
+        let view = serde_json::to_value(&again).unwrap();
+        assert_eq!(
+            view["historicalEdits"]["decisions"],
+            serde_json::to_value([ReviewDecision::Substitute; 2]).unwrap()
+        );
+        workspace
+            .approve(
+                &selection,
+                &again.token,
+                ReviewEdits {
+                    name_decisions: again.name_decisions.clone(),
+                    decisions: vec![ReviewDecision::Substitute; 2],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        workspace
+            .export(&selection, &again.token, root.path(), "again.txt")
+            .unwrap();
+        assert_eq!(
+            fs::read(root.path().join("again.txt")).unwrap(),
+            fs::read(root.path().join("safe.txt")).unwrap()
+        );
+
+        fs::remove_file(&source).unwrap();
+        assert!(matches!(
+            workspace.reopen_mappings(&selection, &record.id),
+            Err(Error::SourceChanged)
+        ));
     }
 
     #[test]

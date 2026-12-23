@@ -3,6 +3,9 @@ use super::*;
 use anonym_core::txt::{ReplacementSpan, ReviewBasis};
 
 const VERSION: u8 = 1;
+/// A names review: its basis is the sealed inspection, its edits carry the
+/// name decisions. A build which only knows the classic review refuses it.
+const NAMES_VERSION: u8 = 2;
 const MAX_PAYLOAD: usize = 63 * 1024 * 1024;
 const MAX_SEALED: usize = 64 * 1024 * 1024;
 const MAX_EDITS: usize = 2 * 1024 * 1024;
@@ -13,6 +16,7 @@ pub(super) struct ReviewSnapshot {
     edits: Zeroizing<String>,
     input: Arc<Zeroizing<Vec<u8>>>,
     pdf: Option<Arc<PdfEvidence>>,
+    names: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -85,6 +89,7 @@ impl TxtDraft {
             edits,
             input: Arc::clone(&self.input),
             pdf: self.pdf.clone(),
+            names: self.is_names(),
         }));
         Ok(())
     }
@@ -117,7 +122,11 @@ pub(super) fn save(
         return insert(None);
     }
     let payload = PayloadRef {
-        version: VERSION,
+        version: if snapshot.names {
+            NAMES_VERSION
+        } else {
+            VERSION
+        },
         engine_version: DICTIONARY_ENGINE_VERSION,
         inspection_revision: &snapshot.inspection_revision,
         revision: binding.revision,
@@ -142,7 +151,18 @@ pub(super) fn save(
         };
         seal_review(protector, &envelope)
     };
-    let protected = seal_with_evidence_fallback(&snapshot.basis, seal)?;
+    // A names review needs every model row: only the diagnostic ledger may go.
+    let protected = if snapshot.names {
+        match seal(&snapshot.basis)? {
+            None => match snapshot.basis.without_large_nemo_evidence(true) {
+                Some(smaller) => seal(&smaller)?,
+                None => None,
+            },
+            sealed => sealed,
+        }
+    } else {
+        seal_with_evidence_fallback(&snapshot.basis, seal)?
+    };
     insert(protected.as_deref())
 }
 
@@ -250,7 +270,9 @@ impl Store {
         let envelope: Envelope<Payload> =
             serde_json::from_slice(&plaintext).map_err(|_| StoreError::Integrity)?;
         if envelope.version != ENVELOPE_VERSION
-            || envelope.payload.version != VERSION
+            || !(envelope.payload.version == VERSION
+                || cfg!(feature = "nominal-dictionary")
+                    && envelope.payload.version == NAMES_VERSION)
             || envelope.payload.engine_version != DICTIONARY_ENGINE_VERSION
         {
             return Err(StoreError::UnsupportedPayload.into());
@@ -336,19 +358,28 @@ impl Store {
             case_id,
             &payload.inspection_revision,
         )?;
-        let report = payload
-            .basis
-            .restore(
-                payload.text.as_bytes(),
-                &historical.dictionary,
-                &current.dictionary,
-            )
-            // No freshly selected span is involved. A malformed persisted span
-            // belongs to the protected record, not to the manual selection UI.
-            .map_err(|error| match error {
-                TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
-                _ => error.into(),
-            })?;
+        #[cfg(feature = "nominal-dictionary")]
+        let names = payload.version == NAMES_VERSION;
+        #[cfg(feature = "nominal-dictionary")]
+        let restore = if names {
+            ReviewBasis::restore_names
+        } else {
+            ReviewBasis::restore
+        };
+        #[cfg(not(feature = "nominal-dictionary"))]
+        let restore = ReviewBasis::restore;
+        let report = restore(
+            &payload.basis,
+            payload.text.as_bytes(),
+            &historical.dictionary,
+            &current.dictionary,
+        )
+        // No freshly selected span is involved. A malformed persisted span
+        // belongs to the protected record, not to the manual selection UI.
+        .map_err(|error| match error {
+            TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
+            _ => error.into(),
+        })?;
         let draft = TxtDraft {
             source: files::Source {
                 path: document.source_path.clone(),
@@ -364,7 +395,7 @@ impl Store {
             )),
             report,
             #[cfg(feature = "nominal-dictionary")]
-            names: false,
+            names,
             #[cfg(feature = "nominal-dictionary")]
             analysis: Default::default(),
             preview_digest: None,

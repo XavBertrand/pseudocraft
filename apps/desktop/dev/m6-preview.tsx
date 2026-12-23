@@ -7,7 +7,11 @@ import type { BackendConnection, CaseReview, ImportProgress, CaseView, DocumentR
 const lastUsedAt = Date.parse("2026-12-03T14:30:00");
 const cases = ["Atelier Boréal", "Rivages · pièces sociales", "Dossier annuel fictif"].map((name,i)=>({name,id:String(i),activeRevision:"fixture",lastUsedAt}));
 const doc: DocumentRecord = {id:"export",state:"published",error:null,revisionId:"fixture",sourceName:"Contrat de travail.txt",destinationPath:String.raw`C:\Dossiers fictifs\Contrat de travail.anon.txt`,processedAt:lastUsedAt,format:"txt",substitutions:4};
-const view = (id: string): CaseView => ({selection:{caseId:id,generation:Number(id)+1},case:cases[Number(id)],documents:id==="0"?[doc]:[],mappingCount:id==="0"?4:0});
+// "?noms": the saved copy keeps its names review; an older one does not.
+const namesCopy: DocumentRecord = {...doc, sourceName:"Note fictive.txt", destinationPath:String.raw`C:\Dossiers fictifs\Note fictive.anon.txt`, canEditMappings:true, namesReview:true};
+const documents = () => new URLSearchParams(location.search).has("noms")
+  ? [namesCopy, {...doc, id:"old", processedAt:lastUsedAt - 86_400_000}] : [doc];
+const view = (id: string): CaseView => ({selection:{caseId:id,generation:Number(id)+1},case:cases[Number(id)],documents:id==="0"?documents():[],mappingCount:id==="0"?4:0});
 const source = "Contrat de travail fictif\n\nEmployeur : Atelier Boréal\nReprésentante : Élise Martel\nCourriel : elise@example.invalid\nVille : Belrive\n\nRéférence de test : RH-EXEMPLE";
 const fields = [["Atelier Boréal","organization"],["Élise Martel","person"],["elise@example.invalid","email"],["Belrive","location"]] as const;
 const span = (value:string)=>({start:new TextEncoder().encode(source.slice(0,source.indexOf(value))).length,end:new TextEncoder().encode(source.slice(0,source.indexOf(value)+value.length)).length});
@@ -79,7 +83,11 @@ const connect = async ():Promise<BackendConnection>=>({
     closeOcrPreview:async()=>{},review:async s=>review(s),
     decideNames:async (_s,_t,_revision,actions)=>({review:namesDraft(actions), decisions:[], droppedDecisions:0}),
     approve:async()=>({token:"preview",filename:"Contrat de travail.anon.txt",substitutions:4,text:source.replace("Élise Martel","Sarah Lenoir").replace("Atelier Boréal","Groupe des Lisières").replace("elise@example.invalid","contact@courrier.invalid").replace("Belrive","Bellecombe")}),
-    resumeReview:async()=>{},cancel:async()=>{},onDrop:async()=>()=>{},exportFile:async()=>doc,
+    resumeReview:async()=>{},cancel:async()=>{},onDrop:async()=>()=>{},exportFile:async()=>demoNames?namesCopy:doc,
+    prepareReview:async()=>({prepared:{stamp:"s".repeat(64), replacements:namesMap([]).replaced.flatMap(value=>
+      value.occurrences.map(at=>({...at, category:"person" as const, replacement:value.replacement})))
+      .concat({...spot("Élise Martel"), category:"person" as const, replacement:"Sarah Lenoir"})}}),
+    reopenMappings:async s=>({...namesDraft([]), selection:s, revisionId:"fixture"}),
     verify:async()=>{},reveal:async()=>{},copyFile:async()=>{},copyText:async()=>{},
     restore:async(_s,_t,text)=>({plain_text:text.replace("Sarah Lenoir","Élise Martel"),segments:[{text:text.replace("Sarah Lenoir","Élise Martel"),is_restored:true,original_pseudonym:"Sarah Lenoir"}],restored_count:1}),
   },

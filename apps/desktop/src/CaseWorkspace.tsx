@@ -23,14 +23,22 @@ import type {
   CaseStartup, FrontendGroupProjection, NameAction, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
-type Notice = { text: string; error?: boolean };
+/** `correct` is the copy just saved, when its review can be reopened. */
+type Notice = { text: string; error?: boolean; correct?: string };
 type Page = "case" | "restore" | "settings";
 type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "ocrApprove" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
-function Feedback({ notice }: { notice: Notice | null }) {
-  return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>{notice.text}</p>;
+function Feedback({ notice, onCorrect, disabled }: {
+  notice: Notice | null; onCorrect?: (id: string) => void; disabled?: boolean;
+}) {
+  const correct = notice?.correct;
+  return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>
+    {notice.text}
+    {correct && onCorrect && <> <button type="button" className="button" disabled={disabled}
+      onClick={() => onCorrect(correct)}>Corriger</button></>}
+  </p>;
 }
 
 function sameSelection(a: CaseSelection | undefined, b: CaseSelection) {
@@ -566,11 +574,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       if (record.state !== "published") throw "recovery_required";
       setPage("case");
       const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
-      setNotice({ text: `Fichier ${format} exporté.` });
+      const correct = record.namesReview && record.canEditMappings ? record.id : undefined;
+      setNotice({ text: `Fichier ${format} exporté.`, correct });
       try {
         await refreshHistory(scope);
       } catch {
-        setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
+        setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true, correct });
       }
     } catch (error) {
       if (expired(error) || error === "recovery_required" || error === "intervention_required") {
@@ -602,7 +611,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         showReview(reopened);
         setPage("case");
       } catch (error) {
-        failure(error, "Impossible de rouvrir cette revue enregistrée.");
+        if (error === "source_changed") setNotice({ error: true, text: "Le document d’origine a été modifié, déplacé ou supprimé : "
+          + "cette copie ne peut pas être corrigée. Elle reste enregistrée et restaurable." });
+        else failure(error, "Impossible de rouvrir cette revue enregistrée.");
       }
     });
   }
@@ -761,7 +772,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>
-        <Feedback notice={notice} />
+        <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)}
+          onCorrect={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined} />
         {reading && progress && <div className="reading-screen">
           <h1>{labels.reading}</h1>
           <ReadingProgress {...progress} />

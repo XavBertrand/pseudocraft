@@ -1399,3 +1399,188 @@ fn the_analysis_kept_for_a_review_changes_nothing() {
         Some(ExportError::SourceChanged)
     );
 }
+
+/// What the user sees of a names review.
+fn shown(review: &NamesReview) -> serde_json::Value {
+    let rows: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .map(|d| (d.span(), format!("{:?}", d.category())))
+        .collect();
+    let mut map = serde_json::to_value(&review.map).unwrap();
+    // The revision only tells one set of choices from the next on screen.
+    map.as_object_mut().unwrap().remove("revision");
+    serde_json::json!({
+        "map": map,
+        "rows": rows,
+        "pending": serde_json::to_value(&review.plan.pending).unwrap(),
+    })
+}
+
+struct Saved {
+    id: String,
+    path: std::path::PathBuf,
+    actions: Vec<NameAction>,
+    answers: Vec<ReviewDecision>,
+    shown: serde_json::Value,
+    bytes: Vec<u8>,
+}
+
+fn save(store: &mut Store, mut draft: TxtDraft, actions: Vec<NameAction>, to: &Path) -> Saved {
+    let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+    let review = store.names_review(&draft, &actions).unwrap();
+    let answers: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect();
+    let prepared = store
+        .prepare_names_actions(&draft, &actions, &answers)
+        .unwrap();
+    let basis = anonym_core::txt::ReviewBasis::capture_names(draft.report()).unwrap();
+    draft
+        .record_review(basis, zeroize::Zeroizing::new("edits".into()))
+        .unwrap();
+    *draft.report_mut() = prepared;
+    store.preview_txt(&case, &revision, &mut draft).unwrap();
+    let source = draft.path().to_owned();
+    let record = store.export_txt(&case, &revision, draft, to).unwrap();
+    assert!(store.has_review_snapshot(&record.id).unwrap());
+    assert_eq!(record.document.statistics.get("names_review"), Some(&1));
+    Saved {
+        id: record.id,
+        path: source,
+        actions,
+        answers,
+        shown: shown(&review),
+        bytes: fs::read(to).unwrap(),
+    }
+}
+
+/// A saved names copy reopens with the same review and writes the same bytes,
+/// even after another document of the case has grown the dictionary.
+#[test]
+fn a_saved_names_copy_reopens_to_the_same_review_and_the_same_copy() {
+    let text = "Mme Zyrelle Vorzan habite à Quorlune avec son chien Pollux.\n\
+                M. Armand Kestrol écrit le dossier 4521. La porte bleue reste close.\n\
+                Zyrelle repart.\n";
+    let seen = [
+        ("person", "Zyrelle Vorzan"),
+        ("person", "Armand Kestrol"),
+        ("city", "Quorlune"),
+        ("employee_id", "4521"),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let first_path = temp.path().join("un.txt");
+    fs::write(&first_path, text).unwrap();
+    let draft = import(&store, &case, &first_path, &capture(text, &seen));
+    let hidden = text.find("porte bleue").unwrap();
+    let pet = text.find("Pollux").unwrap();
+    let actions = vec![
+        NameAction::HidePassage {
+            start: hidden,
+            end: hidden + "porte bleue".len(),
+        },
+        NameAction::AddName {
+            start: pet,
+            end: pet + "Pollux".len(),
+        },
+        NameAction::NotAName {
+            key: "kestrol".into(),
+        },
+    ];
+    let first = save(
+        &mut store,
+        draft,
+        actions,
+        &temp.path().join("un-copie.txt"),
+    );
+
+    let other = "M. Ulric Brevanne et Mme Sidonie Vorzan signent à Quorlune, dossier 7788.\n";
+    let other_path = temp.path().join("deux.txt");
+    fs::write(&other_path, other).unwrap();
+    let draft = import(
+        &store,
+        &case,
+        &other_path,
+        &capture(other, &[("person", "Ulric Brevanne"), ("city", "Quorlune")]),
+    );
+    export(&mut store, draft, &temp.path().join("deux-copie.txt"));
+
+    // As after a restart.
+    drop(store);
+    let mut store = open(&database);
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, edits) = store.reopen_review(&case, &active, &first.id).unwrap();
+    assert!(draft.is_names());
+    assert_eq!(edits.as_str(), "edits");
+    let review = store.names_review(&draft, &first.actions).unwrap();
+    assert_eq!(shown(&review), first.shown);
+    let again = save(
+        &mut store,
+        draft,
+        first.actions.clone(),
+        &temp.path().join("un-bis.txt"),
+    );
+    assert_eq!(
+        serde_json::to_value(&again.answers).unwrap(),
+        serde_json::to_value(&first.answers).unwrap()
+    );
+    assert!(
+        again.bytes == first.bytes,
+        "the same choices write the same copy"
+    );
+
+    // A correction makes a new revision; the old copy restores exactly.
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &again.id).unwrap();
+    let mut actions = first.actions.clone();
+    actions.pop();
+    let corrected = save(&mut store, draft, actions, &temp.path().join("un-ter.txt"));
+    assert!(corrected.bytes != first.bytes);
+    assert_ne!(store.case(&case).unwrap().active_revision, active);
+    let dictionary = store.open_case(&case).unwrap().revision.dictionary;
+    for bytes in [&first.bytes, &corrected.bytes] {
+        let restored = dictionary.restore(std::str::from_utf8(bytes).unwrap());
+        assert_eq!(restored.plain_text, text);
+    }
+
+    // A changed or missing original: nothing can be reviewed nor exported.
+    let active = store.case(&case).unwrap().active_revision;
+    for change in [Some("Autre texte.\n"), None] {
+        match change {
+            Some(text) => fs::write(&first.path, text).unwrap(),
+            None => fs::remove_file(&first.path).unwrap(),
+        }
+        let (draft, _, _) = store.reopen_review(&case, &active, &corrected.id).unwrap();
+        match store.names_review(&draft, &first.actions[..2]) {
+            Err(ExportError::SourceChanged) => assert!(change.is_some()),
+            Err(ExportError::File(_)) => assert!(change.is_none()),
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => panic!("reviewed without the original"),
+        }
+        assert!(
+            store
+                .prepare_names_actions(&draft, &first.actions[..2], &corrected.answers)
+                .is_err()
+        );
+    }
+
+    // An unreadable saved review is refused.
+    store
+        .connection
+        .execute(
+            "UPDATE review_snapshots SET protected = x'00' WHERE export_id = ?1",
+            [&corrected.id],
+        )
+        .unwrap();
+    assert!(store.reopen_review(&case, &active, &corrected.id).is_err());
+}
