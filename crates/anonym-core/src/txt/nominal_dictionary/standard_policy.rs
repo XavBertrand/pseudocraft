@@ -890,11 +890,22 @@ fn written_again<'a>(
         .filter(|(key, _)| !key.is_empty())
         .collect();
     let longest = keys.keys().map(|k| k.split(' ').count()).max().unwrap_or(0);
+    // Most words open none of these values: they are read once.
+    let heads: BTreeSet<&str> = keys.keys().filter_map(|k| k.split(' ').next()).collect();
     let mut found = Vec::new();
+    if heads.is_empty() {
+        return found;
+    }
     let mut at = 0;
     while at < words.len() {
         let mut next = at + 1;
-        if tokens::upper_initial(&text[words[at].start..words[at].end]) {
+        let word = &text[words[at].start..words[at].end];
+        if tokens::upper_initial(word)
+            && places::key(word)
+                .split(' ')
+                .next()
+                .is_some_and(|head| heads.contains(head))
+        {
             for last in at..words.len().min(at + longest + 1) {
                 if last > at && !places::carried(text, words[last - 1], words[last].start) {
                     break;
@@ -1260,6 +1271,7 @@ pub(super) fn apply(
 
     // What the case replaced, wherever its words are written again.
     let again = written_again(text, &words, &memory.organizations);
+    let places_again = written_again(text, &words, &memory.places);
     let mut known_organizations = organizations_proposed;
     known_organizations.extend(
         again
@@ -1274,14 +1286,14 @@ pub(super) fn apply(
         .map(|span| (span, Category::Location))
         .collect();
     for (remembered, category) in [
-        (&memory.places, Category::Location),
-        (&memory.organizations, Category::Organization),
+        (&places_again, Category::Location),
+        (&again, Category::Organization),
     ] {
         unsure.extend(
-            written_again(text, &words, remembered)
-                .into_iter()
+            remembered
+                .iter()
                 .filter(|(_, written)| doubtful(written))
-                .map(|(span, _)| (span, category)),
+                .map(|&(span, _)| (span, category)),
         );
     }
     let mut cuts: Vec<ByteSpan> = slots
