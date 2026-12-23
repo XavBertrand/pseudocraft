@@ -53,6 +53,11 @@ pub enum NameAction {
         end: usize,
         category: WordKind,
     },
+    /// Masks this passage and every other writing of the same words.
+    HidePassage {
+        start: usize,
+        end: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -230,6 +235,9 @@ fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, E
                 } => NameDecision::Recategorize {
                     span: ByteSpan { start, end },
                     category: category.into(),
+                },
+                &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
+                    span: ByteSpan { start, end },
                 },
             };
             Ok(Decision {

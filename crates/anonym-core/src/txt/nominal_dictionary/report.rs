@@ -119,11 +119,12 @@ pub(super) struct Computed {
     roles: BTreeMap<String, Role>,
     pub(super) standard: DetectionReport,
     split: Vec<ByteSpan>,
-    /// Keys now replaced as something else than a name.
+    /// Keys now replaced as something else than a name, or only inside a
+    /// passage the user hid.
     pub(super) relabeled: BTreeSet<String>,
     /// Replaced ranges whose nature the user changed.
     pub(super) corrected: Vec<ByteSpan>,
-    candidates: Vec<Candidate>,
+    pub(super) candidates: Vec<Candidate>,
     filtered: usize,
 }
 
@@ -852,7 +853,7 @@ fn decided(
     for &span in &applied.added {
         span.slice(text)?;
     }
-    let computed = if applied.recategorized.is_empty() {
+    let computed = if applied.recategorized.is_empty() && applied.passages.is_empty() {
         compute(input, report, &applied)?
     } else {
         correction::apply(input, report, &applied)?

@@ -2,7 +2,7 @@
 //! capture and without inference. A unit test because durable export is only
 //! built for tests on Linux.
 use super::{
-    names::{NameAction, NamesReview, carry_decisions},
+    names::{NameAction, NamesReview, WordKind, carry_decisions},
     *,
 };
 use crate::{
@@ -1206,4 +1206,107 @@ fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
         );
         assert_eq!(restored(&mut store, &case, &output), text);
     }
+}
+
+/// The two last words of the user, through the store: offered, sent as the
+/// screen sends them, exported, restored, and read back from their wire form.
+#[test]
+fn a_correction_and_a_hidden_passage_are_offered_exported_and_restored() {
+    const TEXT: &str = "Mme Zarvil signe. Zarvil habite à Brumanges, près de la porte bleue.\r\n\
+        La porte bleue reste close. Dossier 4521 ouvert. Puis zarvil part.\r\n";
+    const SEEN: &[(&str, &str, &str)] = &[
+        ("Zarvil", "person_name", "full_name"),
+        ("Brumanges", "city", ""),
+        ("4521", "employee_id", ""),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let mut store = open(&folder.join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let draft = names_draft(&mut store, &case, folder, "un.txt", TEXT, SEEN);
+
+    let first = store.names_review(&draft, &[]).unwrap();
+    let wire = serde_json::to_value(&first.map).unwrap();
+    assert_eq!(
+        wire["names"][0]["corrections"],
+        serde_json::json!(["place", "organization"])
+    );
+    assert_eq!(
+        wire["replaced"][0]["corrections"],
+        serde_json::json!(["person", "organization"])
+    );
+
+    let at = |written: &str| {
+        let start = TEXT.find(written).unwrap();
+        (start, start + written.len())
+    };
+    let (name, place, passage) = (at("Zarvil"), at("Brumanges"), at("porte bleue"));
+    let wire = serde_json::json!([
+        {"action": "recategorize", "start": name.0, "end": name.1, "category": "organization"},
+        {"action": "recategorize", "start": place.0, "end": place.1, "category": "person"},
+        {"action": "hide_passage", "start": passage.0, "end": passage.1},
+    ]);
+    // A saved review holds its actions in this form.
+    let actions: Vec<NameAction> = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&actions).unwrap(), wire);
+    let next = store.names_review(&draft, &actions).unwrap();
+    let again = store.names_review(&draft, &actions).unwrap();
+    assert_eq!(next.map.revision, again.map.revision);
+    assert!(next.map.names.iter().all(|n| n.key != "zarvil"));
+    assert!(
+        next.map
+            .names
+            .iter()
+            .any(|n| n.key == "brumanges" && n.added)
+    );
+    let shown = serde_json::to_value(&next.map).unwrap();
+    let replaced: Vec<_> = shown["replaced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["kind"].as_str().unwrap(),
+                v["original"].as_str().unwrap(),
+                v["canKeep"] == true,
+            )
+        })
+        .collect();
+    // A corrected value is shown again by undoing, never by "leave in clear".
+    assert_eq!(
+        replaced,
+        [
+            ("organization", "Zarvil", false),
+            ("masked", "porte bleue", false),
+        ]
+    );
+
+    // A refused correction changes nothing, and the answers given are kept.
+    let refused = [NameAction::Recategorize {
+        start: at("signe").0,
+        end: at("signe").1,
+        category: WordKind::Place,
+    }];
+    assert_eq!(
+        store.names_review(&draft, &refused).err(),
+        Some(TxtError::InvalidSpan.into())
+    );
+    let answers = vec![ReviewDecision::Substitute; first.standard.identifier_reviews().len()];
+    let (carried, dropped) = carry_decisions(
+        (&first.standard, &first.plan),
+        &answers,
+        (&next.standard, &next.plan),
+    )
+    .unwrap();
+    assert_eq!((carried.len(), dropped), (answers.len(), 0));
+
+    let output = names_export(&mut store, &case, folder, draft, &actions);
+    for gone in ["Zarvil", "zarvil", "Brumanges", "porte bleue"] {
+        assert!(!output.contains(gone), "{output}");
+    }
+    assert_eq!(restored(&mut store, &case, &output), TEXT);
+    // And from a store opened again, as after a restart.
+    drop(store);
+    let mut store = open(&folder.join("cases.db"));
+    assert_eq!(restored(&mut store, &case, &output), TEXT);
 }

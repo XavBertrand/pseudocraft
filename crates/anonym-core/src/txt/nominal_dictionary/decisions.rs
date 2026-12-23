@@ -50,6 +50,11 @@ pub enum NameDecision {
         span: ByteSpan,
         category: Recategory,
     },
+    /// Masks the passage at `span` and every other writing of it, whatever it
+    /// holds.
+    HidePassage {
+        span: ByteSpan,
+    },
 }
 
 /// What a word can be said to be.
@@ -75,6 +80,7 @@ pub(super) struct Applied {
     pub detached: BTreeSet<String>,
     pub values: Choices,
     pub recategorized: Vec<(ByteSpan, Recategory)>,
+    pub passages: Vec<ByteSpan>,
     /// Ranges no name may take: set while a correction is applied.
     pub held: Vec<ByteSpan>,
 }
@@ -143,6 +149,7 @@ pub(super) fn resolve(
                 applied.recategorized.push((span, category));
                 fresh
             }
+            NameDecision::HidePassage { span } => once(&mut applied.passages, span),
         };
         if !fresh {
             return Err(TxtError::InvalidSpan);

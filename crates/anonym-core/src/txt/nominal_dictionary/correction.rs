@@ -1,8 +1,14 @@
-//! Saying that a replaced word is something else. The review is computed
-//! without the correction, then only the nature of the word's ranges changes:
-//! a correction which would leave one replaced letter readable is refused.
+//! What the user says over the computed review: that a replaced word is
+//! something else, or that a passage must be hidden. The review is computed
+//! without it, then only the named ranges change: a result which would leave
+//! one replaced letter readable is refused.
 use super::{
-    super::{ByteSpan, DetectionReport, TxtError, decode, identity::name_component},
+    super::{
+        ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
+        decode,
+        identity::name_component,
+        surface::{name_hyphen, word},
+    },
     admission::title_key,
     decisions::{Applied, Recategory},
     lexicon, places,
@@ -185,6 +191,165 @@ fn check(text: &str, before: &Computed, after: &Computed) -> Result<(), TxtError
     Ok(())
 }
 
+/// Grows a range until it cuts no word, a hyphen compound being one.
+fn whole_words(text: &str, span: ByteSpan) -> ByteSpan {
+    let joined = |c: char| word(c) || name_hyphen(c);
+    let ByteSpan { mut start, mut end } = span;
+    if text[start..].chars().next().is_some_and(joined) {
+        start = text[..start].trim_end_matches(joined).len();
+    }
+    if text[..end].chars().next_back().is_some_and(joined) {
+        end = text.len() - text[end..].trim_start_matches(joined).len();
+    }
+    ByteSpan { start, end }
+}
+
+fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Grows a passage to whole words and to whatever replacement it cuts.
+fn grown(text: &str, span: ByteSpan, taken: &[ByteSpan]) -> ByteSpan {
+    let mut span = span;
+    loop {
+        let mut next = whole_words(text, span);
+        for &other in taken {
+            if overlaps(next, other) {
+                next.start = next.start.min(other.start);
+                next.end = next.end.max(other.end);
+            }
+        }
+        if next == span {
+            return span;
+        }
+        span = next;
+    }
+}
+
+/// Every replaced or asked range, as the export counts them.
+fn taken(computed: &Computed) -> Vec<ByteSpan> {
+    computed
+        .occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(computed.policy.slots.iter().map(|s| s.span))
+        .chain(computed.standard.entities.iter().map(|d| d.span()))
+        .chain(
+            computed
+                .standard
+                .identifier_reviews()
+                .iter()
+                .map(|d| d.span()),
+        )
+        .collect()
+}
+
+/// Masks one passage and every other writing of the same words, spaces and line
+/// breaks aside, case and accents counted. What a mask holds is absorbed.
+fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<(), TxtError> {
+    for &chosen in passages {
+        let written = chosen.slice(text)?;
+        let trimmed = written.trim();
+        if !trimmed.chars().any(char::is_alphanumeric) {
+            return Err(TxtError::InvalidSpan);
+        }
+        let start = chosen.start + written.len() - written.trim_start().len();
+        let taken = taken(computed);
+        let first = grown(
+            text,
+            ByteSpan {
+                start,
+                end: start + trimmed.len(),
+            },
+            &taken,
+        );
+        // Nothing more to hide.
+        if taken
+            .iter()
+            .any(|t| t.start <= first.start && first.end <= t.end)
+        {
+            return Err(TxtError::InvalidSpan);
+        }
+        let pattern = first
+            .slice(text)?
+            .split_whitespace()
+            .map(regex::escape)
+            .collect::<Vec<_>>()
+            .join(r"\s+");
+        let pattern = regex::Regex::new(&pattern).map_err(|_| TxtError::InvalidSpan)?;
+        let mut spans = vec![first];
+        for found in pattern.find_iter(text) {
+            let found = ByteSpan {
+                start: found.start(),
+                end: found.end(),
+            };
+            if whole_words(text, found) != found
+                || taken
+                    .iter()
+                    .any(|t| t.start <= found.start && found.end <= t.end)
+            {
+                continue;
+            }
+            spans.push(grown(text, found, &taken));
+        }
+        spans.sort_unstable();
+        spans.dedup_by(|next, kept| {
+            let merged = overlaps(*kept, *next);
+            if merged {
+                kept.end = kept.end.max(next.end);
+            }
+            merged
+        });
+        for span in spans {
+            mask(computed, span);
+        }
+    }
+    Ok(())
+}
+
+fn mask(computed: &mut Computed, span: ByteSpan) {
+    let outside = |other: ByteSpan| !overlaps(span, other);
+    computed.occurrences.retain(|o| outside(o.span));
+    computed.candidates.retain(|c| outside(c.span));
+    computed.corrected.retain(|&s| outside(s));
+    let policy = &mut computed.policy;
+    policy.slots.retain(|s| outside(s.span));
+    policy.kept.retain(|k| outside(k.0));
+    policy.user_kept.retain(|k| outside(k.0));
+    policy.unwritten.retain(|&s| outside(s));
+    policy.masked.retain(|&s| outside(s));
+    policy.masked.push(span);
+    policy.masked.sort_unstable();
+    // A temporal certificate says nothing of what the user hides.
+    policy.uncertified.push(span);
+    let standard = &mut computed.standard;
+    standard.entities.retain(|d| outside(d.span()));
+    standard.identifier_reviews.retain(|d| outside(d.span()));
+    standard.identity_claims.retain(|&s, _| outside(s));
+    standard.entities.push(Detection {
+        span,
+        category: Category::SensitiveData,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    });
+    standard.entities.sort_by_key(Detection::span);
+    // A key with no writing left has no pseudonym to show.
+    let written: BTreeSet<&str> = computed
+        .occurrences
+        .iter()
+        .flat_map(|o| &o.parts)
+        .map(|p| p.key.as_str())
+        .collect();
+    let gone: Vec<String> = computed
+        .statuses
+        .keys()
+        .filter(|k| !written.contains(k.as_str()))
+        .cloned()
+        .collect();
+    computed.relabeled.extend(gone);
+}
+
 pub(super) fn apply(
     input: &[u8],
     report: &DetectionReport,
@@ -277,6 +442,7 @@ pub(super) fn apply(
     }
     after.policy.slots.sort_by_key(|s| s.span);
     after.corrected.sort_unstable();
+    hide(text, &mut after, &applied.passages)?;
     check(text, &before, &after)?;
     Ok(after)
 }
