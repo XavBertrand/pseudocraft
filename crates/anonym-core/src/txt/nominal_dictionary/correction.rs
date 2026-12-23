@@ -354,10 +354,14 @@ pub(super) fn apply(
     input: &[u8],
     report: &DetectionReport,
     applied: &Applied,
+    known: Option<&Computed>,
 ) -> Result<Computed, TxtError> {
     let (text, _) = decode(input)?;
     let words = tokens::words(text);
-    let before = compute(input, report, applied)?;
+    let before = match known {
+        Some(computed) => computed.clone(),
+        None => compute(input, report, applied)?,
+    };
     let mut names = Vec::new();
     let mut relabel = BTreeMap::<ByteSpan, ValueKind>::new();
     let mut persons = BTreeSet::new();

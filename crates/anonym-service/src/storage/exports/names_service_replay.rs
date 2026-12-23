@@ -1310,3 +1310,60 @@ fn a_correction_and_a_hidden_passage_are_offered_exported_and_restored() {
     let mut store = open(&folder.join("cases.db"));
     assert_eq!(restored(&mut store, &case, &output), TEXT);
 }
+
+/// What the open review keeps gives what a review made again would give, goes
+/// with the report it was made from, and no export reads it.
+#[test]
+fn the_analysis_kept_for_a_review_changes_nothing() {
+    const TEXT: &str = "Mme Zarvil signe. Zarvil habite à Brumanges. Dossier 4521 ouvert.\r\n";
+    const SEEN: &[(&str, &str, &str)] = &[
+        ("Zarvil", "person_name", "full_name"),
+        ("Brumanges", "city", ""),
+        ("4521", "employee_id", ""),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    let mut store = open(&folder.join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let mut draft = names_draft(&mut store, &case, folder, "un.txt", TEXT, SEEN);
+    let cold = draft.clone();
+    let actions = [NameAction::NotAName {
+        key: "zarvil".into(),
+    }];
+    let shown = |review: NamesReview| serde_json::to_value(&review.map).unwrap();
+
+    let first = shown(store.names_review(&draft, &[]).unwrap());
+    let changed = shown(store.names_review(&draft, &actions).unwrap());
+    // Undone, then redone, on the kept analysis.
+    assert_eq!(shown(store.names_review(&draft, &[]).unwrap()), first);
+    assert_eq!(
+        shown(store.names_review(&draft, &actions).unwrap()),
+        changed
+    );
+    assert_eq!(shown(store.names_review(&cold, &actions).unwrap()), changed);
+
+    let answers = vec![
+        ReviewDecision::Substitute;
+        store
+            .names_review(&draft, &actions)
+            .unwrap()
+            .standard
+            .identifier_reviews()
+            .len()
+    ];
+    let prepared = store
+        .prepare_names_actions(&draft, &actions, &answers)
+        .unwrap();
+    *draft.report_mut() = prepared;
+    assert_eq!(
+        store.names_review(&draft, &actions).err(),
+        Some(TxtError::StaleReport.into())
+    );
+
+    // The source changed under the open review: refused, kept or not.
+    fs::write(cold.path(), "Autre texte.\r\n").unwrap();
+    assert_eq!(
+        store.names_review(&cold, &actions).err(),
+        Some(ExportError::SourceChanged)
+    );
+}

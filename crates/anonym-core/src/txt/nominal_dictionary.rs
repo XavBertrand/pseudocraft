@@ -25,8 +25,9 @@ pub(in crate::txt) use occurrences::find;
 #[cfg(feature = "identity-diagnostics")]
 pub use report::reference_review;
 pub use report::{
-    Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
-    inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,
+    Candidate, CandidateReason, NamePlan, NamesAnalysis, NamesState, NominalPlan, PlanKey,
+    analyze_names, inspect, inspect_names, inspect_standard_review, prepare_export,
+    preview_pseudonyms, preview_values,
 };
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
 pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};

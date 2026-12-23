@@ -163,12 +163,11 @@ fn names_speed() {
             base.candidates.len(),
             base.values.len()
         );
-        timed("names_review (one of the two of a choice)", || {
+        timed("names_review, no decision", || {
             store.names_review(&draft, &[]).unwrap()
         });
         let actions = [NameAction::IsName { key: "rose".into() }];
-        let review = timed("decide_names: two names_review", || {
-            store.names_review(&draft, &[]).unwrap();
+        let review = timed("a choice: one names_review", || {
             store.names_review(&draft, &actions).unwrap()
         });
         let answers = vec![ReviewDecision::Substitute; review.standard.identifier_reviews().len()];

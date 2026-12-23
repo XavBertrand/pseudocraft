@@ -365,6 +365,8 @@ impl Store {
             report,
             #[cfg(feature = "nominal-dictionary")]
             names: false,
+            #[cfg(feature = "nominal-dictionary")]
+            analysis: Default::default(),
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,

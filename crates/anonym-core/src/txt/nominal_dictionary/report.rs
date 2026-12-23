@@ -9,7 +9,7 @@ use super::{
     },
     admission::{Status, admit},
     correction,
-    decisions::{Applied, Decision, KeyId, Recategory, resolve},
+    decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
@@ -18,7 +18,11 @@ use super::{
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 /// Everything besides the report that shapes the output.
 #[derive(Clone, Serialize)]
@@ -107,6 +111,7 @@ pub struct NominalPlan {
     pub filtered: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Computed {
     pub(super) policy: Policy,
     originals: BTreeMap<String, String>,
@@ -748,16 +753,98 @@ fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError>
     check_sealed(report)
 }
 
-/// The name plan alone, under `decisions`. It approves nothing, and export
-/// re-checks the session. `KeyId`s in decisions always refer to the plan
-/// without decisions; `revision` is that plan's too.
-pub fn inspect_names(
-    input: &[u8],
-    report: &DetectionReport,
-    decisions: &[Decision],
-) -> Result<NamePlan, TxtError> {
+/// The plan without decisions of one sealed report. A host may keep it while
+/// the review is open, so that each choice is computed once: it holds document
+/// text and stays in memory. An export never takes a kept one.
+pub struct NamesAnalysis {
+    input: [u8; 32],
+    seal: [u8; 32],
+    revision: [u8; 32],
+    computed: Computed,
+    plan: OnceLock<NamePlan>,
+}
+
+/// The review under some decisions, computed once.
+pub struct NamesState<'a> {
+    input: &'a [u8],
+    report: &'a DetectionReport,
+    decisions: &'a [Decision],
+    revision: [u8; 32],
+    computed: Cow<'a, Computed>,
+}
+
+pub fn analyze_names(input: &[u8], report: &DetectionReport) -> Result<NamesAnalysis, TxtError> {
     check_sealed(report)?;
-    let computed = decided(input, report, decisions)?.0;
+    let computed = compute(input, report, &Applied::default())?;
+    Ok(NamesAnalysis {
+        input: Sha256::digest(input).into(),
+        seal: export_state_seal(report)?,
+        revision: computed.revision(report)?,
+        computed,
+        plan: OnceLock::new(),
+    })
+}
+
+impl NamesAnalysis {
+    /// The plan without decisions: `KeyId`s of decisions refer to it.
+    pub fn base(&self, input: &[u8]) -> Result<&NamePlan, TxtError> {
+        if let Some(plan) = self.plan.get() {
+            return Ok(plan);
+        }
+        let plan = plan_of(input, &self.computed, self.revision)?;
+        Ok(self.plan.get_or_init(|| plan))
+    }
+
+    /// The review under `decisions`, refused when they belong to another plan,
+    /// or when the report is no longer the one analyzed.
+    pub fn under<'a>(
+        &'a self,
+        input: &'a [u8],
+        report: &'a DetectionReport,
+        decisions: &'a [Decision],
+    ) -> Result<NamesState<'a>, TxtError> {
+        check_sealed(report)?;
+        if export_state_seal(report)? != self.seal
+            || <[u8; 32]>::from(Sha256::digest(input)) != self.input
+        {
+            return Err(TxtError::StaleReport);
+        }
+        let (text, _) = decode(input)?;
+        let computed = if decisions.is_empty() {
+            Cow::Borrowed(&self.computed)
+        } else {
+            let keys = self.computed.keys();
+            let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+            let applied = resolve(decisions, self.revision, &names)?;
+            for &span in &applied.added {
+                span.slice(text)?;
+            }
+            Cow::Owned(
+                if applied.recategorized.is_empty() && applied.passages.is_empty() {
+                    compute(input, report, &applied)?
+                } else {
+                    // Corrections alone start from the plan already computed.
+                    let alone = decisions.iter().all(|d| {
+                        matches!(
+                            d.name,
+                            NameDecision::Recategorize { .. } | NameDecision::HidePassage { .. }
+                        )
+                    });
+                    correction::apply(input, report, &applied, alone.then_some(&self.computed))?
+                },
+            )
+        };
+        Ok(NamesState {
+            input,
+            report,
+            decisions,
+            revision: self.revision,
+            computed,
+        })
+    }
+}
+
+fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<NamePlan, TxtError> {
     let spans = |pending: bool| {
         computed
             .occurrences
@@ -768,9 +855,9 @@ pub fn inspect_names(
     };
     let (text, _) = decode(input)?;
     Ok(NamePlan {
-        revision: compute(input, report, &Applied::default())?.revision(report)?,
+        revision,
         keys: computed.keys(),
-        value_corrections: correction::of_values(text, &computed),
+        value_corrections: correction::of_values(text, computed),
         corrected: computed.corrected.clone(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
@@ -782,6 +869,51 @@ pub fn inspect_names(
         masked: computed.policy.masked.clone(),
         value_questions: computed.policy.questions,
     })
+}
+
+impl NamesState<'_> {
+    pub fn plan(&self) -> Result<NamePlan, TxtError> {
+        plan_of(self.input, &self.computed, self.revision)
+    }
+
+    /// The non-name review: rows are cut around the accepted names, so the list
+    /// to answer depends on the decisions.
+    pub fn standard_review(
+        &self,
+        session: &TxtSession,
+    ) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+        session.check_inspection(self.report)?;
+        let mut standard = self.computed.standard.clone();
+        let review = session.prepare_review(self.input, &mut standard)?;
+        Ok((standard, review))
+    }
+
+    /// The base pseudonym each name key would get now. Nothing is bound.
+    pub fn pseudonyms(&self, session: &TxtSession) -> Result<BTreeMap<String, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        session.nominal_preview(text, &self.computed.staging(self.decisions))
+    }
+
+    /// The pseudonym each replaced value would get now.
+    pub fn values(&self, session: &TxtSession) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        session.value_preview(text, &self.computed.staging(self.decisions))
+    }
+}
+
+/// The name plan alone, under `decisions`. It approves nothing, and export
+/// re-checks the session. `KeyId`s in decisions always refer to the plan
+/// without decisions; `revision` is that plan's too.
+pub fn inspect_names(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<NamePlan, TxtError> {
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .plan()
 }
 
 /// The standard review of the inspection with no name plan: what a bench
@@ -798,8 +930,7 @@ pub fn reference_review(
     Ok((standard, review))
 }
 
-/// The non-name review as it stands under the name `decisions`: rows are cut
-/// around the accepted names, so the list to answer depends on them.
+/// The non-name review as it stands under the name `decisions`.
 pub fn inspect_standard_review(
     session: &TxtSession,
     input: &[u8],
@@ -807,9 +938,9 @@ pub fn inspect_standard_review(
     decisions: &[Decision],
 ) -> Result<(DetectionReport, ReviewPlan), TxtError> {
     check(session, report)?;
-    let mut standard = decided(input, report, decisions)?.0.standard;
-    let review = session.prepare_review(input, &mut standard)?;
-    Ok((standard, review))
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .standard_review(session)
 }
 
 /// The base pseudonym each name key would get now, for a preview. Nothing is
@@ -821,9 +952,9 @@ pub fn preview_pseudonyms(
     decisions: &[Decision],
 ) -> Result<BTreeMap<String, String>, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let plan = decided(input, report, decisions)?.0.staging(decisions);
-    session.nominal_preview(text, &plan)
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .pseudonyms(session)
 }
 
 /// The pseudonym each replaced value would get now, for a preview.
@@ -834,31 +965,9 @@ pub fn preview_values(
     decisions: &[Decision],
 ) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let plan = decided(input, report, decisions)?.0.staging(decisions);
-    session.value_preview(text, &plan)
-}
-
-/// The plan under `decisions`, refused when they belong to another plan.
-fn decided(
-    input: &[u8],
-    report: &DetectionReport,
-    decisions: &[Decision],
-) -> Result<(Computed, Applied), TxtError> {
-    let (text, _) = decode(input)?;
-    let base = compute(input, report, &Applied::default())?;
-    let keys = base.keys();
-    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-    let applied = resolve(decisions, base.revision(report)?, &names)?;
-    for &span in &applied.added {
-        span.slice(text)?;
-    }
-    let computed = if applied.recategorized.is_empty() && applied.passages.is_empty() {
-        compute(input, report, &applied)?
-    } else {
-        correction::apply(input, report, &applied)?
-    };
-    Ok((computed, applied))
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .values(session)
 }
 
 /// Displays the plan and its obligations; nothing is approved.
@@ -905,83 +1014,100 @@ pub fn prepare_export(
     other: &[ReviewDecision],
 ) -> Result<DetectionReport, TxtError> {
     check(session, report)?;
-    let (text, _) = decode(input)?;
-    let (computed, _) = decided(input, report, decisions)?;
-    if computed.occurrences.iter().any(|o| computed.pending(o)) {
-        return Err(TxtError::ReviewRequired);
-    }
-    let slot = |span| Detection {
-        span,
-        category: Category::Person,
-        confidence: Confidence(1.0),
-        source: DetectionSource::Nemo,
-        identity: None,
-    };
-    let mut staged = computed.standard.clone();
-    let mut source = staged.clone();
-    let normal_plan = session.prepare_review(input, &mut staged)?;
-    let replaced: Vec<Detection> = computed
-        .occurrences
-        .iter()
-        .map(|o| slot(o.span))
-        .chain(computed.policy.slots.iter().map(|s| Detection {
-            category: s.kind.category(),
-            ..slot(s.span)
-        }))
-        .collect();
-    for row in &replaced {
-        if staged
-            .entities
-            .iter()
-            .chain(&staged.identifier_reviews)
-            .any(|r| overlaps(r.span, row.span))
-        {
-            return Err(TxtError::UnmaskedCritical);
+    analyze_names(input, report)?
+        .under(input, report, decisions)?
+        .export(session, other)
+}
+
+impl NamesState<'_> {
+    /// Applies the standard decisions `other` and every existing guard, and
+    /// seals the result for `TxtSession::rewrite`. A host calls it on an
+    /// analysis it has just made from the sealed report, never on a kept one.
+    pub fn export(
+        &self,
+        session: &TxtSession,
+        other: &[ReviewDecision],
+    ) -> Result<DetectionReport, TxtError> {
+        session.check_inspection(self.report)?;
+        let (input, report, decisions) = (self.input, self.report, self.decisions);
+        let computed: &Computed = &self.computed;
+        let (text, _) = decode(input)?;
+        if computed.occurrences.iter().any(|o| computed.pending(o)) {
+            return Err(TxtError::ReviewRequired);
         }
-        source.entities.push(row.clone());
-    }
-    staged.entities.extend(replaced);
-    staged.entities.sort_by_key(Detection::span);
-    source.entities.sort_by_key(Detection::span);
-    staged.resolve_export_review(input, &normal_plan, other, &source)?;
-    // A temporal certificate is not an export-guard exemption.
-    for proof in report
-        .nemo_product_observations()
-        .iter()
-        .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
-    {
-        let span = ByteSpan {
-            start: proof.raw.start,
-            end: proof.raw.end,
+        let slot = |span| Detection {
+            span,
+            category: Category::Person,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
         };
-        // The certificate only covers dates left in clear: a birth date is
-        // replaced whatever it says.
-        if computed
-            .policy
-            .slots
+        let mut staged = computed.standard.clone();
+        let mut source = staged.clone();
+        let normal_plan = session.prepare_review(input, &mut staged)?;
+        let replaced: Vec<Detection> = computed
+            .occurrences
             .iter()
-            .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
-            || computed
-                .policy
-                .uncertified
+            .map(|o| slot(o.span))
+            .chain(computed.policy.slots.iter().map(|s| Detection {
+                category: s.kind.category(),
+                ..slot(s.span)
+            }))
+            .collect();
+        for row in &replaced {
+            if staged
+                .entities
                 .iter()
-                .any(|&s| overlaps(s, span))
-        {
-            continue;
+                .chain(&staged.identifier_reviews)
+                .any(|r| overlaps(r.span, row.span))
+            {
+                return Err(TxtError::UnmaskedCritical);
+            }
+            source.entities.push(row.clone());
         }
-        if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
-            || staged.entities.iter().any(|d| overlaps(span, d.span))
+        staged.entities.extend(replaced);
+        staged.entities.sort_by_key(Detection::span);
+        source.entities.sort_by_key(Detection::span);
+        staged.resolve_export_review(input, &normal_plan, other, &source)?;
+        // A temporal certificate is not an export-guard exemption.
+        for proof in report
+            .nemo_product_observations()
+            .iter()
+            .filter(|row| row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal)
         {
-            return Err(TxtError::UnmaskedCritical);
+            let span = ByteSpan {
+                start: proof.raw.start,
+                end: proof.raw.end,
+            };
+            // The certificate only covers dates left in clear: a birth date is
+            // replaced whatever it says.
+            if computed
+                .policy
+                .slots
+                .iter()
+                .any(|s| s.kind == ValueKind::BirthDate && overlaps(s.span, span))
+                || computed
+                    .policy
+                    .uncertified
+                    .iter()
+                    .any(|&s| overlaps(s, span))
+            {
+                continue;
+            }
+            if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
+                || staged.entities.iter().any(|d| overlaps(span, d.span))
+            {
+                return Err(TxtError::UnmaskedCritical);
+            }
         }
+        let plan = computed.staging(decisions);
+        let state = staging_seal(&staged, &plan)?;
+        staged.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(plan),
+            state,
+        });
+        Ok(staged)
     }
-    let plan = computed.staging(decisions);
-    let state = staging_seal(&staged, &plan)?;
-    staged.lexical_staging = Some(ExportStaging::Nominal {
-        plan: std::sync::Arc::new(plan),
-        state,
-    });
-    Ok(staged)
 }
 
 #[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]

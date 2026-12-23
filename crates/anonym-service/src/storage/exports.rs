@@ -195,6 +195,11 @@ pub struct TxtDraft {
     /// Inspected for the name dictionary: its own review and export route.
     #[cfg(feature = "nominal-dictionary")]
     names: bool,
+    /// The plan without decisions, kept while this review is open so that each
+    /// choice is computed once. Document text: memory only, dropped with the
+    /// draft. No export reads it.
+    #[cfg(feature = "nominal-dictionary")]
+    analysis: std::sync::OnceLock<Arc<anonym_core::txt::nominal_dictionary::NamesAnalysis>>,
     preview_digest: Option<[u8; 32]>,
     // Ephemeral: never included in an export or a stored review.
     #[cfg(feature = "c11-review-evidence")]
@@ -274,14 +279,24 @@ impl TxtDraft {
     pub fn names_plan(
         &self,
     ) -> Result<anonym_core::txt::nominal_dictionary::NamePlan, ExportError> {
+        let analysis = self.analysis()?;
+        analysis.under(&self.input, &self.report, &[])?;
+        Ok(analysis.base(&self.input)?.clone())
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    fn analysis(
+        &self,
+    ) -> Result<&anonym_core::txt::nominal_dictionary::NamesAnalysis, ExportError> {
         if !self.names {
             return Err(TxtError::StaleReport.into());
         }
-        Ok(anonym_core::txt::nominal_dictionary::inspect_names(
-            &self.input,
-            &self.report,
-            &[],
-        )?)
+        if let Some(kept) = self.analysis.get() {
+            return Ok(kept);
+        }
+        let analysis =
+            anonym_core::txt::nominal_dictionary::analyze_names(&self.input, &self.report)?;
+        Ok(self.analysis.get_or_init(|| Arc::new(analysis)))
     }
 
     /// Reconcile local suggestions without editing the report or dictionary.
@@ -296,6 +311,10 @@ impl TxtDraft {
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
         self.preview_digest = None;
+        #[cfg(feature = "nominal-dictionary")]
+        {
+            self.analysis = Default::default();
+        }
         &mut self.report
     }
 }
@@ -699,6 +718,8 @@ impl TxtInspection {
             report,
             #[cfg(feature = "nominal-dictionary")]
             names: route == Route::Names,
+            #[cfg(feature = "nominal-dictionary")]
+            analysis: Default::default(),
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,

@@ -12,13 +12,13 @@ use crate::txt::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::txt) struct Part {
     pub span: ByteSpan,
     pub key: String,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::txt) struct Occurrence {
     /// The whole written word or compound.
     pub span: ByteSpan,

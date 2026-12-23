@@ -12,8 +12,8 @@ use anonym_core::{
     txt::{
         ByteSpan, DetectionReport, ReviewDecision, TxtSession,
         nominal_dictionary::{
-            Decision, KeyId, NameDecision, NamePlan, Recategory, inspect_names,
-            inspect_standard_review, prepare_export, preview_pseudonyms, preview_values,
+            Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, Recategory, analyze_names,
+            prepare_export,
         },
     },
 };
@@ -229,12 +229,13 @@ fn choice(
     })
 }
 
-/// Everything shown and everything exported under `chosen`.
+/// Everything shown, from the analysis kept for the whole story, and everything
+/// exported, computed again from the report.
 fn state(
     text: &str,
     session: &TxtSession,
     report: &DetectionReport,
-    base: &NamePlan,
+    kept: &NamesAnalysis,
     chosen: &[NameDecision],
 ) -> Result<(NamePlan, String), &'static str> {
     let code = |error: anonym_core::txt::TxtError| error.code();
@@ -242,15 +243,15 @@ fn state(
     let decisions: Vec<Decision> = chosen
         .iter()
         .map(|name| Decision {
-            revision: base.revision,
-            name: name.clone(),
+            revision: kept.base(input).unwrap().revision,
+            name: *name,
         })
         .collect();
-    let plan = inspect_names(input, report, &decisions).map_err(code)?;
-    let (standard, review) =
-        inspect_standard_review(session, input, report, &decisions).map_err(code)?;
-    let pseudonyms = preview_pseudonyms(session, input, report, &decisions).map_err(code)?;
-    let values = preview_values(session, input, report, &decisions).map_err(code)?;
+    let shown = kept.under(input, report, &decisions).map_err(code)?;
+    let plan = shown.plan().map_err(code)?;
+    let (standard, review) = shown.standard_review(session).map_err(code)?;
+    let pseudonyms = shown.pseudonyms(session).map_err(code)?;
+    let values = shown.values(session).map_err(code)?;
     let keys: Vec<_> = plan
         .keys
         .iter()
@@ -296,14 +297,9 @@ fn story(seed: usize, paragraphs: usize, steps: usize) -> serde_json::Value {
     let session = TxtSession::with_seed([42; 32]);
     let report =
         replay_c11_hybrid_before_s2(text.as_bytes(), &capture(&text), &session, &[]).unwrap();
-    let (base, first) = state(
-        &text,
-        &session,
-        &report,
-        &inspect_names(text.as_bytes(), &report, &[]).unwrap(),
-        &[],
-    )
-    .unwrap();
+    let kept = analyze_names(text.as_bytes(), &report).unwrap();
+    let base = kept.base(text.as_bytes()).unwrap().clone();
+    let (_, first) = state(&text, &session, &report, &kept, &[]).unwrap();
     let mut digest = Sha256::new();
     digest.update(&first);
     let mut random = Random(seed as u64 + 7);
@@ -322,7 +318,7 @@ fn story(seed: usize, paragraphs: usize, steps: usize) -> serde_json::Value {
                 None => continue,
             },
         }
-        match state(&text, &session, &report, &base, &next) {
+        match state(&text, &session, &report, &kept, &next) {
             Ok((shown_plan, shown)) => {
                 digest.update(&shown);
                 (plan, chosen) = (shown_plan, next);
@@ -355,4 +351,28 @@ fn every_state_of_a_review_is_what_it_was() {
     let golden: serde_json::Value =
         serde_json::from_slice(&std::fs::read(GOLDEN).unwrap()).unwrap();
     assert_eq!(actual, golden);
+}
+
+/// What an open review keeps is of one sealed report and one input only.
+#[test]
+fn a_kept_analysis_serves_no_other_report_or_input() {
+    let session = TxtSession::with_seed([42; 32]);
+    let inspect = |text: &str| {
+        replay_c11_hybrid_before_s2(text.as_bytes(), &capture(text), &session, &[]).unwrap()
+    };
+    let one = "Mme Claire Zarvil signe.\r\n".to_owned();
+    let two = "M. Hugo Kerjan signe.\r\n".to_owned();
+    let (report, other) = (inspect(&one), inspect(&two));
+    let kept = analyze_names(one.as_bytes(), &report).unwrap();
+    let refused = |input: &str, report: &DetectionReport| {
+        kept.under(input.as_bytes(), report, &[])
+            .err()
+            .map(|error| error.code())
+    };
+    assert_eq!(refused(&one, &report), None);
+    assert_eq!(refused(&one, &other), Some("stale_report"));
+    assert_eq!(refused(&two, &report), Some("stale_report"));
+    // A report already prepared for export is no inspection any more.
+    let prepared = prepare_export(&session, one.as_bytes(), &report, &[], &[]).unwrap();
+    assert_eq!(refused(&one, &prepared), Some("stale_report"));
 }

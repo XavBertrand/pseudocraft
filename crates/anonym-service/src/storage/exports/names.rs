@@ -4,7 +4,7 @@ use super::*;
 use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, Recategory, ValueKind,
-    addable_occurrence, lexicon, name_key, preview_pseudonyms, preview_values,
+    addable_occurrence, analyze_names, lexicon, name_key,
 };
 use std::collections::BTreeMap;
 
@@ -525,26 +525,24 @@ impl Store {
         actions: &[NameAction],
     ) -> Result<NamesReview, ExportError> {
         let dictionary = self.names_dictionary(draft)?;
-        let base = draft.names_plan()?;
-        let decisions = decisions(&base, actions)?;
-        let plan = anonym_core::txt::nominal_dictionary::inspect_names(
-            &draft.input,
-            &draft.report,
-            &decisions,
-        )?;
-        let pseudonyms = preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
-        let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
-        let previews = preview_values(&dictionary, &draft.input, &draft.report, &decisions)?;
+        let analysis = draft.analysis()?;
+        let base = analysis.base(&draft.input)?;
+        let decisions = decisions(base, actions)?;
+        let state = analysis.under(&draft.input, &draft.report, &decisions)?;
+        let plan = state.plan()?;
+        let pseudonyms = state.pseudonyms(&dictionary)?;
+        let (standard, review) = state.standard_review(&dictionary)?;
+        let previews = state.values(&dictionary)?;
         let mut names = map(
             draft.text(),
-            &base,
+            base,
             &plan,
             &pseudonyms,
-            revision(&base, actions)?,
+            revision(base, actions)?,
         )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
-        names.rejected = rejected_names(&base, &plan, &standard, actions);
+        names.rejected = rejected_names(base, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,
             standard,
@@ -558,8 +556,20 @@ impl Store {
         actions: &[NameAction],
         standard: &[ReviewDecision],
     ) -> Result<DetectionReport, ExportError> {
-        let decisions = decisions(&draft.names_plan()?, actions)?;
-        self.prepare_names_export(draft, &decisions, standard)
+        // Made again from the sealed report: what the open review keeps is
+        // never exported.
+        let analysis = analyze_names(&draft.input, &draft.report)?;
+        let decisions = decisions(analysis.base(&draft.input)?, actions)?;
+        if standard
+            .iter()
+            .any(|d| matches!(d, ReviewDecision::Automatic))
+        {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(analysis
+            .under(&draft.input, &draft.report, &decisions)?
+            .export(&dictionary, standard)?)
     }
 }
 
