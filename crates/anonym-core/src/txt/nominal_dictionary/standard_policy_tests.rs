@@ -200,6 +200,25 @@ fn a_suffixed_case_number_keeps_the_pseudonym_of_its_number() {
     gone(&out, &["04567", "ZQX"]);
 }
 
+/// A date near a birth is asked. Answering "replace" must succeed whatever its
+/// writing: another date when it can be read, a neutral mask otherwise.
+#[test]
+fn an_asked_date_without_a_day_can_still_be_replaced() {
+    for date in [
+        "septembre 2020",
+        "4 août",
+        "3 sept. 2020",
+        "12 fevrier 2020",
+    ] {
+        let text = format!(
+            "Je soussignée Mme Zorvil, née le 7 février 1991 à Pau, déclare avoir travaillé au service depuis {date}.\n"
+        );
+        let out = export(&mut session(), &text, &[]);
+        assert!(out.questions > 0, "{date}: {}", out.output);
+        gone(&out.output, &[date]);
+    }
+}
+
 #[test]
 fn ordinary_model_rows_stay_in_clear_and_an_identifier_stays_protected() {
     let text = "Le père envoie un sms et un mail du 4 août avant noël. Appeler le 119. \

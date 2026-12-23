@@ -2,13 +2,13 @@
   "longer": {
     "accepted": 11,
     "bytes": 3427,
-    "digest": "90b658aeebd7fc25614e800dca6a7162f25aa78497f598a5e0453733e856cb67",
+    "digest": "cf83debfe7126bf2f3f7893dac81e01765ce6e251658e4faeb660a5c63b12845",
     "refused": 6
   },
   "medium": {
     "accepted": 29,
     "bytes": 1711,
-    "digest": "99b74365491d8aef80d2727b88dcae3913896a97022f5d69c6b4e19ea1fe1d7e",
+    "digest": "d5e29807c182e5d4655c7c86f54317a36b6d042163856a86568c3897406b797d",
     "refused": 8
   },
   "short": {

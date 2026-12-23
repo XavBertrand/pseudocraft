@@ -10,7 +10,10 @@ use super::{
     occurrences::Occurrence,
     organizations, places, tokens,
 };
-use crate::txt::{case_memory::CaseMemory, date::ParsedDate, surface::lexical_canonical};
+use crate::txt::{
+    case_memory::CaseMemory, date::ParsedDate, pseudonyms::generator_accepts,
+    surface::lexical_canonical,
+};
 use regex::Regex;
 use serde::Serialize;
 use std::{
@@ -1597,6 +1600,17 @@ pub(super) fn apply(
             identity: None,
         }));
     for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        // Another date can only be written for a day which can be read:
+        // "septembre 2020", once to be replaced, receives a neutral mask.
+        for row in list.iter_mut() {
+            if row.category == Category::Date
+                && !text
+                    .get(row.span.start..row.span.end)
+                    .is_some_and(|written| generator_accepts(Category::Date, written))
+            {
+                row.category = Category::SensitiveData;
+            }
+        }
         list.sort_by_key(Detection::span);
         list.dedup_by_key(|d| d.span);
     }

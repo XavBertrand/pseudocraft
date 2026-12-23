@@ -1989,7 +1989,7 @@ fn french_phone_key(text: &str) -> Option<String> {
 
 /// Check the input requirements of renderers that depend on source shape.
 /// This is a technical check, independent of confidence and sensitivity.
-pub(super) fn generator_accepts(category: Category, surface: &str) -> bool {
+pub(in crate::txt) fn generator_accepts(category: Category, surface: &str) -> bool {
     use Category::*;
     let digit = || surface.bytes().any(|byte| byte.is_ascii_digit());
     let digit_only_payload = || {
