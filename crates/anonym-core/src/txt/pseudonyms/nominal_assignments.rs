@@ -19,15 +19,27 @@ use crate::txt::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Surnames written after "Le": Le Goff, Le Bihan, Le Gall…
+/// Surnames written after "Le": Le Goff, Le Bihan, Le Gall… Neither these nor
+/// those written after "La" are words or towns: a dictionary holds them alone.
 const LE_NAMES: &[&str] = &[
-    "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux", "Brun",
-    "Bras", "Du", "Henaff", "Lay", "Quéré",
+    "Goff", "Bihan", "Gall", "Floch", "Guen", "Moal", "Meur", "Gouil", "Henaff", "Quéré", "Dantec",
+    "Flohic", "Guellec", "Tallec", "Saout", "Rouzic",
 ];
 
-/// Surnames written after "La": La Fontaine, La Roche, La Porte…
+/// Surnames written after "La": La Morandière, La Chesnaye…
 const LA_NAMES: &[&str] = &[
-    "Fontaine", "Roche", "Porte", "Croix", "Salle", "Motte", "Borde", "Barre", "Rivière", "Forge",
+    "Morandière",
+    "Villardière",
+    "Morinière",
+    "Chesnaye",
+    "Jousselinière",
+    "Tremblaye",
+    "Boulaye",
+    "Fresnaye",
+    "Rivaudière",
+    "Poitevinière",
+    "Mettrie",
+    "Ménardière",
 ];
 
 /// The pool of a role, its fallback when spent, then ligatured surnames, only
@@ -578,6 +590,7 @@ fn abbreviated(
 #[cfg(test)]
 mod original_word_tests {
     use super::*;
+    use crate::txt::nominal_dictionary::{lexicon, listed_place};
     use crate::txt::pseudonyms::{fold_name, repeats_a_word};
 
     fn unaccented(value: &str) -> String {
@@ -652,6 +665,27 @@ mod original_word_tests {
             let lise = drawn(&held, "Lise", Role::Given(Gender::Feminine), seed(number));
             assert_ne!(lise, free);
         }
+    }
+
+    /// A dictionary entry holds the name without its particle: a later
+    /// document of the case which writes "brun" or "porte" could not be
+    /// exported.
+    #[test]
+    fn the_names_after_a_particle_are_not_words() {
+        let words: Vec<_> = LE_NAMES
+            .iter()
+            .chain(LA_NAMES)
+            .filter(|name| {
+                let key = lexical_canonical(name);
+                lexicon::is_common_word(&key)
+                    || lexicon::is_function_word(&key)
+                    || lexicon::is_civil_title(&key)
+                    || lexicon::is_particle(&key)
+                    || listed_place(name)
+            })
+            .collect();
+        assert!(words.is_empty(), "{words:?}");
+        assert!(LE_NAMES.len() >= 10 && LA_NAMES.len() >= 10);
     }
 
     /// "Bert" is never replaced by "Lambert" or "Bertin".

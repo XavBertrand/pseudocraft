@@ -1302,8 +1302,8 @@ mod tests {
     #[test]
     fn a_surname_bound_to_a_particle_is_replaced_by_one_which_reads_with_it() {
         const LE: &[&str] = &[
-            "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux",
-            "Brun", "Bras", "Du", "Henaff", "Lay", "Quéré",
+            "Goff", "Bihan", "Gall", "Floch", "Guen", "Moal", "Meur", "Gouil", "Henaff", "Quéré",
+            "Dantec", "Flohic", "Guellec", "Tallec", "Saout", "Rouzic",
         ];
         for text in [
             "Mme Le Xzarvec signe. Mme Le Xzarvec conteste. Le juge statue.\n",
