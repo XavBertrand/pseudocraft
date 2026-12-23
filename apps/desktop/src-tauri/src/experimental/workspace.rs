@@ -585,6 +585,10 @@ struct ReviewOperation {
     /// The name decisions that projection was computed with.
     #[cfg(feature = "names-dictionary")]
     name_decisions: Vec<anonym_service::NameAction>,
+    /// The revision of the name map last shown: a choice made on another one
+    /// is refused without computing that one again.
+    #[cfg(feature = "names-dictionary")]
+    names_revision: Option<String>,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
     grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
@@ -884,6 +888,8 @@ impl Workspace {
             review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
         })?;
         #[cfg(feature = "names-dictionary")]
+        let names_revision = name_map.as_ref().map(|map| map.revision.clone());
+        #[cfg(feature = "names-dictionary")]
         {
             review.names = name_map;
         }
@@ -901,6 +907,8 @@ impl Workspace {
             hybrid_display_report: display_report,
             #[cfg(feature = "names-dictionary")]
             name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
             grouped_alias_scopes: BTreeSet::new(),
@@ -1053,6 +1061,8 @@ impl Workspace {
             hybrid_display_report: None,
             #[cfg(feature = "names-dictionary")]
             name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision: None,
             approved: None,
             approved_diagnostic: None,
             last_refused_preparation: None,

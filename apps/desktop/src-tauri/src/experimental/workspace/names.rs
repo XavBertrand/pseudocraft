@@ -38,11 +38,11 @@ impl Workspace {
         if !operation.draft.is_names() || name_decisions.len() > MAX_NAME_DECISIONS {
             return Err(Error::InvalidReview);
         }
-        let store = self.store()?;
-        let current = store.names_review(&operation.draft, &operation.name_decisions)?;
-        if current.map.revision != revision {
+        if operation.names_revision.as_deref() != Some(revision) {
             return Err(Error::InvalidReview);
         }
+        let store = self.store()?;
+        // The same source and dictionary checks as for any names review.
         let next = store.names_review(&operation.draft, &name_decisions)?;
         let shown = operation
             .hybrid_display_report
@@ -60,9 +60,11 @@ impl Workspace {
             &next.plan,
             &next.standard,
         )?;
+        let names_revision = Some(next.map.revision.clone());
         review.names = Some(next.map);
         review.name_decisions = name_decisions.clone();
         let operation = self.operation.as_mut().expect("checked operation");
+        operation.names_revision = names_revision;
         operation.plan = next.plan;
         operation.hybrid_display_report = Some(next.standard);
         operation.name_decisions = name_decisions;
