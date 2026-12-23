@@ -2,6 +2,7 @@
 //! components, without identity resolution.
 mod admission;
 mod clear;
+mod correction;
 mod decisions;
 pub mod lexicon;
 mod occurrences;
@@ -19,7 +20,7 @@ mod variants;
 pub(in crate::txt) use admission::Status;
 pub use admission::addable_occurrence;
 pub use clear::ClearReason;
-pub use decisions::{Decision, KeyId, NameDecision};
+pub use decisions::{Decision, KeyId, NameDecision, Recategory};
 pub(in crate::txt) use occurrences::find;
 #[cfg(feature = "identity-diagnostics")]
 pub use report::reference_review;

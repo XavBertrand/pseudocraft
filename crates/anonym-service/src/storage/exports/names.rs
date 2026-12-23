@@ -3,7 +3,7 @@
 use super::*;
 use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, ValueKind,
+    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, Recategory, ValueKind,
     addable_occurrence, lexicon, name_key, preview_pseudonyms, preview_values,
 };
 use std::collections::BTreeMap;
@@ -47,6 +47,41 @@ pub enum NameAction {
         start: usize,
         end: usize,
     },
+    /// The word replaced at this range is something else.
+    Recategorize {
+        start: usize,
+        end: usize,
+        category: WordKind,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordKind {
+    Person,
+    Place,
+    Organization,
+}
+
+impl From<WordKind> for Recategory {
+    fn from(kind: WordKind) -> Self {
+        match kind {
+            WordKind::Person => Self::Person,
+            WordKind::Place => Self::Place,
+            WordKind::Organization => Self::Organization,
+        }
+    }
+}
+
+fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
+    offers
+        .iter()
+        .map(|offer| match offer {
+            Recategory::Person => WordKind::Person,
+            Recategory::Place => WordKind::Place,
+            Recategory::Organization => WordKind::Organization,
+        })
+        .collect()
 }
 
 /// Holds document text: for local display, never to be logged or stored.
@@ -76,6 +111,8 @@ pub struct ReplacedValue {
     pub replacement: String,
     pub occurrences: Vec<ByteSpan>,
     pub can_keep: bool,
+    /// What else this value may be said to be.
+    pub corrections: Vec<WordKind>,
 }
 
 #[derive(Clone, Serialize)]
@@ -118,6 +155,8 @@ pub struct NameEntry {
     pub attached_automatically: bool,
     /// Added by the user: no per-name decision applies, only undo.
     pub added: bool,
+    /// What else this word may be said to be.
+    pub corrections: Vec<WordKind>,
 }
 
 #[derive(Clone, Serialize)]
@@ -184,6 +223,14 @@ fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, E
                         span: ByteSpan { start, end },
                     }
                 }
+                &NameAction::Recategorize {
+                    start,
+                    end,
+                    category,
+                } => NameDecision::Recategorize {
+                    span: ByteSpan { start, end },
+                    category: category.into(),
+                },
             };
             Ok(Decision {
                 revision: base.revision,
@@ -253,7 +300,13 @@ fn replaced_values(
                     .get(&occurrences[0])
                     .cloned()
                     .ok_or(TxtError::Integrity)?,
-                can_keep: kind.keepable(),
+                // A corrected value is shown again by undoing the correction.
+                can_keep: kind.keepable()
+                    && !occurrences.iter().any(|s| plan.corrected.contains(s)),
+                corrections: plan
+                    .value_corrections
+                    .get(&occurrences[0])
+                    .map_or_else(Vec::new, |offers| word_kinds(offers)),
                 occurrences,
             })
         })
@@ -271,6 +324,7 @@ fn replaced_values(
                 // The token depends on the session: the list only says it is neutral.
                 replacement: String::new(),
                 can_keep: false,
+                corrections: Vec::new(),
                 occurrences,
             }),
     );
@@ -400,6 +454,7 @@ fn map(
                 attached_to: k.attached_to.and_then(key),
                 attached_automatically: k.attached_automatically,
                 added: !known(&k.key),
+                corrections: word_kinds(&k.corrections),
             })
         })
         .collect::<Result<_, ExportError>>()?;

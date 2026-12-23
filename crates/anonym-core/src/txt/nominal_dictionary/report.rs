@@ -8,7 +8,8 @@ use super::{
         staging::{ExportStaging, seal as export_state_seal, standard_unprepared},
     },
     admission::{Status, admit},
-    decisions::{Applied, Decision, KeyId, resolve},
+    correction,
+    decisions::{Applied, Decision, KeyId, Recategory, resolve},
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
@@ -77,6 +78,9 @@ pub struct PlanKey {
     pub origins: Vec<&'static str>,
     pub common_word: bool,
     pub listed_given_name: bool,
+    /// What else the user may say this word is.
+    #[serde(skip)]
+    pub corrections: Vec<Recategory>,
     /// The key whose pseudonym this spelling shares.
     pub attached_to: Option<KeyId>,
     pub attached_automatically: bool,
@@ -103,18 +107,22 @@ pub struct NominalPlan {
     pub filtered: usize,
 }
 
-struct Computed {
-    policy: Policy,
+pub(super) struct Computed {
+    pub(super) policy: Policy,
     originals: BTreeMap<String, String>,
-    attached: BTreeMap<String, String>,
+    pub(super) attached: BTreeMap<String, String>,
     automatic_attachments: BTreeSet<String>,
     near: Vec<(String, String)>,
     origins: BTreeMap<String, BTreeSet<&'static str>>,
-    statuses: BTreeMap<String, Status>,
-    occurrences: Vec<Occurrence>,
+    pub(super) statuses: BTreeMap<String, Status>,
+    pub(super) occurrences: Vec<Occurrence>,
     roles: BTreeMap<String, Role>,
-    standard: DetectionReport,
+    pub(super) standard: DetectionReport,
     split: Vec<ByteSpan>,
+    /// Keys now replaced as something else than a name.
+    pub(super) relabeled: BTreeSet<String>,
+    /// Replaced ranges whose nature the user changed.
+    pub(super) corrected: Vec<ByteSpan>,
     candidates: Vec<Candidate>,
     filtered: usize,
 }
@@ -366,7 +374,7 @@ fn replace_kept(
     standard.entities.sort_by_key(Detection::span);
 }
 
-fn compute(
+pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
     applied: &Applied,
@@ -395,7 +403,9 @@ fn compute(
     };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
     let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
-    let occurrences = find(text, &admission.keys, &protected)?;
+    let mut held = protected.clone();
+    held.extend(&applied.held);
+    let occurrences = find(text, &admission.keys, &held)?;
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -586,6 +596,8 @@ fn compute(
         standard,
         policy,
         split: split.into_iter().collect(),
+        relabeled: BTreeSet::new(),
+        corrected: Vec::new(),
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
@@ -595,7 +607,7 @@ fn compute(
 }
 
 impl Computed {
-    fn pending(&self, occurrence: &Occurrence) -> bool {
+    pub(super) fn pending(&self, occurrence: &Occurrence) -> bool {
         !occurrence.proven_compound
             && occurrence
                 .parts
@@ -603,12 +615,15 @@ impl Computed {
                 .any(|p| self.statuses.get(&p.key) == Some(&Status::Ask))
     }
 
-    fn id(&self, key: &str) -> Option<KeyId> {
+    /// The keys a plan lists, in the order their ids follow.
+    fn listed(&self) -> impl Iterator<Item = &String> {
         self.statuses
             .keys()
-            .filter(|k| !k.chars().any(name_hyphen))
-            .position(|k| k == key)
-            .map(KeyId)
+            .filter(|k| !k.chars().any(name_hyphen) && !self.relabeled.contains(*k))
+    }
+
+    fn id(&self, key: &str) -> Option<KeyId> {
+        self.listed().position(|k| k == key).map(KeyId)
     }
 
     fn near_ids(&self) -> Vec<(KeyId, KeyId)> {
@@ -619,9 +634,7 @@ impl Computed {
     }
 
     fn keys(&self) -> Vec<PlanKey> {
-        self.statuses
-            .keys()
-            .filter(|k| !k.chars().any(name_hyphen))
+        self.listed()
             .map(|k| {
                 let holds = |o: &&Occurrence| o.parts.iter().any(|p| p.key == *k);
                 PlanKey {
@@ -654,6 +667,7 @@ impl Computed {
                     origins: self.origins.get(k).into_iter().flatten().copied().collect(),
                     common_word: super::lexicon::is_common_word(k),
                     listed_given_name: super::lexicon::female_share(k).is_some(),
+                    corrections: correction::of_name(self, k),
                     attached_to: self.attached.get(k).and_then(|root| self.id(root)),
                     attached_automatically: self.automatic_attachments.contains(k),
                 }
@@ -712,6 +726,10 @@ pub struct NamePlan {
     pub masked: Vec<ByteSpan>,
     /// Distinct non-name values asked by this policy.
     pub value_questions: usize,
+    /// What else each replaced value may be said to be, by occurrence.
+    pub value_corrections: BTreeMap<ByteSpan, Vec<Recategory>>,
+    /// Replaced values the user recategorized: only undoing that shows them.
+    pub corrected: Vec<ByteSpan>,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -747,9 +765,12 @@ pub fn inspect_names(
             .map(|o| o.span)
             .collect()
     };
+    let (text, _) = decode(input)?;
     Ok(NamePlan {
         revision: compute(input, report, &Applied::default())?.revision(report)?,
         keys: computed.keys(),
+        value_corrections: correction::of_values(text, &computed),
+        corrected: computed.corrected.clone(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
         automatic: spans(false),
@@ -831,7 +852,12 @@ fn decided(
     for &span in &applied.added {
         span.slice(text)?;
     }
-    Ok((compute(input, report, &applied)?, applied))
+    let computed = if applied.recategorized.is_empty() {
+        compute(input, report, &applied)?
+    } else {
+        correction::apply(input, report, &applied)?
+    };
+    Ok((computed, applied))
 }
 
 /// Displays the plan and its obligations; nothing is approved.
