@@ -859,8 +859,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             </section>
           </div>
           <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
-            <div><h2>{published.length > 0 ? labels.answerTitle : labels.realNames}</h2><p>{labels.answerNote}</p></div>
-            <button className="button" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("restore")}>{labels.realNames}</button>
+            <div><h2>{published.length > 0 ? labels.answerTitle : labels.realNames}</h2><p>{published.length > 0 ? labels.answerNote : labels.restoreNote}</p></div>
+            <button className="button primary" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("restore")}>{labels.realNames}</button>
           </section>
           <div id="section-history" hidden={page !== "case" || Boolean(ocr)}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
