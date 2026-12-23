@@ -62,7 +62,12 @@ fn known(dict: &Dictionary) -> BTreeMap<String, String> {
         let values: Vec<_> = base.split(name_hyphen).collect();
         if keys.len() > 1 && keys.len() == values.len() {
             for (key, value) in keys.into_iter().zip(values) {
-                if lexical_canonical(value) != key {
+                // A half another name received since is not lent twice.
+                let held = dict
+                    .lexical_bases
+                    .iter()
+                    .any(|(other, base)| other != key && canonical(base) == canonical(value));
+                if lexical_canonical(value) != key && !held {
                     known.entry(key.to_owned()).or_insert(value.to_owned());
                 }
             }
@@ -83,6 +88,7 @@ fn allocate(
     used.extend(dict.person_surnames.iter().cloned());
     used.extend(dict.lexical_bases.values().map(|s| canonical(s)));
     let mut chosen = known(dict);
+    used.extend(chosen.values().map(|base| canonical(base)));
     // Every real name the case already holds, word by word.
     let real: BTreeSet<String> = dict
         .forward
@@ -585,6 +591,10 @@ mod original_word_tests {
 
     /// The pseudonym drawn for a surname detected alone, after `seed`.
     fn base_of(name: &str, role: Role, seed: [u8; 32]) -> String {
+        drawn(&Dictionary::default(), name, role, seed)
+    }
+
+    fn drawn(dictionary: &Dictionary, name: &str, role: Role, seed: [u8; 32]) -> String {
         let source = format!("La note cite {name} ce jour.");
         let start = source.find(name).unwrap();
         let span = ByteSpan {
@@ -602,8 +612,7 @@ mod original_word_tests {
             asked: Vec::new(),
             initials: BTreeMap::new(),
         };
-        let mut chosen =
-            allocate(&seed, &Dictionary::default(), &canonical(&source), &plan).unwrap();
+        let mut chosen = allocate(&seed, dictionary, &canonical(&source), &plan).unwrap();
         chosen.remove(&key).unwrap()
     }
 
@@ -611,6 +620,38 @@ mod original_word_tests {
         let mut seed = [0; 32];
         seed[..2].copy_from_slice(&number.to_le_bytes());
         seed
+    }
+
+    /// The halves of a composed pseudonym stand for the halves of its name: no
+    /// other name of the case receives one.
+    #[test]
+    fn a_name_never_shares_the_half_of_a_composed_pseudonym() {
+        let holding = |entries: &[(&str, &str)]| {
+            let mut dictionary = Dictionary::default();
+            for (key, base) in entries {
+                dictionary
+                    .lexical_bases
+                    .insert((*key).to_owned(), (*base).to_owned());
+            }
+            dictionary
+        };
+        for number in 0..64 {
+            // Drawn after the composed name.
+            let free = base_of("Julianna", Role::Given(Gender::Feminine), seed(number));
+            let composed = format!("Dorian-{free}");
+            let held = holding(&[("anne-lise", &composed)]);
+            let other = drawn(
+                &held,
+                "Julianna",
+                Role::Given(Gender::Feminine),
+                seed(number),
+            );
+            assert_ne!(other, free);
+            // Drawn before it was known to be a half.
+            let held = holding(&[("anne-lise", &composed), ("julianna", &free)]);
+            let lise = drawn(&held, "Lise", Role::Given(Gender::Feminine), seed(number));
+            assert_ne!(lise, free);
+        }
     }
 
     /// "Bert" is never replaced by "Lambert" or "Bertin".
