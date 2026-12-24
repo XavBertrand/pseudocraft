@@ -545,6 +545,11 @@ pub(super) fn compute(
     applied: &Applied,
 ) -> Result<Computed, TxtError> {
     let (text, _) = decode(input)?;
+    // Everything below reads the report as this route does; the guard then
+    // requires what is left of it.
+    let independent = independent_spans(text, &standard_unprepared(report))?;
+    let (known, ill_formed) = super::amounts::read(text, report, &independent);
+    let report = &known;
     let evidence = report.c11_functional_nominal();
     if !evidence.is_available() {
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
@@ -615,6 +620,7 @@ pub(super) fn compute(
         &split_rows,
         &applied.values,
     );
+    standard.keepable_remainders.extend(ill_formed);
     // What a temporal certificate leaves in clear is listed too.
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
