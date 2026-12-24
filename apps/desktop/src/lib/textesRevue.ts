@@ -76,6 +76,7 @@ const fr = {
   abandonTitle: "Abandonner la vérification ?",
   abandonNote: "Vos corrections et décisions en cours ne seront pas enregistrées.",
   notPrepared: "La copie exacte n’a pas pu être préparée.", retry: "Réessayer",
+  badSelection: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
   pdfCopy: "La copie sera un fichier Markdown, refait à partir du texte affiché. Les images et la mise en page du PDF ne sont pas reprises.",
   pdfCheck: (n: number) => n > 1 ? `${n} nombres à vérifier : le texte du PDF diffère à l’endroit signalé.`
     : "1 nombre à vérifier : le texte du PDF diffère à l’endroit signalé.",
@@ -165,6 +166,7 @@ const en: typeof fr = {
   abandonTitle: "Abandon the review?",
   abandonNote: "Your current corrections and choices will not be saved.",
   notPrepared: "The exact copy could not be prepared.", retry: "Retry",
+  badSelection: "Select complete passages with no overlap or surrounding spaces.",
   pdfCopy: "The copy will be a Markdown file, rebuilt from the text shown. The images and layout of the PDF are not kept.",
   pdfCheck: n => n > 1 ? `${n} numbers to check: the text of the PDF differs where marked.`
     : "1 number to check: the text of the PDF differs where marked.",

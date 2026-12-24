@@ -235,6 +235,23 @@ it("refuses to save a copy which would leave a hidden word readable, and leads t
   expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Laisser visible" })).toBeTruthy();
 });
 
+it("speaks of a selection only when a passage was selected", async () => {
+  // Preparing the copy: nothing was selected, so nothing is said of it.
+  show({ onPrepare: vi.fn().mockRejectedValue("invalid_review") });
+  await click(button("Tout cacher (2)"));
+  const alert = await screen.findByRole("alert", undefined, { timeout: 2000 });
+  expect(alert.textContent).toBe("La copie exacte n’a pas pu être préparée.Réessayer");
+  cleanup();
+  show({ draft: corrected(), onDecideNames: vi.fn().mockRejectedValue("invalid_review"),
+    onPreviewPassage: passages(), onPrepare: undefined });
+  const at = long.indexOf("orte bl");
+  await act(async () => select(at, at + "orte bl".length));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
+  await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
+  await click(bubble().getByRole("button", { name: "Cacher ce passage" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Sélectionnez des passages complets");
+});
+
 it("abandons at once when nothing was chosen", async () => {
   const onClose = vi.fn();
   show({ onClose });

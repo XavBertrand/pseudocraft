@@ -45,7 +45,7 @@ const messages: Record<ServiceError, string> = {
   unmasked_critical: "Un identifiant sensible resterait en clair. Vérifiez sa sélection avant d’exporter.",
   unmasked_sensitive: "Un passage sensible resterait en clair. Vérifiez la sélection avant d’exporter.",
   identifier_review_required: "Choisissez une action pour chaque passage signalé.",
-  invalid_review: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
+  invalid_review: "La copie n’a pas pu être préparée.",
   review_values_changed: "Des remplacements ont changé. La carte a été actualisée ; vérifiez-la avant de relancer l’export.",
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",
   invalid_encoding: "Le fichier doit être un texte UTF-8 valide, avec ou sans BOM.",

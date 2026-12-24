@@ -63,7 +63,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     && (edits.decisions ?? []).every(decision => decision.action !== "automatic")
     && !review.names?.names.some(name => name.status === "ask");
 
-  async function move(next: History, message: string) {
+  /** `selected`: the change is a passage the user selected. */
+  async function move(next: History, message: string, selected = false) {
     if (calling.current || locked || next === history) return false;
     setRefusal(null);
     setDropped(0);
@@ -91,7 +92,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
       say();
       return true;
     } catch (error) {
-      if (alive.current) setRefusal(messageFor(error, texts.refused, true, language));
+      if (alive.current) setRefusal(selected && error === "invalid_review" ? texts.badSelection
+        : messageFor(error, texts.refused, true, language));
       return false;
     } finally {
       calling.current = false;
@@ -162,7 +164,7 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     /** What the native side would mask for these bytes. Changes nothing. */
     preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
     hidePassage: (span: { start: number; end: number }, written: string) =>
-      move(record(history, model.hidePassage(span)), texts.done.hide(written)),
+      move(record(history, model.hidePassage(span)), texts.done.hide(written), true),
     save,
     forget: () => setDone(null),
   };

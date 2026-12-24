@@ -287,7 +287,9 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           }}>{texts.conflictHere}</button>
         </div>}
         {!approved && !conflict && review.answered && review.prepareError !== undefined && <div className="names-banner danger" role="alert">
-          {texts.notPrepared} {messageFor(review.prepareError, "", true, language)}
+          {texts.notPrepared}
+          {/* The refusal of a copy says nothing more than that. */}
+          {review.prepareError !== "invalid_review" && ` ${messageFor(review.prepareError, "", true, language)}`}
           <button type="button" className="text-button" onClick={review.retry}>{texts.retry}</button>
         </div>}
         <DocumentView text={text} marks={list} texts={texts} spot={spot} provisional={copy && !exact} onOpen={openMark}

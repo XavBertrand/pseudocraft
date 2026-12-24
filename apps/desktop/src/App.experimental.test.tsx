@@ -1247,7 +1247,7 @@ describe("persistent TXT desktop workspace", () => {
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.review).toHaveBeenCalledWith(selection, null);
     fireEvent.click(button("Aperçu avant export"));
-    expect((await within(review).findByRole("alert")).textContent).toContain("sans espace");
+    expect((await within(review).findByRole("alert")).textContent).toContain("n’a pas pu être préparée");
     fireEvent.click(button("Annuler la revue"));
     await waitFor(() => expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull());
     expect(service.cancel).toHaveBeenCalledWith(selection, draft.token);
