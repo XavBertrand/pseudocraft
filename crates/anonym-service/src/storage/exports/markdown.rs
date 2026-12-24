@@ -1,5 +1,8 @@
 //! Markdown uses only approved output ranges. No OCR preview text enters it.
-use crate::document_geometry::{CellContent, Document, Origin, Placement, Table, map_replacements};
+use crate::document_geometry::{
+    CellContent, Document, Origin, Placement, Shape, Table, map_replacements,
+    native_table::shared_lines,
+};
 use anonym_core::txt::ReplacementSpan;
 use std::{fmt::Write as _, ops::Range};
 
@@ -171,6 +174,9 @@ fn render_table(
     let mut cells = table.cells.iter().collect::<Vec<_>>();
     cells.sort_by_key(|cell| (cell.row, cell.column));
     let mut rows = vec![String::new(); table.rows as usize];
+    // Whatever route proposed the table: cells of one row written on the same
+    // two lines hold rows which nothing separates.
+    let mut written: Vec<(u32, Vec<[f32; 2]>)> = Vec::new();
     for cell in cells {
         let bottom = cell.row.checked_add(cell.row_span)?;
         let right = cell.column.checked_add(cell.column_span)?;
@@ -199,6 +205,26 @@ fn render_table(
             CellContent::Uncertain => return None,
             CellContent::Empty => (),
             CellContent::Elements(ids) => {
+                let lines: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&id| match document.elements().get(id)?.shape? {
+                        Shape::NativeQuad(quad) => {
+                            let y = quad.map(|[_, y]| y);
+                            Some([
+                                y.into_iter().reduce(f32::min)?,
+                                y.into_iter().reduce(f32::max)?,
+                            ])
+                        }
+                        Shape::Line { displayed, .. } => Some([displayed[1], displayed[3]]),
+                    })
+                    .collect();
+                if written
+                    .iter()
+                    .any(|(row, other)| *row == cell.row && shared_lines(other, &lines) >= 2)
+                {
+                    return None;
+                }
+                written.push((cell.row, lines));
                 if ids.is_empty() || ids.windows(2).any(|p| p[0] >= p[1]) {
                     return None;
                 }
@@ -406,5 +432,111 @@ mod tests {
             let row = format!("{alias} |  |  | 24,50 |  | 36,75\n");
             assert!(text.contains(&row), "{text}");
         }
+    }
+
+    /// Row, column, and the lines of a cell as `(text, row of the page)`.
+    type Read<'a> = (u32, u32, &'a [(&'a str, u32)]);
+
+    /// Cells of text read line by line by OCR, one element per line, in one
+    /// table. Each cell is a list of `(text, row of the page)`.
+    fn read_table(cells: &[Read], columns: u32, rows: u32) -> String {
+        let mut text = String::new();
+        let mut elements = Vec::new();
+        let mut found = Vec::new();
+        for &(row, column, lines) in cells {
+            let mut ids = Vec::new();
+            for &(line, at) in lines {
+                if !text.is_empty() {
+                    elements.push(Element {
+                        bytes: ByteSpan {
+                            start: text.len(),
+                            end: text.len() + 1,
+                        },
+                        page: 0,
+                        origin: Origin::Separator(crate::document_geometry::Separator::Line),
+                        shape: None,
+                    });
+                    text.push('\n');
+                }
+                let start = text.len();
+                text.push_str(line);
+                let (x, y) = (0.05 + 0.15 * column as f32, 0.2 + 0.02 * at as f32);
+                ids.push(elements.len());
+                elements.push(Element {
+                    bytes: ByteSpan {
+                        start,
+                        end: text.len(),
+                    },
+                    page: 0,
+                    origin: Origin::OcrLine,
+                    shape: Some(crate::document_geometry::Shape::Line {
+                        displayed: [x, y, x + 0.01 * line.len().min(12) as f32, y + 0.012],
+                        pdf: None,
+                    }),
+                });
+            }
+            found.push(Cell {
+                bounds: [0.0; 4],
+                row,
+                column,
+                row_span: 1,
+                column_span: 1,
+                content: if ids.is_empty() {
+                    CellContent::Empty
+                } else {
+                    CellContent::Elements(ids)
+                },
+            });
+        }
+        let page = Page {
+            tables: vec![Table {
+                bounds: [0.0; 4],
+                rows,
+                columns,
+                cells: found,
+            }],
+            ..Page::default()
+        };
+        let doc = Document::new(&text, vec![page], elements).ok().unwrap();
+        render(Some(&doc), &text, &text, &[])
+    }
+
+    /// Columns ruled and no rule between the rows, as OCR gives it: one row of
+    /// the grid would put amounts beside the wrong labels.
+    #[test]
+    fn a_grid_row_holding_several_rows_is_no_table() {
+        let text = read_table(
+            &[
+                (0, 0, &[("Rubrique", 0)]),
+                (0, 1, &[("Base", 0)]),
+                (0, 2, &[("Gain", 0)]),
+                (1, 0, &[("Salaire", 1), ("Santé", 2), ("Total", 3)]),
+                (1, 1, &[("151,67", 1), ("12,00", 3)]),
+                (1, 2, &[("2 249,27", 1), ("36,75", 2)]),
+            ],
+            3,
+            2,
+        );
+        assert!(!text.contains("<table>"), "{text}");
+        for row in [
+            "Rubrique | Base | Gain\n",
+            "Salaire | 151,67 | 2 249,27\n",
+            "Santé |  | 36,75\n",
+            "Total | 12,00 |\n",
+        ] {
+            assert!(text.contains(row), "{row}{text}");
+        }
+        // A label on two lines beside single values is one row.
+        let text = read_table(
+            &[
+                (0, 0, &[("Rubrique", 0)]),
+                (0, 1, &[("Gain", 0)]),
+                (1, 0, &[("Retraite", 1), ("complémentaire", 2)]),
+                (1, 1, &[("148,43", 1)]),
+            ],
+            2,
+            2,
+        );
+        assert!(text.contains("<table>"), "{text}");
     }
 }

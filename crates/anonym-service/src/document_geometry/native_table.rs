@@ -259,7 +259,7 @@ pub fn reconstruct(strokes: &[Stroke], runs: &[Run], complete: bool) -> GridResu
 }
 
 /// The lines of `first` which `second` writes at the same height.
-fn shared_lines(first: &[[f32; 2]], second: &[[f32; 2]]) -> usize {
+pub(crate) fn shared_lines(first: &[[f32; 2]], second: &[[f32; 2]]) -> usize {
     let mut seen: Vec<f32> = Vec::new();
     for &[top, bottom] in first {
         let middle = (top + bottom) / 2.;
