@@ -1703,6 +1703,13 @@ fn a_cut_name_survives_a_restart_and_a_correction() {
     drop(store);
     let mut store = open(&database);
     assert_eq!(restored(&mut store, &case, &written), text);
+    // An answer which drops the breaks of the copy is restored all the same.
+    let answer = written.trim_start_matches('\u{feff}').replace("\r\n", "");
+    let read = store.restore_pasted(&case, &answer).unwrap().plain_text;
+    assert!(
+        read.contains("Kestrel au greffe"),
+        "{read:?} from {written:?}"
+    );
     let active = store.case(&case).unwrap().active_revision;
     let (draft, _, _) = store.reopen_review(&case, &active, &first.id).unwrap();
     assert_eq!(

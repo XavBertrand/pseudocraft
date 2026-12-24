@@ -24,6 +24,7 @@ use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_
 
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
+mod reflow;
 mod review_alias;
 mod review_assignments;
 mod snapshot;
@@ -677,6 +678,16 @@ impl TxtSession {
     /// Exact, longest-first matches in the supplied text, without rescanning restored material.
     pub fn restore(&self, input: &str) -> DeanonymizeResult {
         self.revision.restore(input)
+    }
+
+    /// Restore pasted text. Unlike `restore`, which checks what is written,
+    /// it also reads a replacement whose line break an answer did not keep.
+    pub fn restore_pasted(&self, input: &str) -> DeanonymizeResult {
+        restore_reflowed(
+            input,
+            &self.revision.dictionary,
+            self.revision.matcher.as_ref(),
+        )
     }
 }
 
@@ -2258,36 +2269,63 @@ fn alphanumeric_surface(original: &str, token: &str) -> String {
         .collect()
 }
 
-fn restore(
+/// Where a replacement is written in pasted text, and what it stands for.
+struct Found<'a> {
+    start: usize,
+    end: usize,
+    pseudonym: String,
+    category: Category,
+    original: &'a str,
+}
+
+/// The replacements written exactly, longest first at each place.
+fn exact<'a>(
     input: &str,
-    dictionary: &Dictionary,
+    dictionary: &'a Dictionary,
     matcher: Option<&AhoCorasick>,
-) -> DeanonymizeResult {
+) -> Vec<Found<'a>> {
+    let Some(matcher) = matcher else {
+        return Vec::new();
+    };
+    let patterns: Vec<_> = dictionary.reverse.iter().collect();
+    let mut matches: Vec<_> = matcher
+        .find_overlapping_iter(input)
+        .filter(|found| restoration_boundary(input, found.start(), found.end()))
+        .collect();
+    matches.sort_unstable_by_key(|found| (found.start(), std::cmp::Reverse(found.end())));
+    let mut cursor = 0;
+    matches
+        .into_iter()
+        .filter_map(|found| {
+            if found.start() < cursor {
+                return None;
+            }
+            cursor = found.end();
+            let (pseudonym, (category, original)) = patterns[found.pattern().as_usize()];
+            Some(Found {
+                start: found.start(),
+                end: found.end(),
+                pseudonym: pseudonym.clone(),
+                category: *category,
+                original,
+            })
+        })
+        .collect()
+}
+
+fn assemble(input: &str, found: Vec<Found<'_>>) -> DeanonymizeResult {
     let mut segments = Vec::new();
     let mut cursor = 0;
-    let mut restored_count = 0;
-    if let Some(matcher) = matcher {
-        let patterns: Vec<_> = dictionary.reverse.iter().collect();
-        let mut matches: Vec<_> = matcher
-            .find_overlapping_iter(input)
-            .filter(|found| restoration_boundary(input, found.start(), found.end()))
-            .collect();
-        matches.sort_unstable_by_key(|found| (found.start(), std::cmp::Reverse(found.end())));
-        for found in matches {
-            if found.start() < cursor {
-                continue;
-            }
-            let (pseudonym, (category, original)) = patterns[found.pattern().as_usize()];
-            push_literal(&mut segments, &input[cursor..found.start()]);
-            segments.push(DeanonymizeSegment {
-                text: original.clone(),
-                is_restored: true,
-                original_pseudonym: Some(pseudonym.clone()),
-                category: Some(*category),
-            });
-            restored_count += 1;
-            cursor = found.end();
-        }
+    let restored_count = found.len();
+    for found in found {
+        push_literal(&mut segments, &input[cursor..found.start]);
+        segments.push(DeanonymizeSegment {
+            text: found.original.to_owned(),
+            is_restored: true,
+            original_pseudonym: Some(found.pseudonym),
+            category: Some(found.category),
+        });
+        cursor = found.end;
     }
     push_literal(&mut segments, &input[cursor..]);
     DeanonymizeResult {
@@ -2298,6 +2336,55 @@ fn restore(
         segments,
         restored_count,
     }
+}
+
+fn restore(
+    input: &str,
+    dictionary: &Dictionary,
+    matcher: Option<&AhoCorasick>,
+) -> DeanonymizeResult {
+    assemble(input, exact(input, dictionary, matcher))
+}
+
+/// The exact form always comes first: a one-line form is only read where no
+/// replacement is written exactly.
+fn restore_reflowed(
+    input: &str,
+    dictionary: &Dictionary,
+    matcher: Option<&AhoCorasick>,
+) -> DeanonymizeResult {
+    let mut found = exact(input, dictionary, matcher);
+    let forms = reflow::forms(dictionary);
+    if !forms.is_empty() {
+        // A dictionary too large to search this way keeps the exact reading.
+        if let Ok(reflowed) = AhoCorasick::new(forms.keys()) {
+            let patterns: Vec<_> = forms.iter().collect();
+            let mut matches: Vec<_> = reflowed
+                .find_overlapping_iter(input)
+                .filter(|m| restoration_boundary(input, m.start(), m.end()))
+                .filter(|m| !found.iter().any(|f| f.start < m.end() && m.start() < f.end))
+                .collect();
+            matches.sort_unstable_by_key(|m| (m.start(), std::cmp::Reverse(m.end())));
+            let mut cursor = 0;
+            for m in matches {
+                if m.start() < cursor {
+                    continue;
+                }
+                cursor = m.end();
+                let (form, joined) = patterns[m.pattern().as_usize()];
+                found.push(Found {
+                    start: m.start(),
+                    end: m.end(),
+                    pseudonym: form.clone(),
+                    category: joined.category,
+                    original: &joined.original,
+                });
+            }
+            found.sort_unstable_by_key(|f| f.start);
+            return assemble(input, found);
+        }
+    }
+    assemble(input, found)
 }
 
 #[cfg(test)]

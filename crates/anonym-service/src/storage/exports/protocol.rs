@@ -659,7 +659,10 @@ impl Store {
         }
         let Some((record, same)) = found else {
             let head = self.case(case_id)?.active_revision;
-            return Ok(self.revision(case_id, &head)?.dictionary.restore(text));
+            return Ok(self
+                .revision(case_id, &head)?
+                .dictionary
+                .restore_pasted(text));
         };
         let projection = self.original_markdown_projection(&record, same)?;
         // A mark added to find the copy is not part of what was pasted.
