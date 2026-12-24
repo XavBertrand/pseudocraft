@@ -6,8 +6,8 @@ use craft_xml::{Canonical, Doctype, El, Limits, Node, Options};
 use craft_zip::{Archive, Limits as ZipLimits};
 
 use crate::{
-    DocxError, MAX_ENTRIES, MAX_EXPANDED_BYTES, MAX_FILE_BYTES, MAX_PART_BYTES, MAX_XML_DEPTH,
-    MAX_XML_NODES,
+    DocxError, MAX_ENTRIES, MAX_EXPANDED_BYTES, MAX_FILE_BYTES, MAX_PART_BYTES, MAX_XML_ATTRIBUTES,
+    MAX_XML_DEPTH, MAX_XML_NODES,
 };
 
 /// Prefixes by namespace, so that a document cannot choose what `w:t` means.
@@ -167,22 +167,34 @@ fn zip_error(e: craft_zip::Error) -> DocxError {
     }
 }
 
-fn parse(bytes: &[u8], nodes_left: usize) -> Result<El, DocxError> {
+/// What the parts not yet read may still hold.
+struct Budget {
+    nodes: usize,
+    attributes: usize,
+}
+
+fn parse(bytes: &[u8], budget: &mut Budget) -> Result<El, DocxError> {
     let limits = Limits {
         max_input: MAX_PART_BYTES as usize,
         max_depth: MAX_XML_DEPTH,
-        max_nodes: nodes_left,
+        max_nodes: budget.nodes,
+        max_attrs_total: budget.attributes,
         ..Limits::DEFAULT
     };
     let mut options = Options::canonical(&CANONICAL).with_limits(limits).strict();
     options.doctype = Doctype::Reject;
-    options.parse(bytes).map_err(|e| {
+    let root = options.parse(bytes).map_err(|e| {
         if e.is_limit() {
             DocxError::TooLarge
         } else {
             DocxError::Malformed
         }
-    })
+    })?;
+    budget.nodes = budget.nodes.saturating_sub(root.node_count());
+    let attributes: usize =
+        root.attrs.len() + root.descendants().map(|e| e.attrs.len()).sum::<usize>();
+    budget.attributes = budget.attributes.saturating_sub(attributes);
+    Ok(root)
 }
 
 pub(crate) fn open(bytes: &[u8]) -> Result<Package, DocxError> {
@@ -259,7 +271,11 @@ pub(crate) fn open(bytes: &[u8]) -> Result<Package, DocxError> {
         .read_index(types_index, MAX_PART_BYTES)
         .map_err(zip_error)?
         .ok_or(DocxError::Damaged)?;
-    let types = parse(&types, MAX_XML_NODES)?;
+    let mut budget = Budget {
+        nodes: MAX_XML_NODES,
+        attributes: MAX_XML_ATTRIBUTES,
+    };
+    let types = parse(&types, &mut budget)?;
     for el in types.elements() {
         let content_type = el.attr("ContentType").unwrap_or_default().to_owned();
         if content_type.contains("macroEnabled") || content_type.contains("vbaProject") {
@@ -280,7 +296,6 @@ pub(crate) fn open(bytes: &[u8]) -> Result<Package, DocxError> {
         }
     }
 
-    let mut nodes_left = MAX_XML_NODES.saturating_sub(types.node_count());
     package.xml.insert("[Content_Types].xml".to_owned(), types);
     for (index, name) in entries {
         if name == "[Content_Types].xml" {
@@ -300,8 +315,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<Package, DocxError> {
             .read_index(index, MAX_PART_BYTES)
             .map_err(zip_error)?
             .ok_or(DocxError::Damaged)?;
-        let root = parse(&data, nodes_left)?;
-        nodes_left = nodes_left.saturating_sub(root.node_count());
+        let root = parse(&data, &mut budget)?;
         package.xml.insert(name, root);
     }
     Ok(package)

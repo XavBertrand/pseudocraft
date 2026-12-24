@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use craft_xml::{El, Node};
 
+use crate::numbering::{Counters, Lists};
 use crate::package::{Package, Relationship, characters, text_nodes};
-use crate::styles::{Styles, on_off};
+use crate::styles::{Styles, hides, on_off};
 use crate::{
     Block, Cell, Document, DocxError, MAX_BLOCKS, MAX_TABLE_DEPTH, MAX_TEXT_BYTES, NoteKind,
     NoteRef, Paragraph, Table, Warning, WarningKind,
@@ -18,6 +19,24 @@ const MAX_COLUMNS: u32 = 63;
 
 const MAIN_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+
+/// Fonts whose characters are pictures or mathematical signs, not the letters of their code.
+fn symbol_font(name: Option<&str>) -> bool {
+    let name = name.unwrap_or_default().to_ascii_lowercase();
+    [
+        "symbol",
+        "wingdings",
+        "webdings",
+        "mt extra",
+        "zapf dingbats",
+    ]
+    .iter()
+    .any(|f| name.starts_with(f))
+}
+
+fn private_use(c: char) -> bool {
+    ('\u{e000}'..='\u{f8ff}').contains(&c)
+}
 
 /// Elements that only wrap the content Word displays.
 fn transparent(name: &str) -> bool {
@@ -138,6 +157,9 @@ struct Open<'a> {
 
 struct Walk<'a, 'l> {
     styles: &'l Styles<'a>,
+    lists: &'l Lists<'a>,
+    /// Present in the main story only: elsewhere the place in a list is unknown.
+    counters: Option<Counters<'a>>,
     ledger: &'l mut Ledger,
     notes: &'l mut Notes,
     /// One entry per open complex field: whether its result has started, and has text.
@@ -149,9 +171,16 @@ struct Walk<'a, 'l> {
 }
 
 impl<'a, 'l> Walk<'a, 'l> {
-    fn new(styles: &'l Styles<'a>, ledger: &'l mut Ledger, notes: &'l mut Notes) -> Self {
+    fn new(
+        styles: &'l Styles<'a>,
+        lists: &'l Lists<'a>,
+        ledger: &'l mut Ledger,
+        notes: &'l mut Notes,
+    ) -> Self {
         Walk {
             styles,
+            lists,
+            counters: None,
             ledger,
             notes,
             fields: Vec::new(),
@@ -250,18 +279,38 @@ impl<'a, 'l> Walk<'a, 'l> {
             style,
             boxes,
         } = open;
-        if !content.text.trim().is_empty() || !content.notes.is_empty() {
-            self.ledger.count_block()?;
-            let list = self.styles.list(properties, style);
-            if list.is_some_and(|(_, labelled)| labelled) {
-                // Word computes the label ("Article 3"); the blocks do not carry it.
+        let mut content = content;
+        let empty = content.text.trim().is_empty() && content.notes.is_empty();
+        // Word neither shows nor counts an empty paragraph whose mark is hidden.
+        let skipped =
+            empty && properties.and_then(|p| p.child("w:rPr")).and_then(hides) == Some(true);
+        let numbered = self
+            .styles
+            .list(self.lists, properties, style)
+            .filter(|_| !skipped)
+            .and_then(|(num, level)| {
+                let numbered = self.lists.advance(self.counters.as_mut(), num, level)?;
+                Some((level, numbered))
+            });
+        let mut list = None;
+        if let Some((level, numbered)) = numbered {
+            if numbered.unsupported {
                 self.ledger.warn(W::ListNumbering, 1, 0);
             }
+            if let Some(label) = numbered.label {
+                let mut stored = String::new();
+                self.ledger.append(&mut stored, &label)?;
+                content.label = Some(stored);
+            }
+            list = Some((level, numbered.ordered));
+        }
+        if !empty || content.label.is_some() {
+            self.ledger.count_block()?;
             out.push(match (self.styles.heading(properties, style), list) {
                 (Some(level), _) => Block::Heading { level, content },
-                (None, Some((n, _))) => Block::ListItem {
-                    level: n.level,
-                    ordered: n.ordered,
+                (None, Some((level, ordered))) => Block::ListItem {
+                    level,
+                    ordered,
                     content,
                 },
                 (None, None) => Block::Paragraph(content),
@@ -388,6 +437,10 @@ impl<'a, 'l> Walk<'a, 'l> {
                         }
                         let text = t.replace(['\r', '\n', '\t'], " ").replace('\u{ad}', "");
                         let text = if preserve { text.as_str() } else { text.trim() };
+                        if text.contains(private_use) {
+                            // Kept as written; its appearance depends on a font.
+                            self.ledger.warn(W::Symbol, 1, 0);
+                        }
                         self.push(open, text)?;
                     }
                 }
@@ -404,9 +457,9 @@ impl<'a, 'l> Walk<'a, 'l> {
                 let symbol = el
                     .attr("w:char")
                     .and_then(|v| u32::from_str_radix(v, 16).ok())
-                    .filter(|c| !(0xE000..=0xF8FF).contains(c))
                     .and_then(char::from_u32)
-                    .filter(|c| !c.is_control());
+                    .filter(|c| !c.is_control() && !private_use(*c))
+                    .filter(|_| !symbol_font(el.attr("w:font")));
                 match symbol {
                     Some(c) => self.push(open, c.encode_utf8(&mut [0; 4])),
                     None => {
@@ -516,7 +569,9 @@ impl<'a, 'l> Walk<'a, 'l> {
         match el.name.as_str() {
             "w:txbxContent" => {
                 let outer = self.table_style.take();
+                let counters = self.counters.take();
                 boxes.extend(self.story(el)?);
+                self.counters = counters;
                 self.table_style = outer;
                 return Ok(());
             }
@@ -706,7 +761,8 @@ fn span(value: &str, minimum: u32) -> Result<u32, DocxError> {
         .ok_or(DocxError::Malformed)
 }
 
-fn check_protection(settings: &El) -> Result<(), DocxError> {
+/// Editing restrictions without encryption: the file stays readable.
+fn protected(settings: &El) -> bool {
     let enforced = settings
         .children("w:documentProtection")
         .any(|p| matches!(p.attr("w:enforcement"), Some("1" | "true" | "on")));
@@ -715,11 +771,7 @@ fn check_protection(settings: &El) -> Result<(), DocxError> {
             .iter()
             .any(|a| p.attr(a).is_some())
     });
-    if enforced || locked {
-        Err(DocxError::Protected)
-    } else {
-        Ok(())
-    }
+    enforced || locked
 }
 
 /// The warning for a part that is never read as a story.
@@ -777,21 +829,23 @@ pub(crate) fn read(package: Package) -> Result<Document, DocxError> {
             .transpose()
     };
     let settings = related("settings")?;
-    if let Some((_, settings)) = settings {
-        check_protection(settings)?;
-    }
     let style_part = related("styles")?;
     let numbering_part = related("numbering")?;
-    let styles = Styles::new(style_part.map(|p| p.1), numbering_part.map(|p| p.1));
+    let styles = Styles::new(style_part.map(|p| p.1));
+    let lists = Lists::new(numbering_part.map(|p| p.1), style_part.map(|p| p.1));
 
     let mut ledger = Ledger::default();
+    if settings.is_some_and(|p| protected(p.1)) {
+        ledger.warn(W::EditingProtection, 1, 0);
+    }
     let mut notes = Notes::default();
     let mut read_parts = BTreeSet::new();
 
     let document = part(main)?;
     read_parts.insert(main.to_owned());
     let (body, sections) = {
-        let mut walk = Walk::new(&styles, &mut ledger, &mut notes);
+        let mut walk = Walk::new(&styles, &lists, &mut ledger, &mut notes);
+        walk.counters = Some(Counters::default());
         let mut body = Vec::new();
         for child in document.elements() {
             if child.name == "w:body" {
@@ -814,7 +868,8 @@ pub(crate) fn read(package: Package) -> Result<Document, DocxError> {
         if !read_parts.insert(rel.target.clone()) {
             continue;
         }
-        let blocks = Walk::new(&styles, &mut ledger, &mut notes).story(part(&rel.target)?)?;
+        let blocks =
+            Walk::new(&styles, &lists, &mut ledger, &mut notes).story(part(&rel.target)?)?;
         let list = match rel.kind.as_str() {
             "header" => &mut headers,
             "footer" => &mut footers,
@@ -852,7 +907,7 @@ pub(crate) fn read(package: Package) -> Result<Document, DocxError> {
     for key in &order {
         let note = note_stories.remove(key).ok_or(DocxError::Malformed)?;
         let number = notes.number(key.0, &key.1);
-        let blocks = Walk::new(&styles, &mut ledger, &mut notes).story(note)?;
+        let blocks = Walk::new(&styles, &lists, &mut ledger, &mut notes).story(note)?;
         note_blocks.push(Block::Note {
             kind: key.0,
             number,

@@ -30,11 +30,56 @@ soit compté dans un avertissement, une seule fois. Sinon la lecture échoue
 | Champs | Résultat enregistré repris, instruction exclue. Un champ sans résultat est signalé. |
 | Zones de texte | Après le paragraphe d'ancrage ; la copie de repli VML n'est pas répétée. |
 | Tableaux | Colonne de grille de chaque cellule conservée ; fusions en `column_span` et `row_span`. |
-| Numérotation | Niveau et caractère ordonné seulement ; le libellé calculé par Word (« Article 3 ») n'est **pas** reproduit (`ListNumbering`). |
+| Numérotation | Libellé calculé (« Article 3 », « 2.1 », « a) »), à part du texte : départs, reprises, niveaux, `lvlOverride`, styles, `isLgl`. Ce qui n'est pas géré est signalé (`ListNumbering`). |
+| Restriction de modification sans chiffrement | Document lu, signalé (`EditingProtection`). |
 
-Refus : autre format, `.doc`, chiffré, macros, protection appliquée, archive
+Refus : autre format, `.doc`, chiffré, macros, archive
 abîmée ou ambiguë, DTD, `altChunk` et sous-documents, `hMerge`, champ
 déséquilibré, note renvoyant à une note, dépassement de limite (voir `lib.rs`).
+
+## Numérotation non reproduite
+
+Aucun numéro n'est deviné. Sont signalés : les formats dépendant de la langue ou
+personnalisés (`ordinalText`, `cardinalText`…), une liste sans départ déclaré,
+un niveau repris après qu'un sous-niveau l'a affiché avant lui, certaines
+reprises (`startOverride`) de sous-niveaux, et les listes numérotées hors du corps
+(en-têtes, pieds, notes, zones de texte), dont la place dans la suite est
+inconnue. Une puce n'a pas de libellé, sauf une case à cocher.
+
+## Rendu Markdown
+
+`render` produit le Markdown, le texte brut que lit la revue des noms et, pour
+chaque passage (un libellé ou un paragraphe), sa place dans les deux. Un
+remplacement est donné sur le texte brut, à l'intérieur d'un seul passage ; il
+est appliqué avant l'échappement.
+
+- Titres, listes et paragraphes en Markdown échappé ; contrairement à l'export
+  PDF, le texte n'est pas mis en bloc de code.
+- Tableaux en HTML avec `rowspan` et `colspan`, tout le texte échappé.
+- Un mot que GFM transformerait en lien (adresse, courriel) est mis en code.
+- Notes en `<sup>[1]</sup>` et sections « Note 1 » : les notes Markdown ne
+  fonctionnent pas depuis un tableau HTML.
+- Visé : CommonMark et GFM. Un afficheur qui lie aussi les domaines nus
+  (« exemple.fr ») n'est pas couvert.
+
+## Au raccordement : pas de processus confiné
+
+La lecture est en Rust sûr (`#![forbid(unsafe_code)]` pour cette crate), sans
+décodeur natif, sans image ni police interprétée, et le texte des PDF natifs est
+déjà lu dans le processus. Un bac à sable séparé n'est donc pas prévu. L'appelant
+doit lire dans un fil à part, avec un délai, et convertir toute panique en refus
+(le profil de compilation doit rester `panic = "unwind"`). À revoir si des images
+sont un jour décodées.
+
+## Limites et mémoire
+
+Fichier 20 Mio, partie XML 16 Mio, 64 Mio décompressés, 1 million de nœuds et
+d'attributs XML, 1 Mio de texte. Pics mesurés (Linux, release, un fichier par
+processus) : 330 Mio dans le pire cas construit, moins de 0,6 s ; 195 Mio pour un
+document dense de 16 Mio. Sur les fichiers écrits par Word des corpus publics
+(petit échantillon), `document.xml` pèse 11 fois le texte en médiane et 33 fois
+au troisième quartile : 16 Mio font alors environ 500 et 170 pages de 3 000
+caractères. La limite de 1 Mio de texte vaut environ 340 pages.
 
 ## Pourquoi pas `craft-docx`
 

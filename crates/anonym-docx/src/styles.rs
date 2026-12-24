@@ -1,8 +1,10 @@
-//! The few style and numbering properties that change what text is read or how it is labelled.
+//! The few style properties that change what text is read or how it is labelled.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use craft_xml::El;
+
+use crate::numbering::{Lists, level_index};
 
 /// Longest `basedOn` chain followed.
 const MAX_CHAIN: usize = 32;
@@ -24,36 +26,6 @@ pub(crate) fn hides(properties: &El) -> Option<bool> {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Numbering {
-    pub level: u8,
-    pub ordered: bool,
-}
-
-/// Level → (ordered, has a label to show).
-type Levels = BTreeMap<u8, (bool, bool)>;
-
-fn levels<'a>(list: impl Iterator<Item = &'a El>) -> Levels {
-    let mut out = Levels::new();
-    for lvl in list {
-        let Some(index) = lvl
-            .attr("w:ilvl")
-            .and_then(|v| v.parse::<u8>().ok())
-            .filter(|l| *l < 9)
-        else {
-            continue;
-        };
-        let format = lvl.child_attr("w:numFmt", "w:val").unwrap_or("decimal");
-        let text = lvl.child_attr("w:lvlText", "w:val").unwrap_or_default();
-        let ordered = !matches!(format, "bullet" | "none");
-        // A bullet shows no words; any other label carries a number or words.
-        let labelled =
-            format != "bullet" && !text.is_empty() || text.chars().any(char::is_alphabetic);
-        out.insert(index, (ordered, labelled));
-    }
-    out
-}
-
 #[derive(Default)]
 struct Style<'a> {
     based_on: Option<&'a str>,
@@ -70,18 +42,14 @@ pub(crate) struct Styles<'a> {
     default_paragraph: Option<&'a str>,
     default_character: Option<&'a str>,
     default_hidden: bool,
-    /// By `numId`.
-    lists: BTreeMap<&'a str, Levels>,
 }
 
 fn level(el: Option<&El>) -> Option<u8> {
-    el.and_then(|e| e.attr("w:val"))
-        .and_then(|v| v.parse::<u8>().ok())
-        .filter(|l| *l < 9)
+    level_index(el.and_then(|e| e.attr("w:val")))
 }
 
 impl<'a> Styles<'a> {
-    pub fn new(styles: Option<&'a El>, numbering: Option<&'a El>) -> Self {
+    pub fn new(styles: Option<&'a El>) -> Self {
         let mut out = Styles::default();
         if let Some(root) = styles {
             out.default_hidden = root
@@ -115,28 +83,6 @@ impl<'a> Styles<'a> {
                     }
                 }
                 out.styles.insert(id, style);
-            }
-        }
-        if let Some(root) = numbering {
-            // Each definition is read once, however many lists use it.
-            let abstracts: BTreeMap<&str, Levels> = root
-                .children("w:abstractNum")
-                .filter_map(|a| Some((a.attr("w:abstractNumId")?, levels(a.children("w:lvl")))))
-                .collect();
-            for num in root.children("w:num") {
-                let Some(id) = num.attr("w:numId") else {
-                    continue;
-                };
-                let mut own = num
-                    .child_attr("w:abstractNumId", "w:val")
-                    .and_then(|a| abstracts.get(a))
-                    .cloned()
-                    .unwrap_or_default();
-                own.extend(levels(
-                    num.children("w:lvlOverride")
-                        .filter_map(|o| o.child("w:lvl")),
-                ));
-                out.lists.insert(id, own);
             }
         }
         out
@@ -202,13 +148,15 @@ impl<'a> Styles<'a> {
             .map(|l| l + 1)
     }
 
-    /// The list level of a paragraph, and whether Word shows a label for it.
+    /// The list and level of a paragraph, from its own properties or its style.
     pub fn list(
         &self,
+        lists: &Lists<'a>,
         properties: Option<&'a El>,
         style: Option<&'a str>,
-    ) -> Option<(Numbering, bool)> {
-        let chain = self.chain(style.or(self.default_paragraph));
+    ) -> Option<(&'a str, u8)> {
+        let style = style.or(self.default_paragraph);
+        let chain = self.chain(style);
         let direct = properties.and_then(|p| p.child("w:numPr"));
         let id = direct
             .and_then(|n| n.child_attr("w:numId", "w:val"))
@@ -217,20 +165,16 @@ impl<'a> Styles<'a> {
             return None;
         }
         let index = level(direct.and_then(|n| n.child("w:ilvl")))
+            .or_else(|| {
+                // A list level may name the style that uses it.
+                let names: Vec<&str> = style
+                    .into_iter()
+                    .chain(chain.iter().filter_map(|s| s.based_on))
+                    .collect();
+                lists.level_of_style(id, &names)
+            })
             .or_else(|| chain.iter().find_map(|s| s.num_level))
             .unwrap_or(0);
-        let (ordered, labelled) = self
-            .lists
-            .get(id)
-            .and_then(|l| l.get(&index))
-            .copied()
-            .unwrap_or((false, true));
-        Some((
-            Numbering {
-                level: index,
-                ordered,
-            },
-            labelled,
-        ))
+        Some((id, index))
     }
 }

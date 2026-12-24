@@ -11,22 +11,28 @@
     clippy::indexing_slicing
 )]
 
+mod markdown;
+mod numbering;
 mod package;
 mod reader;
 mod styles;
+
+pub use markdown::{Passage, RenderError, Rendered, Replacement, render};
 
 /// Largest accepted file.
 pub const MAX_FILE_BYTES: usize = 20 << 20;
 /// Most entries in the archive.
 pub const MAX_ENTRIES: u64 = 1_000;
 /// Largest XML part, once inflated.
-pub const MAX_PART_BYTES: u64 = 8 << 20;
+pub const MAX_PART_BYTES: u64 = 16 << 20;
 /// Most bytes all entries may declare together, media included.
 pub const MAX_EXPANDED_BYTES: u64 = 64 << 20;
 /// Deepest XML nesting.
 pub const MAX_XML_DEPTH: usize = 100;
 /// Most XML nodes over all parts.
 pub const MAX_XML_NODES: usize = 1_000_000;
+/// Most XML attributes over all parts.
+pub const MAX_XML_ATTRIBUTES: usize = 1_000_000;
 /// Deepest table inside table.
 pub const MAX_TABLE_DEPTH: usize = 8;
 /// Most paragraphs, rows and cells together.
@@ -68,6 +74,8 @@ pub enum Block {
 
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Paragraph {
+    /// The list or heading number Word computes ("Article 3", "a)"), apart from the text.
+    pub label: Option<String>,
     /// All formatting runs of the paragraph, joined.
     pub text: String,
     /// Note marks, kept out of `text` so that they never cut a name.
@@ -120,7 +128,9 @@ pub enum WarningKind {
     FieldInstruction,
     FieldWithoutResult,
     ExternalLink,
+    /// A number Word shows that is not computed here.
     ListNumbering,
+    EditingProtection,
     Symbol,
     Equation,
     Ruby,
@@ -140,6 +150,31 @@ pub enum WarningKind {
     UnreadPart,
 }
 
+impl WarningKind {
+    /// Whether the user may be missing something they saw in the document. The other kinds
+    /// concern metadata, field codes and parts Word does not display.
+    pub fn concerns_reader(self) -> bool {
+        matches!(
+            self,
+            Self::DeletedText
+                | Self::HiddenText
+                | Self::Comment
+                | Self::Image
+                | Self::AlternativeText
+                | Self::ListNumbering
+                | Self::Symbol
+                | Self::Equation
+                | Self::Ruby
+                | Self::Chart
+                | Self::SmartArt
+                | Self::WordArt
+                | Self::DrawingText
+                | Self::EmbeddedObject
+                | Self::UnrecognizedContent
+        )
+    }
+}
+
 /// Refusals carry no file content, part name or path.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum DocxError {
@@ -148,8 +183,6 @@ pub enum DocxError {
     LegacyFormat,
     Encrypted,
     Macros,
-    /// Word editing or write protection.
-    Protected,
     Damaged,
     TooLarge,
     /// Content stored outside the main text that Word would display (`altChunk`, sub-documents).
@@ -167,7 +200,6 @@ impl std::fmt::Display for DocxError {
             Self::LegacyFormat => "ancien format .doc non pris en charge",
             Self::Encrypted => "document chiffré ou protégé par mot de passe",
             Self::Macros => "document contenant des macros",
-            Self::Protected => "document protégé contre la modification",
             Self::Damaged => "document abîmé",
             Self::TooLarge => "document trop volumineux",
             Self::ExternalContent => "document important du contenu externe non lu",

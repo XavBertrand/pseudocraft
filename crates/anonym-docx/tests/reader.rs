@@ -215,7 +215,7 @@ fn headings_and_lists_come_from_styles_and_numbering() {
             Block::ListItem { ordered: false, .. },
         ]
     ));
-    // "Article 1" is computed by Word and is not in the blocks.
+    // The numbering has no start: the label is not guessed.
     assert_eq!(warned(&document, W::ListNumbering), (1, 0));
 }
 
@@ -467,21 +467,6 @@ fn unknown_markup_is_warned_and_stray_text_fails() {
 #[test]
 fn refusals_are_typed() {
     let body = p("texte");
-    let protected = |settings: &str| {
-        docx(body.clone())
-            .word("s", "settings", "settings", settings)
-            .read()
-    };
-    assert_eq!(
-        protected(r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#),
-        Err(DocxError::Protected)
-    );
-    assert_eq!(
-        protected(r#"<w:writeProtection w:hash="x"/>"#),
-        Err(DocxError::Protected)
-    );
-    assert!(protected(r#"<w:writeProtection w:recommended="1"/>"#).is_ok());
-
     let vba = docx(body.clone()).part(
         "word/vbaProject.bin",
         "application/vnd.ms-office.vbaProject",
@@ -547,7 +532,7 @@ fn ambiguous_archives_are_refused() {
 
 #[test]
 fn every_size_is_bounded() {
-    let huge = docx(p(&"A".repeat(9 << 20)));
+    let huge = docx(p(&"A".repeat(17 << 20)));
     assert_eq!(huge.read(), Err(DocxError::TooLarge));
     let long = docx(p(&"A".repeat(600_000)).repeat(2));
     assert_eq!(long.read(), Err(DocxError::TooLarge));
@@ -564,6 +549,13 @@ fn every_size_is_bounded() {
         .collect();
     assert_eq!(read(&zip(&many)), Err(DocxError::TooLarge));
     assert_eq!(read(&vec![b'P'; (20 << 20) + 1]), Err(DocxError::TooLarge));
+    // Attributes are counted over all parts together.
+    let attributes: String = (0..1000).map(|i| format!(r#" a{i}="""#)).collect();
+    let part = format!("<x>{}</x>", format!("<a{attributes}/>").repeat(600));
+    let split = docx(p("a"))
+        .part("customXml/item1.xml", "application/xml", &part)
+        .part("customXml/item2.xml", "application/xml", &part);
+    assert_eq!(split.read(), Err(DocxError::TooLarge));
 }
 
 #[test]
@@ -598,4 +590,395 @@ fn damaged_bytes_never_panic() {
         let _ = read(&changed);
         let _ = read(&bytes[..at]);
     }
+}
+
+/// `(level, format, pattern, extra)` of one abstract list.
+fn abstract_list(id: u8, levels: &[(u8, &str, &str, &str)]) -> String {
+    let levels: String = levels
+        .iter()
+        .map(|(level, format, pattern, extra)| {
+            format!(r#"<w:lvl w:ilvl="{level}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{pattern}"/>{extra}</w:lvl>"#)
+        })
+        .collect();
+    format!(r#"<w:abstractNum w:abstractNumId="{id}">{levels}</w:abstractNum>"#)
+}
+
+fn num(id: u8, abstract_id: u8, overrides: &str) -> String {
+    format!(r#"<w:num w:numId="{id}"><w:abstractNumId w:val="{abstract_id}"/>{overrides}</w:num>"#)
+}
+
+fn item(num: u8, level: u8, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num}"/></w:numPr></w:pPr>{}</w:p>"#,
+        r(text)
+    )
+}
+
+/// `label text` for every paragraph, `- text` without a label.
+fn labelled(blocks: &[Block]) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Heading { content, .. }
+            | Block::Paragraph(content)
+            | Block::ListItem { content, .. } => out.push(format!(
+                "{} {}",
+                content.label.as_deref().unwrap_or("-"),
+                content.text
+            )),
+            Block::Table(t) => t
+                .rows
+                .iter()
+                .flatten()
+                .for_each(|c| out.extend(labelled(&c.blocks))),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn numbered(body: String, numbering: &str) -> Document {
+    docx(body)
+        .word("n", "numbering", "numbering", numbering)
+        .ok()
+}
+
+#[test]
+fn a_contract_is_numbered_like_word_and_its_cross_references_match() {
+    let styles = r#"<w:style w:type="paragraph" w:styleId="Art"><w:name w:val="heading 1"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Alinea"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>"#;
+    let numbering = abstract_list(
+        0,
+        &[
+            (0, "decimal", "Article %1", r#"<w:pStyle w:val="Art"/>"#),
+            (1, "decimal", "%1.%2", r#"<w:pStyle w:val="Alinea"/>"#),
+            (2, "lowerLetter", "%3)", ""),
+        ],
+    ) + &num(1, 0, "");
+    let styled = |style: &str, t: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{}</w:p>"#,
+            r(t)
+        )
+    };
+    let body = styled("Art", "Objet")
+        + &styled("Alinea", "Vente")
+        + &styled("Alinea", "Prix")
+        + &item(1, 2, "comptant")
+        + &item(1, 2, "à terme")
+        + &styled("Art", "Durée")
+        + &styled("Alinea", "Terme")
+        + &item(1, 2, "voir article 1.2, b)")
+        // An empty numbered paragraph still takes a number in Word.
+        + r#"<w:p><w:pPr><w:pStyle w:val="Art"/></w:pPr></w:p>"#
+        + &styled("Art", "Litiges : voir article 2");
+    let document = docx(body)
+        .word("s", "styles", "styles", styles)
+        .word("n", "numbering", "numbering", &numbering)
+        .ok();
+    assert_eq!(
+        labelled(&document.blocks),
+        [
+            "Article 1 Objet",
+            "1.1 Vente",
+            "1.2 Prix",
+            "a) comptant",
+            "b) à terme",
+            "Article 2 Durée",
+            "2.1 Terme",
+            "a) voir article 1.2, b)",
+            "Article 3 ",
+            "Article 4 Litiges : voir article 2",
+        ]
+    );
+    assert_eq!(warned(&document, W::ListNumbering), (0, 0));
+}
+
+#[test]
+fn starts_restarts_overrides_and_formats() {
+    let numbering = abstract_list(
+        0,
+        &[
+            (0, "upperRoman", "%1.", ""),
+            (1, "upperLetter", "%2.", r#"<w:lvlRestart w:val="0"/>"#),
+            (2, "decimal", "%1.%2.%3", "<w:isLgl/>"),
+            (3, "decimalZero", "%4", ""),
+        ],
+    ) + &num(1, 0, "")
+        + &num(2, 0, "")
+        + &num(
+            3,
+            0,
+            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/></w:lvlOverride>"#,
+        )
+        + &num(
+            4,
+            0,
+            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="31"/><w:lvl w:ilvl="0"><w:start w:val="27"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="(%1)"/></w:lvl></w:lvlOverride>"#,
+        );
+    let body = item(1, 0, "un")
+        + &item(1, 1, "a")
+        + &item(1, 2, "légal")
+        + &item(1, 3, "zéro")
+        // Another number on the same list continues it.
+        + &item(2, 0, "suite")
+        // Level 1 never restarts.
+        + &item(1, 1, "b")
+        + &item(3, 0, "reprise à 4")
+        + &item(3, 0, "puis 5")
+        + &item(1, 0, "six")
+        + &item(4, 0, "remplacé");
+    assert_eq!(
+        labelled(&numbered(body, &numbering).blocks),
+        [
+            "I. un",
+            "A. a",
+            "1.1.1 légal",
+            "01 zéro",
+            "II. suite",
+            "B. b",
+            "IV. reprise à 4",
+            "V. puis 5",
+            "VI. six",
+            "(ee) remplacé",
+        ]
+    );
+}
+
+#[test]
+fn a_number_that_is_not_certain_is_reported_not_guessed() {
+    let numbering = abstract_list(0, &[(0, "ordinalText", "%1", "")])
+        + &num(1, 0, "")
+        + &abstract_list(1, &[(0, "decimal", "%1.", ""), (1, "decimal", "%1.%2", "")])
+        + &num(2, 1, "")
+        + &abstract_list(2, &[(0, "bullet", "o", ""), (1, "decimal", "%2)", "")])
+        + &num(3, 2, "")
+        + r#"<w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/></w:lvl></w:abstractNum>"#
+        + &num(4, 3, "");
+    // A locale-dependent format, and a list without a start.
+    let document = numbered(
+        item(1, 0, "premier") + &item(4, 0, "sans départ"),
+        &numbering,
+    );
+    assert_eq!(labelled(&document.blocks), ["- premier", "- sans départ"]);
+    assert_eq!(warned(&document, W::ListNumbering), (2, 0));
+    // A sublevel before its parent is shown; the parent's next number is then uncertain.
+    let document = numbered(item(2, 1, "orphelin") + &item(2, 0, "parent"), &numbering);
+    assert_eq!(labelled(&document.blocks), ["1.1 orphelin", "- parent"]);
+    // A bullet has no label and restarts what is below it.
+    let body = item(3, 0, "puce") + &item(3, 1, "x") + &item(3, 0, "puce") + &item(3, 1, "y");
+    let document = numbered(body, &numbering);
+    assert_eq!(
+        labelled(&document.blocks),
+        ["- puce", "1) x", "- puce", "1) y"]
+    );
+    assert_eq!(warned(&document, W::ListNumbering), (0, 0));
+    // Outside the body the place in a list is unknown.
+    let document = docx(p("corps"))
+        .word("n", "numbering", "numbering", &numbering)
+        .word("h", "header", "hdr", &item(2, 0, "tête"))
+        .ok();
+    assert_eq!(all_text(&document), "corps");
+    assert_eq!(warned(&document, W::UnusedHeaderFooter).0, 1);
+}
+
+#[test]
+fn markdown_keeps_structure_tables_and_positions() {
+    let numbering = abstract_list(
+        0,
+        &[
+            (0, "decimal", "Article %1", ""),
+            (1, "decimal", "%1.%2.", ""),
+        ],
+    ) + &num(1, 0, "");
+    let row = |pr: &str, cells: &str| format!("<w:tr><w:trPr>{pr}</w:trPr>{cells}</w:tr>");
+    let nested = format!(
+        "<w:tbl><w:tr>{}{}</w:tr></w:tbl><w:p/>",
+        cell("", &p("Durand")),
+        cell("", "<w:p/>")
+    );
+    let body = item(1, 0, "Objet")
+        + &item(1, 1, "Mme Zélie Vaubernier")
+        + "<w:tbl>"
+        + &row(
+            "",
+            &(cell(r#"<w:gridSpan w:val="2"/>"#, &p("Vaubernier")) + &cell("", &p("Montant"))),
+        )
+        + &row(
+            "",
+            &(cell(r#"<w:vMerge w:val="restart"/>"#, &p("Lot"))
+                + &cell("", "<w:p/>")
+                + &cell("", &p("1 234,56 €"))),
+        )
+        + &row(
+            "",
+            &(cell("<w:vMerge/>", "<w:p/>") + &cell("", &nested) + &cell("", &p("-78,00 €"))),
+        )
+        + &row(r#"<w:gridBefore w:val="2"/>"#, &cell("", &p("total")))
+        + "</w:tbl>";
+    let document = numbered(body, &numbering);
+    let plain = anonym_docx::render(&document, &[]).unwrap();
+    assert_eq!(
+        plain.text,
+        "Article 1\n\nObjet\n\n1.1.\n\nMme Zélie Vaubernier\n\nVaubernier\n\nMontant\n\nLot\n\n1 234,56 €\n\nDurand\n\n-78,00 €\n\ntotal"
+    );
+    let replacements: Vec<_> = plain
+        .text
+        .match_indices("Vaubernier")
+        .map(|(at, name)| anonym_docx::Replacement {
+            range: at..at + name.len(),
+            with: "[PERSONNE_1]",
+        })
+        .chain(
+            plain
+                .text
+                .match_indices("Durand")
+                .map(|(at, name)| anonym_docx::Replacement {
+                    range: at..at + name.len(),
+                    with: "<Autre>",
+                }),
+        )
+        .collect();
+    let rendered = anonym_docx::render(&document, &replacements).unwrap();
+    assert_eq!(rendered.text, plain.text);
+    assert_eq!(
+        rendered.markdown,
+        "# Document pseudonymisé\n\n\
+- Article 1 Objet\n\
+\x20\x20- 1.1. Mme Zélie \\[PERSONNE\\_1\\]\n\n\
+<table>\n\
+<tr><td rowspan=\"1\" colspan=\"2\">[PERSONNE_1]</td><td rowspan=\"1\" colspan=\"1\">Montant</td></tr>\n\
+<tr><td rowspan=\"2\" colspan=\"1\">Lot</td><td rowspan=\"1\" colspan=\"1\"></td><td rowspan=\"1\" colspan=\"1\">1 234,56 €</td></tr>\n\
+<tr><td rowspan=\"1\" colspan=\"1\"><table> <tr><td rowspan=\"1\" colspan=\"1\">&lt;Autre&gt;</td><td rowspan=\"1\" colspan=\"1\"></td></tr> </table></td><td rowspan=\"1\" colspan=\"1\">-78,00 €</td></tr>\n\
+<tr><td colspan=\"2\"></td><td rowspan=\"1\" colspan=\"1\">total</td></tr>\n\
+</table>\n\n"
+    );
+    for (replacement, place) in replacements.iter().zip(&rendered.replacements) {
+        let written = &rendered.markdown[place.clone()];
+        let expected = replacement.with.replace('<', "&lt;").replace('>', "&gt;");
+        assert_eq!(written.replace('\\', ""), expected);
+    }
+    for passage in &rendered.passages {
+        assert!(rendered.markdown.get(passage.markdown.clone()).is_some());
+    }
+
+    let across = plain.text.find("Montant").unwrap();
+    for bad in [across - 4..across + 3, 3..3, 0..100_000] {
+        let replacement = anonym_docx::Replacement {
+            range: bad,
+            with: "x",
+        };
+        assert!(anonym_docx::render(&document, &[replacement]).is_err());
+    }
+}
+
+#[test]
+fn document_text_never_becomes_markup() {
+    let hostile = [
+        "# titre",
+        "## titre ##",
+        "- puce",
+        "+ puce",
+        "1. numéro",
+        "12) numéro",
+        "> citation",
+        "===",
+        "---",
+        "~~~",
+        "```",
+        "<script>alert(1)</script>",
+        "<http://a.example>",
+        "[lien](http://a.example)",
+        "![image](x.png)",
+        "[ref]: http://a.example",
+        "| a | b |",
+        "**gras** _it_",
+        "&amp; &#60;",
+        "www.example.invalid/x",
+        "jean.durand@example.invalid",
+        "voir https://example.invalid ici",
+        "a\\",
+        "[^1]",
+    ];
+    let body: String = hostile
+        .iter()
+        .map(|t| {
+            p(&t.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"))
+        })
+        .collect();
+    let document = docx(body).ok();
+    let rendered = anonym_docx::render(&document, &[]).unwrap();
+    let lines: Vec<&str> = rendered
+        .markdown
+        .split("\n\n")
+        .skip(1)
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            r"\# titre",
+            r"\#\# titre \#\#",
+            r"\- puce",
+            r"\+ puce",
+            r"1\. numéro",
+            r"12\) numéro",
+            "&gt; citation",
+            r"\===",
+            r"\---",
+            r"\~\~\~",
+            r"\`\`\`",
+            "&lt;script&gt;alert(1)&lt;/script&gt;",
+            "`<http://a.example>`",
+            "`[lien](http://a.example)`",
+            r"!\[image\](x.png)",
+            r"\[ref\]: `http://a.example`",
+            r"\| a \| b \|",
+            r"\*\*gras\*\* \_it\_",
+            "&amp;amp; &amp;\\#60;",
+            "`www.example.invalid/x`",
+            "`jean.durand@example.invalid`",
+            "voir `https://example.invalid` ici",
+            r"a\\",
+            r"\[^1\]",
+        ]
+    );
+}
+
+#[test]
+fn a_restriction_without_encryption_is_read_and_warned() {
+    for settings in [
+        r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#,
+        r#"<w:writeProtection w:hash="x"/>"#,
+    ] {
+        let document = docx(p("texte"))
+            .word("s", "settings", "settings", settings)
+            .ok();
+        assert_eq!(all_text(&document), "texte");
+        assert_eq!(warned(&document, W::EditingProtection), (1, 0));
+    }
+}
+
+#[test]
+fn symbols_are_not_turned_into_letters_and_checkboxes_stay() {
+    let sym =
+        |font: &str, code: &str| format!(r#"<w:r><w:sym w:font="{font}" w:char="{code}"/></w:r>"#);
+    let body = format!(
+        "<w:p>{}{}{}{}</w:p>",
+        sym("Symbol", "00DA"),
+        sym("Wingdings", "F0FE"),
+        sym("Arial", "0041"),
+        r("\u{f028}"),
+    );
+    let document = docx(body).ok();
+    assert_eq!(all_text(&document), "\u{fffd}\u{fffd}A\u{f028}");
+    assert_eq!(warned(&document, W::Symbol).0, 3);
+
+    let numbering = abstract_list(0, &[(0, "bullet", "☒", "")])
+        + &num(1, 0, "")
+        + &abstract_list(1, &[(0, "bullet", "•", "")])
+        + &num(2, 1, "");
+    let document = numbered(item(1, 0, "coché") + &item(2, 0, "puce"), &numbering);
+    assert_eq!(labelled(&document.blocks), ["☒ coché", "- puce"]);
 }
