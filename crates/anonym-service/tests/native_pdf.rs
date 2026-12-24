@@ -768,3 +768,22 @@ fn neighbouring_columns_are_never_glued() {
     let legal = extract(include_bytes!("fixtures/legal.pdf").to_vec()).unwrap();
     assert!(legal.text.contains("Élodie d’Arc-Lévy"), "{}", legal.text);
 }
+
+/// Letters set apart by a regular spacing are one word; amounts of
+/// neighbouring columns stay apart.
+#[test]
+fn letter_spacing_does_not_cut_words() {
+    let found = extract(include_bytes!("fixtures/letter-spaced.pdf").to_vec()).unwrap();
+    for line in [
+        "DUPONT VIREVAL",
+        "ZÉLIE QUORVAN",
+        "Monsieur LE PREFET",
+        "DU LAC",
+        "Le texte justifié écarte les mots et les lettres",
+        "151,67 14,8300 24,50",
+        "NET PAYE",
+        "2 180,93 99,03",
+    ] {
+        assert!(found.text.contains(line), "{line}: {}", found.text);
+    }
+}
