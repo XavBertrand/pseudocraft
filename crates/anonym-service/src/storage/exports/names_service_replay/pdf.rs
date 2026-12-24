@@ -205,3 +205,135 @@ fn the_words_of_the_page_notes_are_never_names() {
         assert!(!memory.mappings().any(|m| m.original.contains(word)));
     }
 }
+
+/// Save as the desktop does, keeping the review so that it can be corrected.
+fn keep(store: &mut Store, mut draft: TxtDraft, actions: &[NameAction], to: &Path) -> String {
+    let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+    let review = store.names_review(&draft, actions).unwrap();
+    let answers: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect();
+    let prepared = store
+        .prepare_names_actions(&draft, actions, &answers)
+        .unwrap();
+    let basis = anonym_core::txt::ReviewBasis::capture_names(draft.report()).unwrap();
+    draft
+        .record_review(basis, zeroize::Zeroizing::new("edits".into()))
+        .unwrap();
+    *draft.report_mut() = prepared;
+    store.preview_txt(&case, &revision, &mut draft).unwrap();
+    if to.exists() {
+        draft.confirm_replacement(to).unwrap();
+    }
+    store
+        .export_ocr_markdown(&case, &revision, draft, to)
+        .unwrap()
+        .id
+}
+
+/// A saved copy of a PDF is corrected, written over, listed and restored after
+/// a restart; a PDF changed meanwhile is refused.
+fn corrected_after_a_restart(
+    original: &[u8],
+    word: &str,
+    draft: impl Fn(&Store, &str, &Path) -> TxtDraft,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("piece.pdf");
+    fs::write(&source, original).unwrap();
+    let first_draft = draft(&store, &case, &source);
+    let projection = first_draft.text().to_owned();
+    let target = temp.path().join("piece.anon.md");
+    let first = keep(&mut store, first_draft, &[], &target);
+    let first_copy = fs::read_to_string(&target).unwrap();
+
+    drop(store);
+    let mut store = open(&database);
+    let active = store.case(&case).unwrap().active_revision;
+    assert!(store.has_review_snapshot(&first).unwrap());
+    assert_eq!(
+        store.readable_since(&case, &first).unwrap(),
+        Vec::<String>::new()
+    );
+    let (again, _, edits) = store.reopen_review(&case, &active, &first).unwrap();
+    assert!(again.is_names() && again.is_pdf());
+    assert_eq!(edits.as_str(), "edits");
+    assert_eq!(again.text(), projection);
+    assert_eq!(again.corrects(), Some(target.as_path()));
+    // One more word hidden, written over the first copy.
+    let at = projection.find(word).unwrap();
+    let hide = [NameAction::HidePassage {
+        start: at,
+        end: at + word.len(),
+    }];
+    let second = keep(&mut store, again, &hide, &target);
+    let second_copy = fs::read_to_string(&target).unwrap();
+    assert!(first_copy.contains(word) && !second_copy.contains(word));
+    assert_eq!(
+        store.replaced_exports(&case).unwrap().get(&first),
+        Some(&Some(second.clone()))
+    );
+
+    drop(store);
+    let store = open(&database);
+    for copy in [&first_copy, &second_copy] {
+        let restored = store.restore_pasted(&case, copy).unwrap().plain_text;
+        assert!(restored.contains(&projection), "{restored}");
+    }
+
+    // The PDF changed, then disappeared: refused, with its own reason.
+    let active = store.case(&case).unwrap().active_revision;
+    for change in [Some(&b"%PDF-1.4 autre"[..]), None] {
+        match change {
+            Some(bytes) => fs::write(&source, bytes).unwrap(),
+            None => fs::remove_file(&source).unwrap(),
+        }
+        let (stale, _, _) = store.reopen_review(&case, &active, &second).unwrap();
+        assert_eq!(
+            store.names_review(&stale, &[]).err(),
+            Some(ExportError::SourceChanged)
+        );
+    }
+}
+
+#[test]
+fn a_saved_copy_of_a_native_pdf_is_corrected_after_a_restart() {
+    corrected_after_a_restart(NATIVE, "confirme", |store, case, source| {
+        let mut engine = Injected(&[("Éloïse Brumelle", "person", "person")], None);
+        native(store, case, source, &mut engine)
+    });
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_saved_copy_of_a_scan_is_corrected_after_a_restart() {
+    let signed = include_bytes!("../../../../tests/fixtures/ocr-review/signed.pdf");
+    corrected_after_a_restart(signed, "gabarit", |store, case, source| {
+        let pages = vec![
+            OcrReviewedPage::Transcribed("Mme Zyrelle Vorzan décrit le gabarit bleu.".into()),
+            OcrReviewedPage::Omitted,
+        ];
+        let mut engine = Injected(&[("Zyrelle Vorzan", "person", "person")], None);
+        let (opened, bytes) = files::read_ocr_pdf_source(source).unwrap();
+        let original = document::OcrReviewSource {
+            source: opened,
+            digest: Sha256::digest(&bytes).into(),
+            page_count: pages.len(),
+        };
+        let expected = store.case(case).unwrap().active_revision;
+        store
+            .txt_inspection(case, &expected)
+            .unwrap()
+            .inspect_ocr_names(original, pages, &mut engine)
+            .unwrap()
+    });
+}
