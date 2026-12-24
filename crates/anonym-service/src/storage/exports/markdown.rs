@@ -3,6 +3,8 @@ use crate::document_geometry::{CellContent, Document, Origin, Placement, Table, 
 use anonym_core::txt::ReplacementSpan;
 use std::{fmt::Write as _, ops::Range};
 
+mod columns;
+
 pub(super) const VERSION: u8 = 1;
 
 pub(super) fn render(
@@ -89,13 +91,36 @@ pub(super) fn render(
     } else if tables.len() < candidates {
         output.push_str("> Certains tableaux n’ont pas pu être structurés. Leur texte approuvé est conservé sans attribuer les cellules.\n\n");
     }
+    // Outside the proven tables, columns are written line by line.
+    let atoms = document
+        .filter(|document| map_replacements(document, source, approved, edits).is_ok())
+        .and_then(|document| columns::atoms(document, approved, edits))
+        .unwrap_or_default();
+    let mut body = String::new();
+    let (mut columned, mut doubtful) = (false, false);
     let mut cursor = 0;
-    for (range, table) in tables {
-        literal(&mut output, &approved[cursor..range.start]);
-        output.push_str(&table);
+    let end = (approved.len()..approved.len(), String::new());
+    for (range, table) in tables.into_iter().chain([end]) {
+        match columns::lay(&atoms, approved, cursor..range.start) {
+            columns::Layout::Rows(rows) => {
+                columned = true;
+                literal(&mut body, &rows);
+            }
+            found => {
+                doubtful |= found == columns::Layout::Doubtful;
+                literal(&mut body, &approved[cursor..range.start]);
+            }
+        }
+        body.push_str(&table);
         cursor = range.end;
     }
-    literal(&mut output, &approved[cursor..]);
+    if columned {
+        output.push_str("> Zone en colonnes écrite ligne par ligne, colonnes séparées par « | ». À vérifier sur le document.\n\n");
+    }
+    if doubtful {
+        output.push_str("> Des colonnes n’ont pas pu être alignées : vérifiez quels montants vont avec quels libellés.\n\n");
+    }
+    output.push_str(&body);
     output
 }
 
@@ -313,5 +338,73 @@ mod tests {
         let result = render(Some(&doc), source, approved, &edits);
         assert!(!result.contains("<table>"));
         assert!(result.contains(approved));
+    }
+
+    /// Invented payslips with no table: the copy reads line by line, whether or
+    /// not the text was read column by column.
+    #[test]
+    fn a_copy_without_a_table_writes_columns_line_by_line() {
+        let copy = |bytes: &[u8]| {
+            let found = crate::pdf::extract(bytes.to_vec()).unwrap();
+            let doc = Document::from_pdfcraft(&found).ok().unwrap();
+            render(Some(&doc), &found.text, &found.text, &[])
+        };
+        for text in [
+            copy(include_bytes!(
+                "../../../tests/fixtures/payslips/no-rules.pdf"
+            )),
+            copy(include_bytes!(
+                "../../../tests/fixtures/payslips/browser-no-rules.pdf"
+            )),
+        ] {
+            for row in [
+                "Rubrique | Base | Taux | Retenue | Gain | Patronal\n",
+                "Salaire de base | 151,67 | 14,8300 |  | 2 249,27 |\n",
+                "Complémentaire santé |  |  | 24,50 |  | 36,75\n",
+                "Total des retenues |  |  | 288,57 |  | 285,19\n",
+            ] {
+                assert!(text.contains(row), "{row}{text}");
+            }
+            assert!(text.contains("> Zone en colonnes"));
+        }
+        let text = copy(include_bytes!(
+            "../../../tests/fixtures/payslips/empty-columns.pdf"
+        ));
+        for row in [
+            "Rubrique | Base | Taux | Rappel | Retenue | Gain | Patronal | Ajust.\n",
+            "Complémentaire santé |  |  |  | 24,50 |  | 36,75 |\n",
+        ] {
+            assert!(text.contains(row), "{row}{text}");
+        }
+        let text = copy(include_bytes!("../../../tests/fixtures/legal.pdf"));
+        let table = "Pièce | Objet | Montant\n1 | Affiche créée | 250 €";
+        assert!(text.contains(table), "{text}");
+    }
+
+    #[test]
+    fn a_replaced_value_stays_whole_in_its_cell() {
+        let found = crate::pdf::extract(
+            include_bytes!("../../../tests/fixtures/payslips/no-rules.pdf").to_vec(),
+        )
+        .unwrap();
+        let doc = Document::from_pdfcraft(&found).ok().unwrap();
+        let start = found.text.find("Complémentaire santé").unwrap();
+        for alias in ["Mutuelle", "Couverture santé complémentaire"] {
+            let mut approved = found.text.clone();
+            approved.replace_range(start..start + "Complémentaire santé".len(), alias);
+            let edits = [ReplacementSpan {
+                source: ByteSpan {
+                    start,
+                    end: start + "Complémentaire santé".len(),
+                },
+                output: ByteSpan {
+                    start,
+                    end: start + alias.len(),
+                },
+            }];
+            let text = render(Some(&doc), &found.text, &approved, &edits);
+            let row = format!("{alias} |  |  | 24,50 |  | 36,75\n");
+            assert!(text.contains(&row), "{text}");
+        }
     }
 }
