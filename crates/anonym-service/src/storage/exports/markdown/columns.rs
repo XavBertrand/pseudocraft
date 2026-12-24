@@ -18,6 +18,9 @@ pub(super) struct Atom {
     /// Left, top, right, bottom, downwards. Only proportions matter.
     pub bounds: [f32; 4],
     pub range: Range<usize>,
+    /// Joined only to keep a replaced value whole: it is not written in one
+    /// place, so no cell can hold it.
+    pub broken: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -90,26 +93,29 @@ pub(super) fn atoms(
             }
         };
         let (start, end) = (element.bytes.start, element.bytes.end);
-        let continued = atoms.last().is_some_and(|atom| {
-            // A replaced value is never cut.
+        // A replaced value is never cut.
+        let replaced = atoms.last().is_some_and(|atom| {
             edits
                 .iter()
                 .any(|edit| start < edit.source.end && edit.source.start < atom.range.end)
-                || atom.page == element.page
-                    && last.is_some_and(|(before, was_glyph)| {
-                        let height = bounds[3] - bounds[1];
-                        if glyph && was_glyph {
-                            let gap = bounds[0] - before[2];
-                            (bounds[1] + bounds[3] - before[1] - before[3]).abs() <= 0.7 * height
-                                && gap <= MAX_GAP * height
-                                && gap >= -height
-                        } else {
-                            !glyph && !was_glyph && before == bounds
-                        }
-                    })
+        });
+        let continued = atoms.last().is_some_and(|atom| {
+            atom.page == element.page
+                && last.is_some_and(|(before, was_glyph)| {
+                    let height = bounds[3] - bounds[1];
+                    if glyph && was_glyph {
+                        let gap = bounds[0] - before[2];
+                        (bounds[1] + bounds[3] - before[1] - before[3]).abs() <= 0.7 * height
+                            && gap <= MAX_GAP * height
+                            && gap >= -height
+                    } else {
+                        !glyph && !was_glyph && before == bounds
+                    }
+                })
         });
         match atoms.last_mut() {
-            Some(atom) if continued => {
+            Some(atom) if continued || replaced => {
+                atom.broken |= !continued;
                 atom.range.end = end;
                 atom.bounds = [
                     atom.bounds[0].min(bounds[0]),
@@ -122,6 +128,7 @@ pub(super) fn atoms(
                 page: element.page,
                 bounds,
                 range: start..end,
+                broken: false,
             }),
         }
         last = Some((bounds, glyph));
@@ -315,6 +322,9 @@ fn zone(
     for row in rows {
         let mut cells = vec![""; columns.len()];
         for &i in &row.atoms {
+            if atoms[i].broken {
+                return None;
+            }
             let at = columns.iter().position(|column| within(i, column))?;
             let text = approved[atoms[i].range.clone()].trim();
             if !cells[at].is_empty() || text.contains(['\n', '\r', '\t']) {
@@ -362,6 +372,7 @@ mod tests {
                 page: 0,
                 bounds: [x, y, x + width, y + 10.],
                 range: start..text.len(),
+                broken: false,
             });
             text.push('\n');
         }

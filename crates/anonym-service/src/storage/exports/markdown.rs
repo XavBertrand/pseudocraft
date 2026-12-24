@@ -1,7 +1,6 @@
 //! Markdown uses only approved output ranges. No OCR preview text enters it.
 use crate::document_geometry::{
-    CellContent, Document, Origin, Placement, Shape, Table, map_replacements,
-    native_table::shared_lines,
+    CellContent, Document, Origin, Shape, Table, map_replacements, native_table::shared_lines,
 };
 use anonym_core::txt::ReplacementSpan;
 use std::{fmt::Write as _, ops::Range};
@@ -19,33 +18,28 @@ pub(super) fn render(
     let mut output = String::from("# Document pseudonymisé\n\n");
     let tables = document
         .and_then(|document| {
-            let placements = map_replacements(document, source, approved, edits).ok()?;
+            map_replacements(document, source, approved, edits).ok()?;
             let mut offsets = std::collections::BTreeMap::new();
-            let mut end = 0;
-            let mut output_end = 0;
-            for (edit, place) in edits.iter().zip(placements) {
-                let i = document
-                    .elements()
-                    .partition_point(|e| e.bytes.end <= edit.source.start);
-                if place == Placement::Unassigned
-                    && document
-                        .elements()
-                        .get(i)
-                        .is_none_or(|e| e.bytes.end < edit.source.end)
-                {
-                    // A cross-element substitution is atomic. Do not split it
-                    // among cells. A non-geometric edited page is fine.
-                    return None;
-                }
+            for edit in edits {
                 offsets.insert(edit.source.start, edit.output.start);
                 offsets.insert(edit.source.end, edit.output.end);
             }
+            // A replacement goes whole to the first element it starts in: a
+            // position inside the replaced value is past what replaced it.
             let map_edge = |offset: usize| {
+                let inside = edits.partition_point(|edit| edit.source.end <= offset);
+                if let Some(edit) = edits.get(inside)
+                    && edit.source.start < offset
+                {
+                    return Some(edit.output.end);
+                }
                 let (&previous, &rewritten) =
                     offsets.range(..=offset).next_back().unwrap_or((&0, &0));
                 rewritten.checked_add(offset - previous)
             };
             let mut ranges = Vec::new();
+            let mut end = 0;
+            let mut output_end = 0;
             for element in document.elements() {
                 let begin = map_edge(element.bytes.start)?;
                 let finish = map_edge(element.bytes.end)?;
@@ -62,11 +56,29 @@ pub(super) fn render(
             if output_end != approved.len() {
                 return None;
             }
+            // The elements which each replaced value is written with.
+            let replaced: Vec<Vec<usize>> = edits
+                .iter()
+                .map(|edit| {
+                    let elements = document.elements();
+                    let first = elements.partition_point(|e| e.bytes.end <= edit.source.start);
+                    (first..elements.len())
+                        .take_while(|&i| elements[i].bytes.start < edit.source.end)
+                        .filter(|&i| {
+                            let bytes = elements[i].bytes;
+                            source
+                                .get(bytes.start..bytes.end)
+                                .is_some_and(|text| !text.trim().is_empty())
+                        })
+                        .collect()
+                })
+                .collect();
             let mut verified = Vec::new();
             for (page_index, page) in document.pages().iter().enumerate() {
                 for table in &page.tables {
-                    if let Some(value) =
-                        render_table(page_index, table, document, &ranges, approved)
+                    if !cuts_a_value(table, &replaced)
+                        && let Some(value) =
+                            render_table(page_index, table, document, &ranges, approved)
                     {
                         verified.push(value);
                     }
@@ -125,6 +137,28 @@ pub(super) fn render(
     }
     output.push_str(&body);
     output
+}
+
+/// Whether a replaced value is not wholly in one cell of the table, and in none
+/// of the others.
+fn cuts_a_value(table: &Table, replaced: &[Vec<usize>]) -> bool {
+    let cell_of: std::collections::BTreeMap<usize, usize> = table
+        .cells
+        .iter()
+        .enumerate()
+        .flat_map(|(cell, c)| {
+            match &c.content {
+                CellContent::Elements(ids) => ids.as_slice(),
+                _ => &[],
+            }
+            .iter()
+            .map(move |&id| (id, cell))
+        })
+        .collect();
+    replaced.iter().any(|ids| {
+        let first = ids.first().and_then(|id| cell_of.get(id));
+        ids.iter().any(|id| cell_of.get(id) != first)
+    })
 }
 
 fn literal(out: &mut String, text: &str) {
@@ -538,5 +572,98 @@ mod tests {
             2,
         );
         assert!(text.contains("<table>"), "{text}");
+    }
+
+    /// Two tables of two cells by two, one element per glyph as the text of a
+    /// PDF has them: `Zélie|20 / Autre|17`, then `Nora|5 / Paul|6`.
+    fn two_tables(replaced: &str, alias: &str) -> String {
+        let source = "Zélie Q\n20\nAutre\n17\nNora\n5\nPaul\n6";
+        let elements: Vec<_> = source
+            .char_indices()
+            .map(|(start, c)| Element {
+                bytes: ByteSpan {
+                    start,
+                    end: start + c.len_utf8(),
+                },
+                page: 0,
+                origin: match c {
+                    '\n' => Origin::Separator(crate::document_geometry::Separator::Cell),
+                    ' ' => Origin::Separator(crate::document_geometry::Separator::Word),
+                    _ => Origin::NativeGlyph,
+                },
+                shape: None,
+            })
+            .collect();
+        let mut tables = Vec::new();
+        let mut words = Vec::new();
+        let mut id = 0;
+        for word in source.split('\n') {
+            let count = word.chars().count();
+            words.push((id..id + count).collect::<Vec<_>>());
+            id += count + 1;
+        }
+        for four in words.chunks(4) {
+            let cells = four
+                .iter()
+                .zip(0..)
+                .map(|(ids, index): (_, u32)| Cell {
+                    bounds: [0.0; 4],
+                    row: index / 2,
+                    column: index % 2,
+                    row_span: 1,
+                    column_span: 1,
+                    content: CellContent::Elements(ids.clone()),
+                })
+                .collect();
+            tables.push(Table {
+                bounds: [0.0; 4],
+                rows: 2,
+                columns: 2,
+                cells,
+            });
+        }
+        let page = Page {
+            tables,
+            ..Page::default()
+        };
+        let doc = Document::new(source, vec![page], elements).ok().unwrap();
+        let start = source.find(replaced).unwrap();
+        let mut approved = source.to_owned();
+        approved.replace_range(start..start + replaced.len(), alias);
+        let edits = [ReplacementSpan {
+            source: ByteSpan {
+                start,
+                end: start + replaced.len(),
+            },
+            output: ByteSpan {
+                start,
+                end: start + alias.len(),
+            },
+        }];
+        render(Some(&doc), source, &approved, &edits)
+    }
+
+    #[test]
+    fn a_replacement_over_several_glyphs_of_one_cell_keeps_the_tables() {
+        for alias in ["Ana", "Marie-Antoinette Berg"] {
+            let text = two_tables("Zélie Q", alias);
+            assert_eq!(text.matches("<table>").count(), 2, "{text}");
+            assert!(text.contains(&format!(">{alias}</td>")), "{text}");
+            assert!(
+                text.contains(">20</td>") && !text.contains("Zélie"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_replacement_over_two_cells_gives_up_its_table_only() {
+        let text = two_tables("Q\n20", "Ana");
+        assert_eq!(text.matches("<table>").count(), 1, "{text}");
+        assert!(text.contains("Certains tableaux"), "{text}");
+        assert!(
+            text.contains(">Nora</td>") && text.contains("Zélie Ana"),
+            "{text}"
+        );
     }
 }
