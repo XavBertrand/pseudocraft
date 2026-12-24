@@ -253,3 +253,35 @@ fn no_proposal_makes_the_ranges_overlap() {
         &overlaps[..1]
     );
 }
+
+/// Thousands marked with a point and a minus written after are amounts too.
+#[test]
+fn amounts_with_points_and_a_final_minus_are_no_question() {
+    for text in [
+        "Base 1.824 12.047 151,67\n",
+        "Cotisation 3.412,18 0,755 25,76- 71,13-\n",
+        "Tranche 1.234.567,89 6,900 235,44- 291,74-\n",
+    ] {
+        let value = &text[text.find(' ').unwrap() + 1..text.len() - 1];
+        for label in ["phone_number", "iban", "card_number"] {
+            let (asked, copy) = review(text, label, value, ReviewDecision::Automatic);
+            assert_eq!(asked, [], "{label} {value:?}");
+            assert_eq!(copy.unwrap(), text, "{label} {value:?}");
+        }
+    }
+    // Numbers with points and no amount beside them stay a question, and a
+    // telephone written with points stays hidden beside an amount.
+    let text = "Lot 12.047 noté\n";
+    let (asked, _) = review(text, "phone_number", "12.047", ReviewDecision::Keep);
+    assert_eq!(asked, [("12.047".to_owned(), true)]);
+    for text in [
+        "Réf 06.12.34.56.78 25,76- fin\n",
+        "Réf 839.174.026.00017 25,76- fin\n",
+    ] {
+        let value = &text["Réf ".len()..text.len() - " fin\n".len()];
+        let identifier = value.split(' ').next().unwrap();
+        let (_, copy) = review(text, "phone_number", value, ReviewDecision::Automatic);
+        let copy = copy.unwrap();
+        assert!(!copy.contains(identifier), "{copy}");
+    }
+}

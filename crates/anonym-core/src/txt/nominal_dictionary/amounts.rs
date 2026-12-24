@@ -60,10 +60,23 @@ fn whole_numbers(text: &str, span: ByteSpan) -> ByteSpan {
     ByteSpan { start, end }
 }
 
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Thousands marked with a point, groups of three after the first.
+fn pointed(whole: &str) -> bool {
+    let mut groups = whole.split('.');
+    groups
+        .next()
+        .is_some_and(|first| digits(first) && first.len() <= 3)
+        && groups.all(|group| group.len() == 3 && digits(group))
+}
+
+/// A decimal amount or rate, its thousands marked or not.
 fn decimal(token: &str) -> bool {
     token.split_once(',').is_some_and(|(whole, part)| {
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        digits(whole) && digits(part) && part.len() <= 4
+        (digits(whole) || pointed(whole)) && digits(part) && part.len() <= 4
     })
 }
 
@@ -79,9 +92,16 @@ fn amounts_only(surface: &str) -> bool {
     holds_a_decimal(surface)
         && tokens.iter().enumerate().all(|(at, token)| {
             let value = token.trim_end_matches(['%', '€']);
+            // A minus is also written after the amount.
+            let value = value
+                .strip_suffix('-')
+                .filter(|v| decimal(v))
+                .unwrap_or(value);
             let next = tokens.get(at + 1);
             matches!(*token, "%" | "€" | "|" | ";" | "-" | "+")
                 || decimal(value.trim_start_matches(['+', '-']))
+                // With points and no comma, only beside a decimal amount.
+                || (value.contains('.') && pointed(value))
                 // The thousands of the amount which follows, or a rate.
                 || (value.len() <= 3
                     && value.bytes().all(|b| b.is_ascii_digit())
