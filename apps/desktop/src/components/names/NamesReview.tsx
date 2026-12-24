@@ -16,6 +16,7 @@ import { WordBubble } from "./WordBubble";
 
 const legend: WordCategory[] = ["personne", "lieu", "organisme", "date", "numero", "autre"];
 const pageNotes = /\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE \/ PAGE NOT TRANSCRIBED)\]/g;
+const numberNotes = /\[NOMBRE À VÉRIFIER\]/g;
 const tabOf = { question: "questions", hidden: "hidden", visible: "visible", oubli: "visible" } as const;
 
 export function NamesReview({ draft, approved, busy, exporting, exportCancelled, error, conflict: refusedAt, context, language,
@@ -207,6 +208,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
 
   // What the reading of a PDF leaves out, said before anything is saved.
   const gaps = draft.ocrReviewed ? text.match(pageNotes)?.length ?? 0 : 0;
+  const checks = draft.ocrReviewed ? text.match(numberNotes)?.length ?? 0 : 0;
   const conflict = refusedAt ?? review.conflict;
   const conflictUnit = conflict && words.flatMap(word => word.occurrences.map((at, occurrence) => ({ word, at, occurrence })))
     .find(({ at }) => at.start < conflict.conflict.end && conflict.conflict.start < at.end);
@@ -262,6 +264,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         {draft.format === "pdf" && <div className="names-banner" role="note">
           <span>{texts.pdfCopy}</span>
           {gaps > 0 && <strong>{texts.pdfGaps(gaps)}</strong>}
+          {checks > 0 && <strong>{texts.pdfCheck(checks)}</strong>}
           {!!draft.wrappedTablePages?.length && <span>{texts.pdfWrapped(draft.wrappedTablePages.join(", "))}</span>}
         </div>}
         {copy && !exact && <p className="names-banner ask" role="status">

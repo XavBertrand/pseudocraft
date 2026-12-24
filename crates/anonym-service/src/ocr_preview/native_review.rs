@@ -2,6 +2,7 @@
 //! One output per OCR occurrence; disagreement never introduces a second
 //! hypothesis into the transcript or claims complete native coverage.
 use super::structure::{self, Notice, PageStructure, Source, SourceLine, StructuredLine};
+use anonym_core::txt::CHECK_NUMBER_NOTE;
 use unicode_normalization::UnicodeNormalization;
 
 type Bounds = [f32; 4];
@@ -148,6 +149,91 @@ pub(super) fn prefer(
     (page, count)
 }
 
+/// Where the text of the PDF holds a number which the line read at its place
+/// does not, the line says so. The text of the PDF is not copied: it may be a
+/// hidden layer.
+pub(super) fn flag_numbers(page: &mut PageStructure, native: &[SourceLine]) -> usize {
+    let mut flagged = vec![false; page.lines.len()];
+    for n in native.iter().filter(|n| valid(n.bounds)) {
+        let wanted = numbers(&n.text);
+        let owners: Vec<_> = page
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| valid(l.bounds))
+            .map(|(i, l)| (i, overlap(n.bounds, l.bounds)))
+            .filter(|&(_, shared)| shared >= 0.20 * area(n.bounds))
+            .collect();
+        let read: Vec<String> = owners
+            .iter()
+            .flat_map(|&(i, _)| numbers(&page.lines[i].text))
+            .collect();
+        if wanted.iter().all(|number| read.contains(number)) {
+            continue;
+        }
+        if let Some(&(at, _)) = owners.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            flagged[at] = true;
+        }
+    }
+    let count = flagged.iter().filter(|&&f| f).count();
+    if count == 0 {
+        return 0;
+    }
+    page.text.clear();
+    for (i, line) in page.lines.iter_mut().enumerate() {
+        if flagged[i] {
+            line.text.push(' ');
+            line.text.push_str(CHECK_NUMBER_NOTE);
+        }
+        if i != 0 {
+            page.text.push('\n');
+        }
+        line.start = page.text.len();
+        page.text.push_str(&line.text);
+        line.end = page.text.len();
+    }
+    if !page.notices.contains(&Notice::ConflictingSources) {
+        page.notices.push(Notice::ConflictingSources);
+    }
+    page.coverage = structure::Coverage::NeedsReview;
+    count
+}
+
+/// The numbers written in `text`, without the spaces of their thousands.
+fn numbers(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if !digit(at) {
+            at += 1;
+            continue;
+        }
+        let mut number = String::new();
+        let mut decimal = false;
+        while at < chars.len() {
+            if digit(at) {
+                number.push(chars[at]);
+            } else if !decimal && matches!(chars[at], ',' | '.') && digit(at + 1) {
+                decimal = true;
+                number.push(chars[at]);
+            } else if !decimal
+                && matches!(chars[at], ' ' | '\u{a0}' | '\u{202f}')
+                && (at + 1..at + 4).all(digit)
+                && !digit(at + 4)
+            {
+                // Thousands.
+            } else {
+                break;
+            }
+            at += 1;
+        }
+        found.push(number);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +331,43 @@ mod tests {
         );
         assert_eq!(n, 0);
         assert_eq!(page.text, "Nora\nNora");
+    }
+
+    #[test]
+    fn a_number_the_read_line_lost_is_flagged_where_it_is() {
+        let at = [0.2, 0.2, 0.5, 0.25];
+        let wider = [0.17, 0.2, 0.5, 0.25];
+        for (read, native) in [
+            ("469,50", "2 469,50"),
+            ("8.5375", "18,5375"),
+            ("Total 285,19", "Total 288,57"),
+        ] {
+            let mut page = structure::analyze(vec![line(read, at)], PageKind::Unknown);
+            assert_eq!(flag_numbers(&mut page, &[line(native, wider)]), 1, "{read}");
+            assert_eq!(page.lines[0].text, format!("{read} {CHECK_NUMBER_NOTE}"));
+            assert_eq!(page.text, page.lines[0].text);
+            assert!(page.notices.contains(&Notice::ConflictingSources));
+        }
+    }
+
+    #[test]
+    fn numbers_read_as_the_pdf_has_them_are_not_flagged() {
+        let row = [0.1, 0.2, 0.8, 0.25];
+        let left = [0.1, 0.2, 0.4, 0.25];
+        let right = [0.5, 0.2, 0.8, 0.25];
+        // One native line over two read boxes, thousands written without space.
+        let mut page = structure::analyze(
+            vec![line("Période 2469,50", left), line("2 001,12", right)],
+            PageKind::Unknown,
+        );
+        let before = page.text.clone();
+        assert_eq!(
+            flag_numbers(&mut page, &[line("Période 2 469,50 2 001,12", row)]),
+            0
+        );
+        assert_eq!(page.text, before);
+        // Text with no number, and a number far from any line.
+        let native = [line("Rubrique", left), line("99,03", [0.1, 0.8, 0.4, 0.85])];
+        assert_eq!(flag_numbers(&mut page, &native), 0);
     }
 }
