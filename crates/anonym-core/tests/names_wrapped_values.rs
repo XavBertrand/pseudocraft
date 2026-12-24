@@ -286,3 +286,24 @@ fn a_case_without_cut_values_restores_pasted_text_as_before() {
         assert_eq!(session.restore_pasted(&answer), session.restore(&answer));
     }
 }
+
+/// An answer which kept the breaks of the copy but changed their ending, as a
+/// text area does, gives the value back with its break.
+#[test]
+fn a_break_whose_ending_changed_is_restored_with_its_value() {
+    for text in [
+        "Écrire à quorvelin.zar@⏎exemple.invalid ce jour.⏎",
+        "SIRET 000 021 048⏎00004 à jour.⏎",
+    ] {
+        for [written, pasted] in [["\r\n", "\n"], ["\n", "\r\n"]] {
+            let original = text.replace('⏎', written);
+            let (session, copy) = exported(&original);
+            let answer = copy.replace(written, pasted);
+            assert_eq!(
+                session.restore_pasted(&answer).plain_text,
+                text.replace('⏎', pasted),
+                "{copy:?}"
+            );
+        }
+    }
+}

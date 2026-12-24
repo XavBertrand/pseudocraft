@@ -1,5 +1,6 @@
 //! A replacement which keeps the line break of its value is also recognized
-//! written without it, when pasted text is restored. Nothing here is stored:
+//! written without it, or with the other line ending, when pasted text is
+//! restored. Nothing here is stored:
 //! the forms are read from the dictionary each time.
 
 use super::{Category, Dictionary};
@@ -29,14 +30,19 @@ pub(super) fn forms(dictionary: &Dictionary) -> BTreeMap<String, Joined> {
         if !pseudonym.contains(['\r', '\n']) {
             continue;
         }
-        let original = joined(*category, original);
-        for form in one_line(pseudonym) {
+        let one_line_original = joined(*category, original);
+        let mut written: Vec<(String, String)> = one_line(pseudonym)
+            .into_iter()
+            .map(|form| (form, one_line_original.clone()))
+            .collect();
+        written.push(other_ending(pseudonym, original));
+        for (form, original) in written {
             if dictionary.reverse.contains_key(&form) || real.contains(&form) {
                 continue;
             }
             let joined = Joined {
                 category: *category,
-                original: original.clone(),
+                original,
             };
             found
                 .entry(form)
@@ -82,6 +88,20 @@ fn one_line(pseudonym: &str) -> BTreeSet<String> {
     forms.insert(unhyphened);
     forms.retain(|form| !form.is_empty());
     forms
+}
+
+/// A replacement and its original with the line ending an answer may give
+/// them instead: `\n` for `\r\n`, which a text area writes, or the reverse.
+fn other_ending(pseudonym: &str, original: &str) -> (String, String) {
+    let lines = |value: &str| value.replace("\r\n", "\n");
+    if pseudonym.contains("\r\n") {
+        (lines(pseudonym), lines(original))
+    } else {
+        (
+            lines(pseudonym).replace('\n', "\r\n"),
+            lines(original).replace('\n', "\r\n"),
+        )
+    }
 }
 
 /// The original on one line. Nothing goes between the halves of an address of
@@ -141,15 +161,18 @@ mod tests {
         assert_eq!(
             found,
             [
+                pair("00\n67 62", "01\n99 00"),
                 pair("00 67 62", "01 99 00"),
                 pair("0067 62", "01 99 00"),
                 pair("x@courrier.invalid", "a.zar@exemple.invalid"),
+                pair("x@courrier.invalid\r\n", "a.zar@\r\nexemple.invalid"),
             ]
         );
         let name = read(&dictionary(&[(Person, "Paul-\nus", "Mail-\nlard")]));
         assert_eq!(
             name,
             [
+                pair("Paul-\r\nus", "Mail-\r\nlard"),
                 pair("Paul- us", "Maillard"),
                 pair("Paul-us", "Maillard"),
                 pair("Paulus", "Maillard"),
@@ -172,9 +195,29 @@ mod tests {
         assert_eq!(
             found,
             [
+                pair("4 rue\r\ndes Aulnes", "7 rue\r\ndes Ormes"),
                 pair("4 ruedes Aulnes", "7 rue des Ormes"),
+                pair("Nora\r\nBelle", "Lise\r\nVorn"),
                 pair("NoraBelle", "Lise Vorn"),
             ]
+        );
+    }
+
+    #[test]
+    fn a_break_is_also_read_with_the_other_ending() {
+        use Category::*;
+        let found = read(&dictionary(&[(PhoneNumber, "00\r\n67", "01\r\n99")]));
+        assert!(found.contains(&pair("00\n67", "01\n99")), "{found:?}");
+        let found = read(&dictionary(&[(PhoneNumber, "00\n67", "01\n99")]));
+        assert!(found.contains(&pair("00\r\n67", "01\r\n99")), "{found:?}");
+        // Another replacement, and two originals, keep a form out.
+        let found = read(&dictionary(&[
+            (PhoneNumber, "00\r\n11", "01\n22"),
+            (PhoneNumber, "00\n11", "03\n44"),
+        ]));
+        assert!(
+            found.iter().all(|(form, _)| !form.contains('\n')),
+            "{found:?}"
         );
     }
 }
