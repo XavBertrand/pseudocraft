@@ -149,10 +149,20 @@ pub(super) fn prefer(
     (page, count)
 }
 
+/// Numbers read again, at most, on one page.
+const MAX_REREADS: usize = 12;
+
 /// Where the text of the PDF holds a number which the line read at its place
-/// does not, the line says so. The text of the PDF is not copied: it may be a
-/// hidden layer.
-pub(super) fn flag_numbers(page: &mut PageStructure, native: &[SourceLine]) -> usize {
+/// does not, that place is read once more, wider. The number is taken only if
+/// this read finds it: otherwise the line says so. The text of the PDF is never
+/// copied, it may be a hidden layer.
+pub(super) fn flag_numbers(
+    page: &mut PageStructure,
+    native: &[SourceLine],
+    mut reread: impl FnMut([f32; 4]) -> Option<String>,
+) -> usize {
+    let mut reads = 0;
+    let mut corrected = false;
     let mut flagged = vec![false; page.lines.len()];
     for n in native.iter().filter(|n| valid(n.bounds)) {
         let wanted = numbers(&n.text);
@@ -171,12 +181,37 @@ pub(super) fn flag_numbers(page: &mut PageStructure, native: &[SourceLine]) -> u
         if wanted.iter().all(|number| read.contains(number)) {
             continue;
         }
-        if let Some(&(at, _)) = owners.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
-            flagged[at] = true;
+        let Some(&(at, _)) = owners.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            continue;
+        };
+        // One number of the PDF missing, and one number read which it lacks.
+        let missing: Vec<_> = wanted.iter().filter(|n| !read.contains(n)).collect();
+        let line = &mut page.lines[at];
+        let extra: Vec<_> = numbers_at(&line.text)
+            .into_iter()
+            .filter(|(_, number)| !wanted.contains(number))
+            .collect();
+        if let ([missing], [(range, extra)]) = (&missing[..], &extra[..])
+            && line.source == Source::Ocr
+            && reads < MAX_REREADS
+        {
+            reads += 1;
+            if let Some(again) = reread(around(line.bounds, n.bounds)) {
+                let found = numbers_at(&again);
+                if found.iter().all(|(_, number)| number != extra)
+                    && let Some((place, _)) = found.iter().find(|(_, number)| number == *missing)
+                {
+                    line.text
+                        .replace_range(range.clone(), &again[place.clone()]);
+                    corrected = true;
+                    continue;
+                }
+            }
         }
+        flagged[at] = true;
     }
     let count = flagged.iter().filter(|&&f| f).count();
-    if count == 0 {
+    if count == 0 && !corrected {
         return 0;
     }
     page.text.clear();
@@ -192,16 +227,41 @@ pub(super) fn flag_numbers(page: &mut PageStructure, native: &[SourceLine]) -> u
         page.text.push_str(&line.text);
         line.end = page.text.len();
     }
-    if !page.notices.contains(&Notice::ConflictingSources) {
+    if count > 0 && !page.notices.contains(&Notice::ConflictingSources) {
         page.notices.push(Notice::ConflictingSources);
     }
     page.coverage = structure::Coverage::NeedsReview;
     count
 }
 
+/// The place of the line read, widened to the place of the PDF's text and by a
+/// little more, where a first digit may have been left out.
+fn around(read: [f32; 4], native: [f32; 4]) -> [f32; 4] {
+    let height = read[3] - read[1];
+    let (mut left, mut right) = (read[0], read[2]);
+    // A whole row of the PDF's text is not a place.
+    if native[2] - native[0] <= 2.0 * (right - left) + 4.0 * height {
+        (left, right) = (left.min(native[0]), right.max(native[2]));
+    }
+    [
+        (left - 2.0 * height).max(0.0),
+        (read[1] - 0.25 * height).max(0.0),
+        (right + height).min(1.0),
+        (read[3] + 0.25 * height).min(1.0),
+    ]
+}
+
 /// The numbers written in `text`, without the spaces of their thousands.
 fn numbers(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
+    numbers_at(text)
+        .into_iter()
+        .map(|(_, number)| number)
+        .collect()
+}
+
+/// The numbers of `text` and where they are written.
+fn numbers_at(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let (offsets, chars): (Vec<usize>, Vec<char>) = text.char_indices().unzip();
     let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
     let mut found = Vec::new();
     let mut at = 0;
@@ -210,6 +270,7 @@ fn numbers(text: &str) -> Vec<String> {
             at += 1;
             continue;
         }
+        let from = offsets[at];
         let mut number = String::new();
         let mut decimal = false;
         while at < chars.len() {
@@ -229,7 +290,8 @@ fn numbers(text: &str) -> Vec<String> {
             }
             at += 1;
         }
-        found.push(number);
+        let to = offsets.get(at).copied().unwrap_or(text.len());
+        found.push((from..to, number));
     }
     found
 }
@@ -343,10 +405,58 @@ mod tests {
             ("Total 285,19", "Total 288,57"),
         ] {
             let mut page = structure::analyze(vec![line(read, at)], PageKind::Unknown);
-            assert_eq!(flag_numbers(&mut page, &[line(native, wider)]), 1, "{read}");
+            assert_eq!(
+                flag_numbers(&mut page, &[line(native, wider)], |_| None),
+                1,
+                "{read}"
+            );
             assert_eq!(page.lines[0].text, format!("{read} {CHECK_NUMBER_NOTE}"));
             assert_eq!(page.text, page.lines[0].text);
             assert!(page.notices.contains(&Notice::ConflictingSources));
+        }
+    }
+
+    fn unread(_: [f32; 4]) -> Option<String> {
+        panic!("nothing to read again")
+    }
+
+    #[test]
+    fn a_wider_read_which_finds_the_number_replaces_the_one_it_cut() {
+        let at = [0.2, 0.2, 0.5, 0.25];
+        let wider = [0.17, 0.2, 0.5, 0.25];
+        let original = || structure::analyze(vec![line("CSG 427,00 6,800", at)], PageKind::Unknown);
+        let native = [line("CSG 2 427,00 6,800", wider)];
+        let mut page = original();
+        let mut asked = Vec::new();
+        let flagged = flag_numbers(&mut page, &native, |bounds| {
+            asked.push(bounds);
+            Some("G 2 427,00 6,8".into())
+        });
+        assert_eq!(flagged, 0);
+        assert_eq!(page.lines[0].text, "CSG 2 427,00 6,800");
+        assert_eq!(page.text, page.lines[0].text);
+        assert!(page.notices.is_empty());
+        // One read, wider than both the line read and the place of the PDF's.
+        let [[left, top, right, bottom]] = asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert!(left < wider[0] && top < at[1] && right > at[2] && bottom > at[3]);
+        // Another number, the same cut one, or nothing: the line and its note.
+        for again in [
+            Some("12 427,00"),
+            Some("427,00"),
+            Some("2 427,00 427,00"),
+            None,
+        ] {
+            let mut page = original();
+            assert_eq!(
+                flag_numbers(&mut page, &native, |_| again.map(Into::into)),
+                1
+            );
+            assert_eq!(
+                page.lines[0].text,
+                format!("CSG 427,00 6,800 {CHECK_NUMBER_NOTE}")
+            );
         }
     }
 
@@ -362,12 +472,12 @@ mod tests {
         );
         let before = page.text.clone();
         assert_eq!(
-            flag_numbers(&mut page, &[line("Période 2 469,50 2 001,12", row)]),
+            flag_numbers(&mut page, &[line("Période 2 469,50 2 001,12", row)], unread),
             0
         );
         assert_eq!(page.text, before);
         // Text with no number, and a number far from any line.
         let native = [line("Rubrique", left), line("99,03", [0.1, 0.8, 0.4, 0.85])];
-        assert_eq!(flag_numbers(&mut page, &native), 0);
+        assert_eq!(flag_numbers(&mut page, &native, unread), 0);
     }
 }
