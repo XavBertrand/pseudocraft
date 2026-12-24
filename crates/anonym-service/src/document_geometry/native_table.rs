@@ -258,6 +258,23 @@ pub fn reconstruct(strokes: &[Stroke], runs: &[Run], complete: bool) -> GridResu
     result
 }
 
+/// The lines of `first` which `second` writes at the same height.
+fn shared_lines(first: &[[f32; 2]], second: &[[f32; 2]]) -> usize {
+    let mut seen: Vec<f32> = Vec::new();
+    for &[top, bottom] in first {
+        let middle = (top + bottom) / 2.;
+        let tolerance = (bottom - top) / 2.;
+        if seen.iter().all(|&m| (m - middle).abs() > tolerance)
+            && second
+                .iter()
+                .any(|&[t, b]| ((t + b) / 2. - middle).abs() <= tolerance)
+        {
+            seen.push(middle);
+        }
+    }
+    seen.len()
+}
+
 fn grid(
     edges: &[Edge],
     xs: &[f32],
@@ -335,10 +352,14 @@ fn grid(
     let mut present_cols = std::collections::BTreeSet::new();
     let mut present_rows = std::collections::BTreeSet::new();
     let mut corroborated = vec![false; absent.len()];
+    // The middle of each line written in each cell.
+    let mut lines = vec![Vec::<[f32; 2]>::new(); cells.len()];
     for run in runs.iter().filter(|r| overlaps(area, r.bounds)) {
-        let cell = cells
+        let (at, cell) = cells
             .iter_mut()
-            .find(|(_, bounds, _)| contains(*bounds, run.bounds))?;
+            .enumerate()
+            .find(|(_, (_, bounds, _))| contains(*bounds, run.bounds))?;
+        lines[at].push([run.bounds[1], run.bounds[3]]);
         let [l, t, _, _] = cell.0;
         present_rows.insert(t);
         present_cols.insert(l);
@@ -351,6 +372,15 @@ fn grid(
                 t + EPS < ys[at] && ys[at] < b - EPS && l > xs[offset] && r < xs[offset + 1]
             };
             corroborated[i] |= run.merge_witness && evidence;
+        }
+    }
+    // Two cells of one row written on the same two lines hold two rows which
+    // no rule separates.
+    for (a, first) in cells.iter().enumerate() {
+        for (b, second) in cells.iter().enumerate().skip(a + 1) {
+            if first.0[1] == second.0[1] && shared_lines(&lines[a], &lines[b]) >= 2 {
+                return None;
+            }
         }
     }
     // A missing divider alone does not prove a merge.
@@ -488,5 +518,43 @@ mod tests {
         ];
         let result = reconstruct(&strokes, &runs, true);
         assert!(result.tables.is_empty() && result.abstained);
+    }
+
+    /// Columns ruled without rules between their rows: one grid row would hold
+    /// several rows of the document, so nothing is claimed.
+    #[test]
+    fn lines_aligned_across_cells_of_one_row_are_not_one_row() {
+        let line = |from: [f32; 2], to: [f32; 2]| Stroke { from, to };
+        let mut strokes: Vec<_> = [0., 20., 80.]
+            .into_iter()
+            .map(|y| line([0., y], [90., y]))
+            .collect();
+        strokes.extend([0., 45., 90.].map(|x| line([x, 0.], [x, 80.])));
+        let run = |id: usize, x: f32, y: f32| Run {
+            bounds: [x, y, x + 20., y + 8.],
+            elements: vec![id],
+            merge_witness: true,
+        };
+        let header = [run(0, 5., 6.), run(1, 50., 6.)];
+        let stacked: Vec<_> = header
+            .into_iter()
+            .chain([
+                run(2, 5., 26.),
+                run(3, 5., 40.),
+                run(4, 50., 26.),
+                run(5, 50., 40.),
+            ])
+            .collect();
+        let result = reconstruct(&strokes, &stacked, true);
+        assert!(result.tables.is_empty() && result.abstained);
+        // A wrapped label beside single values is one row.
+        let wrapped = [
+            run(0, 5., 6.),
+            run(1, 50., 6.),
+            run(2, 5., 26.),
+            run(3, 5., 40.),
+            run(4, 50., 33.),
+        ];
+        assert_eq!(reconstruct(&strokes, &wrapped, true).tables.len(), 1);
     }
 }
