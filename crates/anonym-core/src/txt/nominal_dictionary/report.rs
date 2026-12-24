@@ -704,8 +704,15 @@ pub(super) fn compute(
         )
         .chain(replaced_whole)
         .collect();
+    // The initials of a name are written with it: never a lone letter left.
+    let initial = |word: ByteSpan| {
+        occurrences
+            .iter()
+            .any(|o| o.initials.is_some_and(|i| overlaps(i, word)))
+    };
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)
+            && !initial(word)
             && !protected.iter().any(|&p| overlaps(p, word))
             && !decided.iter().any(|&d| overlaps(d, word))
     };
