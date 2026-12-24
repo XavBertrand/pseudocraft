@@ -86,29 +86,81 @@ fn holds_a_decimal(surface: &str) -> bool {
         .any(decimal)
 }
 
+/// A token as an amount is written, without what follows it.
+fn written(token: &str) -> &str {
+    let value = token.trim_end_matches(['%', '€']);
+    // A minus is also written after the amount.
+    value
+        .strip_suffix('-')
+        .filter(|v| decimal(v))
+        .unwrap_or(value)
+        .trim_start_matches(['+', '-'])
+}
+
+/// A number with one point and no comma, an amount or a rate beside a decimal.
+fn single_point(value: &str) -> bool {
+    value.matches('.').count() == 1 && pointed(value)
+}
+
+fn mark(token: &str) -> bool {
+    matches!(token, "%" | "€" | "|" | ";" | "-" | "+")
+}
+
+/// Whether the tokens of one line, from a group of thousands on, end with their
+/// amount there, two groups at most before it.
+fn thousands(tokens: &[&str]) -> bool {
+    let group = |token: &str| token.len() == 3 && digits(token);
+    let last = |token: &&str| {
+        let value = written(token);
+        decimal(value) && value.split([',', '.']).next().is_some_and(group)
+    };
+    tokens.first().is_some_and(|t| t.len() <= 3 && digits(t))
+        && (tokens.get(1).is_some_and(last)
+            || (tokens.get(1).is_some_and(|t| group(t)) && tokens.get(2).is_some_and(last)))
+}
+
 /// Amounts, rates and the marks between them, nothing else.
 fn amounts_only(surface: &str) -> bool {
-    let tokens: Vec<&str> = surface.split_whitespace().collect();
     holds_a_decimal(surface)
-        && tokens.iter().enumerate().all(|(at, token)| {
-            let value = token.trim_end_matches(['%', '€']);
-            // A minus is also written after the amount.
-            let value = value
-                .strip_suffix('-')
-                .filter(|v| decimal(v))
-                .unwrap_or(value);
-            let next = tokens.get(at + 1);
-            matches!(*token, "%" | "€" | "|" | ";" | "-" | "+")
-                || decimal(value.trim_start_matches(['+', '-']))
-                // With points and no comma, only beside a decimal amount.
-                || (value.contains('.') && pointed(value))
-                // The thousands of the amount which follows, or a rate.
-                || (value.len() <= 3
-                    && value.bytes().all(|b| b.is_ascii_digit())
-                    && next.is_some_and(|next| {
-                        *next == "%" || next.bytes().take_while(u8::is_ascii_digit).count() == 3
-                    }))
+        && !holds_an_identifier(surface)
+        && surface.lines().all(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            tokens.iter().enumerate().all(|(at, token)| {
+                let value = written(token);
+                mark(token)
+                    || decimal(value)
+                    || single_point(value)
+                    || thousands(&tokens[at..])
+                    // A rate.
+                    || (value.len() <= 3 && digits(value) && tokens.get(at + 1) == Some(&"%"))
+            })
         })
+}
+
+/// Whether a line of `surface`, or what is left of it without its amounts,
+/// reads as an identifier. A question too many is better than a number shown.
+fn holds_an_identifier(surface: &str) -> bool {
+    use Category::*;
+    let reads = |part: &str| {
+        let tokens: Vec<&str> = part.split_whitespace().filter(|t| !mark(t)).collect();
+        // Numbers with one point each are the amounts themselves.
+        !tokens.iter().all(|t| single_point(written(t))) && {
+            let part = tokens.join(" ");
+            [Siren, Siret, PhoneNumber, Nir, Iban, CreditCard]
+                .into_iter()
+                .any(|category| well_formed(category, &part))
+        }
+    };
+    let without_amounts = |part: &str| {
+        part.split_whitespace()
+            .filter(|t| !decimal(written(t)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    reads(&without_amounts(surface))
+        || surface
+            .lines()
+            .any(|line| reads(line) || reads(&without_amounts(line)))
 }
 
 /// Whether `surface` has the form of its category.

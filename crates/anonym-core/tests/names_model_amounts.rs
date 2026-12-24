@@ -285,3 +285,53 @@ fn amounts_with_points_and_a_final_minus_are_no_question() {
         assert!(!copy.contains(identifier), "{copy}");
     }
 }
+
+/// No possible identifier is dropped with the amounts beside it, before or
+/// after, on one line or two.
+#[test]
+fn a_possible_identifier_beside_an_amount_is_still_asked() {
+    for number in [
+        "839.174.026",
+        "839 174 026",
+        "839.174 026",
+        "01 99 00 00 54",
+        "01.99.00.00.54",
+        "839 174 026 00017",
+        "839.174.026.00017",
+    ] {
+        for value in [
+            format!("{number} 412,18"),
+            format!("{number}\n412,18"),
+            format!("412,18 {number}"),
+            format!("412,18\n{number}"),
+        ] {
+            let text = format!("Réf {value} fin\n");
+            for label in ["phone_number", "iban"] {
+                let (asked, copy) = review(&text, label, &value, ReviewDecision::Automatic);
+                let copy = copy.unwrap();
+                // A rule may hide it outright: it is never simply left.
+                assert!(
+                    !asked.is_empty() || !copy.contains(number),
+                    "{label} {value:?}: {copy}"
+                );
+            }
+        }
+    }
+}
+
+/// Space-marked thousands end with their amount on their own line, two groups
+/// at most before it.
+#[test]
+fn thousands_end_with_their_amount_on_one_line() {
+    for value in ["1 234 567,89", "2 249,27 148,30", "12.047 1.824 151,67"] {
+        let text = format!("Cumul {value}\n");
+        let (asked, copy) = review(&text, "iban", value, ReviewDecision::Automatic);
+        assert_eq!(asked, [], "{value:?}");
+        assert_eq!(copy.unwrap(), text, "{value:?}");
+    }
+    for value in ["174 026\n412,18", "1 174 026 412,18"] {
+        let text = format!("Cumul {value}\n");
+        let (asked, _) = review(&text, "iban", value, ReviewDecision::Automatic);
+        assert!(!asked.is_empty(), "{value:?}");
+    }
+}
