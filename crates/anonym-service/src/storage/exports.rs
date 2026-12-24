@@ -284,6 +284,11 @@ impl TxtDraft {
         self.pdf.as_deref()
     }
 
+    /// The source is a PDF, whether its text or an OCR review of it is used.
+    pub fn is_pdf(&self) -> bool {
+        self.pdf.is_some()
+    }
+
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
     pub fn is_ocr(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
@@ -459,6 +464,28 @@ impl TxtInspection {
         pages: Vec<OcrReviewedPage>,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Standard)
+    }
+
+    /// The same transcription, reviewed as a name map.
+    #[cfg(all(feature = "ocr-preview", feature = "nominal-dictionary"))]
+    pub fn inspect_ocr_names(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Names)
+    }
+
+    #[cfg(feature = "ocr-preview")]
+    fn inspect_ocr_mode(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+        route: Route,
+    ) -> Result<TxtDraft, ExportError> {
         if pages.is_empty() || pages.len() != original.page_count {
             return Err(TxtError::ReviewRequired.into());
         }
@@ -590,12 +617,13 @@ impl TxtInspection {
             ocr_pages: Some((count, omitted)),
             geometry: geometry::Document::new(&text, geometry_pages, geometry_elements).ok(),
         });
-        self.inspect_projection(
+        self.inspect_projection_mode(
             original.source,
             original.digest,
             std::mem::take(&mut *text).into_bytes(),
             Some(evidence),
             model,
+            route,
         )
     }
 

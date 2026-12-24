@@ -2741,3 +2741,13 @@ mod names_dictionary {
         assert!(!root.path().join("unsafe.txt").exists());
     }
 }
+
+#[test]
+fn a_pdf_reviewed_by_name_is_saved_as_markdown_only() {
+    assert_eq!(output_formats(true, false, true), ["md"]);
+    assert_eq!(output_formats(true, true, true), ["md"]);
+    // A TXT stays a TXT, and the classic routes are unchanged.
+    assert_eq!(output_formats(false, false, true), ["txt"]);
+    assert_eq!(output_formats(true, false, false), ["txt"]);
+    assert_eq!(output_formats(true, true, false), ["pdf", "md", "txt"]);
+}

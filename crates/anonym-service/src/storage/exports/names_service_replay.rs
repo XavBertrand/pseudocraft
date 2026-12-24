@@ -28,6 +28,8 @@ use std::{fs, path::Path};
 #[allow(dead_code)]
 mod metric;
 
+mod pdf;
+
 /// A capture whose decoded rows name each `(label, text)` at every occurrence.
 fn capture(input: &str, seen: &[(&str, &str)]) -> Vec<u8> {
     let body = input.strip_prefix('\u{feff}').unwrap_or(input);

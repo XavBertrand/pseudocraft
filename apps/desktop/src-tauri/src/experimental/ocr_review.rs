@@ -346,11 +346,16 @@ pub(super) async fn approve_ocr_review(
             &window,
             job.as_ref(),
             &revision,
-            |model, route| {
-                if route != super::nemo_engine::InspectRoute::Standard {
-                    return Err(anonym_service::ExportError::InterventionRequired);
+            |model, route| match route {
+                super::nemo_engine::InspectRoute::Standard => {
+                    inspection.inspect_ocr(session.original.clone(), pages, model)
                 }
-                inspection.inspect_ocr(session.original.clone(), pages, model)
+                super::nemo_engine::InspectRoute::Names => {
+                    #[cfg(feature = "names-dictionary")]
+                    return inspection.inspect_ocr_names(session.original.clone(), pages, model);
+                    #[cfg(not(feature = "names-dictionary"))]
+                    Err(anonym_service::ExportError::InterventionRequired)
+                }
             },
         )?;
         if let Some(job) = job.as_mut() {
