@@ -53,6 +53,13 @@ chaque passage (un libellé ou un paragraphe), sa place dans les deux. Un
 remplacement est donné sur le texte brut, à l'intérieur d'un seul passage ; il
 est appliqué avant l'échappement.
 
+Hors tableau, un remplacement que l'échappement modifierait (« `ref_ab_12` »,
+« 24. rue » en début de ligne, « & ») est écrit en code, qui garde ses octets.
+Restent modifiés : dans un tableau, les entités (`&amp;`, `&lt;`, `&gt;`,
+`&quot;`) ; partout, un remplacement contenant un retour à la ligne.
+`passage_text` est l'inverse exact de l'échappement, passage par passage, sur le
+Markdown **tel que produit**, pas sur une réponse remaniée.
+
 - Titres, listes et paragraphes en Markdown échappé ; contrairement à l'export
   PDF, le texte n'est pas mis en bloc de code.
 - Tableaux en HTML avec `rowspan` et `colspan`, tout le texte échappé.
@@ -61,6 +68,24 @@ est appliqué avant l'échappement.
   fonctionnent pas depuis un tableau HTML.
 - Visé : CommonMark et GFM. Un afficheur qui lie aussi les domaines nus
   (« exemple.fr ») n'est pas couvert.
+
+## Ce qu'une IA peut changer sans prévenir
+
+Une réponse n'est pas le Markdown produit. La restauration d'une réponse devra
+reconnaître, pour chaque remplacement, ces formes en plus de la forme exacte :
+
+| Écrit | Peut revenir |
+| --- | --- |
+| `` `ref_ab_12` `` | sans accents graves, ou `ref\_ab\_12` |
+| `\_` `\[` `\#` `24\.` | sans la barre ; ou des barres ajoutées (`DONNEE\-PROTEGEE`) |
+| `&amp;` `&lt;` `&gt;` `&quot;` | `&` `<` `>` `"` |
+| `<br>` ou `\` en fin de ligne | un vrai retour à la ligne, une espace, ou rien |
+| `&#32;` `&#9;` | une espace, une tabulation, ou rien |
+| tableau HTML | tableau Markdown, où `\|` remplace `|` et `rowspan` disparaît |
+| espace insécable, apostrophe, tiret | espace simple, `'` ou `’`, `-` |
+
+Les deux dernières lignes changent le texte lui-même : elles ne se réparent pas
+toutes, et une restauration doit signaler un remplacement qu'elle ne retrouve pas.
 
 ## Au raccordement : pas de processus confiné
 

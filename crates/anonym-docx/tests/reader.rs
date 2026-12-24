@@ -844,7 +844,7 @@ fn markdown_keeps_structure_tables_and_positions() {
         rendered.markdown,
         "# Document pseudonymisé\n\n\
 - Article 1 Objet\n\
-\x20\x20- 1.1. Mme Zélie \\[PERSONNE\\_1\\]\n\n\
+\x20\x20- 1.1. Mme Zélie `[PERSONNE_1]`\n\n\
 <table>\n\
 <tr><td rowspan=\"1\" colspan=\"2\">[PERSONNE_1]</td><td rowspan=\"1\" colspan=\"1\">Montant</td></tr>\n\
 <tr><td rowspan=\"2\" colspan=\"1\">Lot</td><td rowspan=\"1\" colspan=\"1\"></td><td rowspan=\"1\" colspan=\"1\">1 234,56 €</td></tr>\n\
@@ -855,7 +855,11 @@ fn markdown_keeps_structure_tables_and_positions() {
     for (replacement, place) in replacements.iter().zip(&rendered.replacements) {
         let written = &rendered.markdown[place.clone()];
         let expected = replacement.with.replace('<', "&lt;").replace('>', "&gt;");
-        assert_eq!(written.replace('\\', ""), expected);
+        // Code in a paragraph, entities in a table.
+        assert!(
+            written == replacement.with || written == expected,
+            "{written}"
+        );
     }
     for passage in &rendered.passages {
         assert!(rendered.markdown.get(passage.markdown.clone()).is_some());
@@ -981,4 +985,218 @@ fn symbols_are_not_turned_into_letters_and_checkboxes_stay() {
         + &num(2, 1, "");
     let document = numbered(item(1, 0, "coché") + &item(2, 0, "puce"), &numbering);
     assert_eq!(labelled(&document.blocks), ["☒ coché", "- puce"]);
+}
+
+/// Every passage read back from the Markdown is the source passage with its replacements, and a
+/// replacement outside a table keeps its bytes unless it holds a line break.
+#[test]
+fn random_replacements_survive_escaping() {
+    use anonym_docx::{Context, Replacement, Table, passage_text, render};
+
+    const PIECES: &[&str] = &[
+        "a",
+        "é",
+        " ",
+        "  ",
+        "\t",
+        "\n",
+        "\r",
+        ".",
+        ")",
+        "1",
+        "24. ",
+        "- ",
+        "+",
+        "=",
+        ":",
+        "#",
+        "##",
+        "&",
+        "&amp;",
+        "<",
+        ">",
+        "<br>",
+        "<sup>[1]</sup>",
+        "\"",
+        "'",
+        "\\",
+        "`",
+        "``",
+        "```",
+        "*",
+        "_",
+        "[",
+        "]",
+        "(",
+        "!",
+        "|",
+        "~",
+        "$",
+        "@",
+        "www.",
+        "http://",
+        "x.fr",
+        "&#32;",
+        "\u{a0}",
+        "\u{200b}",
+    ];
+    // Identifiers, a two-line address, references.
+    const FORMS: &[&str] = &[
+        "ref_ab_12",
+        "24. rue des Lilas",
+        "24 rue des Lilas\n75000 Paris",
+        "Dupont & Fils",
+        "dossier #12",
+        "R&D #4 ~ 100 $",
+        "[PERSONNE_1]",
+        "DONNEE-PROTEGEE-7F3A",
+        "RG 23/01234",
+        "jean.dupont@example.invalid",
+        "- tiret",
+        " bords ",
+        "`code`",
+        "a\\_b",
+    ];
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut exact = 0;
+    for round in 0..20_000 {
+        let text = |random: &mut dyn FnMut(usize) -> usize| -> String {
+            (0..1 + random(8))
+                .map(|_| {
+                    if random(5) == 0 {
+                        FORMS[random(FORMS.len())]
+                    } else {
+                        PIECES[random(PIECES.len())]
+                    }
+                })
+                .collect()
+        };
+        let blocks: Vec<Block> = (0..1 + random(4))
+            .map(|_| {
+                let written = text(&mut random);
+                let notes = written
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .chain([written.len()])
+                    .filter(|_| random(12) == 0)
+                    .map(|at| anonym_docx::NoteRef {
+                        at,
+                        kind: NoteKind::Foot,
+                        number: 1,
+                    })
+                    .collect();
+                let content = Paragraph {
+                    label: (random(4) == 0).then(|| "1.".to_owned()),
+                    text: written,
+                    notes,
+                };
+                match random(4) {
+                    0 => Block::Heading { level: 1, content },
+                    1 => Block::ListItem {
+                        level: 0,
+                        ordered: false,
+                        content,
+                    },
+                    2 => Block::Table(Table {
+                        rows: vec![vec![Cell {
+                            column: 0,
+                            column_span: 1,
+                            row_span: 1,
+                            blocks: vec![Block::Paragraph(content)],
+                        }]],
+                    }),
+                    _ => Block::Paragraph(content),
+                }
+            })
+            .collect();
+        let document = Document {
+            blocks,
+            warnings: Vec::new(),
+        };
+        let plain = render(&document, &[]).unwrap();
+
+        let mut chosen = Vec::new();
+        for passage in &plain.passages {
+            let source = &plain.text[passage.text.clone()];
+            let cuts: Vec<usize> = source
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([source.len()])
+                .collect();
+            let mut from = 0;
+            while from + 1 < cuts.len() {
+                if random(3) == 0 {
+                    let to = from + 1 + random((cuts.len() - from - 1).min(6));
+                    let with = if random(2) == 0 {
+                        FORMS[random(FORMS.len())].to_owned()
+                    } else {
+                        text(&mut random)
+                    };
+                    let range = passage.text.start + cuts[from]..passage.text.start + cuts[to];
+                    chosen.push((range, with));
+                    from = to;
+                } else {
+                    from += 1;
+                }
+            }
+        }
+        let replacements: Vec<Replacement> = chosen
+            .iter()
+            .map(|(range, with)| Replacement {
+                range: range.clone(),
+                with,
+            })
+            .collect();
+        let rendered = render(&document, &replacements).unwrap();
+        let fail = |what: &str| format!("round {round}: {what}\n{:?}", rendered.markdown);
+
+        assert_eq!(rendered.text, plain.text);
+        let mut next = 0;
+        for passage in &rendered.passages {
+            let mut wanted = String::new();
+            let mut copied = passage.text.start;
+            while let Some((range, with)) = chosen.get(next)
+                && range.start < passage.text.end
+            {
+                wanted.push_str(&plain.text[copied..range.start]);
+                wanted.push_str(with);
+                copied = range.end;
+
+                let place = &rendered.markdown[rendered.replacements[next].clone()];
+                if passage.context == Context::Cell {
+                    assert_eq!(
+                        &passage_text(place, Context::Cell),
+                        with,
+                        "{}",
+                        fail("cell")
+                    );
+                } else if !with.contains(['\n', '\r']) {
+                    assert_eq!(place, with, "{}", fail("bytes"));
+                    exact += 1;
+                }
+                next += 1;
+            }
+            wanted.push_str(&plain.text[copied..passage.text.end]);
+            let written = &rendered.markdown[passage.markdown.clone()];
+            // A list item with nothing to show is not written.
+            if !written.is_empty() {
+                assert_eq!(
+                    passage_text(written, passage.context),
+                    wanted,
+                    "{}",
+                    fail("text")
+                );
+            } else {
+                assert_eq!(wanted, "", "{}", fail("empty"));
+            }
+        }
+        assert_eq!(next, chosen.len());
+    }
+    assert!(exact > 10_000);
 }

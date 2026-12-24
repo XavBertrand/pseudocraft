@@ -25,6 +25,8 @@ pub struct Passage {
     pub text: Range<usize>,
     /// In [`Rendered::markdown`].
     pub markdown: Range<usize>,
+    /// How it was written, needed to read it back with [`passage_text`].
+    pub context: Context,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -56,15 +58,18 @@ impl std::fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
     /// A paragraph or list item: line breaks are hard breaks.
-    Flow,
+    Paragraph,
     /// One Markdown line.
     Heading,
     /// Inside an HTML table, where Markdown is not read.
-    Html,
+    Cell,
 }
+
+/// Marks a line start we had to move off a fence; a document's own character is written raw.
+const NOTHING: &str = "&#8203;";
 
 struct Writer<'r> {
     out: Rendered,
@@ -168,11 +173,11 @@ impl Writer<'_> {
                     let marks = "#".repeat(usize::from((*level).min(5)) + 1);
                     self.raw(&marks);
                     self.raw(" ");
-                    self.paragraph(content, Mode::Heading)?;
+                    self.paragraph(content, Context::Heading)?;
                     self.raw("\n\n");
                 }
                 Block::Paragraph(content) => {
-                    self.paragraph(content, Mode::Flow)?;
+                    self.paragraph(content, Context::Paragraph)?;
                     self.raw("\n\n");
                 }
                 Block::ListItem { level, content, .. } => {
@@ -181,7 +186,7 @@ impl Writer<'_> {
                     self.raw(&"  ".repeat(usize::from(at)));
                     self.raw("- ");
                     let empty = self.out.markdown.len();
-                    self.paragraph(content, Mode::Flow)?;
+                    self.paragraph(content, Context::Paragraph)?;
                     if self.out.markdown.len() == empty {
                         // A bare marker would underline the line above into a title.
                         self.out.markdown.truncate(line);
@@ -228,7 +233,7 @@ impl Writer<'_> {
     }
 
     /// The label and the text of a paragraph, with its note marks.
-    fn paragraph(&mut self, paragraph: &Paragraph, mode: Mode) -> Result<(), RenderError> {
+    fn paragraph(&mut self, paragraph: &Paragraph, mode: Context) -> Result<(), RenderError> {
         if let Some(label) = &paragraph.label {
             self.passage(label, mode, true, &[])?;
             if !paragraph.text.is_empty() {
@@ -249,7 +254,7 @@ impl Writer<'_> {
     fn passage(
         &mut self,
         source: &str,
-        mode: Mode,
+        mode: Context,
         line_start: bool,
         marks: &[(usize, String)],
     ) -> Result<(), RenderError> {
@@ -306,19 +311,54 @@ impl Writer<'_> {
         }
 
         let start = self.out.markdown.len();
-        let places = escape(&mut self.out.markdown, &changed, mode, line_start, &marks);
-        for span in spans {
-            let from = places.get(span.start).map_or(start, |p| p.0);
-            let to = span
-                .end
-                .checked_sub(1)
-                .and_then(|i| places.get(i))
-                .map_or(from, |p| p.1);
-            self.out.replacements.push(from..to.max(from));
-        }
+        // Outside tables, a replacement that escaping would alter is written as code, which
+        // keeps its bytes. A line break cannot be kept that way.
+        let mut verbatim: Vec<Range<usize>> = Vec::new();
+        let written = loop {
+            self.out.markdown.truncate(start);
+            let places = escape(
+                &mut self.out.markdown,
+                &changed,
+                mode,
+                line_start,
+                &marks,
+                &verbatim,
+            );
+            let written: Vec<Range<usize>> = spans
+                .iter()
+                .map(|span| {
+                    let from = places.get(span.start).map_or(start, |p| p.0);
+                    let to = span
+                        .end
+                        .checked_sub(1)
+                        .filter(|_| !span.is_empty())
+                        .and_then(|i| places.get(i))
+                        .map_or(from, |p| p.1);
+                    from..to.max(from)
+                })
+                .collect();
+            let altered: Vec<Range<usize>> = spans
+                .iter()
+                .zip(&written)
+                .filter(|(span, place)| {
+                    let wanted = changed.get((*span).clone()).unwrap_or_default();
+                    mode != Context::Cell
+                        && !wanted.contains(['\n', '\r'])
+                        && self.out.markdown.get((*place).clone()) != Some(wanted)
+                        && !verbatim.contains(span)
+                })
+                .map(|(span, _)| span.clone())
+                .collect();
+            if altered.is_empty() {
+                break written;
+            }
+            verbatim.extend(altered);
+        };
+        self.out.replacements.extend(written);
         self.out.passages.push(Passage {
             text: base..end,
             markdown: start..self.out.markdown.len(),
+            context: mode,
         });
         Ok(())
     }
@@ -385,7 +425,7 @@ impl Writer<'_> {
                     if matches!(block, Block::ListItem { .. }) && content.label.is_none() {
                         self.raw("• ");
                     }
-                    self.paragraph(content, Mode::Html)?;
+                    self.paragraph(content, Context::Cell)?;
                 }
                 Block::Table(table) => {
                     *written = true;
@@ -415,19 +455,46 @@ fn linkable(word: &str) -> bool {
             .any(|m| lower.contains(m))
 }
 
-/// Writes `text` so that none of it is read as markup. Returns, for each byte of `text`, the
-/// range of the output that shows it.
+/// The stretches written as code: words GFM would link, and the given ranges. Touching
+/// stretches are one, since two code spans cannot be adjacent.
+fn code_ranges(text: &str, mode: Context, wanted: &[Range<usize>]) -> Vec<Range<usize>> {
+    if mode == Context::Cell {
+        return Vec::new();
+    }
+    let mut ranges: Vec<Range<usize>> = wanted.to_vec();
+    let mut from = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end_matches(char::is_whitespace);
+        if linkable(bare) {
+            ranges.push(from..from + bare.len());
+        }
+        from += word.len();
+    }
+    ranges.sort_by_key(|r| r.start);
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// Writes `text` so that none of it is read as markup, and so that [`passage_text`] gives it
+/// back. Returns, for each byte of `text`, the range of the output that shows it.
 fn escape(
     out: &mut String,
     text: &str,
-    mode: Mode,
+    mode: Context,
     mut line_start: bool,
     marks: &[(usize, &str)],
+    verbatim: &[Range<usize>],
 ) -> Vec<(usize, usize)> {
     let mut places = vec![(out.len(), out.len()); text.len()];
     let mut marks = marks.iter().peekable();
-    // Outer white space would read as indentation or a hard break.
-    let first = text.len() - text.trim_start().len();
+    let mut code = code_ranges(text, mode, verbatim).into_iter().peekable();
+    // Where the trailing white space starts.
     let last = text.trim_end().len();
     let mut at = 0;
     // Position, after digits, of a character that would start a numbered list.
@@ -439,89 +506,168 @@ fn escape(
             out.push_str(mark);
             marks.next();
         }
-        let start = out.len();
-        let mut next = at + c.len_utf8();
-        if mode != Mode::Html && (at < first || at >= last) {
-        } else if c == '\n' {
-            match mode {
-                Mode::Flow => out.push_str("\\\n"),
-                Mode::Heading | Mode::Html => out.push_str("<br>"),
-            }
-            line_start = mode == Mode::Flow;
-        } else if line_start && c.is_whitespace() {
-        } else {
-            let word_start = at == 0
-                || text
-                    .get(..at)
-                    .is_some_and(|t| t.ends_with(char::is_whitespace));
-            let word = text
-                .get(at..)
-                .and_then(|t| t.split(char::is_whitespace).next())
+        if let Some(range) = code.next_if(|r| r.start <= at) {
+            let content = text.get(at..range.end).unwrap_or_default();
+            let run = content
+                .split(|c| c != '`')
+                .map(str::len)
+                .max()
                 .unwrap_or_default();
-            if mode != Mode::Html && word_start && linkable(word) {
-                // A code span is never linked.
-                let run = word
-                    .split(|c| c != '`')
-                    .map(str::len)
-                    .max()
-                    .unwrap_or_default();
-                let fence = "`".repeat(run + 1);
-                let pad = if run > 0 { " " } else { "" };
-                if line_start && run >= 2 {
-                    out.push_str("&#32;");
-                }
-                let inside = out.len() + fence.len() + pad.len();
-                for (i, place) in places.iter_mut().skip(at).take(word.len()).enumerate() {
-                    *place = (inside + i, inside + i + 1);
-                }
-                out.extend([&fence, pad, word, pad, &fence]);
-                at += word.len();
-                line_start = false;
-                continue;
+            let fence = "`".repeat(run + 1);
+            // A reader of code spans removes one space from each side when both have one.
+            let spaced = content.starts_with(' ')
+                && content.ends_with(' ')
+                && content.chars().any(|c| c != ' ');
+            let pad = if spaced || content.starts_with('`') || content.ends_with('`') {
+                " "
+            } else {
+                ""
+            };
+            if line_start && run >= 2 {
+                out.push_str(NOTHING);
             }
-            if line_start && mode == Mode::Flow && c.is_ascii_digit() {
-                let digits = text
-                    .get(at..)
-                    .map_or(0, |t| t.bytes().take_while(u8::is_ascii_digit).count());
-                let after = text.get(at + digits + 1..).and_then(|t| t.chars().next());
-                if matches!(text.as_bytes().get(at + digits), Some(b'.' | b')'))
-                    && after.is_none_or(char::is_whitespace)
-                {
-                    list_delimiter = Some(at + digits);
-                }
+            let inside = out.len() + fence.len() + pad.len();
+            for (i, place) in places.iter_mut().skip(at).take(content.len()).enumerate() {
+                *place = (inside + i, inside + i + 1);
             }
-            match c {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                '"' if mode == Mode::Html => out.push_str("&quot;"),
-                '\r' => {}
-                '\\' | '`' | '*' | '_' | '[' | ']' | '#' | '|' | '~' | '$'
-                    if mode != Mode::Html =>
-                {
-                    out.push('\\');
-                    out.push(c);
-                }
-                '-' | '+' | '=' | ':' if mode == Mode::Flow && line_start => {
-                    out.push('\\');
-                    out.push(c);
-                }
-                '.' | ')' if list_delimiter == Some(at) => {
-                    out.push('\\');
-                    out.push(c);
-                }
-                _ => out.push(c),
-            }
+            out.extend([&fence, pad, content, pad, &fence]);
+            at += content.len().max(1);
             line_start = false;
+            continue;
+        }
+        let start = out.len();
+        let next = at + c.len_utf8();
+        match c {
+            // A backslash before the end of a block would show; the entity does not.
+            '\n' if mode == Context::Paragraph && at >= last => {
+                out.push_str("&#10;");
+                line_start = false;
+            }
+            '\n' => {
+                match mode {
+                    Context::Paragraph => out.push_str("\\\n"),
+                    Context::Heading | Context::Cell => out.push_str("<br>"),
+                }
+                line_start = mode == Context::Paragraph;
+            }
+            '\r' => out.push_str("&#13;"),
+            // Raw, it would be read as indentation, or a blank line.
+            ' ' | '\t' if line_start && mode != Context::Cell => {
+                out.push_str(if c == ' ' { "&#32;" } else { "&#9;" });
+                line_start = false;
+            }
+            _ => {
+                if line_start && mode == Context::Paragraph && c.is_ascii_digit() {
+                    let digits = text
+                        .get(at..)
+                        .map_or(0, |t| t.bytes().take_while(u8::is_ascii_digit).count());
+                    let after = text.get(at + digits + 1..).and_then(|t| t.chars().next());
+                    if matches!(text.as_bytes().get(at + digits), Some(b'.' | b')'))
+                        && after.is_none_or(char::is_whitespace)
+                    {
+                        list_delimiter = Some(at + digits);
+                    }
+                }
+                match c {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '"' if mode == Context::Cell => out.push_str("&quot;"),
+                    '\\' | '`' | '*' | '_' | '[' | ']' | '#' | '|' | '~' | '$'
+                        if mode != Context::Cell =>
+                    {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    '-' | '+' | '=' | ':' if mode == Context::Paragraph && line_start => {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    '.' | ')' if list_delimiter == Some(at) => {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    _ => out.push(c),
+                }
+                line_start = false;
+            }
         }
         for place in places.iter_mut().take(next).skip(at) {
             *place = (start, out.len());
         }
-        next = next.max(at + 1);
         at = next;
     }
     for (_, mark) in marks {
         out.push_str(mark);
     }
     places
+}
+
+/// The text of a passage as it was before [`render`] escaped it: the exact inverse, note marks
+/// removed. `written` is a whole passage of the Markdown produced here, not an edited one.
+pub fn passage_text(written: &str, context: Context) -> String {
+    let markdown = context != Context::Cell;
+    let mut out = String::new();
+    let mut rest = written;
+    'next: while let Some(c) = rest.chars().next() {
+        if markdown && c == '`' {
+            let run = rest.len() - rest.trim_start_matches('`').len();
+            let body = rest.get(run..).unwrap_or_default();
+            let mut from = 0;
+            while let Some(found) = body.get(from..).and_then(|t| t.find('`')) {
+                let start = from + found;
+                let tail = body.get(start..).unwrap_or_default();
+                let length = tail.len() - tail.trim_start_matches('`').len();
+                if length == run {
+                    let mut content = body.get(..start).unwrap_or_default();
+                    if content.chars().any(|c| c != ' ')
+                        && let Some(inner) =
+                            content.strip_prefix(' ').and_then(|c| c.strip_suffix(' '))
+                    {
+                        content = inner;
+                    }
+                    out.push_str(content);
+                    rest = body.get(start + run..).unwrap_or_default();
+                    continue 'next;
+                }
+                from = start + length;
+            }
+        }
+        for (entity, value) in [
+            ("&amp;", "&"),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&quot;", "\""),
+            ("&#32;", " "),
+            ("&#9;", "\t"),
+            ("&#10;", "\n"),
+            ("&#13;", "\r"),
+            (NOTHING, ""),
+            ("<br>", "\n"),
+        ] {
+            if let Some(after) = rest.strip_prefix(entity) {
+                out.push_str(value);
+                rest = after;
+                continue 'next;
+            }
+        }
+        if let Some(mark) = rest.strip_prefix("<sup>")
+            && let Some((_, after)) = mark.split_once("</sup>")
+        {
+            rest = after;
+            continue;
+        }
+        if markdown
+            && c == '\\'
+            && let Some(escaped) = rest.chars().nth(1)
+            && (escaped.is_ascii_punctuation() || escaped == '\n')
+        {
+            out.push(escaped);
+            rest = rest.get(2..).unwrap_or_default();
+            continue;
+        }
+        out.push(c);
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
+    }
+    out
 }

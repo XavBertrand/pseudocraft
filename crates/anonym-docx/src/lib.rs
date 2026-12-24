@@ -17,7 +17,7 @@ mod package;
 mod reader;
 mod styles;
 
-pub use markdown::{Passage, RenderError, Rendered, Replacement, render};
+pub use markdown::{Context, Passage, RenderError, Rendered, Replacement, passage_text, render};
 
 /// Largest accepted file.
 pub const MAX_FILE_BYTES: usize = 20 << 20;
