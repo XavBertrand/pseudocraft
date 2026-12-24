@@ -748,3 +748,23 @@ fn an_unproved_rule_or_alignment_never_promotes_a_native_table() {
         );
     }
 }
+
+/// Two amounts of neighbouring columns are never written as one, even when the
+/// page holds no space between them.
+#[test]
+fn neighbouring_columns_are_never_glued() {
+    let found = extract(include_bytes!("fixtures/payslips/browser-no-rules.pdf").to_vec()).unwrap();
+    for glued in [
+        "151,6714,8300",
+        "8,0018,5375",
+        "6,800165,04",
+        "TauxRetenue",
+        "GainPatronal",
+    ] {
+        assert!(!found.text.contains(glued), "{glued}: {}", found.text);
+    }
+    assert!(found.text.contains("151,67 14,8300"), "{}", found.text);
+    // A word painted in several pieces is still one word.
+    let legal = extract(include_bytes!("fixtures/legal.pdf").to_vec()).unwrap();
+    assert!(legal.text.contains("Élodie d’Arc-Lévy"), "{}", legal.text);
+}

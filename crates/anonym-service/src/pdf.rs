@@ -8,6 +8,18 @@ mod preflight;
 pub const MAX_INPUT: usize = 1024 * 1024;
 const MAX_TEXT: usize = 128 * 1024;
 const MIN_COLUMN_GUTTER: f32 = 48.0;
+/// The part of the glyph height, close to one em, from which two glyphs of a
+/// line are two words even without a space between them. Pieces of one word
+/// touch or are kerned.
+const MIN_WORD_GAP: f32 = 0.18;
+
+/// Whether `next`, painted after `previous` on its line, starts another word:
+/// set apart, or gone back to another column.
+fn apart(previous: [f32; 4], next: [f32; 4]) -> bool {
+    let height = next[3] - next[1];
+    let gap = next[0] - previous[2];
+    gap > MIN_WORD_GAP * height || gap < -height
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
@@ -393,7 +405,7 @@ fn append_verified_page(
                     let gap = glyph.rect[0] - prior.rect[2];
                     if gap >= MIN_COLUMN_GUTTER {
                         result.push("\t", page, Origin::CellBreak)?;
-                    } else if text.space_before[index] {
+                    } else if text.space_before[index] || apart(prior.rect, glyph.rect) {
                         result.push(" ", page, Origin::WordBreak)?;
                     }
                 }
@@ -433,9 +445,9 @@ fn append_skia(
                 (Some(a), Some(b)) if b[1] <= a[1] => {
                     return Err(Refusal::IncompleteExtraction { page });
                 }
-                (None, None) if text.line_of[i] == text.line_of[p] => {
-                    item.space.then_some((" ", Origin::WordBreak))
-                }
+                (None, None) if text.line_of[i] == text.line_of[p] => (item.space
+                    || apart(text.glyphs[p].rect, text.glyphs[i].rect))
+                .then_some((" ", Origin::WordBreak)),
                 _ => Some(("\n", Origin::LineBreak)),
             };
             if let Some((separator, origin)) = separator {
