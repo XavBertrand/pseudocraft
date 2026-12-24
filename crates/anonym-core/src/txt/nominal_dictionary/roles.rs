@@ -5,7 +5,7 @@ use super::{
     admission::{Admission, title_key},
     lexicon,
     tokens::{self, key},
-    variants::{derive, related, typographic_key},
+    variants::{derive, elision_rank, heard, related, typographic_key},
 };
 use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
@@ -248,7 +248,18 @@ pub(super) fn roles(
 /// bound, `reservoir` lists the pools of a role, used in order, `start` seeds
 /// the walk through them, and `free` accepts a base whose canonical form
 /// collides with nothing. A variant no base can render gets its own.
+/// Where a name stands among the candidates for `key`: by the elisions it
+/// keeps, a given name in "M" last as its initial would read "Monsieur".
+fn order(key: &str, name: &str, given: bool) -> u8 {
+    if given && name.starts_with('M') {
+        2
+    } else {
+        elision_rank(key, name)
+    }
+}
+
 pub(in crate::txt) fn bases(
+    text: &str,
     roles: &BTreeMap<String, Role>,
     attached: &BTreeMap<String, String>,
     known: &BTreeMap<String, String>,
@@ -271,11 +282,36 @@ pub(in crate::txt) fn bases(
         let canonical = lexical_canonical(base);
         !taken.contains(&canonical) && free(&canonical)
     };
+    // Names which keep the elisions of the text come first, from both pools of
+    // the role; the ligatured surnames stay the last resort.
+    let turned = |pool: &'static [&'static str], seed: usize| {
+        let from = seed % pool.len().max(1);
+        (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
+    };
     let walk = |key: &str, role: Role| {
         let seed = start(&typographic_key(key));
-        reservoir(role).into_iter().flat_map(move |pool| {
-            let from = seed % pool.len().max(1);
-            (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
+        let [pool, fallback, last] = reservoir(role);
+        let key = heard(text, key).to_owned();
+        // A given name in "M" comes last too: its initial would read "Monsieur".
+        let given = matches!(role, Role::Given(_));
+        (0..3)
+            .flat_map(move |rank| {
+                let key = key.clone();
+                turned(pool, seed)
+                    .chain(turned(fallback, seed))
+                    .filter(move |name| order(&key, name, given) == rank)
+            })
+            .chain(turned(last, seed))
+    };
+    // Once every simple name of a role is taken, two of them make one more.
+    let composed = |key: &str, role: Role| {
+        let seed = start(&typographic_key(key));
+        let [pool, fallback, _] = reservoir(role);
+        let parts = if fallback.is_empty() { pool } else { fallback };
+        walk(key, role).flat_map(move |first| {
+            turned(parts, seed)
+                .filter(move |second| *second != first)
+                .map(move |second| format!("{first}-{second}"))
         })
     };
     for (root, mut members) in families {
@@ -315,15 +351,25 @@ pub(in crate::txt) fn bases(
                     }
                     break;
                 }
-                // Give up sharing for one spelling at a time.
-                None => alone.push(members.pop()?),
+                // Give up sharing for one spelling at a time, then the simple
+                // names altogether.
+                None => match members.pop() {
+                    Some(member) => alone.push(member),
+                    None => {
+                        alone.extend(roles.get_key_value(root).map(|(k, _)| k));
+                        break;
+                    }
+                },
             }
         }
     }
     for k in alone {
-        let base = walk(k, roles[k]).find(|base| open(base, &taken))?;
-        taken.insert(lexical_canonical(base));
-        chosen.insert(k.clone(), base.to_owned());
+        let base = walk(k, roles[k])
+            .map(str::to_owned)
+            .chain(composed(k, roles[k]))
+            .find(|base| open(base, &taken))?;
+        taken.insert(lexical_canonical(&base));
+        chosen.insert(k.clone(), base);
     }
     Some(chosen)
 }
@@ -507,7 +553,15 @@ mod tests {
         let attached: BTreeMap<_, _> = [("herve".to_owned(), "hervé".to_owned())].into();
         let choose = |free: fn(&str) -> bool| {
             let none = BTreeMap::new();
-            bases(&roles, &attached, &none, |_| [POOL, &[], &[]], |_| 0, free)
+            bases(
+                "",
+                &roles,
+                &attached,
+                &none,
+                |_| [POOL, &[], &[]],
+                |_| 0,
+                free,
+            )
         };
         let chosen = choose(|_| true).unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Gérard", "Gerard"));
@@ -518,5 +572,32 @@ mod tests {
         let chosen = choose(|word| word != "gerard" && word != "benoit").unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Martin", "Gérard"));
         assert!(choose(|_| false).is_none());
+    }
+
+    #[test]
+    fn a_spent_reservoir_composes_names_before_it_gives_up() {
+        const POOL: &[&str] = &["Arnal", "Brion", "Cazal"];
+        let keys = [
+            "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf",
+        ];
+        let roles: BTreeMap<_, _> = keys.map(|k| (k.to_owned(), Role::Surname)).into();
+        let chosen = bases(
+            "",
+            &roles,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            |_| [POOL, &[], &[]],
+            |_| 1,
+            |_| true,
+        )
+        .unwrap();
+        let distinct: BTreeSet<_> = chosen.values().collect();
+        assert_eq!(distinct.len(), keys.len(), "{chosen:?}");
+        let simple = chosen.values().filter(|v| !v.contains('-')).count();
+        assert_eq!(simple, POOL.len(), "{chosen:?}");
+        for value in chosen.values().filter(|v| v.contains('-')) {
+            let (first, second) = value.split_once('-').unwrap();
+            assert!(first != second && POOL.contains(&first) && POOL.contains(&second));
+        }
     }
 }

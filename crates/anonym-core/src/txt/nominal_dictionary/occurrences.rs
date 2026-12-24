@@ -10,7 +10,11 @@ use crate::txt::{
     TxtError,
     surface::{multi_hits, name_hyphen, word},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use regex::Regex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::txt) struct Part {
@@ -26,6 +30,64 @@ pub(in crate::txt) struct Occurrence {
     pub parts: Vec<Part>,
     /// The compound itself is admitted without a question.
     pub proven_compound: bool,
+    /// Initials written before or after the name, inside `span`.
+    pub initials: Option<ByteSpan>,
+}
+
+/// Initials right before a name: "C. ", "É.", "J.-P. ", "J-P ".
+static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?:(?:\p{Lu}\p{M}*\.[\p{Zs}]?-?[\p{Zs}]?)*\p{Lu}\p{M}*\.[\p{Zs}]?",
+        r"|\p{Lu}\p{M}*\.?-\p{Lu}\p{M}*\.?[\p{Zs}])$",
+    ))
+    .expect("fixed pattern")
+});
+/// Initials right after a name, "Vautrin C.", unless a capitalized word
+/// follows: the letter then belongs to what comes next.
+static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[\p{Zs}](?P<i>\p{Lu}\p{M}*\.(?:-\p{Lu}\p{M}*\.)*)").expect("fixed pattern")
+});
+
+/// The initials of the name at `span`. "M." alone is a civil title, never one.
+fn initials(text: &str, span: ByteSpan) -> Option<ByteSpan> {
+    let glued = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '@' | '_' | '/');
+    let mut floor = span.start.saturating_sub(32);
+    while !text.is_char_boundary(floor) {
+        floor += 1;
+    }
+    if let Some(found) = BEFORE.find(&text[floor..span.start]) {
+        let mut start = floor + found.start();
+        if !text[..start].chars().next_back().is_some_and(glued) {
+            // "M. C. Vautrin": the title stays outside.
+            let title = |at: usize| {
+                text[at..span.start]
+                    .strip_prefix("M.")
+                    .is_some_and(|rest| !rest.starts_with('-'))
+            };
+            if title(start) {
+                start += 2;
+                start += text[start..].len() - text[start..].trim_start().len();
+            }
+            let written = &text[start..span.start];
+            // "S.A." is a company form.
+            if !written.is_empty() && !written.starts_with("S.A.") {
+                return Some(ByteSpan {
+                    start,
+                    end: span.start,
+                });
+            }
+        }
+    }
+    let found = AFTER.captures(&text[span.end..])?;
+    let written = found.name("i").expect("initials");
+    let rest =
+        text[span.end + written.end()..].trim_start_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+    let next = rest.chars().next();
+    (written.as_str() != "M." && !next.is_some_and(|c| c.is_alphanumeric() && !c.is_lowercase()))
+        .then(|| ByteSpan {
+            start: span.end + written.start(),
+            end: span.end + written.end(),
+        })
 }
 
 /// `true` unless a letter, digit or non-elision apostrophe glues the left side.
@@ -79,6 +141,45 @@ fn compound(text: &str, hit: ByteSpan) -> ByteSpan {
     ByteSpan { start, end }
 }
 
+/// The names a hyphen cut at a line end, one occurrence each.
+pub(in crate::txt) fn add_cut(
+    text: &str,
+    occurrences: &mut Vec<Occurrence>,
+    cut: &[(ByteSpan, Vec<(ByteSpan, String)>)],
+    keys: &BTreeMap<String, Status>,
+    protected: &[ByteSpan],
+) {
+    let free = |s: ByteSpan| !protected.iter().any(|p| p.start < s.end && s.start < p.end);
+    for (span, parts) in cut {
+        // The user may have said that this is no name.
+        if !free(*span) || !parts.iter().all(|(_, key)| keys.contains_key(key)) {
+            continue;
+        }
+        let initials = initials(text, *span).filter(|&i| {
+            free(i)
+                && !occurrences
+                    .iter()
+                    .any(|o| o.span.start < i.end && i.start < o.span.end)
+        });
+        occurrences.push(Occurrence {
+            span: initials.map_or(*span, |i| ByteSpan {
+                start: span.start.min(i.start),
+                end: span.end.max(i.end),
+            }),
+            parts: parts
+                .iter()
+                .map(|(span, key)| Part {
+                    span: *span,
+                    key: key.clone(),
+                })
+                .collect(),
+            proven_compound: false,
+            initials,
+        });
+    }
+    occurrences.sort_by_key(|o| o.span);
+}
+
 /// `protected` holds the non-nominal detections: they always win.
 pub(in crate::txt) fn find(
     text: &str,
@@ -129,10 +230,18 @@ pub(in crate::txt) fn find(
             })
             .collect();
         if !parts.is_empty() {
+            let floor = occurrences.last().map_or(0, |o| o.span.end);
+            let initials = initials(text, span).filter(|i| {
+                i.start >= floor && !protected.iter().any(|p| p.start < i.end && i.start < p.end)
+            });
             occurrences.push(Occurrence {
-                span,
+                span: initials.map_or(span, |i| ByteSpan {
+                    start: span.start.min(i.start),
+                    end: span.end.max(i.end),
+                }),
                 parts,
                 proven_compound,
+                initials,
             });
         }
     }

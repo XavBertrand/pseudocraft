@@ -46,6 +46,10 @@ pub fn is_function_word(key: &str) -> bool {
 pub fn is_civil_title(key: &str) -> bool {
     TITLES.contains(key)
 }
+pub fn is_hagiographic(key: &str) -> bool {
+    matches!(key, "saint" | "sainte" | "st" | "ste")
+}
+
 pub fn is_particle(key: &str) -> bool {
     PARTICLE.contains(key)
 }

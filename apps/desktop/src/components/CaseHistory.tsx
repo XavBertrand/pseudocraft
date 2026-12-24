@@ -19,6 +19,19 @@ export function publishedDocuments(documents: DocumentRecord[]) {
     .reverse().sort((a, b) => b.processedAt - a.processedAt);
 }
 
+type Published = ReturnType<typeof publishedDocuments>[number];
+
+/** The copy of this list whose file holds this one's now, if any. */
+function currentCopy(entry: DocumentRecord, documents: DocumentRecord[]) {
+  if (entry.error !== null || entry.state !== "published" || !entry.replacedBy) return undefined;
+  return documents.find((other) => other.id === entry.replacedBy && other.error === null)?.id;
+}
+
+/** Files written for this case, whatever the number of their versions. */
+export function exportedFiles(documents: DocumentRecord[]) {
+  return publishedDocuments(documents).filter((entry) => !currentCopy(entry, documents)).length;
+}
+
 export function exportName(path: string) {
   return path.split(/[\\/]/).at(-1) || path;
 }
@@ -36,10 +49,22 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
   const [query, setQuery] = useState("");
   const published = publishedDocuments(documents);
   const latest = published[0]?.id;
-  const hidden = published.filter((entry) => entry.historyHidden);
-  const visible = documents.filter((entry) => entry.error !== null || entry.state !== "published" || !entry.historyHidden);
+  const versions = new Map<string, Published[]>();
+  for (const entry of published) {
+    const current = currentCopy(entry, documents);
+    if (current) versions.set(current, [...versions.get(current) ?? [], entry]);
+  }
+  const cards = documents.filter((entry) => !currentCopy(entry, documents));
+  const retired = (entry: DocumentRecord) => entry.error === null && entry.state === "published" && Boolean(entry.historyHidden);
+  // A retired file takes its earlier versions with it.
+  const hidden = published.filter((entry) => {
+    const current = currentCopy(entry, documents);
+    return retired(entry) && !(current && documents.some((other) => other.id === current && retired(other)));
+  });
+  const visible = cards.filter((entry) => !retired(entry));
+  const searched = query.trim().toLocaleLowerCase("fr");
   const records = visible.filter((entry) => entry.error !== null || entry.state !== "published"
-    || entry.sourceName.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
+    || [entry, ...versions.get(entry.id) ?? []].some((one) => one.sourceName.toLocaleLowerCase("fr").includes(searched)));
   return <section className="document-panel history-panel" aria-labelledby="history">
     <div className="section-title"><h2 id="history">Documents prêts</h2>
       {visible.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
@@ -82,6 +107,9 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               && <p className="result-note">{entry.reviewSnapshotTooLarge
                 ? "Correction impossible : la revue de cette copie était trop volumineuse pour être conservée."
                 : "Correction impossible : la revue de cette copie n’a pas été conservée."} La restauration reste disponible.</p>}
+            {entry.readableSince && <p className="result-note" role="note">
+              Des mots cachés depuis dans ce dossier restent lisibles dans cette copie : {entry.readableSince.join(", ")}.
+              Utilisez « Corriger cette copie » pour les cacher.</p>}
             {entry.replaced && <p className="result-note">Remplacée par une copie plus récente au même emplacement. Sa restauration reste disponible.</p>}
             {entry.state === "published" && <div className="result-actions">
               {entry.canEditMappings && onReopen && <button type="button" className="button" disabled={disabled}
@@ -103,9 +131,29 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
 
             </details>
             {checks[entry.id] && <p className="feedback" role="status">{checks[entry.id]}</p>}
+            <PreviousVersions entries={(versions.get(entry.id) ?? []).filter((one) => !one.historyHidden)}
+              disabled={disabled} onVisibility={onVisibility} />
           </>}
         </li>
       ))}
     </ul>
   </section>;
+}
+
+function PreviousVersions({ entries, disabled, onVisibility }: {
+  entries: Published[];
+  disabled: boolean;
+  onVisibility?: (id: string, hidden: boolean) => void;
+}) {
+  if (!entries.length) return null;
+  return <details>
+    <summary>Versions précédentes ({entries.length})</summary>
+    <ul className="case-history">
+      {entries.map((entry) => <li key={entry.id}>
+        <p className="result-note">{exportDate.format(entry.processedAt)} · {entry.sourceName}</p>
+        {onVisibility && <button type="button" className="button" disabled={disabled}
+          onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>}
+      </li>)}
+    </ul>
+  </details>;
 }

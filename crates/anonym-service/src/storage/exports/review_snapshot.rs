@@ -243,20 +243,16 @@ impl Store {
         )?)
     }
 
-    /// Build a NEW draft from the historical review without invoking a PDF
-    /// parser, renderer or detector. Source proof is still required by preview
-    /// and publication; lookup/case ownership is always checked natively.
-    pub fn reopen_review(
+    /// The sealed review of a published export, checked against its record.
+    fn saved_review(
         &self,
         case_id: &str,
-        expected: &str,
         id: &str,
-    ) -> Result<(TxtDraft, ReviewBasis, Zeroizing<String>), ExportError> {
+    ) -> Result<(ExportRecord, protocol::Intent, Payload), ExportError> {
         let (record, intent) = protocol::load_export(&self.connection, &*self.protector, id)?;
         if record.case_id != case_id || record.state != ExportState::Published {
             return Err(ExportError::OperationNotFound);
         }
-        let current = self.active_txt_revision(case_id, expected)?;
         let sealed: Option<Vec<u8>> = self.connection.query_row(
             "SELECT protected FROM review_snapshots WHERE export_id = ?1 AND length(protected) <= ?2",
             params![id, MAX_SEALED as i64],
@@ -277,7 +273,7 @@ impl Store {
         {
             return Err(StoreError::UnsupportedPayload.into());
         }
-        let mut payload = envelope.payload;
+        let payload = envelope.payload;
         let document = &record.document;
         if envelope.kind != "review_snapshot"
             || envelope.case_id != case_id
@@ -341,6 +337,53 @@ impl Store {
                 return Err(StoreError::Integrity.into());
             }
         }
+        Ok((record, intent, payload))
+    }
+
+    /// The words the case hid after this copy was made which it still shows.
+    /// A published file never changes: only correcting the copy hides them.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn readable_since(&self, case_id: &str, id: &str) -> Result<Vec<String>, ExportError> {
+        let case = self.case(case_id)?;
+        let (record, _) = protocol::load_export(&self.connection, &*self.protector, id)?;
+        if record.case_id != case_id || record.revision_id == case.active_revision {
+            return Ok(Vec::new());
+        }
+        let (record, _, payload) = self.saved_review(case_id, id)?;
+        let current = self.revision(case_id, &case.active_revision)?;
+        let then = read_revision(
+            &self.connection,
+            &*self.protector,
+            case_id,
+            &record.revision_id,
+        )?;
+        // What the export left as it was written.
+        let body = payload
+            .text
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&payload.text);
+        let mut visible = Vec::with_capacity(payload.substitutions.len() + 1);
+        let mut end = 0;
+        for edit in &payload.substitutions {
+            visible.push(&body[end..edit.source.start]);
+            end = edit.source.end;
+        }
+        visible.push(&body[end..]);
+        Ok(current.dictionary.learned_since(&then.dictionary, &visible))
+    }
+
+    /// Build a NEW draft from the historical review without invoking a PDF
+    /// parser, renderer or detector. Source proof is still required by preview
+    /// and publication; lookup/case ownership is always checked natively.
+    pub fn reopen_review(
+        &self,
+        case_id: &str,
+        expected: &str,
+        id: &str,
+    ) -> Result<(TxtDraft, ReviewBasis, Zeroizing<String>), ExportError> {
+        let current = self.active_txt_revision(case_id, expected)?;
+        let (record, intent, mut payload) = self.saved_review(case_id, id)?;
+        let document = &record.document;
         let producing = read_revision(
             &self.connection,
             &*self.protector,

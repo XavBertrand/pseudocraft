@@ -1584,3 +1584,129 @@ fn a_saved_names_copy_reopens_to_the_same_review_and_the_same_copy() {
         .unwrap();
     assert!(store.reopen_review(&case, &active, &corrected.id).is_err());
 }
+
+/// What the case had replaced is part of a review: the next document is
+/// searched for it, and reopening a copy searches for that list only, not for
+/// what later documents added.
+#[test]
+fn a_reopened_copy_keeps_the_case_list_it_was_opened_with() {
+    let proven = "M. Armand Kestrol habite à Quorlune.\n";
+    let next = "Kestrol repart. Quorlune attend. Zorvany répond.\n";
+    let later = "Le cabinet Zorvany écrit à M. Ulric Brevanne.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let publish = |store: &mut Store, name: &str, text: &str, rows: &[(&str, &str)]| {
+        let path = temp.path().join(name);
+        fs::write(&path, text).unwrap();
+        let draft = import(store, &case, &path, &capture(text, rows));
+        save(
+            store,
+            draft,
+            Vec::new(),
+            &temp.path().join(format!("copie-{name}")),
+        )
+    };
+    publish(
+        &mut store,
+        "un.txt",
+        proven,
+        &[("person", "Armand Kestrol"), ("city", "Quorlune")],
+    );
+    let second = publish(&mut store, "deux.txt", next, &[]);
+    let copy = String::from_utf8(second.bytes.clone()).unwrap();
+    assert!(
+        !copy.contains("Kestrol") && !copy.contains("Quorlune"),
+        "{copy}"
+    );
+    assert!(copy.contains("Zorvany"), "{copy}");
+    publish(&mut store, "trois.txt", later, &[]);
+
+    // As after a restart.
+    drop(store);
+    let mut store = open(&database);
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &second.id).unwrap();
+    let review = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(shown(&review), second.shown);
+    let again = save(&mut store, draft, Vec::new(), &temp.path().join("bis.txt"));
+    assert!(
+        again.bytes == second.bytes,
+        "the same review writes the same copy"
+    );
+    // Correcting the correction still searches for the first list only.
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &again.id).unwrap();
+    let review = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(shown(&review), second.shown);
+}
+
+/// A copy does not change when the case learns a word afterwards: the folder
+/// says which words it still shows.
+#[test]
+fn a_copy_reports_the_words_hidden_after_it_which_it_still_shows() {
+    let early = "Zorvany répond à M. Armand Kestrol.\n";
+    let later = "Le cabinet Zorvany écrit à M. Armand Kestrol.\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let publish = |store: &mut Store, name: &str, text: &str, rows: &[(&str, &str)]| {
+        let path = temp.path().join(name);
+        fs::write(&path, text).unwrap();
+        let draft = import(store, &case, &path, &capture(text, rows));
+        save(
+            store,
+            draft,
+            Vec::new(),
+            &temp.path().join(format!("copie-{name}")),
+        )
+    };
+    let first = publish(&mut store, "un.txt", early, &[("person", "Armand Kestrol")]);
+    assert!(store.readable_since(&case, &first.id).unwrap().is_empty());
+    let second = publish(
+        &mut store,
+        "deux.txt",
+        later,
+        &[("person", "Armand Kestrol")],
+    );
+    assert_eq!(store.readable_since(&case, &first.id).unwrap(), ["Zorvany"]);
+    assert!(store.readable_since(&case, &second.id).unwrap().is_empty());
+}
+
+/// A name cut at a line end is kept with its break: the folder restores it
+/// after a restart, and correcting the copy writes the same one.
+#[test]
+fn a_cut_name_survives_a_restart_and_a_correction() {
+    let text = "Vu M. Armand Kes-\r\ntrel au greffe. M. Kestrel signe.\r\n";
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("un.txt");
+    fs::write(&path, text).unwrap();
+    let draft = import(&store, &case, &path, &capture(text, &[]));
+    let first = save(
+        &mut store,
+        draft,
+        Vec::new(),
+        &temp.path().join("copie.txt"),
+    );
+    let written = String::from_utf8(first.bytes.clone()).unwrap();
+    assert!(
+        !written.contains("Kes") && !written.contains("trel"),
+        "{written:?}"
+    );
+
+    drop(store);
+    let mut store = open(&database);
+    assert_eq!(restored(&mut store, &case, &written), text);
+    let active = store.case(&case).unwrap().active_revision;
+    let (draft, _, _) = store.reopen_review(&case, &active, &first.id).unwrap();
+    assert_eq!(
+        shown(&store.names_review(&draft, &[]).unwrap()),
+        first.shown
+    );
+    let again = save(&mut store, draft, Vec::new(), &temp.path().join("bis.txt"));
+    assert!(again.bytes == first.bytes);
+}

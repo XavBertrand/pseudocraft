@@ -8,7 +8,7 @@ use super::{
     tokens::{self, key, upper_initial},
 };
 use crate::txt::{identity::name_component, surface::name_hyphen};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Words which open a form line, whatever stands above them.
 const LABELS: [&str; 6] = [
@@ -27,7 +27,18 @@ pub(super) struct Wraps {
     /// Every other word cut by a hyphen: the written piece on each side of
     /// the break.
     pub cuts: Vec<(ByteSpan, ByteSpan)>,
+    /// A person's name cut by a hyphen: the whole of it, and each of its name
+    /// parts with its key. A word cut inside is one part; a capital after the
+    /// hyphen makes a compound of two.
+    pub names: Vec<(ByteSpan, Vec<(ByteSpan, String)>)>,
 }
+
+/// What follows a hyphen at a line end without being the rest of a name:
+/// "Tormel-⏎il", "celui-⏎là".
+const LINKING: [&str; 17] = [
+    "il", "elle", "ils", "elles", "on", "je", "tu", "nous", "vous", "ce", "là", "ci", "t", "moi",
+    "toi", "lui", "même",
+];
 
 /// Why the word after a break may be a name.
 #[derive(Clone, Copy, PartialEq)]
@@ -113,7 +124,62 @@ fn ask(text: &str, keys: &mut BTreeMap<String, Status>, word: ByteSpan, why: Ann
     possible
 }
 
-pub(super) fn apply(text: &str, keys: &mut BTreeMap<String, Status>) -> Wraps {
+/// The whole name a hyphen at a line end cut in two, when its first half is
+/// recognized as a person's: by what announces it, by itself, or because the
+/// whole word is one already.
+fn cut_name(
+    text: &str,
+    words: &[ByteSpan],
+    keys: &BTreeMap<String, Status>,
+    remembered: &BTreeSet<String>,
+    at: usize,
+) -> Option<(Status, ByteSpan, ByteSpan)> {
+    let left = pieces(text, words[at - 1]).pop()?;
+    let right = pieces(text, words[at])[0];
+    let (head, tail) = (&text[left.start..left.end], &text[right.start..right.end]);
+    if !upper_initial(head) || LINKING.contains(&key(tail).as_str()) {
+        return None;
+    }
+    let compound = upper_initial(tail);
+    let joined = if compound {
+        format!("{head}-{tail}")
+    } else {
+        format!("{head}{tail}")
+    };
+    let whole = key(&joined);
+    let proven_whole = proven(keys, &joined) || remembered.contains(&whole);
+    let titled = at >= 2
+        && matches!(
+            announce(text, words, keys, at - 2),
+            Some((Announce::Person, _))
+        );
+    if !(proven_whole || titled || keys.contains_key(&key(head))) {
+        return None;
+    }
+    // A common word after a name the document writes in full opens the next
+    // line, it does not end the name.
+    let in_full = words
+        .iter()
+        .enumerate()
+        .any(|(i, w)| i + 1 != at && &text[w.start..w.end] == head);
+    if !proven_whole && in_full && lexicon::is_common_word(&key(tail)) {
+        return None;
+    }
+    // A town cut in two keeps to the place rules.
+    if !(proven_whole || titled) && places::known(&places::key(&joined)).is_some_and(|k| k.commune)
+    {
+        return None;
+    }
+    let sure = proven_whole
+        || ((titled || proven(keys, head)) && (compound || !lexicon::is_common_word(&whole)));
+    Some((if sure { Status::Auto } else { Status::Ask }, left, right))
+}
+
+pub(super) fn apply(
+    text: &str,
+    keys: &mut BTreeMap<String, Status>,
+    remembered: &BTreeSet<String>,
+) -> Wraps {
     let mut found = Wraps::default();
     let words = tokens::words(text);
     for at in 1..words.len() {
@@ -159,6 +225,32 @@ pub(super) fn apply(text: &str, keys: &mut BTreeMap<String, Status>) -> Wraps {
         if !tokens::single_break(rest) {
             continue;
         }
+        if let Some((status, head, tail)) = cut_name(text, &words, keys, remembered, at) {
+            let span = ByteSpan {
+                start: head.start,
+                end: tail.end,
+            };
+            let parts = if upper_initial(&text[tail.start..tail.end]) {
+                [head, tail]
+                    .map(|p| (p, key(&text[p.start..p.end])))
+                    .to_vec()
+            } else {
+                let joined = format!(
+                    "{}{}",
+                    &text[head.start..head.end],
+                    &text[tail.start..tail.end]
+                );
+                vec![(span, key(&joined))]
+            };
+            for (_, name) in &parts {
+                let known = keys.entry(name.clone()).or_insert(status);
+                if status == Status::Auto && *known == Status::Ask {
+                    *known = status;
+                }
+            }
+            found.names.push((span, parts));
+            continue;
+        }
         let (head, tail) = (&text[left.start..left.end], &text[right.start..right.end]);
         let joined = format!("{head}{tail}");
         // A town cut inside a word; a capitalized second half is read by
@@ -180,10 +272,12 @@ pub(super) fn apply(text: &str, keys: &mut BTreeMap<String, Status>) -> Wraps {
         found.cuts.push((last, pieces(text, right)[0]));
     }
     // A half which is written nowhere else is no name of its own.
+    let cut_names: Vec<ByteSpan> = found.names.iter().map(|n| n.0).collect();
     let inside = |word: ByteSpan| {
         found
             .masked
             .iter()
+            .chain(&cut_names)
             .any(|m| m.start <= word.start && word.end <= m.end)
     };
     let every = || {
@@ -191,9 +285,17 @@ pub(super) fn apply(text: &str, keys: &mut BTreeMap<String, Status>) -> Wraps {
             .iter()
             .flat_map(|&w| std::iter::once(w).chain(tokens::parts(text, w)))
     };
+    let wholes: BTreeSet<&str> = found
+        .names
+        .iter()
+        .flat_map(|n| &n.1)
+        .map(|p| p.1.as_str())
+        .collect();
     for word in every().filter(|&w| inside(w)) {
         let name = key(&text[word.start..word.end]);
-        if !every().any(|w| !inside(w) && key(&text[w.start..w.end]) == name) {
+        if !wholes.contains(name.as_str())
+            && !every().any(|w| !inside(w) && key(&text[w.start..w.end]) == name)
+        {
             keys.remove(&name);
         }
     }

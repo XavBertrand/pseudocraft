@@ -200,6 +200,38 @@ fn a_suffixed_case_number_keeps_the_pseudonym_of_its_number() {
     gone(&out, &["04567", "ZQX"]);
 }
 
+/// A date near a birth is asked. Answering "replace" must succeed whatever its
+/// writing: another date when it can be read, a neutral mask otherwise.
+#[test]
+fn an_asked_date_without_a_day_can_still_be_replaced() {
+    for date in [
+        "septembre 2020",
+        "4 août",
+        "3 sept. 2020",
+        "12 fevrier 2020",
+    ] {
+        let text = format!(
+            "Je soussignée Mme Zorvil, née le 7 février 1991 à Pau, déclare avoir travaillé au service depuis {date}.\n"
+        );
+        let out = export(&mut session(), &text, &[]);
+        assert!(out.questions > 0, "{date}: {}", out.output);
+        gone(&out.output, &[date]);
+    }
+}
+
+/// A name glued to a number, as a reference writes it, is hidden and its
+/// digits stay: the export succeeds and restores exactly.
+#[test]
+fn a_name_glued_to_a_number_is_replaced_and_the_export_succeeds() {
+    let text = "M. Patrick Zorvil signe la pièce ZORVIL-0042, puis 12-Zorvil et Zorvil-B7.\n";
+    let mut session = session();
+    let out = export(&mut session, text, &[]);
+    gone(&out.output, &["ZORVIL", "Zorvil"]);
+    kept(&out.output, &["-0042", "12-", "-B7"]);
+    let reloaded = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(reloaded.restore(&out.output).plain_text, text);
+}
+
 #[test]
 fn ordinary_model_rows_stay_in_clear_and_an_identifier_stays_protected() {
     let text = "Le père envoie un sms et un mail du 4 août avant noël. Appeler le 119. \
@@ -936,4 +968,104 @@ mod trial {
             assert_eq!(listed, [(written, reason)], "{label}");
         }
     }
+}
+
+/// The values replaced and the values asked, without any model observation.
+fn towns(text: &str) -> (Vec<String>, Vec<String>) {
+    let session = session();
+    let report = inspected(&session, text, &[]);
+    let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+    let (standard, _) =
+        super::inspect_standard_review(&session, text.as_bytes(), &report, &[]).unwrap();
+    let mut replaced: Vec<String> = plan
+        .values
+        .iter()
+        .map(|v| v.span.slice(text).unwrap().to_owned())
+        .collect();
+    replaced.dedup();
+    let mut asked: Vec<String> = standard
+        .identifier_reviews()
+        .iter()
+        .map(|d| d.span().slice(text).unwrap().to_owned())
+        .collect();
+    asked.dedup();
+    (replaced, asked)
+}
+
+#[test]
+fn a_town_shown_as_a_place_by_its_words_is_hidden_without_the_model() {
+    for (text, expected) in [
+        ("La réunion à Toulouse est maintenue.\n", &["Toulouse"][..]),
+        ("Le compte rendu de Montauban suit.\n", &["Montauban"]),
+        ("Des déplacements vers Albi sont prévus.\n", &["Albi"]),
+        (
+            "Le trajet entre Toulouse et Montauban coûte.\n",
+            &["Toulouse", "Montauban"],
+        ),
+        ("Il travaille depuis Lille le lundi.\n", &["Lille"]),
+        ("Sur le site de Lyon, rien ne change.\n", &["Lyon"]),
+        (
+            "Les agences de Pau, Albi et Nantes ferment.\n",
+            &["Pau", "Albi", "Nantes"],
+        ),
+        // One context is enough for every writing of the document.
+        (
+            "Nantes est saisie. Le dossier part à Nantes.\n",
+            &["Nantes"],
+        ),
+    ] {
+        let (replaced, asked) = towns(text);
+        assert_eq!(replaced.join(" "), expected.join(" "), "{text}");
+        assert!(asked.is_empty(), "{asked:?} in {text}");
+        gone(&export(&mut session(), text, &[]).output, expected);
+    }
+}
+
+#[test]
+fn a_town_without_context_is_asked_never_left_to_the_possible_misses() {
+    for text in [
+        "Toulouse reste le point de départ.\n",
+        "Le dossier Toulouse avance.\n",
+    ] {
+        let session = session();
+        let report = inspected(&session, text, &[]);
+        let plan = inspect_names(text.as_bytes(), &report, &[]).unwrap();
+        assert!(plan.candidates.is_empty(), "{text}");
+        assert_eq!(towns(text), (vec![], vec!["Toulouse".to_owned()]), "{text}");
+    }
+}
+
+#[test]
+fn a_town_which_is_also_a_common_word_needs_more_than_a_capital() {
+    for text in [
+        "La réunion à Tours est maintenue.\n",
+        "Des déplacements vers Bordeaux sont prévus.\n",
+    ] {
+        let (replaced, asked) = towns(text);
+        assert!(
+            replaced.len() == 1 && asked.is_empty(),
+            "{replaced:?} {asked:?}"
+        );
+    }
+    // "de" announces anything: the question stays.
+    let (replaced, asked) = towns("Le dossier de Tours est clos.\n");
+    assert!(replaced.is_empty() && asked.len() == 1, "{asked:?}");
+    for text in [
+        "Tours de table et Plan de charge.\n",
+        "Orange est la couleur retenue.\n",
+        "Nous partons. Pour le reste, rien.\n",
+        "Le voyage en France et en Belgique.\n",
+    ] {
+        assert_eq!(towns(text), (vec![], vec![]), "{text}");
+    }
+}
+
+#[test]
+fn a_known_person_wins_over_the_town_of_the_same_name() {
+    let text = "Mme Alice Albi signe. La lettre de Albi arrive.\n";
+    let (replaced, asked) = towns(text);
+    assert!(
+        replaced.is_empty() && asked.is_empty(),
+        "{replaced:?} {asked:?}"
+    );
 }

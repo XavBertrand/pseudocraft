@@ -1,6 +1,7 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
 use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
+use crate::txt::nominal_dictionary::{elision_rank, heard};
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
@@ -58,6 +59,8 @@ const ORGANIZATION_NAMES: &[&str] = &[
     "Sylvarène",
     "Tervigne",
 ];
+/// Heads for a place whose real name takes an elision: "d'Albi".
+const VOWEL_PLACE_HEADS: &[&str] = &["Aigue", "Aube", "Orme", "Étang", "Ambre", "Iris", "Orée"];
 /// Codes which name no French department.
 const DEPARTMENT_CODES: &[&str] = &["96", "99", "00", "979", "980", "989", "990", "995"];
 const SIGLE_LETTERS: &[u8] = b"BCDFGKLMNPRSTVXZ";
@@ -75,11 +78,19 @@ fn separator(surface: &str) -> Option<&str> {
 }
 
 /// The fictitious words shared by every writing of one key.
-fn base(kind: ValueKind, number: u64) -> String {
+fn base(kind: ValueKind, surface: &str, number: u64) -> String {
     match kind {
         ValueKind::Place | ValueKind::Department => format!(
             "{} {}",
-            pick(PLACE_HEADS, number),
+            pick(
+                // A consonant keeps the draws it had before.
+                if elision_rank(surface, "Aube") == 0 {
+                    VOWEL_PLACE_HEADS
+                } else {
+                    PLACE_HEADS
+                },
+                number
+            ),
             pick(PLACE_TAILS, number >> 8)
         ),
         ValueKind::Street => pick(STREET_NAMES, number).to_owned(),
@@ -225,7 +236,11 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         Date::from_calendar_date(year, Month::January, 1).map_err(|_| TxtError::Integrity)?;
     let length = u64::from(time::util::days_in_year(year));
     let mut shifted = first + Duration::days((number % length) as i64);
-    if shifted == date {
+    // Within the month, the real day, or a day ending with its figure, would
+    // hold the real date: "13 mars 1981" holds "3 mars 1981". Forty-one days
+    // later is always another month.
+    if shifted.month() == month && (shifted == date || day < 10 && shifted.day() % 10 == day as u8)
+    {
         shifted = first + Duration::days(((number + 41) % length) as i64);
     }
     if let Some(parsed) = ParsedDate::parse(surface) {
@@ -307,10 +322,24 @@ pub(super) fn assign(
         }
         let owner = format!("{:?}:{}", slot.kind, slot.key);
         let mut chosen = None;
+        let sounded = heard(original, surface);
         for attempt in 0..512u32 {
             let number = random(seed, category, &owner, attempt);
             let fixed = dict.value_bases.get(&owner).cloned();
-            let words = fixed.clone().unwrap_or_else(|| base(slot.kind, number));
+            let words = fixed
+                .clone()
+                .unwrap_or_else(|| base(slot.kind, sounded, number));
+            // A new name keeps the elisions written before the real one, as
+            // long as the lists can: the other family beats a failure.
+            if fixed.is_none()
+                && matches!(
+                    slot.kind,
+                    ValueKind::Place | ValueKind::Department | ValueKind::Organization
+                )
+                && elision_rank(sounded, &words) > (attempt / 256) as u8
+            {
+                continue;
+            }
             let shared = random(seed, category, &owner, 0);
             // A fictitious name never repeats a word of the real one.
             if fixed.is_none() && matches!(slot.kind, ValueKind::Street | ValueKind::Organization) {
@@ -342,6 +371,7 @@ pub(super) fn assign(
             }
             let folded = fold_name(&candidate);
             if folded != fold_name(surface)
+                && !super::holds(&candidate, surface)
                 && !unaccented.contains(&folded)
                 && !dict.reverse.contains_key(&candidate)
             {
@@ -382,6 +412,7 @@ mod accent_tests {
                 key: fold_name(surface),
             }],
             asked: Vec::new(),
+            initials: BTreeMap::new(),
         };
         let mut emitted = assign(
             &bytes,
@@ -401,6 +432,24 @@ mod accent_tests {
             .filter(|word| word.chars().count() > 3 && fold_name(word) != word.to_lowercase())
             .map(str::to_owned)
             .collect()
+    }
+
+    /// "3 mars 1981" never becomes "13 mars 1981", whatever the draw and
+    /// however the same day is written later.
+    #[test]
+    fn a_fictitious_date_never_contains_the_real_one() {
+        for (key, writings) in [
+            ("1981-3-3", ["3 mars 1981", "3/3/1981", "3.3.81"]),
+            ("1950-5-1", ["1 mai 1950", "1/5/1950", "1-5-50"]),
+            ("1977-1-2", ["2 janvier 1977", "2/1/1977", "2 janv. 1977"]),
+        ] {
+            for number in 0..800 {
+                for surface in writings {
+                    let value = birth_date(surface, key, number).unwrap();
+                    assert!(!value.contains(surface), "{surface} -> {value}");
+                }
+            }
+        }
     }
 
     #[test]

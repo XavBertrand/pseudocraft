@@ -38,6 +38,7 @@ impl TxtSession {
         let mut staged = prior.clone();
         let original = canonical(text);
         let mut conflicts = AssignmentConflicts {
+            families: false,
             collect: true,
             review: true,
             s2_components: component_policy(report),
@@ -878,7 +879,11 @@ pub(super) fn assign_reviewed(
         let (attempt, allocated) = name_attempt(&base, form, attempt, saved.is_some(), true);
         let emitted = render_name(category, &base, form, surface, attempt, allocated);
         let folded = canonical(&emitted);
-        if emitted.is_empty() || original.contains(&folded) || !reserved.insert(folded) {
+        if emitted.is_empty()
+            || original.contains(&folded)
+            || super::holds(&emitted, surface)
+            || !reserved.insert(folded)
+        {
             continue;
         }
         if saved.is_none() {

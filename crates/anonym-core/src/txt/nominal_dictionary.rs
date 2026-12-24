@@ -16,6 +16,7 @@ mod standard_policy;
 mod standard_policy_tests;
 mod tokens;
 mod variants;
+mod wrapped;
 mod wraps;
 
 pub(in crate::txt) use admission::Status;
@@ -31,7 +32,7 @@ pub use report::{
     preview_pseudonyms, preview_values,
 };
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
-pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end};
+pub(in crate::txt) use standard_policy::{MONTH_ABBREVIATIONS, accented, way_end, written};
 pub use standard_policy::{ValueKind, ValueSlot};
 
 /// Whether an official place already bears this name.
@@ -44,4 +45,4 @@ pub fn name_key(surface: &str) -> String {
     tokens::key(surface)
 }
 pub(in crate::txt) use roles::{Gender, Particle, Role, bases};
-pub(in crate::txt) use variants::{derive, related, typographic_key};
+pub(in crate::txt) use variants::{derive, elision_rank, heard, related, typographic_key};

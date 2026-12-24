@@ -10,12 +10,16 @@ use super::{
     admission::{Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
-    occurrences::{Occurrence, find},
+    occurrences::{self, Occurrence, find},
     roles::{Role, roles},
     standard_policy::{self, Policy, ValueKind, ValueSlot},
-    tokens, variants, wraps,
+    tokens, variants, wrapped, wraps,
 };
-use crate::txt::{rules, surface::name_hyphen};
+use crate::txt::case_memory::CaseMemory;
+use crate::txt::{
+    rules,
+    surface::{name_hyphen, unbroken},
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,6 +42,9 @@ pub(in crate::txt) struct NominalStaging {
     pub values: Vec<ValueSlot>,
     /// Source ranges left to a question, which may repeat a replaced value.
     pub asked: Vec<ByteSpan>,
+    /// The initials inside an occurrence, by the start of that occurrence.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub initials: BTreeMap<usize, ByteSpan>,
 }
 
 pub(in crate::txt) fn staging_seal(
@@ -490,6 +497,48 @@ fn finish_cut_words(
     asked
 }
 
+/// A name another document of the case replaced is one here too: replaced when
+/// nothing else can be meant, asked when the word is also an ordinary one.
+fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>) {
+    if memory.names.is_empty() {
+        return;
+    }
+    let remembered = |span: ByteSpan| {
+        let surface = &text[span.start..span.end];
+        tokens::upper_initial(surface) && memory.names.contains(&tokens::key(surface))
+    };
+    let mut admit = |span: ByteSpan| {
+        let key = tokens::key(&text[span.start..span.end]);
+        if super::lexicon::is_hagiographic(&key) && !super::admission::titled_alone(text, &key) {
+            return;
+        }
+        let status = if super::lexicon::is_common_word(&key) {
+            Status::Ask
+        } else {
+            Status::Auto
+        };
+        keys.entry(key).or_insert(status);
+    };
+    for word in tokens::words(text) {
+        let parts = tokens::parts(text, word);
+        // A composed name written again as a whole holds all its halves.
+        if !parts.is_empty() && remembered(word) {
+            admit(word);
+            for &part in &parts {
+                let key = tokens::key(&text[part.start..part.end]);
+                if !super::admission::refused(&key) {
+                    admit(part);
+                }
+            }
+        }
+        for part in std::iter::once(word).chain(parts) {
+            if remembered(part) {
+                admit(part);
+            }
+        }
+    }
+}
+
 pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
@@ -501,8 +550,9 @@ pub(super) fn compute(
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
     }
     let mut admission = admit(text, evidence, &applied.added)?;
+    remember(text, &report.case_memory, &mut admission.keys);
     // Before the user's answers, which apply to what a break made us ask.
-    let cut = wraps::apply(text, &mut admission.keys);
+    let cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {
@@ -524,7 +574,15 @@ pub(super) fn compute(
     let mut held = protected.clone();
     held.extend(&applied.held);
     held.extend(&cut.masked);
-    let occurrences = find(text, &admission.keys, &held)?;
+    held.extend(cut.names.iter().map(|n| n.0));
+    let mut occurrences = find(text, &admission.keys, &held)?;
+    occurrences::add_cut(
+        text,
+        &mut occurrences,
+        &cut.names,
+        &admission.keys,
+        &protected,
+    );
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -549,6 +607,7 @@ pub(super) fn compute(
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
     let mut policy = standard_policy::apply(
+        &report.case_memory,
         text,
         &mut standard,
         &independent,
@@ -564,6 +623,15 @@ pub(super) fn compute(
     }
     hide_cut_names(&mut standard, &mut policy, &cut.masked);
     let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
+    let wrapped = wrapped::hidden(
+        &report.case_memory,
+        text,
+        &standard,
+        &policy,
+        &occurrences,
+        &applied.values,
+    );
+    hide_cut_names(&mut standard, &mut policy, &wrapped);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -573,15 +641,17 @@ pub(super) fn compute(
     let originals = written
         .iter()
         .filter_map(|(key, spans)| {
-            let mut forms = BTreeMap::<&str, usize>::new();
+            let mut forms = BTreeMap::<Cow<'_, str>, usize>::new();
             for span in spans {
-                *forms.entry(&text[span.start..span.end]).or_default() += 1;
+                *forms
+                    .entry(unbroken(&text[span.start..span.end]))
+                    .or_default() += 1;
             }
             // The smallest of the most frequent forms, for a stable display.
             let best = forms
                 .iter()
-                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
-            best.map(|(form, _)| (key.clone(), (*form).to_owned()))
+                .max_by_key(|&(form, n)| (*n, std::cmp::Reverse(form.clone())));
+            best.map(|(form, _)| (key.clone(), form.to_string()))
         })
         .collect();
 
@@ -621,7 +691,8 @@ pub(super) fn compute(
         .iter()
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
-        .chain(cut.masked.iter().chain(&rest).copied())
+        .chain(policy.towns_asked.iter().copied())
+        .chain(cut.masked.iter().chain(&rest).chain(&wrapped).copied())
         .collect();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)
@@ -799,6 +870,11 @@ impl Computed {
 
     fn staging(&self, decisions: &[Decision]) -> NominalStaging {
         NominalStaging {
+            initials: self
+                .occurrences
+                .iter()
+                .filter_map(|o| Some((o.span.start, o.initials?)))
+                .collect(),
             slots: self
                 .occurrences
                 .iter()
@@ -1255,8 +1331,8 @@ mod tests {
     #[test]
     fn a_surname_bound_to_a_particle_is_replaced_by_one_which_reads_with_it() {
         const LE: &[&str] = &[
-            "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux",
-            "Brun", "Bras", "Du", "Henaff", "Lay", "Quéré",
+            "Goff", "Bihan", "Gall", "Floch", "Guen", "Moal", "Meur", "Gouil", "Henaff", "Quéré",
+            "Dantec", "Flohic", "Guellec", "Tallec", "Saout", "Rouzic",
         ];
         for text in [
             "Mme Le Xzarvec signe. Mme Le Xzarvec conteste. Le juge statue.\n",

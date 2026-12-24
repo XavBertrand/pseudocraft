@@ -419,8 +419,12 @@ export type DocumentRecord =
     reviewSnapshotTooLarge?: boolean;
     /** A later export wrote over the file of this copy. */
     replaced?: boolean;
+    /** The copy of this case which that file holds now. */
+    replacedBy?: string;
     /** A names review was saved with this copy. */
     namesReview?: boolean;
+    /** Words the case hid after this copy which it still shows. */
+    readableSince?: string[];
   };
 
 export interface CaseView {

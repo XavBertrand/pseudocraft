@@ -191,14 +191,28 @@ fn a_known_word_cut_by_a_hyphen_is_hidden_whole() {
 }
 
 #[test]
-fn the_rest_of_a_cut_name_is_asked() {
+fn the_rest_of_a_cut_name_goes_with_its_first_half() {
     for case in ["Mme Zar-\nvelin paie.", "Camille Zar-\nvelin paie."] {
         for text in breaks(case) {
             let outcome = run(&text, false);
-            assert_eq!(outcome.passages, ["velin"], "{text:?}");
-            absent(&outcome.output, &["Zar", "velin"], &text);
-            assert!(run(&text, true).output.contains("velin"), "{text:?}");
+            assert!(
+                outcome.passages.is_empty() && !outcome.names.iter().any(|n| n == "velin"),
+                "{text:?}"
+            );
+            absent(&outcome.output, &["Zar", "velin", "DONNEE"], &text);
         }
+    }
+}
+
+#[test]
+fn a_doubtful_cut_name_is_asked_once_as_a_whole() {
+    for text in breaks("Nous recevons M. Por-\nte ce jour.") {
+        let hidden = run(&text, false);
+        assert_eq!(hidden.names, ["Porte"], "{text:?}");
+        assert!(hidden.passages.is_empty(), "{text:?}");
+        absent(&hidden.output, &["Por", "te ce"], &text);
+        let kept = run(&text, true).output;
+        assert_eq!(kept, text);
     }
 }
 
@@ -237,7 +251,12 @@ fn nothing_is_joined_without_an_announce_or_across_a_blank_line() {
     ] {
         for text in breaks(case) {
             let outcome = run(&text, false);
-            let asked = outcome.names.iter().chain(&outcome.passages);
+            // A town without context is asked for itself, never joined.
+            let asked = outcome
+                .names
+                .iter()
+                .chain(&outcome.passages)
+                .filter(|asked| *asked != "Quimper");
             assert_eq!(asked.collect::<Vec<_>>(), Vec::<&String>::new(), "{text:?}");
         }
     }

@@ -2,7 +2,7 @@
 //! particles are structure, never part of a seed.
 use super::{
     super::ByteSpan,
-    lexicon,
+    admission, lexicon,
     tokens::{self, key, upper_initial},
 };
 use crate::inference::nominal_evidence::NominalEvidence;
@@ -109,7 +109,18 @@ fn field_anchor(text: &str, words: &[ByteSpan], i: usize) -> Option<usize> {
 
 /// Civil title, listed given name and field patterns.
 pub(super) fn deterministic(text: &str, words: &[ByteSpan]) -> Vec<Seed> {
-    let mut seeds = Vec::new();
+    // "Saint" is elsewhere a particle: after a title it is a name.
+    let mut seeds: Vec<Seed> = words
+        .iter()
+        .filter(|&&word| {
+            let key = key(&text[word.start..word.end]);
+            lexicon::is_hagiographic(&key) && admission::titled_alone(text, &key)
+        })
+        .map(|&word| Seed {
+            words: vec![word],
+            source: SeedSource::Title,
+        })
+        .collect();
     // A pattern never restarts inside a name already read: the second given
     // name of "Jean Martin Xyzor" is not a first position.
     let mut read_until = 0;

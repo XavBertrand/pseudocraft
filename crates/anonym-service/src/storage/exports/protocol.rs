@@ -1,6 +1,7 @@
 use super::*;
 use crate::pdf_output;
 use anonym_core::DeanonymizeResult;
+use std::collections::BTreeMap;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
@@ -398,8 +399,12 @@ impl Store {
         platform::check_replaceable(&destination.path).map_err(fs_error)
     }
 
-    /// The published copies of a case which a later export wrote over.
-    pub fn replaced_exports(&self, case_id: &str) -> Result<Vec<String>, ExportError> {
+    /// The published copies of a case which a later export wrote over, each
+    /// with the copy of this case its file holds now, if it is one.
+    pub fn replaced_exports(
+        &self,
+        case_id: &str,
+    ) -> Result<BTreeMap<String, Option<String>>, ExportError> {
         let mut query = self.connection.prepare("SELECT id FROM exports")?;
         let ids = query
             .query_map([], |row| row.get::<_, String>(0))?
@@ -413,17 +418,28 @@ impl Store {
         Ok(records
             .iter()
             .filter(|old| old.case_id == case_id)
-            .filter(|old| {
-                records.iter().any(|new| {
-                    new.document.statistics.contains_key(REPLACED)
-                        && new.document.processed_at > old.document.processed_at
-                        && files::same_path(
-                            &new.document.destination_path,
-                            &old.document.destination_path,
-                        )
-                })
+            .filter_map(|old| {
+                let newer: Vec<_> = records
+                    .iter()
+                    .filter(|new| {
+                        new.document.processed_at > old.document.processed_at
+                            && files::same_path(
+                                &new.document.destination_path,
+                                &old.document.destination_path,
+                            )
+                    })
+                    .collect();
+                newer
+                    .iter()
+                    .any(|new| new.document.statistics.contains_key(REPLACED))
+                    .then(|| {
+                        let current = newer
+                            .iter()
+                            .filter(|new| new.case_id == case_id)
+                            .max_by_key(|new| new.document.processed_at);
+                        (old.id.clone(), current.map(|new| new.id.clone()))
+                    })
             })
-            .map(|record| record.id.clone())
             .collect())
     }
 

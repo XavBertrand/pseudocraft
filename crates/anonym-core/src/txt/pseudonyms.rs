@@ -1,3 +1,5 @@
+#[cfg(feature = "nominal-dictionary")]
+use super::nominal_dictionary::{elision_rank, heard};
 use super::{
     ByteSpan, Category, Detection, DetectionReport, OcrNirField, ProcessingResult,
     PseudonymMapping, ReplacementSpan, TxtError,
@@ -319,10 +321,31 @@ impl TxtSession {
             hybrid_temporal,
         )?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
+        report.case_memory = Arc::new(self.case_memory());
         report.lexical_staging = Some(super::staging::ExportStaging::Unprepared(
             super::staging::seal(&report)?,
         ));
         Ok(report)
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    pub(in crate::txt) fn case_memory(&self) -> super::case_memory::CaseMemory {
+        let mut memory = super::case_memory::CaseMemory::default();
+        let dictionary = &self.revision.dictionary;
+        for (category, original) in dictionary.forward.keys().chain(dictionary.values.keys()) {
+            memory.add(*category, original);
+        }
+        memory.settle();
+        memory
+    }
+
+    /// The words of `visible` which this dictionary replaces and `then` did
+    /// not know yet, as they are written.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn learned_since(&self, then: &Self, visible: &[&str]) -> Vec<String> {
+        let mut learned = self.case_memory();
+        learned.forget(&then.case_memory());
+        super::nominal_dictionary::written(&learned, visible)
     }
 
     #[cfg(feature = "nominal-dictionary")]
@@ -703,6 +726,9 @@ struct AssignmentConflicts {
     collect: bool,
     review: bool,
     s2_components: bool,
+    /// A names review: a new place or organization keeps the elisions written
+    /// before the real one.
+    families: bool,
     spans: Vec<ByteSpan>,
 }
 
@@ -744,6 +770,7 @@ fn assign_report(
         .collect();
     #[cfg(not(feature = "nominal-dictionary"))]
     let nominal_spans: BTreeSet<super::ByteSpan> = BTreeSet::new();
+    conflicts.families = nominal.is_some();
     if report.review_choices.is_empty() && nominal.is_none() {
         return assign(
             seed,
@@ -1146,6 +1173,20 @@ fn assign(
                             }
                         }
                     };
+                    // As long as the lists can: the other family of first
+                    // letter beats a failure.
+                    #[cfg(feature = "nominal-dictionary")]
+                    if existing.is_none()
+                        && conflicts.families
+                        && attempt < 256
+                        && matches!(
+                            detection.category,
+                            Category::Location | Category::Organization
+                        )
+                        && elision_rank(heard(original, surface), &base) > 0
+                    {
+                        continue;
+                    }
                     if existing.is_none() {
                         let folded = canonical(&base);
                         if original.contains(&folded) || dictionary.reserved_names.contains(&folded)
@@ -1195,6 +1236,7 @@ fn assign(
             let owner = (detection.category, canonical(surface));
             if !candidate.is_empty()
                 && !original.contains(&folded)
+                && !holds(&candidate, surface)
                 && !dictionary.reverse.contains_key(&candidate)
                 && !reviewed_emitted.contains(&folded)
                 && emitted.get(&folded).is_none_or(|claimed| *claimed == owner)
@@ -1419,6 +1461,13 @@ pub(super) fn fold_name(name: &str) -> String {
         .filter(|&character| !is_combining_mark(character))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether the real writing can still be read inside its replacement. A single
+/// letter, as in an initial, is read inside almost any word.
+pub(super) fn holds(replacement: &str, real: &str) -> bool {
+    let real = fold_name(real);
+    real.chars().count() > 1 && fold_name(replacement).contains(&real)
 }
 
 /// Whether a fictitious person name repeats a word of the name it replaces,
@@ -1941,7 +1990,7 @@ fn french_phone_key(text: &str) -> Option<String> {
 
 /// Check the input requirements of renderers that depend on source shape.
 /// This is a technical check, independent of confidence and sensitivity.
-pub(super) fn generator_accepts(category: Category, surface: &str) -> bool {
+pub(in crate::txt) fn generator_accepts(category: Category, surface: &str) -> bool {
     use Category::*;
     let digit = || surface.bytes().any(|byte| byte.is_ascii_digit());
     let digit_only_payload = || {
@@ -2253,6 +2302,18 @@ fn restore(
 
 #[cfg(test)]
 mod surname_allocator_tests {
+    /// Every shift a session can hold changes the year, so no shifted date
+    /// holds the real one.
+    #[test]
+    fn a_shifted_date_never_contains_the_real_one() {
+        for surface in ["3 mars 1981", "1 mai 1950", "2/1/1977", "3/3/1981"] {
+            for days in (366..=3652).flat_map(|days: i64| [days, -days]) {
+                let value = super::shifted_date_surface(surface, days).unwrap();
+                assert!(!value.contains(surface), "{days}: {surface} -> {value}");
+            }
+        }
+    }
+
     use super::*;
     use crate::txt::{Confidence, DetectionSource};
 

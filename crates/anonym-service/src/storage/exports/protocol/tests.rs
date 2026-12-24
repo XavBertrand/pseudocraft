@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::tests::{Fixture, read_sqlite_file};
+use std::collections::BTreeMap;
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
@@ -2416,7 +2417,7 @@ fn a_confirmed_file_is_replaced_and_the_copy_it_held_is_marked() {
     // The old copy restores exactly, and none of its actions reaches the new file.
     assert_eq!(
         store.replaced_exports(&setup.case_id).unwrap(),
-        std::slice::from_ref(&setup.old.id)
+        BTreeMap::from([(setup.old.id.clone(), Some(record.id.clone()))])
     );
     assert!(store.verify_export(&setup.old.id).is_err());
     let dictionary = store.open_case(&setup.case_id).unwrap().revision.dictionary;
@@ -2428,6 +2429,25 @@ fn a_confirmed_file_is_replaced_and_the_copy_it_held_is_marked() {
     );
     assert!(store.recover_exports().unwrap().is_empty());
     assert_eq!(fs::read(&target).unwrap(), bytes);
+}
+
+#[test]
+fn every_earlier_version_of_a_file_is_linked_to_the_current_one() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let target = setup.old.document.destination_path.clone();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let second = replace(&setup, &mut store, &target).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let third = replace(&setup, &mut store, &target).unwrap();
+    let current = Some(third.id);
+    assert_eq!(
+        store.replaced_exports(&setup.case_id).unwrap(),
+        BTreeMap::from([
+            (setup.old.id.clone(), current.clone()),
+            (second.id, current),
+        ])
+    );
 }
 
 #[test]

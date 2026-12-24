@@ -2,10 +2,54 @@
 //! single letter typos. A variant shares its base's pseudonym and renders it
 //! with the same difference, so each spelling restores exactly.
 use super::{lexicon, tokens::accent_key};
+use crate::txt::surface::lexical_canonical;
 use std::collections::BTreeMap;
 
 /// Shortest base a typo may be attached to automatically.
 const TYPO_MIN_LENGTH: usize = 6;
+
+/// Whether "de" elides before this word. A real "H" is taken as mute.
+fn vocalic(word: &str) -> bool {
+    typographic_key(&lexical_canonical(word)).starts_with(['a', 'e', 'i', 'o', 'u', 'y', 'h'])
+}
+
+/// How well a fictitious word can stand where the real one stood, without the
+/// text around it being touched: 0 for the same family of first letter, 1 for
+/// the other, 2 for a word starting with "H".
+pub(in crate::txt) fn elision_rank(real: &str, fictitious: &str) -> u8 {
+    if typographic_key(&lexical_canonical(fictitious)).starts_with('h') {
+        2
+    } else {
+        u8::from(vocalic(real) != vocalic(fictitious))
+    }
+}
+
+/// The word to read for elisions in place of `word`: a consonant when the text
+/// writes a real "H" as one, "de Hugo" and never "d'Hugo".
+pub(in crate::txt) fn heard<'a>(text: &str, word: &'a str) -> &'a str {
+    let lower = word.to_lowercase();
+    if !lower.starts_with('h') {
+        return word;
+    }
+    let text = text.to_lowercase();
+    let mut full = false;
+    for (at, _) in text.match_indices(&lower) {
+        let before = &text[..at];
+        if text[at + lower.len()..].starts_with(char::is_alphabetic)
+            || before.ends_with(char::is_alphabetic)
+        {
+            continue;
+        }
+        if before.ends_with(['\'', '’']) {
+            return word;
+        }
+        full |= matches!(
+            before.split_whitespace().next_back(),
+            Some("de" | "que" | "le" | "la")
+        );
+    }
+    if full { "b" } else { word }
+}
 
 pub(in crate::txt) fn typographic_key(key: &str) -> String {
     accent_key(key).replace('œ', "oe").replace('æ', "ae")

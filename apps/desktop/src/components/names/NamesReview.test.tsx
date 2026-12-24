@@ -399,7 +399,9 @@ it("hides a passage typed with the keyboard and says when it is not written so",
 it("leaves the review as it was when the native side refuses a passage or a correction", async () => {
   const onDecideNames = vi.fn().mockRejectedValue("invalid_review");
   const onPreviewPassage = vi.fn().mockRejectedValue("invalid_span");
-  show({ draft: corrected(), onDecideNames, onPreviewPassage });
+  // No preparation: the fake one does not cover this draft, and its banner would
+  // be a second alert once its delay elapsed, as on a slow machine.
+  show({ draft: corrected(), onDecideNames, onPreviewPassage, onPrepare: undefined });
   const before = documentText();
   const at = long.indexOf("reste");
   await act(async () => select(at, at + 5));

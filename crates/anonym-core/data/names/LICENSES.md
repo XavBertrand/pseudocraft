@@ -1,7 +1,7 @@
 # Listes de noms : sources et licences
 
 Ces fichiers sont embarqués dans PseudoCraft à la compilation. Aucun n’est
-téléchargé à l’exécution. `tools/names-lexicon/build.py` régénère les trois
+téléchargé à l’exécution. `tools/names-lexicon/build.py` régénère les
 listes dérivées à partir des sources épinglées (URL, SHA-256, date de
 téléchargement : 21 décembre 2026).
 
@@ -51,6 +51,26 @@ grammaticales fermées (articles, pronoms, prépositions, conjonctions, adjectif
 possessifs, démonstratifs, indéfinis et interrogatifs), sans seuil de fréquence
 ni autre information ; normalisation NFC, tri, dédoublonnage. Les auteurs de
 Lexique n’approuvent pas cette liste dérivée.
+
+## pseudonym_surnames.txt, pseudonym_given.tsv
+
+Noms fictifs de la revue des noms : ils remplacent les noms réels et ne
+servent jamais à les reconnaître.
+
+Sources : **Insee, Fichier des noms de famille** (naissances 1891-2000),
+<https://www.insee.fr/fr/statistiques/fichier/3536630/noms2008nat_txt.zip>,
+téléchargé le 23 décembre 2026 ; **Insee, Fichier des prénoms, édition 2025**
+(voir `given_names.tsv`).
+
+Licence : **Licence Ouverte / Open Licence 2.0** (Etalab). L’Insee n’approuve
+ni ne garantit ces listes dérivées.
+
+Modifications : noms les plus portés, de 4 à 11 lettres, hors mots courants,
+civilités, particules, communes, départements, régions, pays, prénoms (pour les
+noms de famille) et noms de personnalités évidentes ; initiale « H » écartée ;
+part renforcée de noms à initiale vocalique ; accents rétablis à la main sur
+des noms courants ; prénoms des naissances 1945-2005, classés féminin,
+masculin ou mixte selon leur répartition ; ordre brouillé par empreinte.
 
 ## civil_titles.txt, particles.txt, legal_stoplist.txt
 

@@ -7,7 +7,7 @@ import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { ThemeChoice } from "./components/ThemeChoice";
 import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
-import { CaseHistory, publishedDocuments } from "./components/CaseHistory";
+import { CaseHistory, publishedDocuments, exportedFiles } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -815,7 +815,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <section className="case-masthead" aria-labelledby="case-heading">
               <div className="case-heading-row"><div>
                 <h1 id="case-heading" tabIndex={-1}>{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
-                {active && <p className="case-meta">{(() => { const count = active.documents.filter((entry) => entry.state === "published").length; return `${count} ${count === 1 ? "document exporté" : "documents exportés"}`; })()}
+                {active && <p className="case-meta">{(() => { const count = exportedFiles(active.documents); return `${count} ${count === 1 ? "document exporté" : "documents exportés"}`; })()}
                   <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
               </div>
               {active && <div className="result-actions">
