@@ -169,10 +169,11 @@ impl OcrReviewedPage {
 #[cfg(feature = "ocr-preview")]
 pub const MAX_OCR_REVIEW_TEXT: usize = 128 * 1024;
 
-const OCR_OMITTED_PAGE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
-const OCR_MANUSCRIPT: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
-const OCR_UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
-const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE];
+use anonym_core::txt::PAGE_NOTES as OCR_MARKERS;
+#[cfg(feature = "ocr-preview")]
+use anonym_core::txt::PAGE_OMITTED_NOTE as OCR_OMITTED_PAGE;
+#[cfg(all(test, feature = "nominal-dictionary", feature = "ocr-preview"))]
+use anonym_core::txt::{MANUSCRIPT_NOTE as OCR_MANUSCRIPT, UNREADABLE_NOTE as OCR_UNREADABLE};
 
 /// How a draft was inspected, hence how it may be reviewed and exported.
 #[derive(Clone, Copy, Eq, PartialEq)]

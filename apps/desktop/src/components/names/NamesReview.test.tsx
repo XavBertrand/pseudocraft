@@ -428,3 +428,16 @@ it("marks the clicked card at once, while the native side computes", async () =>
   await act(async () => finish({ review: native(actions), decisions: [{ action: "automatic" }], droppedDecisions: 0 }));
   expect(document.querySelector("[data-working]")).toBeNull();
 });
+
+it("says what the reading of a PDF leaves out before it is saved", () => {
+  const notes = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]\n[PASSAGE ILLISIBLE NON TRANSCRIT]";
+  show({ draft: { ...native(), format: "pdf", ocrReviewed: true, wrappedTablePages: [2],
+    text: `${text}\n${notes}` } });
+  const notice = screen.getByRole("note").textContent;
+  expect(notice).toContain("La copie sera un fichier Markdown");
+  expect(notice).toContain("2 zones ou pages n’ont pas été lues");
+  expect(notice).toContain("tableau. Pages : 2");
+  cleanup();
+  show();
+  expect(screen.queryByRole("note")).toBeNull();
+});

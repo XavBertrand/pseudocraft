@@ -76,6 +76,10 @@ const fr = {
   abandonTitle: "Abandonner la vérification ?",
   abandonNote: "Vos corrections et décisions en cours ne seront pas enregistrées.",
   notPrepared: "La copie exacte n’a pas pu être préparée.", retry: "Réessayer",
+  pdfCopy: "La copie sera un fichier Markdown, refait à partir du texte affiché. Les images et la mise en page du PDF ne sont pas reprises.",
+  pdfGaps: (n: number) => n > 1 ? `${n} zones ou pages n’ont pas été lues : elles sont signalées dans le texte.`
+    : "Une zone ou une page n’a pas été lue : elle est signalée dans le texte.",
+  pdfWrapped: (pages: string) => `Vérifiez les mots regroupés dans les cellules de tableau. Pages : ${pages}.`,
   conflict: (word: string) => `Le remplacement de « ${word} » n’est pas fiable. Changez votre choix sur ce passage ou annulez.`,
   conflictHere: "Voir le passage", showPassage: "Voir dans le texte", saveRefused: "La copie n’a pas pu être enregistrée.",
   diagnostic: {
@@ -159,6 +163,10 @@ const en: typeof fr = {
   abandonTitle: "Abandon the review?",
   abandonNote: "Your current corrections and choices will not be saved.",
   notPrepared: "The exact copy could not be prepared.", retry: "Retry",
+  pdfCopy: "The copy will be a Markdown file, rebuilt from the text shown. The images and layout of the PDF are not kept.",
+  pdfGaps: n => n > 1 ? `${n} regions or pages were not read: they are marked in the text.`
+    : "One region or page was not read: it is marked in the text.",
+  pdfWrapped: pages => `Check words joined across lines in table cells. Pages: ${pages}.`,
   conflict: word => `The replacement of “${word}” is not reliable. Change your choice about this passage or undo.`,
   conflictHere: "Show the passage", showPassage: "Show in the text", saveRefused: "The copy could not be saved.",
   diagnostic: {

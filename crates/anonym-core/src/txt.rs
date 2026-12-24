@@ -1,4 +1,12 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+
+/// Notes the OCR review writes in place of what it could not read. They are
+/// kept as written in every copy and hold no information of the document.
+pub const PAGE_OMITTED_NOTE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
+pub const MANUSCRIPT_NOTE: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
+pub const UNREADABLE_NOTE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+pub const PAGE_NOTES: [&str; 3] = [PAGE_OMITTED_NOTE, MANUSCRIPT_NOTE, UNREADABLE_NOTE];
+
 #[cfg(feature = "nominal-dictionary")]
 mod staging;
 #[cfg(feature = "nominal-dictionary")]

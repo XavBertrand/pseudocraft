@@ -116,3 +116,92 @@ fn a_scan_is_reviewed_by_name_and_saved_as_markdown() {
         "{written}"
     );
 }
+
+/// The notes the review writes where it could not read are no text of the
+/// document: nothing in them is asked, offered, replaced or remembered, even
+/// when the case knows their words as names.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn the_words_of_the_page_notes_are_never_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    // The case learns surnames which the notes also write.
+    let first = temp.path().join("premier.txt");
+    fs::write(&first, "M. Paul Page et Mme Lise Passage signent.\n").unwrap();
+    let expected = store.case(&case).unwrap().active_revision;
+    let mut draft = store
+        .txt_inspection(&case, &expected)
+        .unwrap()
+        .inspect_loaded_names(
+            text_input(&first),
+            &mut Injected(&[("Paul Page", "person", "person")], None),
+        )
+        .unwrap();
+    prepared(&store, &mut draft);
+    store
+        .export_txt(
+            &case,
+            &expected,
+            draft,
+            &temp.path().join("premier.anon.txt"),
+        )
+        .unwrap();
+
+    let pages = vec![
+        OcrReviewedPage::Transcribed(format!(
+            "Mme Zyrelle Vorzan signe.\n{OCR_UNREADABLE}\n{OCR_MANUSCRIPT}"
+        )),
+        OcrReviewedPage::Omitted,
+    ];
+    let mut engine = Injected(&[("Zyrelle Vorzan", "person", "person")], None);
+    let draft = scanned(
+        &store,
+        &case,
+        &temp.path().join("scan.pdf"),
+        pages,
+        &mut engine,
+    );
+    let text = draft.text().to_owned();
+    let notes: Vec<_> = OCR_MARKERS
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(at, note)| at..at + note.len())
+        .collect();
+    assert_eq!(notes.len(), 3);
+    let review = store.names_review(&draft, &[]).unwrap();
+    let shown = review
+        .map
+        .names
+        .iter()
+        .flat_map(|name| &name.occurrences)
+        .chain(review.map.candidates.iter().flat_map(|c| &c.occurrences))
+        .chain(review.map.replaced.iter().flat_map(|v| &v.occurrences))
+        .chain(review.map.kept.iter().flat_map(|v| &v.occurrences))
+        .copied()
+        .chain(review.standard.entities.iter().map(|d| d.span()))
+        .chain(
+            review
+                .standard
+                .identifier_reviews()
+                .iter()
+                .map(|d| d.span()),
+        );
+    for span in shown {
+        assert!(
+            !notes
+                .iter()
+                .any(|n| span.start < n.end && n.start < span.end),
+            "{:?}",
+            &text[span.start..span.end]
+        );
+    }
+    let written = published_as_markdown_only(&mut store, draft, temp.path());
+    for note in OCR_MARKERS {
+        assert!(written.contains(note), "{written}");
+    }
+    let memory = store.open_case(&case).unwrap().revision.dictionary;
+    for word in ["TRANSCRITE", "ILLISIBLE", "MANUSCRITE", "TRANSCRIBED"] {
+        assert!(!memory.mappings().any(|m| m.original.contains(word)));
+    }
+}
