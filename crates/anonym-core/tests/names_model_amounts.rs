@@ -128,3 +128,128 @@ fn only_a_model_proposal_of_an_invalid_form_may_stay() {
         assert!(copy.map_or(true, |copy| !copy.contains(value)), "{label}");
     }
 }
+
+const SLIP: &str = "Matricule 00417 Siret 83917402600017 / 8411Z\nBase 1.824 12.047 151,67\nCotisation 3.412,18 0,755 25,76- 71,13-\nTranche 3.412,18 6,900 235,44- 291,74-\nPrime 02/26 2,00 118,344 236,69\nAbsence 02/26 2,00- 118,344 236,69-\nTotal 2 249,27 148,30\n";
+
+/// The copy of `text` under `answer` when the model proposes `rows`, and
+/// whether each question may stay in clear.
+fn proposals(
+    text: &str,
+    rows: &[(&str, usize, usize)],
+    answer: ReviewDecision,
+) -> Result<(Vec<(String, bool)>, String), TxtError> {
+    let mut session = TxtSession::with_seed([7; 32]);
+    let chars = |b: usize| text[..b].chars().count();
+    let json: Vec<_> = rows
+        .iter()
+        .map(|&(label, s, e)| {
+            serde_json::json!({"label": label, "score": 0.96, "utf8": [s, e],
+                "chars": [chars(s), chars(e)]})
+        })
+        .collect();
+    let archive = serde_json::to_vec(&serde_json::json!({
+        "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+        "source_sha256": format!("{:x}", Sha256::digest(text)),
+        "complete": true, "window_count": 1, "decoded_unique_rows": rows.len(),
+        "rows": json,
+    }))
+    .unwrap();
+    let input = text.as_bytes();
+    let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[])
+        .map_err(|_| TxtError::StaleReport)?;
+    let (standard, plan) = inspect_standard_review(&session, input, &report, &[])?;
+    let pending = serde_json::to_value(&plan.pending).unwrap();
+    let asked: Vec<_> = standard
+        .identifier_reviews()
+        .iter()
+        .zip(pending.as_array().unwrap())
+        .map(|(row, item)| {
+            let span = row.span();
+            let keep = item["canKeepInClear"].as_bool().unwrap();
+            (text[span.start..span.end].to_owned(), keep)
+        })
+        .collect();
+    let answers = vec![answer; asked.len()];
+    let ready = prepare_export(&session, input, &report, &[], &answers)?;
+    let copy = String::from_utf8(session.rewrite(input, ready)?.bytes).unwrap();
+    Ok((asked, copy))
+}
+
+/// Two proposals apart from each other fall in the same number: the number is
+/// shared between them, and no part of it stays in clear.
+#[test]
+fn two_proposals_in_one_number_do_not_overlap() {
+    let text = "Code 4021,18 lot fin\n";
+    let rows = [("phone_number", 0, 9), ("iban", 10, 16)];
+    for answer in [ReviewDecision::Automatic, ReviewDecision::Keep] {
+        let automatic = matches!(answer, ReviewDecision::Automatic);
+        let (_, copy) = proposals(text, &rows, answer).unwrap();
+        if automatic {
+            assert!(!copy.contains("4021") && !copy.contains(",18"), "{copy}");
+        }
+    }
+    // Both halves of a valid telephone stay hidden, whatever each was called.
+    let text = "Tel 06.12.34.56.78 noté\n";
+    for labels in [["phone_number", "phone_number"], ["phone_number", "iban"]] {
+        let rows = [(labels[0], 4, 9), (labels[1], 13, 18)];
+        let (asked, copy) = proposals(text, &rows, ReviewDecision::Keep).unwrap();
+        assert!(asked.iter().all(|(_, keep)| !keep), "{asked:?}");
+        assert!(!copy.contains("06.12") && !copy.contains("56.78"), "{copy}");
+    }
+}
+
+/// Whatever the model proposes over figures, the ranges never overlap.
+#[test]
+fn no_proposal_makes_the_ranges_overlap() {
+    let labels = [
+        "phone_number",
+        "iban",
+        "bank_account",
+        "card_number",
+        "person",
+        "location",
+    ];
+    let mut seed: u64 = 42;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let starts: Vec<usize> = SLIP.char_indices().map(|x| x.0).collect();
+    let trimmed = |a: usize, b: usize| {
+        let value = &SLIP[a..b.max(a)];
+        let start = a + value.len() - value.trim_start().len();
+        (start, start + value.trim().len())
+    };
+    let mut overlaps = Vec::new();
+    for _ in 0..600 {
+        let i = random(starts.len() - 40);
+        let (a, b) = trimmed(starts[i], starts[i + 3 + random(14)]);
+        let j = i + 8 + random(12);
+        let (c, d) = trimmed(
+            starts[j],
+            starts[(j + 3 + random(14)).min(starts.len() - 1)],
+        );
+        if b <= a || d <= c || c < b {
+            continue;
+        }
+        let rows = [(labels[random(4)], a, b), (labels[random(6)], c, d)];
+        let rows = &rows[..1 + usize::from(random(3) > 0)];
+        for answer in [ReviewDecision::Automatic, ReviewDecision::Keep] {
+            if matches!(proposals(SLIP, rows, answer), Err(TxtError::InvalidSpan)) {
+                overlaps.push(
+                    rows.iter()
+                        .map(|r| (r.0, &SLIP[r.1..r.2]))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
+    assert!(
+        overlaps.is_empty(),
+        "{}: {:?}",
+        overlaps.len(),
+        &overlaps[..1]
+    );
+}

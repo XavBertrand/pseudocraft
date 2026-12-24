@@ -124,6 +124,69 @@ fn well_formed(category: Category, surface: &str) -> bool {
     }
 }
 
+struct Row {
+    detection: Detection,
+    /// Whether it goes back to the identifier questions.
+    asked: bool,
+    /// What a model proposal covers once its numbers are whole, with each
+    /// category which proposed some of it and the numbers it was proposed on.
+    proposal: Option<(ByteSpan, Vec<(Category, ByteSpan)>)>,
+}
+
+fn overlap(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Proposals apart from each other which meet in one number once it is whole
+/// are one row, under a category which reads its own part as valid if any
+/// does. `rows` are ordered and do not overlap.
+fn merge(text: &str, rows: &mut Vec<Row>) {
+    rows.dedup_by(|later, first| {
+        let (Some((union, parts)), Some((covered, others))) =
+            (&mut first.proposal, &later.proposal)
+        else {
+            return false;
+        };
+        if !overlap(*union, *covered) {
+            return false;
+        }
+        union.end = union.end.max(covered.end);
+        let valid =
+            |&(category, at): &(Category, ByteSpan)| well_formed(category, &text[at.start..at.end]);
+        if !parts.iter().any(valid) && others.iter().any(valid) {
+            first.detection.category = later.detection.category;
+        }
+        parts.extend(others);
+        first.asked &= later.asked;
+        first.detection.span.end = later.detection.span.end;
+        true
+    });
+}
+
+/// Each proposal widened to its whole numbers, never over another row.
+fn widen(text: &str, rows: &mut [Row]) {
+    let mut end = 0;
+    for at in 0..rows.len() {
+        let own = rows[at].detection.span;
+        if let Some((whole, _)) = rows[at].proposal {
+            let next = rows
+                .get(at + 1)
+                .map_or(text.len(), |r| r.detection.span.start);
+            let mut span = ByteSpan {
+                start: whole.start.max(end.min(own.start)),
+                end: whole.end.min(next.max(own.end)),
+            };
+            // A cut may fall in the spaces between thousands.
+            let added = &text[span.start..own.start];
+            span.start += added.len() - added.trim_start().len();
+            let added = &text[own.end..span.end];
+            span.end -= added.len() - added.trim_end().len();
+            rows[at].detection.span = span;
+        }
+        end = rows[at].detection.span.end;
+    }
+}
+
 /// `report` as this route reads it, and the model's proposals of an invalid
 /// form, which the user may leave in clear.
 pub(super) fn read(
@@ -131,31 +194,52 @@ pub(super) fn read(
     report: &DetectionReport,
     independent: &[ByteSpan],
 ) -> (DetectionReport, Vec<ByteSpan>) {
-    let mut read = report.clone();
-    let mut ill_formed = Vec::new();
-    for list in [&mut read.entities, &mut read.identifier_reviews] {
-        list.retain_mut(|row: &mut Detection| {
-            if row.source != DetectionSource::Nemo
-                || !numbered(row.category)
-                || independent
-                    .iter()
-                    .any(|s| s.start < row.span.end && row.span.start < s.end)
-            {
-                return true;
+    let mut rows = Vec::new();
+    for (list, asked) in [
+        (&report.entities, false),
+        (&report.identifier_reviews, true),
+    ] {
+        for row in list {
+            let proposed = row.source == DetectionSource::Nemo
+                && numbered(row.category)
+                && !independent.iter().any(|&s| overlap(s, row.span));
+            let whole = proposed.then(|| whole_numbers(text, row.span));
+            if whole.is_some_and(|w| amounts_only(&text[w.start..w.end])) {
+                continue;
             }
-            let whole = whole_numbers(text, row.span);
-            let surface = &text[whole.start..whole.end];
-            if amounts_only(surface) {
-                return false;
-            }
-            row.span = whole;
-            if !well_formed(row.category, surface) {
-                ill_formed.push(whole);
-            }
-            true
-        });
-        list.sort_by_key(Detection::span);
-        list.dedup_by_key(|row| row.span);
+            rows.push(Row {
+                detection: row.clone(),
+                asked,
+                proposal: whole.map(|w| (w, vec![(row.category, w)])),
+            });
+        }
     }
+    rows.sort_by_key(|row| (row.detection.span, row.asked));
+    merge(text, &mut rows);
+    widen(text, &mut rows);
+    let mut read = report.clone();
+    read.entities.clear();
+    read.identifier_reviews.clear();
+    let mut ill_formed = Vec::new();
+    for row in rows {
+        let span = row.detection.span;
+        // Nothing is left in clear which any proposal reads as valid.
+        if let Some((_, parts)) = row.proposal
+            && !parts.iter().any(|&(category, at)| {
+                [at, span]
+                    .iter()
+                    .any(|s| well_formed(category, &text[s.start..s.end]))
+            })
+        {
+            ill_formed.push(span);
+        }
+        if row.asked {
+            read.identifier_reviews.push(row.detection);
+        } else {
+            read.entities.push(row.detection);
+        }
+    }
+    read.entities.dedup_by_key(|row| row.span);
+    read.identifier_reviews.dedup_by_key(|row| row.span);
     (read, ill_formed)
 }
