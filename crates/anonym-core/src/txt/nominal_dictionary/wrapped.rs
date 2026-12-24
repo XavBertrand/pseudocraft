@@ -1,7 +1,8 @@
 //! Values a line break cuts: organizations, addresses, phones, account and
 //! case numbers, identifiers. The rules read the text once more with its
-//! single breaks undone, and what they only find then is hidden line by
-//! line, by neutral masks. A blank line is never crossed.
+//! single breaks undone. An identifier they only find then, cut and covered by
+//! nothing else, is replaced as one value of its kind; anything else is hidden
+//! line by line, by neutral masks. A blank line is never crossed.
 
 use super::{
     super::{ByteSpan, Category, Detection, DetectionReport},
@@ -9,6 +10,7 @@ use super::{
     occurrences::Occurrence,
     standard_policy,
 };
+use crate::txt::pseudonyms::generator_accepts;
 use crate::txt::{case_memory::CaseMemory, rules, surface::name_hyphen};
 
 /// How two lines are put back together.
@@ -156,9 +158,26 @@ fn identifiers(text: &str) -> Vec<Detection> {
         .collect()
 }
 
-/// The pieces, one per line, of every value only found once the breaks are
-/// undone: cut by one, or announced on the line above. `decided` and `policy` hold what was made of the
-/// source.
+/// Whether a cut value of this kind can be replaced as one. Names, places,
+/// organizations, addresses, dates and case numbers have their own rules.
+fn replaceable(category: Category, written: &str) -> bool {
+    use Category::*;
+    !matches!(
+        category,
+        Person | Organization | Location | Address | Date | CaseId | SensitiveData
+    ) && generator_accepts(category, written)
+}
+
+#[derive(Default)]
+pub(super) struct Hidden {
+    /// Whole identifiers across their break, each to replace as its kind.
+    pub whole: Vec<Detection>,
+    /// What else was cut, one piece per line, to mask.
+    pub pieces: Vec<ByteSpan>,
+}
+
+/// Every value only found once the breaks are undone: cut by one, or announced
+/// on the line above. `decided` and `policy` hold what was made of the source.
 pub(super) fn hidden(
     memory: &CaseMemory,
     source: &str,
@@ -166,7 +185,7 @@ pub(super) fn hidden(
     policy: &standard_policy::Policy,
     names: &[Occurrence],
     choices: &Choices,
-) -> Vec<ByteSpan> {
+) -> Hidden {
     // Without a line to join as words, the text is its own view.
     let view = View::new(source, Join::Words).unwrap_or_else(|| View::whole(source));
     let rows = identifiers(&view.text);
@@ -190,6 +209,10 @@ pub(super) fn hidden(
         .collect();
     blocked.sort_unstable();
     let read = standard_policy::read_across(memory, &view.text, &blocked, &name_spans, choices);
+    let mut identified: Vec<Detection> = rows
+        .iter()
+        .filter_map(|d| Some(at(d, view.source(d.span)?)))
+        .collect();
     let mut spans: Vec<ByteSpan> = found
         .into_iter()
         .chain(read)
@@ -203,9 +226,14 @@ pub(super) fn hidden(
         let Some(glued) = View::new(source, join) else {
             continue;
         };
+        let rows = identifiers(&glued.text);
+        identified.extend(
+            rows.iter()
+                .filter(|d| glued.text[d.span.start..d.span.end].contains(numbered))
+                .filter_map(|d| Some(at(d, glued.source(d.span)?))),
+        );
         spans.extend(
-            identifiers(&glued.text)
-                .iter()
+            rows.iter()
                 .filter(|d| {
                     !matches!(
                         d.category,
@@ -227,6 +255,23 @@ pub(super) fn hidden(
         .chain(policy.kept.iter().map(|k| k.0))
         .collect();
     covered.sort_unstable();
+    // The longest reading first: a part of it is then already covered.
+    identified.sort_by_key(|d| (std::cmp::Reverse(d.span.end - d.span.start), d.span.start));
+    let mut whole: Vec<Detection> = Vec::new();
+    for row in identified {
+        let free = !covered
+            .iter()
+            .any(|c| c.start < row.span.end && row.span.start < c.end);
+        if let Some(written) = source.get(row.span.start..row.span.end)
+            && written.contains('\n')
+            && free
+            && replaceable(row.category, written)
+        {
+            covered.push(row.span);
+            whole.push(row);
+        }
+    }
+    covered.sort_unstable();
     let mut pieces = Vec::new();
     for span in spans {
         let Some(written) = source.get(span.start..span.end) else {
@@ -247,5 +292,12 @@ pub(super) fn hidden(
         }
     }
     pieces.sort_unstable();
-    pieces
+    Hidden { whole, pieces }
+}
+
+fn at(row: &Detection, span: ByteSpan) -> Detection {
+    Detection {
+        span,
+        ..row.clone()
+    }
 }

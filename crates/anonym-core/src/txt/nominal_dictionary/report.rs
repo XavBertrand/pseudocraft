@@ -631,7 +631,10 @@ pub(super) fn compute(
         &occurrences,
         &applied.values,
     );
-    hide_cut_names(&mut standard, &mut policy, &wrapped);
+    hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
+    let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
+    standard.entities.extend(wrapped.whole);
+    standard.entities.sort_by_key(Detection::span);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -692,7 +695,14 @@ pub(super) fn compute(
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
         .chain(policy.towns_asked.iter().copied())
-        .chain(cut.masked.iter().chain(&rest).chain(&wrapped).copied())
+        .chain(
+            cut.masked
+                .iter()
+                .chain(&rest)
+                .chain(&wrapped.pieces)
+                .copied(),
+        )
+        .chain(replaced_whole)
         .collect();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)

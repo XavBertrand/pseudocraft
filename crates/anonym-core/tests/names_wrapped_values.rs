@@ -165,3 +165,28 @@ fn the_word_above_an_address_stays() {
     );
     assert!(output.starts_with("Voir l’adresse\n"), "{output}");
 }
+
+/// A cut value which is one identifier gets a fictitious value of its kind,
+/// not a neutral mask, and both restore exactly.
+#[test]
+fn a_cut_identifier_gets_a_replacement_of_its_kind() {
+    for (text, kind) in [
+        (
+            "Écrire à quorvelin.zar@⏎exemple.invalid ce jour.\n",
+            "@courrier.invalid",
+        ),
+        ("SIRET 000 021 048⏎00004 à jour.\n", "SIRET "),
+        ("NIR 2 90 01 75⏎000 154 20 communiqué.\n", "FICTIF-"),
+        (
+            "IBAN FR76 3000 6000 01⏎12 3456 7890 189 ce jour.\n",
+            "IBAN FR00",
+        ),
+    ] {
+        for end in ["\n", "\r\n"] {
+            let written = text.replace('⏎', end);
+            let output = export(&written);
+            assert!(!output.contains("DONNEE-PROTEGEE"), "{output:?}");
+            assert!(output.contains(kind), "{output:?}");
+        }
+    }
+}
