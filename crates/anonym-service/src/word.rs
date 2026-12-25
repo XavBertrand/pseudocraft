@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Something the reader left out which the user may have seen in the document.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct WordWarning {
     pub kind: &'static str,
     pub occurrences: u32,

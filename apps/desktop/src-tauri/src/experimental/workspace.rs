@@ -143,6 +143,8 @@ pub struct Review {
     grouped_review: Vec<GroupedReview>,
     filename: String,
     format: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    word_warnings: Vec<anonym_service::WordWarning>,
     ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
@@ -2042,7 +2044,14 @@ fn review_view_with_report(
             grouped_review(draft, plan)?
         },
         filename,
-        format: if page_starts.is_some() { "pdf" } else { "txt" },
+        format: if draft.is_word() {
+            "docx"
+        } else if page_starts.is_some() {
+            "pdf"
+        } else {
+            "txt"
+        },
+        word_warnings: draft.word_warnings().to_vec(),
         ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,

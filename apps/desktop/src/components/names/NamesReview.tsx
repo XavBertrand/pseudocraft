@@ -267,6 +267,13 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           {checks > 0 && <strong>{texts.pdfCheck(checks)}</strong>}
           {!!draft.wrappedTablePages?.length && <span>{texts.pdfWrapped(draft.wrappedTablePages.join(", "))}</span>}
         </div>}
+        {draft.format === "docx" && <div className="names-banner" role="note">
+          <span>{texts.wordCopy}</span>
+          {!!draft.wordWarnings?.length && <strong>{texts.wordLeftOut(draft.wordWarnings
+            .map(({ kind, occurrences }) =>
+              (texts.wordKinds[kind] ?? texts.wordKinds.unrecognized_content)(occurrences))
+            .join(", "))}</strong>}
+        </div>}
         {copy && !exact && <p className="names-banner ask" role="status">
           <strong>{texts.provisional(questions)}</strong> {texts.provisionalNote}</p>}
         {errorText && <p className="names-banner danger" role="alert">{errorText}</p>}

@@ -316,7 +316,9 @@ export interface ReviewDraft {
   augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
-  format?: "txt" | "pdf";
+  format?: "txt" | "pdf" | "docx";
+  /** What the Word reader left out: kinds and counts, never text. */
+  wordWarnings?: { kind: string; occurrences: number }[];
   ocrReviewed?: boolean;
   pageStarts?: number[];
   wrappedTablePages?: number[];
