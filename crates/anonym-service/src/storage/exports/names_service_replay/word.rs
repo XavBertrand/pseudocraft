@@ -418,3 +418,66 @@ fn an_answer_to_a_pdf_copy_is_restored_as_before() {
         dictionary.restore_pasted(&written).plain_text
     );
 }
+
+/// Two parts of a street name in two paragraphs, or in two cells.
+fn split_address(folder: &Path, table: bool) -> std::path::PathBuf {
+    let parts = ["Il habite 14 rue", "des Aulnes à Zorvany"];
+    let body = if table {
+        let cells: String = parts
+            .iter()
+            .map(|p| format!("<w:tc>{}</w:tc>", paragraph(p)))
+            .collect();
+        format!("<w:tbl><w:tr>{cells}</w:tr></w:tbl>")
+    } else {
+        parts.iter().map(|p| paragraph(p)).collect()
+    };
+    let path = folder.join("piece.docx");
+    fs::write(&path, docx(&body)).unwrap();
+    path
+}
+
+/// A proposal running from one passage into the next is cut there: each part
+/// is asked about or hidden, and the copy can still be saved and corrected.
+#[test]
+fn a_proposal_across_two_passages_is_cut_at_their_edge() {
+    for table in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let path = split_address(temp.path(), table);
+        let expected = store.case(&case).unwrap().active_revision;
+        let mut engine = Injected(&[("14 rue\n\ndes Aulnes", "address", "")], None);
+        let draft = store
+            .txt_inspection(&case, &expected)
+            .unwrap()
+            .inspect_loaded_names(input(&path), &mut engine)
+            .unwrap();
+        let edge = draft.text().find("\n\n").unwrap();
+        let review = store.names_review(&draft, &[]).unwrap();
+        let asked: Vec<&str> = review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|d| &draft.text()[d.span().start..d.span().end])
+            .collect();
+        assert!(
+            asked.contains(&"14 rue") && asked.contains(&"des Aulnes"),
+            "{asked:?}"
+        );
+        for d in review.standard.identifier_reviews() {
+            assert!(d.span().end <= edge || d.span().start >= edge + 2);
+        }
+        let target = temp.path().join("piece.anon.md");
+        let id = pdf::keep(&mut store, draft, &[], &target);
+        let written = fs::read_to_string(&target).unwrap();
+        assert!(
+            !written.contains("14 rue") && !written.contains("Aulnes"),
+            "{written}"
+        );
+        let active = store.case(&case).unwrap().active_revision;
+        let (again, _, _) = store.reopen_review(&case, &active, &id).unwrap();
+        pdf::keep(&mut store, again, &[], &target);
+        let restored = store.restore_pasted(&case, &written).unwrap().plain_text;
+        assert!(restored.contains("14 rue\n\ndes Aulnes"), "{restored}");
+    }
+}

@@ -492,6 +492,11 @@ impl TxtInspection {
             model,
             route,
         )?;
+        if let Some(layout) = &layout {
+            draft
+                .report
+                .split_at_passages(&draft.input, &layout.passages)?;
+        }
         draft.word = layout;
         Ok(draft)
     }

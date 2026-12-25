@@ -58,6 +58,7 @@ pub mod nemo_organization_group_research;
 mod nominal_context;
 pub use nemo_adapter::{NemoDisposition, NemoObservationMeaning, NemoProductObservation};
 pub mod observations;
+mod passages;
 mod protected;
 mod pseudonyms;
 mod review;
