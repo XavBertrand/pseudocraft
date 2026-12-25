@@ -115,6 +115,12 @@ impl Ledger {
     }
 
     fn append(&mut self, to: &mut String, text: &str) -> Result<(), DocxError> {
+        // A leading byte order mark would shift every position counted from the start.
+        let text = if to.is_empty() {
+            text.trim_start_matches('\u{feff}')
+        } else {
+            text
+        };
         self.text_bytes = self.text_bytes.saturating_add(text.len());
         if self.text_bytes > MAX_TEXT_BYTES {
             return Err(DocxError::TooLarge);

@@ -1200,3 +1200,13 @@ fn random_replacements_survive_escaping() {
     }
     assert!(exact > 10_000);
 }
+
+#[test]
+fn leading_byte_order_marks_are_removed() {
+    let body = format!("{}{}", p("\u{feff}\u{feff}Titre"), p("a\u{feff}b"));
+    let document = docx(body).read().unwrap();
+    assert_eq!(
+        anonym_docx::render(&document, &[]).unwrap().text,
+        "Titre\n\na\u{feff}b"
+    );
+}
