@@ -323,3 +323,29 @@ fn a_staff_number_is_asked_everywhere_it_is_written() {
         assert_eq!(ruled(text, ReviewDecision::Automatic).0, [], "{text:?}");
     }
 }
+
+/// Cells an OCR glues: a label met against its value, and a value against the
+/// next label.
+#[test]
+fn a_staff_number_is_read_from_glued_cells() {
+    for text in [
+        "MATRICULE12345CORPORATE ID 12345\n",
+        "Matricule12345Corporate ID12345\n",
+        "CORPORATE ID12345MATRICULE 12345\n",
+        "N° salarié12345Personal Number12345\n",
+    ] {
+        let (asked, copy) = ruled(text, ReviewDecision::Automatic);
+        assert_eq!(asked.len(), 2, "{text:?} {asked:?}");
+        assert!(
+            asked
+                .iter()
+                .all(|(value, keep)| *keep && value.contains("12345")),
+            "{asked:?}"
+        );
+        assert!(!copy.contains("12345"), "{text:?} {copy}");
+        assert_eq!(ruled(text, ReviewDecision::Keep).1, text);
+    }
+    for text in ["ABMATRICULE12345\n", "ÉMATRICULE 12345\n"] {
+        assert_eq!(ruled(text, ReviewDecision::Automatic).0, [], "{text:?}");
+    }
+}

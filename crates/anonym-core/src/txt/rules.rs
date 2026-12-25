@@ -868,41 +868,84 @@ fn register_numbers(text: &str) -> impl Iterator<Item = ByteSpan> + '_ {
         })
 }
 
-/// A staff number after its label, wherever that value is written.
-fn staff_numbers(text: &str) -> Vec<ByteSpan> {
+/// A staff number after its label, wherever that value is written. An OCR
+/// glues cells: a label may follow a number, and a value the next label. A
+/// replacement is read back only between word boundaries, so a value glued to a
+/// word goes with its whole block, under a neutral mask.
+fn staff_numbers(text: &str) -> Vec<(ByteSpan, Category)> {
+    const LABEL: &str = concat!(
+        r"(?:matricule|personal[\p{Zs}]{0,3}number|corporate[\p{Zs}]{0,3}id",
+        r"|n[°ºo]\.?[\p{Zs}]{0,3}salari[eé])",
+    );
     static STAFF: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?i)\b(?:matricule|personal[\p{Zs}]+number|corporate[\p{Zs}]+id",
-            r"|n[°ºo]\.?[\p{Zs}]{0,3}salari[eé])[\p{Zs}]{0,4}[:=#.]?[\p{Zs}]{0,4}",
-            r"(?<v>[A-Z0-9](?:[A-Z0-9._/-]{0,22}[A-Z0-9])?)",
+        Regex::new(&format!(
+            concat!(
+                r"(?i)(?:^|[^\p{{L}}]){}[\p{{Zs}}]{{0,4}}[:=#.]?[\p{{Zs}}]{{0,4}}",
+                r"(?P<v>[A-Z0-9](?:[A-Z0-9._/-]{{0,22}}[A-Z0-9])?)",
+            ),
+            LABEL
         ))
         .expect("static staff number")
     });
-    let values: std::collections::BTreeSet<&str> = STAFF
-        .captures_iter(text)
-        .filter_map(|found| found.name("v"))
-        .filter(|value| {
-            let rest = &text[value.end()..];
-            value.as_str().bytes().filter(u8::is_ascii_digit).count() >= 4
-                // Not the whole part of an amount.
-                && !(rest.starts_with(',') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))
-        })
-        .map(|value| value.as_str())
-        .collect();
-    values
-        .into_iter()
-        .flat_map(|value| {
+    static GLUED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!("(?i){LABEL}")).expect("static staff label"));
+    let mut labelled = Vec::new();
+    let mut at = 0;
+    while let Some(found) = STAFF.captures_at(text, at) {
+        let value = found.name("v").expect("value");
+        // The next label is no part of the value, and may carry one itself.
+        let end = GLUED
+            .find_at(text, value.start())
+            .map_or(value.end(), |next| next.start().min(value.end()));
+        let written = &text[value.start()..end];
+        let rest = &text[end..];
+        if written.bytes().filter(u8::is_ascii_digit).count() >= 4
+            // Not the whole part of an amount.
+            && !(rest.starts_with(',') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))
+        {
+            labelled.push(ByteSpan {
+                start: value.start(),
+                end,
+            });
+        }
+        // The next label may follow the value with nothing between them.
+        at = (end - 1).max(value.start() + 1);
+    }
+    let mut places = labelled.clone();
+    for span in &labelled {
+        let value = &text[span.start..span.end];
+        places.extend(
             text.match_indices(value)
                 .map(|(start, value)| ByteSpan {
                     start,
                     end: start + value.len(),
                 })
-                .filter(|span| {
+                .filter(|other| {
                     let joined = |c: char| c.is_alphanumeric();
-                    !text[..span.start].ends_with(joined) && !text[span.end..].starts_with(joined)
-                })
+                    !text[..other.start].ends_with(joined) && !text[other.end..].starts_with(joined)
+                }),
+        );
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut places: Vec<(ByteSpan, Category)> = places
+        .into_iter()
+        .map(|span| {
+            let before = text[..span.start].trim_end_matches(word).len();
+            let after = text.len() - text[span.end..].trim_start_matches(word).len();
+            if before == span.start && after == span.end {
+                (span, Category::EmployeeId)
+            } else {
+                let block = ByteSpan {
+                    start: before,
+                    end: after,
+                };
+                (block, Category::SensitiveData)
+            }
         })
-        .collect()
+        .collect();
+    places.sort_unstable();
+    places.dedup_by(|later, first| later.0.start < first.0.end);
+    places
 }
 
 /// What has the shape of an identifier without the proof of one, where nothing
@@ -917,11 +960,7 @@ pub(super) fn doubtful_identifiers(text: &str, found: &[Detection]) -> Vec<Detec
         .into_iter()
         .map(|span| (span, Category::Nir))
         .chain(register)
-        .chain(
-            staff_numbers(text)
-                .into_iter()
-                .map(|span| (span, Category::EmployeeId)),
-        )
+        .chain(staff_numbers(text))
     {
         let meets = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
         if !found.iter().any(meets) && !asked.iter().any(meets) {
