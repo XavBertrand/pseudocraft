@@ -259,10 +259,18 @@ fn numbers(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The numbers of `text` and where they are written.
+/// The numbers of `text` and where they are written, each with its minus:
+/// an amount taken back is written with one, before or after.
 fn numbers_at(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let (offsets, chars): (Vec<usize>, Vec<char>) = text.char_indices().unzip();
     let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let minus = |i: usize| {
+        chars
+            .get(i)
+            .is_some_and(|c| matches!(c, '-' | '\u{2013}' | '\u{2212}'))
+    };
+    let joined = |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
+    let offset = |i: usize| offsets.get(i).copied().unwrap_or(text.len());
     let mut found = Vec::new();
     let mut at = 0;
     while at < chars.len() {
@@ -270,7 +278,7 @@ fn numbers_at(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
             at += 1;
             continue;
         }
-        let from = offsets[at];
+        let mut first = at;
         let mut number = String::new();
         let mut decimal = false;
         while at < chars.len() {
@@ -290,8 +298,28 @@ fn numbers_at(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
             }
             at += 1;
         }
-        let to = offsets.get(at).copied().unwrap_or(text.len());
-        found.push((from..to, number));
+        let mut end = at;
+        // A dash between two numbers or words is no sign.
+        let before = first > 0 && minus(first - 1) && !(first > 1 && joined(first - 2));
+        if before {
+            first -= 1;
+        }
+        let after = if minus(at) && !joined(at + 1) {
+            Some(at + 1)
+        } else {
+            // Spaced, it is a sign only where the line ends.
+            (chars.get(at).is_some_and(|c| c.is_whitespace())
+                && minus(at + 1)
+                && at + 2 == chars.len())
+            .then_some(at + 2)
+        };
+        if let Some(after) = after {
+            end = after;
+        }
+        if before || after.is_some() {
+            number.insert(0, '-');
+        }
+        found.push((offset(first)..offset(end), number));
     }
     found
 }
@@ -413,6 +441,41 @@ mod tests {
             assert_eq!(page.lines[0].text, format!("{read} {CHECK_NUMBER_NOTE}"));
             assert_eq!(page.text, page.lines[0].text);
             assert!(page.notices.contains(&Notice::ConflictingSources));
+        }
+    }
+
+    #[test]
+    fn a_minus_the_read_line_lost_is_read_again_then_flagged() {
+        let at = [0.2, 0.2, 0.5, 0.25];
+        for (read, native) in [
+            ("Absence 14,35", "Absence 14,35-"),
+            ("Absence 14,35", "Absence 14,35 \u{2013}"),
+            ("Retenue 14,35", "Retenue \u{2212}14,35"),
+            ("Retenue 14,35-", "Retenue 14,35"),
+        ] {
+            let page = || structure::analyze(vec![line(read, at)], PageKind::Unknown);
+            let mut lost = page();
+            assert_eq!(
+                flag_numbers(&mut lost, &[line(native, at)], |_| None),
+                1,
+                "{native}"
+            );
+            assert_eq!(lost.lines[0].text, format!("{read} {CHECK_NUMBER_NOTE}"));
+            let mut found = page();
+            let again = |_| Some(native.to_owned());
+            assert_eq!(flag_numbers(&mut found, &[line(native, at)], again), 0);
+            assert_eq!(found.lines[0].text, native);
+        }
+        // Dashes which are no sign of an amount.
+        for text in [
+            "Période 01/12-31/12",
+            "Du 1 - 31 mars",
+            "Tranche 2 - plafonnée",
+            "Réf 2026-12",
+        ] {
+            let read = text.replace('-', "\u{2013}");
+            let mut page = structure::analyze(vec![line(&read, at)], PageKind::Unknown);
+            assert_eq!(flag_numbers(&mut page, &[line(text, at)], unread), 0);
         }
     }
 
