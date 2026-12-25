@@ -67,8 +67,8 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, onPr
       listed.sort((a, b) => Number(b.span.start < end && start < b.span.end) - Number(a.span.start < end && start < a.span.end));
       if (listed.length) setFound({ wanted: text.slice(from, to), spans: listed });
       else setProblem(labels.refused);
-    } catch {
-      if (request === asked.current) setProblem(labels.refused);
+    } catch (error) {
+      if (request === asked.current) setProblem(error === "selection_across_passages" ? labels.across : labels.refused);
     } finally {
       if (request === asked.current) setLooking(false);
     }
