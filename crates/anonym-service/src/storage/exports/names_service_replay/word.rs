@@ -256,3 +256,62 @@ fn a_changed_source_or_another_reading_stops_the_copy() {
     );
     assert!(!target.exists());
 }
+
+#[test]
+fn a_saved_copy_of_a_word_document_is_corrected_after_a_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("cases.db");
+    let mut store = open(&database);
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = source(temp.path());
+    let draft = native(&store, &case, &path);
+    let projection = draft.text().to_owned();
+    let warnings = draft.word_warnings().to_vec();
+    let target = temp.path().join("piece.anon.md");
+    let first = pdf::keep(&mut store, draft, &[], &target);
+    let first_copy = fs::read_to_string(&target).unwrap();
+
+    drop(store);
+    let mut store = open(&database);
+    let active = store.case(&case).unwrap().active_revision;
+    assert!(store.has_review_snapshot(&first).unwrap());
+    let (again, _, edits) = store.reopen_review(&case, &active, &first).unwrap();
+    assert!(again.is_word() && again.is_names() && !again.is_pdf());
+    assert_eq!(edits.as_str(), "edits");
+    assert_eq!(again.text(), projection);
+    assert_eq!(again.word_warnings(), warnings);
+    assert_eq!(again.corrects(), Some(target.as_path()));
+    let at = projection.find("dossier").unwrap();
+    let hide = [NameAction::HidePassage {
+        start: at,
+        end: at + "dossier".len(),
+    }];
+    let second = pdf::keep(&mut store, again, &hide, &target);
+    let second_copy = fs::read_to_string(&target).unwrap();
+    assert!(first_copy.contains("dossier") && !second_copy.contains("dossier"));
+    assert_eq!(
+        store.replaced_exports(&case).unwrap().get(&first),
+        Some(&Some(second.clone()))
+    );
+
+    drop(store);
+    let store = open(&database);
+    for copy in [&first_copy, &second_copy] {
+        let restored = store.restore_pasted(&case, copy).unwrap().plain_text;
+        assert_eq!(restored, projection);
+    }
+
+    // Changed, then gone: the review opens nothing without its source.
+    let active = store.case(&case).unwrap().active_revision;
+    for change in [Some(docx(&paragraph("Autre."))), None] {
+        match change {
+            Some(bytes) => fs::write(&path, bytes).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        let (stale, _, _) = store.reopen_review(&case, &active, &second).unwrap();
+        assert_eq!(
+            store.names_review(&stale, &[]).err(),
+            Some(ExportError::SourceChanged)
+        );
+    }
+}
