@@ -527,6 +527,7 @@ impl Store {
         actions: &[NameAction],
     ) -> Result<NamesReview, ExportError> {
         let dictionary = self.names_dictionary(draft)?;
+        within_passages(draft, actions)?;
         let analysis = draft.analysis()?;
         let base = analysis.base(&draft.input)?;
         let decisions = decisions(base, actions)?;
@@ -563,6 +564,11 @@ impl Store {
         end: usize,
     ) -> Result<Vec<ByteSpan>, ExportError> {
         self.names_dictionary(draft)?;
+        within_passages(draft, actions)?;
+        let selected = ByteSpan { start, end };
+        if draft.across_passages([selected]).is_some() {
+            return Err(ExportError::AcrossPassages);
+        }
         let analysis = draft.analysis()?;
         let base = analysis.base(&draft.input)?;
         let mut chosen = decisions(base, actions)?;
@@ -576,6 +582,10 @@ impl Store {
         chosen.extend(decisions(base, &[NameAction::HidePassage { start, end }])?);
         let mut after = masked(&chosen)?;
         after.retain(|span| !before.contains(span));
+        // Another writing of the same words may run over a paragraph end.
+        if draft.across_passages(after.iter().copied()).is_some() {
+            return Err(ExportError::AcrossPassages);
+        }
         Ok(after)
     }
 
@@ -587,6 +597,7 @@ impl Store {
     ) -> Result<DetectionReport, ExportError> {
         // Made again from the sealed report: what the open review keeps is
         // never exported.
+        within_passages(draft, actions)?;
         let analysis = analyze_names(&draft.input, &draft.report)?;
         let decisions = decisions(analysis.base(&draft.input)?, actions)?;
         if standard
@@ -599,6 +610,25 @@ impl Store {
         Ok(analysis
             .under(&draft.input, &draft.report, &decisions)?
             .export(&dictionary, standard)?)
+    }
+}
+
+/// Every range the user selected, in a Word document, is inside one passage.
+fn within_passages(draft: &TxtDraft, actions: &[NameAction]) -> Result<(), ExportError> {
+    use NameAction as A;
+    let selected = actions.iter().filter_map(|action| match *action {
+        A::AddName { start, end }
+        | A::KeepValue { start, end }
+        | A::ReplaceKept { start, end }
+        | A::DeclarePlace { start, end }
+        | A::DeclareOrganization { start, end }
+        | A::HidePassage { start, end }
+        | A::Recategorize { start, end, .. } => Some(ByteSpan { start, end }),
+        A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
+    });
+    match draft.across_passages(selected) {
+        Some(_) => Err(ExportError::AcrossPassages),
+        None => Ok(()),
     }
 }
 

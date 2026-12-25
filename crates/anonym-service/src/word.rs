@@ -25,7 +25,6 @@ pub struct WordWarning {
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
     /// The paragraphs and labels of the text. No replacement may cross two.
-    #[allow(dead_code)]
     pub passages: Vec<Range<usize>>,
     pub warnings: Vec<WordWarning>,
 }

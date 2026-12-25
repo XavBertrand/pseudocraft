@@ -48,6 +48,7 @@ enum Error {
     WordTooLarge,
     WordUnsupported,
     WordNeedsNames,
+    SelectionAcrossPassages,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -251,6 +252,7 @@ impl From<ExportError> for Error {
                 }
             },
             ExportError::WordNeedsNames => Self::WordNeedsNames,
+            ExportError::AcrossPassages => Self::SelectionAcrossPassages,
             ExportError::DestinationOccupied => Self::DestinationOccupied,
             ExportError::NoSubstitutions => Self::NoSubstitutions,
             ExportError::OperationNotFound => Self::NotExported,

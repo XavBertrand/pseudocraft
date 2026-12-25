@@ -13,6 +13,7 @@ use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod markdown;
+mod word_review;
 #[cfg(all(test, feature = "pdf-compat-research"))]
 pub(crate) fn markdown_shape_for_research(
     document: &crate::document_geometry::Document,
@@ -57,6 +58,8 @@ pub enum ExportError {
     Word(anonym_docx::DocxError),
     /// A Word document has no other review than the one by name.
     WordNeedsNames,
+    /// A selection or a replacement runs from one Word passage into another.
+    AcrossPassages,
     DestinationOccupied,
     NoSubstitutions,
     OperationNotFound,
@@ -1020,6 +1023,12 @@ impl Store {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         draft.verify_source()?;
         let (_, output) = draft.rewrite_txt_at(dictionary, conflict)?;
+        if let Some(span) =
+            draft.across_passages(output.replacement_spans().iter().map(|r| r.source))
+        {
+            *conflict = Some(span);
+            return Err(ExportError::AcrossPassages);
+        }
         let geometry_placements = draft.document_geometry().and_then(|document| {
             let output_body = std::str::from_utf8(&output.bytes).ok()?;
             geometry::map_replacements(

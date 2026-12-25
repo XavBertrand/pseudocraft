@@ -68,3 +68,84 @@ fn a_word_draft_is_marked_warns_and_is_never_saved_as_text() {
         assert!(!target.exists());
     }
 }
+
+/// Where a selection running from one paragraph into the next starts and ends.
+fn across(draft: &TxtDraft) -> (usize, usize) {
+    let text = draft.text();
+    (
+        text.find("entendue").unwrap(),
+        text.find("dossier").unwrap() + "dossier".len(),
+    )
+}
+
+#[test]
+fn a_selection_across_two_passages_is_refused_in_the_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = source(temp.path());
+    let draft = native(&store, &case, &path);
+    let (start, end) = across(&draft);
+    for action in [
+        NameAction::HidePassage { start, end },
+        NameAction::AddName { start, end },
+        NameAction::DeclarePlace { start, end },
+        NameAction::DeclareOrganization { start, end },
+        NameAction::KeepValue { start, end },
+        NameAction::ReplaceKept { start, end },
+    ] {
+        let actions = [action];
+        assert_eq!(
+            store.names_review(&draft, &actions).err(),
+            Some(ExportError::AcrossPassages),
+            "{actions:?}"
+        );
+        assert_eq!(
+            store.prepare_names_actions(&draft, &actions, &[]).err(),
+            Some(ExportError::AcrossPassages)
+        );
+    }
+    assert_eq!(
+        store.names_hidden_passage(&draft, &[], start, end).err(),
+        Some(ExportError::AcrossPassages)
+    );
+    let at = draft.text().find("clos").unwrap();
+    assert!(
+        !store
+            .names_hidden_passage(&draft, &[], at, at + 4)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Whatever proposed it, a replacement over two passages stops the preview.
+/// Here a passage is made to end in the middle of a detected name.
+#[test]
+fn a_replacement_across_two_passages_never_reaches_a_preview() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = source(temp.path());
+    let mut draft = native(&store, &case, &path);
+    let names = affirm(&draft.names_plan().unwrap());
+    let (standard, _) = store.inspect_names_standard_review(&draft, &names).unwrap();
+    let answers = vec![ReviewDecision::Mask; standard.identifier_reviews().len()];
+    *draft.report_mut() = store
+        .prepare_names_export(&draft, &names, &answers)
+        .unwrap();
+    let cut = draft.text().find("Vorzan").unwrap() + 3;
+    let length = draft.text().len();
+    draft.word = Some(std::sync::Arc::new(crate::word::Layout {
+        passages: std::iter::once(0..cut).chain([cut..length]).collect(),
+        warnings: Vec::new(),
+    }));
+    let case_revision = store.case(&case).unwrap().active_revision;
+    let mut conflict = None;
+    assert_eq!(
+        store
+            .preview_txt_with_conflict(&case, &case_revision, &mut draft, &mut conflict)
+            .err(),
+        Some(ExportError::AcrossPassages)
+    );
+    assert!(conflict.is_some());
+}
