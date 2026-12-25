@@ -30,6 +30,9 @@ pub(crate) struct Layout {
 }
 
 pub(crate) struct Read {
+    /// Only the durable export renders it again.
+    #[cfg_attr(not(any(windows, all(test, target_os = "linux"))), allow(dead_code))]
+    pub document: anonym_docx::Document,
     pub text: Zeroizing<Vec<u8>>,
     pub layout: Layout,
 }
@@ -82,6 +85,7 @@ fn parse(bytes: &[u8]) -> Result<Read, DocxError> {
             .collect(),
     };
     Ok(Read {
+        document,
         text: Zeroizing::new(rendered.text.into_bytes()),
         layout,
     })

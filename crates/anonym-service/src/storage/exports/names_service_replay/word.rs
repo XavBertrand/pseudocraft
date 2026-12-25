@@ -136,7 +136,7 @@ fn a_replacement_across_two_passages_never_reaches_a_preview() {
     let cut = draft.text().find("Vorzan").unwrap() + 3;
     let length = draft.text().len();
     draft.word = Some(std::sync::Arc::new(crate::word::Layout {
-        passages: std::iter::once(0..cut).chain([cut..length]).collect(),
+        passages: vec![0..cut, cut..length],
         warnings: Vec::new(),
     }));
     let case_revision = store.case(&case).unwrap().active_revision;
@@ -148,4 +148,111 @@ fn a_replacement_across_two_passages_never_reaches_a_preview() {
         Some(ExportError::AcrossPassages)
     );
     assert!(conflict.is_some());
+}
+
+/// The name in a paragraph, a table cell, a footnote, the target of a link and
+/// the description of an image.
+fn rich(folder: &Path) -> std::path::PathBuf {
+    let cell = |text: &str| format!("<w:tc>{}</w:tc>", paragraph(text));
+    let body = paragraph(&format!("Mme {NAME} est entendue."))
+        + &format!(
+            "<w:tbl><w:tr>{}{}</w:tr></w:tbl>",
+            cell("Témoin"),
+            cell(NAME)
+        )
+        + r#"<w:p><w:hyperlink r:id="x1"><w:r><w:t>écrire</w:t></w:r></w:hyperlink><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#
+        + &format!(
+            r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="i" descr="Portrait de {NAME}"/></wp:inline></w:drawing></w:r></w:p>"#
+        );
+    let notes = format!(
+        r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1">{}</w:footnote></w:footnotes>"#,
+        paragraph(&format!("Pièce remise par {NAME}."))
+    );
+    let link = "mailto:zyrelle.vorzan@exemple.invalid";
+    let path = folder.join("piece.docx");
+    fs::write(
+        &path,
+        package(
+            &body,
+            &[
+                (
+                    "footnotes.xml",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+                    "footnotes",
+                    &notes,
+                ),
+                (link, "", "hyperlink", ""),
+            ],
+        ),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn a_word_copy_is_markdown_with_no_trace_of_what_was_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = rich(temp.path());
+    let draft = native(&store, &case, &path);
+    let projection = draft.text().to_owned();
+    assert_eq!(projection.matches(NAME).count(), 3, "{projection}");
+
+    // Without a preview nothing is written.
+    let revision = store.case(&case).unwrap().active_revision;
+    let target = temp.path().join("piece.anon.md");
+    assert!(
+        store
+            .export_ocr_markdown(&case, &revision, draft.clone(), &target)
+            .is_err()
+    );
+    assert!(!target.exists());
+
+    let id = pdf::keep(&mut store, draft, &[], &target);
+    let written = fs::read_to_string(&target).unwrap();
+    for word in ["Zyrelle", "Vorzan", "zyrelle", "vorzan"] {
+        assert!(!written.contains(word), "{word} in {written}");
+    }
+    assert!(written.starts_with("# Document pseudonymisé"), "{written}");
+    assert!(
+        written.contains("<table>") && written.contains("<sup>[1]</sup>"),
+        "{written}"
+    );
+    let record = store.export_record(&id).unwrap();
+    assert_eq!(record.document.format, "docx");
+    assert_eq!(record.document.output_format.as_deref(), Some("md"));
+    store.verify_export(&id).unwrap();
+    let restored = store.restore_pasted(&case, &written).unwrap().plain_text;
+    assert_eq!(restored, projection);
+}
+
+#[test]
+fn a_changed_source_or_another_reading_stops_the_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = source(temp.path());
+    let mut draft = native(&store, &case, &path);
+    pdf::prepared(&store, &mut draft);
+    assert!(draft.reread_word().is_ok());
+
+    // As a later reader giving another text would.
+    let mut other = draft.clone();
+    other.input = std::sync::Arc::new(zeroize::Zeroizing::new(b"Autre texte".to_vec()));
+    assert_eq!(
+        other.reread_word().err(),
+        Some(ExportError::ReimportRequired)
+    );
+
+    fs::write(&path, docx(&paragraph("Remplacé."))).unwrap();
+    let revision = store.case(&case).unwrap().active_revision;
+    let target = temp.path().join("piece.anon.md");
+    assert_eq!(
+        store
+            .export_ocr_markdown(&case, &revision, draft, &target)
+            .err(),
+        Some(ExportError::SourceChanged)
+    );
+    assert!(!target.exists());
 }

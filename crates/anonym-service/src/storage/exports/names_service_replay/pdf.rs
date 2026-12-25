@@ -216,7 +216,12 @@ fn the_words_of_the_page_notes_are_never_names() {
 }
 
 /// Save as the desktop does, keeping the review so that it can be corrected.
-fn keep(store: &mut Store, mut draft: TxtDraft, actions: &[NameAction], to: &Path) -> String {
+pub(super) fn keep(
+    store: &mut Store,
+    mut draft: TxtDraft,
+    actions: &[NameAction],
+    to: &Path,
+) -> String {
     let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
     let review = store.names_review(&draft, actions).unwrap();
     let answers: Vec<_> = review

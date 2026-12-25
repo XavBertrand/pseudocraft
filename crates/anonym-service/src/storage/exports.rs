@@ -13,6 +13,8 @@ use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod markdown;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod word_copy;
 mod word_review;
 #[cfg(all(test, feature = "pdf-compat-research"))]
 pub(crate) fn markdown_shape_for_research(
@@ -60,6 +62,8 @@ pub enum ExportError {
     WordNeedsNames,
     /// A selection or a replacement runs from one Word passage into another.
     AcrossPassages,
+    /// The Word document no longer reads as the text which was reviewed.
+    ReimportRequired,
     DestinationOccupied,
     NoSubstitutions,
     OperationNotFound,

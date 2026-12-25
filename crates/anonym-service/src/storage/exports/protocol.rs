@@ -140,7 +140,7 @@ impl Store {
         draft: TxtDraft,
         destination: &Path,
     ) -> Result<ExportRecord, ExportError> {
-        if !(draft.is_ocr() || draft.is_names() && draft.is_pdf()) {
+        if !(draft.is_ocr() || draft.is_names() && (draft.is_pdf() || draft.is_word())) {
             return Err(TxtError::ReviewRequired.into());
         }
         self.export_at(
@@ -164,10 +164,12 @@ impl Store {
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
         // Never its plain text as a .txt: the Word copy has its own writer.
-        if draft.is_word() {
+        if draft.is_word() && format != OutputFormat::Markdown {
             return Err(files::Error::UnsupportedFile.into());
         }
-        if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
+        if format != OutputFormat::Txt
+            && (draft.pdf.is_none() && !draft.is_word() || draft.preview_digest.is_none())
+        {
             return Err(TxtError::ReviewRequired.into());
         }
         // A PDF reviewed by name has one output for now, whoever asks.
@@ -226,16 +228,28 @@ impl Store {
                 if approved.len() > files::MAX_INPUT {
                     return Err(TxtError::InvalidEncoding.into());
                 }
-                let bytes = markdown::render(
-                    draft.document_geometry(),
-                    draft.text(),
-                    approved,
-                    output.replacement_spans(),
-                )
-                .into_bytes();
-                if bytes.len() > files::MAX_INPUT {
-                    return Err(TxtError::InvalidEncoding.into());
-                }
+                let bytes = if draft.is_word() {
+                    let read = draft.reread_word()?;
+                    let copy =
+                        word_copy::markdown(&read.document, approved, output.replacement_spans())?
+                            .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(ExportError::Word(anonym_docx::DocxError::TooLarge));
+                    }
+                    copy
+                } else {
+                    let copy = markdown::render(
+                        draft.document_geometry(),
+                        draft.text(),
+                        approved,
+                        output.replacement_spans(),
+                    )
+                    .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(TxtError::InvalidEncoding.into());
+                    }
+                    copy
+                };
                 markdown_snapshot = Some(MarkdownSnapshot {
                     version: markdown::VERSION,
                     transcript: approved.to_owned(),
@@ -259,25 +273,39 @@ impl Store {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
         }
-        let document = DocumentDetails {
-            format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
-            output_format: (format != OutputFormat::Txt).then(|| extension.into()),
-            preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
-            markdown_snapshot,
-            source_name: file_name(&source.path)?,
-            source_path: source.path.clone(),
-            source_sha256: draft.digest,
-            projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256),
-            source_size,
-            destination_name: file_name(&destination.path)?,
-            destination_path: destination.path,
-            export_sha256,
-            export_size: bytes.len() as u64,
-            processed_at: now()?,
-            adapter_version: ADAPTER_VERSION,
-            engine_version: DICTIONARY_ENGINE_VERSION,
-            statistics,
-        };
+        let document =
+            DocumentDetails {
+                format: if draft.is_word() {
+                    "docx"
+                } else if draft.pdf.is_some() {
+                    "pdf"
+                } else {
+                    "txt"
+                }
+                .into(),
+                output_format: (format != OutputFormat::Txt).then(|| extension.into()),
+                preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
+                markdown_snapshot,
+                source_name: file_name(&source.path)?,
+                source_path: source.path.clone(),
+                source_sha256: draft.digest,
+                projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256).or_else(
+                    || {
+                        draft
+                            .is_word()
+                            .then(|| Sha256::digest(draft.input.as_slice()).into())
+                    },
+                ),
+                source_size,
+                destination_name: file_name(&destination.path)?,
+                destination_path: destination.path,
+                export_sha256,
+                export_size: bytes.len() as u64,
+                processed_at: now()?,
+                adapter_version: ADAPTER_VERSION,
+                engine_version: DICTIONARY_ENGINE_VERSION,
+                statistics,
+            };
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
         let _source_guard = verified_source(&document, source.identity)?;

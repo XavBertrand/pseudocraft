@@ -14,7 +14,8 @@ pub(crate) fn docx(body: &str) -> Vec<u8> {
     package(body, &[])
 }
 
-/// `extra` parts are (name, content type, relationship type, content).
+/// `extra` parts are (name, content type, relationship type, content). With no
+/// content type the name is the target of an external relationship.
 pub(crate) fn package(body: &str, extra: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     const PKG: &str = "http://schemas.openxmlformats.org/package/2006";
     let mut types = format!(
@@ -22,11 +23,16 @@ pub(crate) fn package(body: &str, extra: &[(&str, &str, &str, &str)]) -> Vec<u8>
     );
     let mut relations = format!(r#"<Relationships xmlns="{PKG}/relationships">"#);
     for (i, (name, content_type, kind, _)) in extra.iter().enumerate() {
-        types.push_str(&format!(
-            r#"<Override PartName="/word/{name}" ContentType="{content_type}"/>"#
-        ));
+        let mode = if content_type.is_empty() {
+            r#" TargetMode="External""#
+        } else {
+            types.push_str(&format!(
+                r#"<Override PartName="/word/{name}" ContentType="{content_type}"/>"#
+            ));
+            ""
+        };
         relations.push_str(&format!(
-            r#"<Relationship Id="x{i}" Type="{R_NS}/{kind}" Target="{name}"/>"#
+            r#"<Relationship Id="x{i}" Type="{R_NS}/{kind}" Target="{name}"{mode}/>"#
         ));
     }
     types.push_str("</Types>");
@@ -47,8 +53,10 @@ pub(crate) fn package(body: &str, extra: &[(&str, &str, &str, &str)]) -> Vec<u8>
     add("_rels/.rels", &root);
     add("word/_rels/document.xml.rels", &relations);
     add("word/document.xml", &document);
-    for (name, _, _, content) in extra {
-        add(&format!("word/{name}"), content);
+    for (name, content_type, _, content) in extra {
+        if !content_type.is_empty() {
+            add(&format!("word/{name}"), content);
+        }
     }
     writer.finish().unwrap()
 }
