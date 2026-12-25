@@ -131,7 +131,9 @@ fn classify(
             if lexicon::is_hagiographic(&key) {
                 !titled_alone(text, &key)
             } else {
-                refused(&key) || !written.contains(&key)
+                refused(&key)
+                    || !written.contains(&key)
+                    || !proven && lexicon::is_payslip_word(&key)
             }
         };
         if barred {
@@ -243,6 +245,7 @@ pub(super) fn admit(
                 && !sentence_initial(text, word.start)
                 && !refused(&key)
                 && !lexicon::is_common_word(&key)
+                && !lexicon::is_payslip_word(&key)
                 && entries(text, word).all(|e| !keys.contains_key(&word_key(text, e)))
         })
         .collect();

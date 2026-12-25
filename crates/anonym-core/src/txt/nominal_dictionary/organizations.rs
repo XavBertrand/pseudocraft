@@ -82,6 +82,14 @@ fn gap_inside(gap: &str) -> bool {
 fn name_from(text: &str, words: &[ByteSpan], from: usize) -> Option<ByteSpan> {
     let word = *words.get(from)?;
     let first = &text[word.start..word.end];
+    // "Assurance chômage Zarvil": what the body insures is not its name.
+    if lexicon::is_payslip_word(&lexical_canonical(first)) {
+        let next = words.get(from + 1)?;
+        let written = &text[next.start..next.end];
+        return (gap_inside(&text[word.end..next.start]) && written.chars().count() > 1)
+            .then(|| name_from(text, words, from + 1))
+            .flatten();
+    }
     // "La", "Le" may open a name; an article alone is not one.
     let article = matches!(first, "La" | "Le" | "Les");
     if !proper(first) || !article && lexicon::is_function_word(&lexical_canonical(first)) {

@@ -167,3 +167,62 @@ fn other_identifiers_survive_a_stroke_and_a_misread_label() {
         assert!(!copy.contains(secret), "{text:?}: {copy}");
     }
 }
+
+/// The words of a payslip are no names, with or without their accents.
+#[test]
+fn the_words_of_a_payslip_stay() {
+    for word in [
+        "Chômage",
+        "Chomage",
+        "Cotisation",
+        "Prévoyance",
+        "Prevoyance",
+        "Retraite",
+        "Mutuelle",
+        "Tranche",
+        "Plafonnée",
+        "Déplafonnée",
+        "Deplafonnee",
+        "Famille",
+        "Santé",
+        "Sante",
+        "Exonération",
+        "Complementaire",
+        "Sécurité",
+    ] {
+        for (text, value) in [
+            (
+                format!("ASSURANCE {} 2,40\n", word.to_uppercase()),
+                word.to_uppercase(),
+            ),
+            (format!("Assurance {word} 2,40\n"), word.to_owned()),
+            (format!("{word}\n"), word.to_owned()),
+        ] {
+            let start = text.find(&value).unwrap();
+            let rows = [("last_name", start, start + value.len())];
+            for rows in [&[][..], &rows] {
+                let (asked, copy) = proposals(&text, rows, ReviewDecision::Automatic)
+                    .unwrap_or_else(|e| panic!("{text:?} {rows:?}: {e:?}"));
+                assert_eq!(copy, text, "{rows:?} {asked:?}");
+            }
+        }
+    }
+}
+
+/// The same word after a title or a first name is still a name, and a name
+/// after such a word still an organization's.
+#[test]
+fn a_name_among_the_words_of_a_payslip_is_still_replaced() {
+    for (text, name) in [
+        ("Vu par M. Chômage ce jour\n", "Chômage"),
+        ("Vu par Mme Santé ce jour\n", "Santé"),
+        ("Vu par Pauline Chomage ce jour\n", "Chomage"),
+        ("Son assurance Zarvil répond\n", "Zarvil"),
+        ("Assurance Chômage Zarvil\n", "Zarvil"),
+        ("ASSURANCE SANTE ZARVIL\n", "ZARVIL"),
+    ] {
+        let (_, copy) = proposals(text, &[], ReviewDecision::Automatic)
+            .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
+        assert!(!copy.contains(name), "{text:?}: {copy}");
+    }
+}

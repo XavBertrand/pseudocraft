@@ -56,6 +56,49 @@ pub fn is_particle(key: &str) -> bool {
 pub fn is_legal_stopword(key: &str) -> bool {
     STOPLIST.contains(key)
 }
+/// The words of a payslip, which are written with or without their accents:
+/// a name only when a title, a first name or a field says so.
+pub fn is_payslip_word(key: &str) -> bool {
+    const WORDS: [&str; 26] = [
+        "accident",
+        "allegement",
+        "allocations",
+        "chomage",
+        "complementaire",
+        "contribution",
+        "cotisation",
+        "cotisations",
+        "deces",
+        "deplafonnee",
+        "exoneration",
+        "famille",
+        "familiales",
+        "invalidite",
+        "maladie",
+        "mutuelle",
+        "plafonnee",
+        "prevoyance",
+        "retraite",
+        "sante",
+        "securite",
+        "sociale",
+        "tranche",
+        "versement",
+        "vieillesse",
+        "exonerations",
+    ];
+    let folded: String = key
+        .chars()
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' => 'a',
+            'ô' => 'o',
+            'î' | 'ï' => 'i',
+            c => c,
+        })
+        .collect();
+    WORDS.contains(&folded.as_str())
+}
 
 #[cfg(test)]
 mod tests {
