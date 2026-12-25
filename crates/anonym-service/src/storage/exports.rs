@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     document::{ReviewInput, ReviewText},
-    document_geometry as geometry, files, pdf,
+    document_geometry as geometry, files, pdf, word,
 };
 use anonym_core::{
     inference::InferenceEngine,
@@ -53,6 +53,10 @@ pub enum ExportError {
     File(files::Error),
     Txt(TxtError),
     SourceChanged,
+    /// The Word document was refused by its reader.
+    Word(anonym_docx::DocxError),
+    /// A Word document has no other review than the one by name.
+    WordNeedsNames,
     DestinationOccupied,
     NoSubstitutions,
     OperationNotFound,
@@ -189,6 +193,8 @@ enum Route {
 pub struct TxtDraft {
     source: files::Source,
     pdf: Option<Arc<PdfEvidence>>,
+    /// Set for a Word document, whose text `input` holds.
+    word: Option<Arc<word::Layout>>,
     case_id: String,
     revision_id: String,
     operation_id: String,
@@ -295,6 +301,15 @@ impl TxtDraft {
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
     pub fn is_ocr(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
+    }
+
+    pub fn is_word(&self) -> bool {
+        self.word.is_some()
+    }
+
+    /// What the Word reader left out. Kinds and counts, never text.
+    pub fn word_warnings(&self) -> &[crate::WordWarning] {
+        self.word.as_deref().map_or(&[], |word| &word.warnings)
     }
 
     pub fn is_names(&self) -> bool {
@@ -428,8 +443,16 @@ impl TxtInspection {
         model: &mut dyn InferenceEngine,
         route: Route,
     ) -> Result<TxtDraft, ExportError> {
+        let mut layout = None;
         let (bytes, evidence) = match input.text {
             ReviewText::Txt(bytes) => (bytes, None),
+            ReviewText::Word(mut read) => {
+                if route != Route::Names {
+                    return Err(ExportError::WordNeedsNames);
+                }
+                layout = Some(Arc::new(read.layout));
+                (std::mem::take(&mut *read.text), None)
+            }
             ReviewText::Pdf(pdf::Projection {
                 text,
                 spans,
@@ -454,7 +477,16 @@ impl TxtInspection {
                 (text.into_bytes(), Some(Arc::new(evidence)))
             }
         };
-        self.inspect_projection_mode(input.source, input.digest, bytes, evidence, model, route)
+        let mut draft = self.inspect_projection_mode(
+            input.source,
+            input.digest,
+            bytes,
+            evidence,
+            model,
+            route,
+        )?;
+        draft.word = layout;
+        Ok(draft)
     }
 
     /// Bind the explicitly reviewed transcription to the same original PDF
@@ -767,6 +799,7 @@ impl TxtInspection {
         Ok(TxtDraft {
             source,
             pdf,
+            word: None,
             case_id: self.case_id,
             revision_id: self.revision.id,
             operation_id: random_id()?,
@@ -1086,7 +1119,9 @@ impl TxtDraft {
                     .map_err(|_| ExportError::SourceChanged)?,
             );
         }
-        let snapshot = if self.pdf.is_some() {
+        let snapshot = if self.is_word() {
+            files::read_docx_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
+        } else if self.pdf.is_some() {
             files::read_pdf_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
         } else {
             files::read_source(&self.source.path)?

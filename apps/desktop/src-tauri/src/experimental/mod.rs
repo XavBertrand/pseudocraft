@@ -19,7 +19,9 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{ExportError, PdfInspectionError, StoreError, ocr_preview, pdf::Refusal};
+use anonym_service::{
+    DocxError, ExportError, PdfInspectionError, StoreError, ocr_preview, pdf::Refusal,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +40,14 @@ use workspace::{
 #[serde(rename_all = "snake_case")]
 enum Error {
     UnsupportedFile,
+    WordNotDocx,
+    WordLegacy,
+    WordEncrypted,
+    WordMacros,
+    WordDamaged,
+    WordTooLarge,
+    WordUnsupported,
+    WordNeedsNames,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -229,6 +239,18 @@ impl From<ExportError> for Error {
             ExportError::File(error) => error.into(),
             ExportError::Txt(error) => error.into(),
             ExportError::SourceChanged => Self::SourceChanged,
+            ExportError::Word(reason) => match reason {
+                DocxError::NotDocx => Self::WordNotDocx,
+                DocxError::LegacyFormat => Self::WordLegacy,
+                DocxError::Encrypted => Self::WordEncrypted,
+                DocxError::Macros => Self::WordMacros,
+                DocxError::Damaged | DocxError::Malformed => Self::WordDamaged,
+                DocxError::TooLarge => Self::WordTooLarge,
+                DocxError::ExternalContent | DocxError::Unsupported | DocxError::Uncovered => {
+                    Self::WordUnsupported
+                }
+            },
+            ExportError::WordNeedsNames => Self::WordNeedsNames,
             ExportError::DestinationOccupied => Self::DestinationOccupied,
             ExportError::NoSubstitutions => Self::NoSubstitutions,
             ExportError::OperationNotFound => Self::NotExported,

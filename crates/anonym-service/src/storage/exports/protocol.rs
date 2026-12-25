@@ -163,6 +163,10 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
+        // Never its plain text as a .txt: the Word copy has its own writer.
+        if draft.is_word() {
+            return Err(files::Error::UnsupportedFile.into());
+        }
         if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
             return Err(TxtError::ReviewRequired.into());
         }

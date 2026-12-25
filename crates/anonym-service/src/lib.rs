@@ -5,6 +5,9 @@ pub mod files;
 #[cfg(feature = "ocr-preview")]
 pub mod ocr_preview;
 pub mod pdf;
+mod word;
+pub use anonym_docx::DocxError;
+pub use word::WordWarning;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod pdf_output;
 mod storage;

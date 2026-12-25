@@ -14,7 +14,7 @@ fn native(store: &Store, case: &str, source: &Path, engine: &mut Injected) -> Tx
 }
 
 /// Answer every question in the most protective way and preview the copy.
-fn prepared(store: &Store, draft: &mut TxtDraft) -> String {
+pub(super) fn prepared(store: &Store, draft: &mut TxtDraft) -> String {
     let names = affirm(&draft.names_plan().unwrap());
     let (standard, _) = store.inspect_names_standard_review(draft, &names).unwrap();
     let answers: Vec<_> = standard

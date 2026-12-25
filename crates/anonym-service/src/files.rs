@@ -77,6 +77,10 @@ pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "txt", MAX_INPUT)
 }
 
+pub(crate) fn read_docx_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
+    read_document(path, "docx", anonym_docx::MAX_FILE_BYTES)
+}
+
 pub(crate) fn read_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "pdf", crate::pdf::MAX_INPUT)
 }

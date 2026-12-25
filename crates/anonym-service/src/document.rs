@@ -6,7 +6,7 @@ use std::path::Path;
 use anonym_core::txt::TxtError;
 use sha2::{Digest, Sha256};
 
-use crate::{ExportError, PdfInspectionError, files, pdf};
+use crate::{DocxError, ExportError, PdfInspectionError, files, pdf, word};
 
 pub enum Loaded {
     Review(ReviewInput),
@@ -27,11 +27,17 @@ impl ReviewInput {
     pub fn is_txt(&self) -> bool {
         matches!(self.text, ReviewText::Txt(_))
     }
+
+    /// A Word document is only reviewed by name.
+    pub fn is_word(&self) -> bool {
+        matches!(self.text, ReviewText::Word(_))
+    }
 }
 
 pub(crate) enum ReviewText {
     Txt(Vec<u8>),
     Pdf(pdf::Projection),
+    Word(word::Read),
 }
 
 /// Original bytes accepted for the OCR route. A broker refusal terminates it.
@@ -118,8 +124,26 @@ pub fn load(path: &Path) -> Result<Loaded, PdfInspectionError> {
             }))
         }
         Some(ext) if ext.eq_ignore_ascii_case("pdf") => load_pdf(path),
+        Some(ext) if ext.eq_ignore_ascii_case("docx") => load_word(path),
+        Some(ext) if ext.eq_ignore_ascii_case("doc") => {
+            Err(ExportError::Word(DocxError::LegacyFormat).into())
+        }
         _ => Err(ExportError::from(files::Error::UnsupportedFile).into()),
     }
+}
+
+fn load_word(path: &Path) -> Result<Loaded, PdfInspectionError> {
+    let (source, bytes) = files::read_docx_source(path).map_err(|error| match error {
+        files::Error::FileTooLarge => ExportError::Word(DocxError::TooLarge),
+        error => error.into(),
+    })?;
+    let digest = Sha256::digest(&bytes).into();
+    let read = word::read(bytes).map_err(ExportError::Word)?;
+    Ok(Loaded::Review(ReviewInput {
+        source,
+        digest,
+        text: ReviewText::Word(read),
+    }))
 }
 
 fn load_pdf(path: &Path) -> Result<Loaded, PdfInspectionError> {

@@ -35,6 +35,8 @@ export interface DeanonymizeResult {
 
 export type ServiceError =
   | "unsupported_file"
+  | "word_not_docx" | "word_legacy" | "word_encrypted" | "word_macros" | "word_damaged"
+  | "word_too_large" | "word_unsupported" | "word_needs_names"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "import_cancelled"
   | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"

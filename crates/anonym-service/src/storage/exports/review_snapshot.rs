@@ -429,6 +429,7 @@ impl Store {
                 identity: intent.source,
             },
             pdf: payload.pdf.take().map(Arc::new),
+            word: None,
             case_id: case_id.to_owned(),
             revision_id: expected.to_owned(),
             operation_id: random_id()?,
