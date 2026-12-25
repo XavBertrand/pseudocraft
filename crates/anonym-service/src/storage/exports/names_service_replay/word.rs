@@ -315,3 +315,106 @@ fn a_saved_copy_of_a_word_document_is_corrected_after_a_restart() {
         );
     }
 }
+
+const MAIL: &str = "zyrelle.vorzan@courrier.invalid";
+
+/// An answer which rewrote its Markdown, and what a Word case restores of it.
+fn answer(name: &str, mail: &str) -> (String, String) {
+    let escaped = mail.replace('.', r"\.").replace('@', r"\@");
+    let written = format!(
+        "## Note sur `{mail}`\n- {escaped}\n\n<table><tr><td>{name}</td></tr></table>\n\
+         {name}<br>`{mail}`\\\nfin \\_ &amp;\n"
+    );
+    let restored = format!(
+        "## Note sur {MAIL}\n- {MAIL}\n\n<table><tr><td>Vorzan</td></tr></table>\n\
+         Vorzan<br>{MAIL}\\\nfin \\_ &amp;\n"
+    );
+    (written, restored)
+}
+
+fn pseudonym(store: &mut Store, case: &str, original: &str) -> String {
+    let dictionary = store.open_case(case).unwrap().revision.dictionary;
+    dictionary
+        .mappings()
+        .find(|m| m.original == original)
+        .unwrap()
+        .pseudonym
+        .clone()
+}
+
+#[test]
+fn an_answer_to_a_word_copy_is_restored_through_its_markdown() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("piece.docx");
+    fs::write(
+        &path,
+        docx(&paragraph(&format!("Mme {NAME} écrit de {MAIL}."))),
+    )
+    .unwrap();
+    let draft = native(&store, &case, &path);
+    let target = temp.path().join("piece.anon.md");
+    pdf::keep(&mut store, draft, &[], &target);
+    let (name, mail) = (
+        pseudonym(&mut store, &case, "Vorzan"),
+        pseudonym(&mut store, &case, MAIL),
+    );
+    let (written, restored) = answer(&name, &mail);
+    assert_eq!(
+        store.restore_pasted(&case, &written).unwrap().plain_text,
+        restored
+    );
+}
+
+/// A case without a Word copy reads an answer exactly as before.
+#[test]
+fn an_answer_to_a_txt_copy_is_restored_as_before() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("piece.txt");
+    fs::write(&path, format!("Mme {NAME} écrit de {MAIL}.\n")).unwrap();
+    let expected = store.case(&case).unwrap().active_revision;
+    let mut engine = Injected(&[(NAME, "person", "person")], None);
+    let draft = store
+        .txt_inspection(&case, &expected)
+        .unwrap()
+        .inspect_loaded_names(text_input(&path), &mut engine)
+        .unwrap();
+    export(&mut store, draft, &temp.path().join("piece.anon.txt"));
+    let mail = pseudonym(&mut store, &case, MAIL);
+    let (written, _) = answer(&pseudonym(&mut store, &case, "Vorzan"), &mail);
+    let dictionary = store.open_case(&case).unwrap().revision.dictionary;
+    let before = dictionary.restore_pasted(&written).plain_text;
+    assert_ne!(dictionary.restore_markdown(&written).plain_text, before);
+    assert_eq!(
+        store.restore_pasted(&case, &written).unwrap().plain_text,
+        before
+    );
+    assert!(before.contains(&format!("`{MAIL}`")));
+}
+
+#[test]
+fn an_answer_to_a_pdf_copy_is_restored_as_before() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let path = temp.path().join("piece.pdf");
+    fs::write(&path, include_bytes!("../../../../tests/fixtures/case.pdf")).unwrap();
+    let expected = store.case(&case).unwrap().active_revision;
+    let mut engine = Injected(&[("Éloïse Brumelle", "person", "person")], None);
+    let draft = store
+        .txt_inspection(&case, &expected)
+        .unwrap()
+        .inspect_loaded_names(text_input(&path), &mut engine)
+        .unwrap();
+    pdf::keep(&mut store, draft, &[], &temp.path().join("piece.anon.md"));
+    let name = pseudonym(&mut store, &case, "Brumelle");
+    let written = format!("## `{name}`\n- {name}<br>&#66; \\_\n");
+    let dictionary = store.open_case(&case).unwrap().revision.dictionary;
+    assert_eq!(
+        store.restore_pasted(&case, &written).unwrap().plain_text,
+        dictionary.restore_pasted(&written).plain_text
+    );
+}

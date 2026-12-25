@@ -670,11 +670,16 @@ impl Store {
             .map(|v| Sha256::digest(v.as_bytes()).into())
             .collect();
         let mut found: Option<(ExportRecord, &str)> = None;
+        // Only a Word copy writes Markdown which an answer may rewrite.
+        let mut word = false;
         for id in self.list_exports(case_id)? {
             // A record which cannot be read is reported by the history.
             let Ok(record) = self.export_record(&id) else {
                 continue;
             };
+            word |= record.case_id == case_id
+                && record.state == ExportState::Published
+                && record.document.format == "docx";
             let document = &record.document;
             let same = written.iter().zip(&digests).find(|(v, digest)| {
                 v.len() as u64 == document.export_size && **digest == document.export_sha256
@@ -691,10 +696,12 @@ impl Store {
         }
         let Some((record, same)) = found else {
             let head = self.case(case_id)?.active_revision;
-            return Ok(self
-                .revision(case_id, &head)?
-                .dictionary
-                .restore_pasted(text));
+            let dictionary = self.revision(case_id, &head)?.dictionary;
+            return Ok(if word {
+                dictionary.restore_markdown(text)
+            } else {
+                dictionary.restore_pasted(text)
+            });
         };
         let projection = self.original_markdown_projection(&record, same)?;
         // A mark added to find the copy is not part of what was pasted.
