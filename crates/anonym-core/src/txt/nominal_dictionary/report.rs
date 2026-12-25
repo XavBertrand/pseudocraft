@@ -588,6 +588,66 @@ pub(super) fn compute(
         &admission.keys,
         &protected,
     );
+    // After a postcode, what a proposal says of a part of the town is said of
+    // its whole name: a place is replaced, anything else is asked.
+    let proposed = |d: &&Detection, town: ByteSpan| {
+        d.source == DetectionSource::Nemo && overlaps(d.span, town)
+    };
+    let towns: Vec<(ByteSpan, bool)> =
+        standard_policy::towns_after_codes(text, &super::tokens::words(text))
+            .into_iter()
+            .filter(|&town| {
+                !independent.iter().any(|&s| overlaps(s, town))
+                    && !applied.held.iter().any(|&s| overlaps(s, town))
+            })
+            .filter_map(|town| {
+                let mut touching = rows().filter(|d| proposed(d, town)).peekable();
+                let named = occurrences.iter().any(|o| overlaps(o.span, town));
+                if touching.peek().is_none() && !named {
+                    return None;
+                }
+                let place = !named
+                    && touching
+                        .all(|d| matches!(d.category, Category::Location | Category::Address));
+                Some((town, !place))
+            })
+            .collect();
+    if !towns.is_empty() {
+        // Neither a name nor a row of its own is left inside such a town.
+        held.extend(towns.iter().map(|t| t.0));
+        occurrences = find(text, &admission.keys, &held)?;
+        admission.keys.retain(|key, _| {
+            !towns.iter().any(|&(town, _)| {
+                super::places::key(&text[town.start..town.end])
+                    .split(' ')
+                    .any(|word| word == super::places::key(key))
+            }) || occurrences
+                .iter()
+                .flat_map(|o| &o.parts)
+                .any(|p| p.key == *key)
+        });
+        let cuts: Vec<ByteSpan> = towns.iter().map(|t| t.0).collect();
+        for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+            *list = list
+                .iter()
+                .flat_map(|d| {
+                    if d.source == DetectionSource::Nemo
+                        && cuts.iter().any(|&c| overlaps(c, d.span))
+                    {
+                        standard_policy::around(text, d.span, &cuts)
+                            .into_iter()
+                            // What is left of a code is read on its own.
+                            .filter(|s| text[s.start..s.end].chars().any(char::is_alphabetic))
+                            .map(|span| Detection { span, ..d.clone() })
+                            .collect()
+                    } else {
+                        vec![d.clone()]
+                    }
+                })
+                .collect();
+        }
+    }
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -617,7 +677,7 @@ pub(super) fn compute(
         &mut standard,
         &independent,
         &occurrences,
-        &split_rows,
+        (&split_rows, &towns),
         &applied.values,
     );
     standard.keepable_remainders.extend(ill_formed);

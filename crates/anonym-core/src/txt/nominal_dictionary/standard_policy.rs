@@ -686,6 +686,61 @@ static POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)")
 });
 
+const TOWN_PARTICLES: [&str; 17] = [
+    "de", "du", "des", "d", "la", "le", "les", "l", "sur", "sous", "en", "lès", "lez", "aux", "au",
+    "saint", "sainte",
+];
+
+/// The names written after a five-digit code, on its line and in its cell: the
+/// town, if a proposal says anything there.
+pub(super) fn towns_after_codes(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?:^|[^0-9,.])(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})[\p{Zs}]{1,2}")
+    });
+    // A number some label announces is no postcode.
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)(?:matricule|number|\bid|n[°º]|r[eé]f\.?|code|compte|dossier|salari[eé])[\p{Zs}:.#]*$",
+        )
+    });
+    let mut towns = Vec::new();
+    for found in CODE.captures_iter(text) {
+        let code = found.name("code").expect("code");
+        let from = found.get(0).expect("match").end();
+        if LABELLED.is_match(last_chars(&text[..code.start()], 24)) {
+            continue;
+        }
+        let at = words.partition_point(|w| w.start < from);
+        if words.get(at).is_none_or(|w| w.start != from) {
+            continue;
+        }
+        let mut end = None;
+        let mut previous = from;
+        for word in words.iter().skip(at).take(9) {
+            let gap = &text[previous..word.start];
+            let surface = &text[word.start..word.end];
+            let folded = lexical_canonical(surface);
+            let labels = text[word.end..]
+                .trim_start_matches([' ', '\u{a0}'])
+                .starts_with(':');
+            if word.start != from && !(gap.chars().count() == 1 && places::joined(gap))
+                || labels
+                || folded == "cedex"
+            {
+                break;
+            }
+            if tokens::upper_initial(surface) {
+                end = Some(word.end);
+            } else if !TOWN_PARTICLES.contains(&folded.as_str()) {
+                break;
+            }
+            previous = word.end;
+        }
+        towns.extend(end.map(|end| ByteSpan { start: from, end }));
+    }
+    towns
+}
+
 /// Where the way word of a street surface ends.
 pub(in crate::txt) fn way_end(surface: &str) -> Option<usize> {
     STREET
@@ -1307,7 +1362,9 @@ pub(super) fn apply(
     standard: &mut DetectionReport,
     independent: &[ByteSpan],
     names: &[Occurrence],
-    split: &[ByteSpan],
+    // The neutral rows left around names, then the towns after their postcode
+    // and whether each is to be asked.
+    (split, after_codes): (&[ByteSpan], &[(ByteSpan, bool)]),
     choices: &Choices,
 ) -> Policy {
     let words = tokens::words(text);
@@ -1380,7 +1437,23 @@ pub(super) fn apply(
     blocked.extend(names.iter().map(|o| o.span));
     blocked.sort_unstable();
     slots.blocked = blocked.clone();
-    let unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
+    // The whole name first, so that no part of it is read alone.
+    let mut unsure_after_codes = Vec::new();
+    for &(span, ask) in after_codes {
+        if !ask {
+            slots.add(
+                span,
+                ValueKind::Place,
+                places::key(&text[span.start..span.end]),
+            );
+        } else if slots.free(span) {
+            unsure_after_codes.push(span);
+            slots.blocked.push(span);
+            slots.blocked.sort_unstable();
+        }
+    }
+    let mut unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
+    unsure_towns.extend(unsure_after_codes);
 
     // What the case replaced, wherever its words are written again.
     let again = written_again(text, &words, &memory.organizations);

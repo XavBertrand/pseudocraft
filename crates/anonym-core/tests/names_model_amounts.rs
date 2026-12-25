@@ -417,3 +417,91 @@ fn an_identifier_written_with_those_dashes_is_still_hidden() {
         }
     }
 }
+
+/// After a postcode, a proposal which touches the town is about its whole name.
+#[test]
+fn a_town_after_its_postcode_is_read_whole() {
+    let mut wrong = Vec::new();
+    for town in [
+        "MONTCLAIR DU LAC",
+        "Montclair-sur-Roche",
+        "VAL DE SAINT ORVEL",
+    ] {
+        for (tail, after) in [("", ""), (" CEDEX 09", " CEDEX 09"), ("  SIRET", "  SIRET")] {
+            let text = format!("Net 24,50\n83000 {town}{tail}\nBrut 99,03\n");
+            let start = text.find(town).unwrap();
+            let first = start + town.find([' ', '-']).unwrap();
+            let last = start + town.rfind([' ', '-']).unwrap() + 1;
+            let whole = (start, start + town.len());
+            for label in ["city", "street_address", "last_name", "company_name"] {
+                for rows in [
+                    vec![whole],
+                    vec![(start, first)],
+                    vec![(last, whole.1)],
+                    vec![(start - 6, first)],
+                    vec![(start, first), (last, whole.1)],
+                ] {
+                    let rows: Vec<_> = rows.iter().map(|&(s, e)| (label, s, e)).collect();
+                    for answer in [ReviewDecision::Automatic, ReviewDecision::Keep] {
+                        let done = proposals(&text, &rows, answer);
+                        let Ok((asked, copy)) = done else {
+                            wrong.push(format!("{town:?}{tail} {rows:?} {done:?}"));
+                            continue;
+                        };
+                        let pieces = asked
+                            .iter()
+                            .any(|(value, _)| value != town && town.contains(value.as_str()));
+                        let line = copy.lines().nth(1).unwrap();
+                        let cut = !line.ends_with(after)
+                            || line.contains("LAC")
+                                && !asked.is_empty()
+                                && matches!(answer, ReviewDecision::Automatic);
+                        // Hidden, no word of the name is left.
+                        let shown = matches!(answer, ReviewDecision::Automatic)
+                            && town
+                                .split([' ', '-'])
+                                .filter(|word| word.len() > 2)
+                                .any(|word| line.split([' ', '-']).any(|w| w == word));
+                        if pieces || asked.len() > 1 || cut || shown {
+                            wrong.push(format!("{town:?}{tail} {rows:?} {asked:?} {line:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}: {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(8)]
+    );
+}
+
+/// Neither another line, another cell nor a label is part of the town.
+#[test]
+fn a_town_stops_at_its_line_its_cell_and_a_label() {
+    for text in [
+        "83000 MONTCLAIR\nDU LAC\n",
+        "83000 MONTCLAIR\tDU LAC\n",
+        "83000 MONTCLAIR   DU LAC\n",
+        "83000 MONTCLAIR Tel : 12\n",
+    ] {
+        let start = text.find("MONTCLAIR").unwrap();
+        let (asked, copy) = proposals(
+            text,
+            &[("city", start, start + 9)],
+            ReviewDecision::Automatic,
+        )
+        .unwrap();
+        assert!(
+            asked.iter().all(|(value, _)| value == "MONTCLAIR"),
+            "{text:?} {asked:?}"
+        );
+        assert!(!copy.contains("MONTCLAIR"), "{text:?} {copy:?}");
+        assert!(
+            copy.contains("DU LAC") || copy.contains("Tel : 12"),
+            "{copy:?}"
+        );
+    }
+}
