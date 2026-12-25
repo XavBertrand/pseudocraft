@@ -335,3 +335,85 @@ fn thousands_end_with_their_amount_on_one_line() {
         assert!(!asked.is_empty(), "{value:?}");
     }
 }
+
+/// The dashes an OCR writes for the minus of an amount.
+const DASHES: [char; 6] = ['-', '‐', '‑', '–', '—', '−'];
+
+#[test]
+fn an_amount_keeps_its_dash_whichever_the_ocr_writes() {
+    let mut asked = Vec::new();
+    for dash in DASHES {
+        for separator in [" ", "\n"] {
+            for (first, second) in [("318,06", "274,02"), ("1 318,06", "4 274,02")] {
+                for (first, second) in [
+                    (format!("{first}{dash}"), format!("{second}{dash}")),
+                    (format!("{dash}{first}"), format!("{dash}{second}")),
+                    (format!("{first} {dash}"), format!("{second} {dash}")),
+                ] {
+                    let text = format!("Retenue\n{first}{separator}{second}\nTotal\n");
+                    let proposals_of = [
+                        first.clone(),
+                        second.clone(),
+                        format!("{first}{separator}{second}"),
+                        first.trim_matches(dash).trim().to_owned(),
+                        format!(
+                            "06{}{separator}{}",
+                            &first[first.find(",06").unwrap() + 3..],
+                            second.chars().take(3).collect::<String>()
+                        ),
+                        format!("Retenue\n{first}"),
+                    ];
+                    for label in [
+                        "phone_number",
+                        "iban",
+                        "bank_account",
+                        "payment_card",
+                        "card_number",
+                        "postal_code",
+                        "account_number",
+                        "street_address",
+                        "address",
+                        "employee_id",
+                    ] {
+                        for value in &proposals_of {
+                            // "Retenue" is more than amounts.
+                            if value.starts_with("Retenue") || !text.contains(value) {
+                                continue;
+                            }
+                            let (questions, copy) =
+                                review(&text, label, value, ReviewDecision::Automatic);
+                            if !questions.is_empty() || copy.as_deref() != Ok(text.as_str()) {
+                                asked.push(format!("{label} {text:?} {value:?} {questions:?}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        asked.is_empty(),
+        "{}: {:#?}",
+        asked.len(),
+        &asked[..asked.len().min(5)]
+    );
+}
+
+/// Written with those dashes, an identifier is still one.
+#[test]
+fn an_identifier_written_with_those_dashes_is_still_hidden() {
+    for dash in DASHES {
+        for (label, value) in [
+            (
+                "phone_number",
+                format!("06{dash}12{dash}34{dash}56{dash}78"),
+            ),
+            ("bank_account", format!("0031{dash}7782{dash}4410")),
+            ("employee_id", format!("AB{dash}4172")),
+        ] {
+            let text = format!("Code {value} noté.\n");
+            let (_, copy) = review(&text, label, &value, ReviewDecision::Automatic);
+            assert!(!copy.unwrap().contains(&value), "{label} {value}");
+        }
+    }
+}

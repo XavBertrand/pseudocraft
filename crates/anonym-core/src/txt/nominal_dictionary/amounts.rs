@@ -8,11 +8,25 @@ use crate::txt::ByteSpan;
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// The minus sign, and the dashes an OCR writes for it.
+fn dash(c: char) -> bool {
+    matches!(c, '-' | '‐' | '‑' | '–' | '—' | '−')
+}
+
 fn numbered(category: Category) -> bool {
     use Category::*;
     matches!(
         category,
-        PhoneNumber | Siren | Siret | Nir | Iban | CreditCard | BankAccount | SensitiveData
+        PhoneNumber
+            | Siren
+            | Siret
+            | Nir
+            | Iban
+            | CreditCard
+            | BankAccount
+            | SensitiveData
+            | Address
+            | EmployeeId
     )
 }
 
@@ -40,7 +54,10 @@ fn whole_numbers(text: &str, span: ByteSpan) -> ByteSpan {
     static TAIL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?:^|[^\d,.])\d{1,3}(?:[  ]\d{3})*$").expect("pattern"));
     let bytes = text.as_bytes();
-    let (mut start, mut end) = (span.start, span.end);
+    // A proposal which stops in a space is read without it.
+    let own = &text[span.start..span.end];
+    let mut start = span.start + own.len() - own.trim_start().len();
+    let mut end = span.start + own.trim_end().len();
     while start > 0 && in_number(bytes, start) && in_number(bytes, start - 1) {
         start -= 1;
     }
@@ -57,7 +74,10 @@ fn whole_numbers(text: &str, span: ByteSpan) -> ByteSpan {
     {
         end += found.end();
     }
-    ByteSpan { start, end }
+    ByteSpan {
+        start: start.min(span.start),
+        end: end.max(span.end),
+    }
 }
 
 fn digits(s: &str) -> bool {
@@ -91,10 +111,10 @@ fn written(token: &str) -> &str {
     let value = token.trim_end_matches(['%', '€']);
     // A minus is also written after the amount.
     value
-        .strip_suffix('-')
+        .strip_suffix(dash)
         .filter(|v| decimal(v))
         .unwrap_or(value)
-        .trim_start_matches(['+', '-'])
+        .trim_start_matches(|c| c == '+' || dash(c))
 }
 
 /// A number with one point and no comma, an amount or a rate beside a decimal.
@@ -103,7 +123,8 @@ fn single_point(value: &str) -> bool {
 }
 
 fn mark(token: &str) -> bool {
-    matches!(token, "%" | "€" | "|" | ";" | "-" | "+")
+    matches!(token, "%" | "€" | "|" | ";" | "+")
+        || token.chars().count() == 1 && token.chars().all(dash)
 }
 
 /// Whether the tokens of one line, from a group of thousands on, end with their
@@ -114,7 +135,10 @@ fn thousands(tokens: &[&str]) -> bool {
         let value = written(token);
         decimal(value) && value.split([',', '.']).next().is_some_and(group)
     };
-    tokens.first().is_some_and(|t| t.len() <= 3 && digits(t))
+    tokens
+        .first()
+        .map(|t| written(t))
+        .is_some_and(|t| t.len() <= 3 && digits(t))
         && (tokens.get(1).is_some_and(last)
             || (tokens.get(1).is_some_and(|t| group(t)) && tokens.get(2).is_some_and(last)))
 }
@@ -174,7 +198,7 @@ fn well_formed(category: Category, surface: &str) -> bool {
         LazyLock::new(|| Regex::new(r"^[A-Za-z]{2}\d{2}[A-Za-z0-9]{10,30}$").expect("pattern"));
     let value: String = surface
         .chars()
-        .filter(|&c| !c.is_whitespace() && !matches!(c, '.' | '-' | '(' | ')'))
+        .filter(|&c| !c.is_whitespace() && !dash(c) && !matches!(c, '.' | '(' | ')'))
         .collect();
     let digits = |count: std::ops::RangeInclusive<usize>| {
         count.contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
