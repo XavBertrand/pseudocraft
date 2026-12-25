@@ -174,6 +174,18 @@ pub(super) fn detections_observed(
         keep
     });
     result.extend(fields);
+    for span in register_numbers(text) {
+        let meets = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
+        if luhn_digits(&text[span.start..span.end]) && !result.iter().any(meets) {
+            result.push(Detection {
+                span,
+                category: Category::Siren,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
     result.extend(wrapped_phone_values(text));
     result.extend(dash_wrapped_phone_values(text));
     result.extend(typed_table_values(text));
@@ -834,16 +846,88 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
     (certain, doubtful)
 }
 
+/// The number of a trade register, written without the word which announces it.
+fn register_numbers(text: &str) -> impl Iterator<Item = ByteSpan> + '_ {
+    static REGISTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:RCS|R\.C\.S\.)[\p{Zs}]+(?:de[\p{Zs}]+|d['’])?",
+            // The city: capitalized words and their particles, nothing else.
+            r"\p{Lu}[\p{L}\p{M}'’\-]*",
+            r"(?:[\p{Zs}]+(?:\p{Lu}[\p{L}\p{M}'’\-]*|de|en|sur|sous|les|lez|la|le)){0,3}?",
+            r"[\p{Zs}]+(?:[AB][\p{Zs}]+)?",
+            r"(?<v>[0-9]{3}(?:[\x20\x{a0}\x{202f}]?[0-9]{3}){2})(?:$|[^0-9])",
+        ))
+        .expect("static trade register number")
+    });
+    REGISTER
+        .captures_iter(text)
+        .filter_map(|found| found.name("v"))
+        .map(|value| ByteSpan {
+            start: value.start(),
+            end: value.end(),
+        })
+}
+
+/// A staff number after its label, wherever that value is written.
+fn staff_numbers(text: &str) -> Vec<ByteSpan> {
+    static STAFF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:matricule|personal[\p{Zs}]+number|corporate[\p{Zs}]+id",
+            r"|n[°ºo]\.?[\p{Zs}]{0,3}salari[eé])[\p{Zs}]{0,4}[:=#.]?[\p{Zs}]{0,4}",
+            r"(?<v>[A-Z0-9](?:[A-Z0-9._/-]{0,22}[A-Z0-9])?)",
+        ))
+        .expect("static staff number")
+    });
+    let values: std::collections::BTreeSet<&str> = STAFF
+        .captures_iter(text)
+        .filter_map(|found| found.name("v"))
+        .filter(|value| {
+            let rest = &text[value.end()..];
+            value.as_str().bytes().filter(u8::is_ascii_digit).count() >= 4
+                // Not the whole part of an amount.
+                && !(rest.starts_with(',') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .map(|value| value.as_str())
+        .collect();
+    values
+        .into_iter()
+        .flat_map(|value| {
+            text.match_indices(value)
+                .map(|(start, value)| ByteSpan {
+                    start,
+                    end: start + value.len(),
+                })
+                .filter(|span| {
+                    let joined = |c: char| c.is_alphanumeric();
+                    !text[..span.start].ends_with(joined) && !text[span.end..].starts_with(joined)
+                })
+        })
+        .collect()
+}
+
 /// What has the shape of an identifier without the proof of one, where nothing
 /// else is found: each is a question, which the user may answer by keeping it.
 pub(super) fn doubtful_identifiers(text: &str, found: &[Detection]) -> Vec<Detection> {
+    let register = register_numbers(text)
+        .filter(|span| !luhn_digits(&text[span.start..span.end]))
+        .map(|span| (span, Category::Siren));
     let mut asked: Vec<Detection> = Vec::new();
-    for span in social_numbers(text).1 {
+    for (span, category) in social_numbers(text)
+        .1
+        .into_iter()
+        .map(|span| (span, Category::Nir))
+        .chain(register)
+        .chain(
+            staff_numbers(text)
+                .into_iter()
+                .map(|span| (span, Category::EmployeeId)),
+        )
+    {
         let meets = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
         if !found.iter().any(meets) && !asked.iter().any(meets) {
             asked.push(Detection {
                 span,
-                category: Category::Nir,
+                category,
                 confidence: Confidence(0.0),
                 source: DetectionSource::Rule,
                 identity: None,
@@ -852,6 +936,10 @@ pub(super) fn doubtful_identifiers(text: &str, found: &[Detection]) -> Vec<Detec
     }
     asked.sort_by_key(Detection::span);
     asked
+}
+
+fn luhn_digits(value: &str) -> bool {
+    luhn(value.bytes().filter(u8::is_ascii_digit))
 }
 
 /// Deterministic account and personal identifier candidates. A checksum can

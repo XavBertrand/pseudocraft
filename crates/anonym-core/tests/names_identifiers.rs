@@ -282,3 +282,44 @@ fn a_part_of_a_number_or_an_amount_is_left() {
         assert!(!copy.contains("NIR"), "{text:?}: {copy} {asked:?}");
     }
 }
+
+#[test]
+fn a_trade_register_number_is_hidden_or_asked_without_the_word_number() {
+    for city in ["Paris", "La Roche-sur-Yon", "Aix en Provence B"] {
+        let text = format!("RCS {city} 732 829 320\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert!(!copy.contains("732 829 320"), "{copy}");
+        assert!(
+            asked.iter().all(|(value, _)| !value.contains("732")),
+            "{asked:?}"
+        );
+        let text = format!("RCS {city} 732 829 321\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        let about: Vec<_> = asked.iter().filter(|(v, _)| v.contains("732")).collect();
+        assert_eq!(about, [&("732 829 321".to_owned(), true)], "{text:?}");
+        assert!(!copy.contains("732 829 321"));
+        assert_eq!(ruled(&text, ReviewDecision::Keep).1, text);
+    }
+}
+
+#[test]
+fn a_staff_number_is_asked_everywhere_it_is_written() {
+    for label in ["Matricule", "Personal Number", "N° salarié", "Corporate ID"] {
+        let text = format!("{label} 004172\nBase 151,67\nDe 004172 à ce jour\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert_eq!(
+            asked,
+            [("004172".to_owned(), true), ("004172".to_owned(), true)],
+            "{label}"
+        );
+        assert!(!copy.contains("004172"), "{copy}");
+        assert_eq!(ruled(&text, ReviewDecision::Keep).1, text, "{label}");
+    }
+    for text in [
+        "Matricule 123\n",
+        "Matricule 1234,50\n",
+        "Effectif 004172\n",
+    ] {
+        assert_eq!(ruled(text, ReviewDecision::Automatic).0, [], "{text:?}");
+    }
+}
