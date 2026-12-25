@@ -1210,3 +1210,42 @@ fn leading_byte_order_marks_are_removed() {
         "Titre\n\na\u{feff}b"
     );
 }
+
+/// Word writes one space between the mark of a note and its text.
+#[test]
+fn the_space_after_the_mark_of_a_note_is_removed() {
+    let mark = "<w:r><w:footnoteRef/></w:r>";
+    let notes = [
+        format!("<w:p>{mark}{}</w:p>", r(" Une.")),
+        format!("<w:p>{mark}{}{}</w:p>", r(" "), r("Deux.")),
+        format!(
+            "<w:p>{mark}{}</w:p><w:p>{}</w:p>",
+            r("  Trois."),
+            r(" Quatre.")
+        ),
+        format!("<w:p>{mark}<w:r><w:tab/></w:r>{}</w:p>", r(" Cinq.")),
+        format!("<w:p>{}</w:p>", r(" Six.")),
+    ];
+    let body: String = (1..=notes.len())
+        .map(|i| {
+            format!(
+                r#"<w:p>{}<w:r><w:footnoteReference w:id="{i}"/></w:r></w:p>"#,
+                r(" a")
+            )
+        })
+        .collect();
+    let footnotes: String = notes
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!(r#"<w:footnote w:id="{}">{p}</w:footnote>"#, i + 1))
+        .collect();
+    let document = docx(body)
+        .word("rId7", "footnotes", "footnotes", &footnotes)
+        .ok();
+    let text = anonym_docx::render(&document, &[]).unwrap().text;
+    let notes: Vec<&str> = text.split("\n\n").skip(notes.len()).collect();
+    assert_eq!(
+        notes,
+        ["Une.", "Deux.", " Trois.", " Quatre.", "\t Cinq.", " Six."]
+    );
+}

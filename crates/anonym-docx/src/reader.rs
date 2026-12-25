@@ -174,6 +174,8 @@ struct Walk<'a, 'l> {
     sections: BTreeSet<String>,
     table_depth: usize,
     table_style: Option<&'a str>,
+    /// The mark of a note was just met: Word writes one space after it.
+    after_mark: bool,
 }
 
 impl<'a, 'l> Walk<'a, 'l> {
@@ -193,6 +195,7 @@ impl<'a, 'l> Walk<'a, 'l> {
             sections: BTreeSet::new(),
             table_depth: 0,
             table_style: None,
+            after_mark: false,
         }
     }
 
@@ -334,6 +337,8 @@ impl<'a, 'l> Walk<'a, 'l> {
         out: &mut Vec<Block>,
         carried: &mut Option<Open<'a>>,
     ) -> Result<(), DocxError> {
+        // A mark without text must not reach into the next paragraph.
+        self.after_mark = false;
         let properties = el.child("w:pPr");
         let mut open = carried.take().unwrap_or_default();
         open.style = properties.and_then(|p| p.child_attr("w:pStyle", "w:val"));
@@ -407,6 +412,10 @@ impl<'a, 'l> Walk<'a, 'l> {
         if let Some(field) = self.fields.last_mut() {
             field.1 = true;
         }
+        let text = match std::mem::take(&mut self.after_mark) {
+            true => text.strip_prefix(' ').unwrap_or(text),
+            false => text,
+        };
         self.ledger.append(&mut open.content.text, text)
     }
 
@@ -495,6 +504,10 @@ impl<'a, 'l> Walk<'a, 'l> {
                     _ => return Err(DocxError::Malformed),
                 }
                 self.ledger.exclude_instruction(el)
+            }
+            "w:footnoteRef" | "w:endnoteRef" => {
+                self.after_mark = true;
+                self.ledger.ignore(el)
             }
             "w:footnoteReference" | "w:endnoteReference" if shown => {
                 let kind = if el.name == "w:footnoteReference" {
