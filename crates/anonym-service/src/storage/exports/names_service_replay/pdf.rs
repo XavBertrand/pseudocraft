@@ -150,8 +150,9 @@ fn the_words_of_the_page_notes_are_never_names() {
 
     let pages = vec![
         OcrReviewedPage::Transcribed(format!(
-            "Mme Zyrelle Vorzan signe.\n{OCR_UNREADABLE}\n{OCR_MANUSCRIPT}\n469,50 {CHECK}",
-            CHECK = anonym_core::txt::CHECK_NUMBER_NOTE
+            "Mme Zyrelle Vorzan signe.\n{OCR_UNREADABLE}\n{OCR_MANUSCRIPT}\n469,50 {CHECK}\n{UNREAD}",
+            CHECK = anonym_core::txt::CHECK_NUMBER_NOTE,
+            UNREAD = anonym_core::txt::UNREAD_NUMBER_NOTE
         )),
         OcrReviewedPage::Omitted,
     ];
@@ -169,7 +170,7 @@ fn the_words_of_the_page_notes_are_never_names() {
         .flat_map(|note| text.match_indices(note))
         .map(|(at, note)| at..at + note.len())
         .collect();
-    assert_eq!(notes.len(), 4);
+    assert_eq!(notes.len(), 5);
     let review = store.names_review(&draft, &[]).unwrap();
     let shown = review
         .map
@@ -208,6 +209,7 @@ fn the_words_of_the_page_notes_are_never_names() {
         "MANUSCRITE",
         "TRANSCRIBED",
         "VÉRIFIER",
+        "NOMBRE",
     ] {
         assert!(!memory.mappings().any(|m| m.original.contains(word)));
     }

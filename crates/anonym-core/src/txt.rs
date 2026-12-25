@@ -7,11 +7,14 @@ pub const MANUSCRIPT_NOTE: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
 pub const UNREADABLE_NOTE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 /// Written after a line whose number does not match the text of the PDF.
 pub const CHECK_NUMBER_NOTE: &str = "[NOMBRE À VÉRIFIER]";
-pub const PAGE_NOTES: [&str; 4] = [
+/// Written where the text of the PDF holds a number and nothing was read.
+pub const UNREAD_NUMBER_NOTE: &str = "[UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI]";
+pub const PAGE_NOTES: [&str; 5] = [
     PAGE_OMITTED_NOTE,
     MANUSCRIPT_NOTE,
     UNREADABLE_NOTE,
     CHECK_NUMBER_NOTE,
+    UNREAD_NUMBER_NOTE,
 ];
 
 #[cfg(feature = "nominal-dictionary")]

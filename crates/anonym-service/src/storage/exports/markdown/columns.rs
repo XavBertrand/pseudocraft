@@ -4,7 +4,7 @@
 //! approved text stays as it is.
 
 use crate::document_geometry::{Document, Origin, Separator, Shape};
-use anonym_core::txt::{CHECK_NUMBER_NOTE, ReplacementSpan};
+use anonym_core::txt::{CHECK_NUMBER_NOTE, ReplacementSpan, UNREAD_NUMBER_NOTE};
 use std::ops::Range;
 
 /// The space, in glyph heights, beyond which two glyphs of a line are written
@@ -159,7 +159,9 @@ pub(super) fn atoms(
 }
 
 fn amount(text: &str) -> bool {
-    let text = text.replace(CHECK_NUMBER_NOTE, "");
+    let text = text
+        .replace(CHECK_NUMBER_NOTE, "")
+        .replace(UNREAD_NUMBER_NOTE, "");
     text.chars().any(|c| c.is_ascii_digit()) && !text.chars().any(char::is_alphabetic)
 }
 

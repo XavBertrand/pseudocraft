@@ -16,7 +16,7 @@ import { WordBubble } from "./WordBubble";
 
 const legend: WordCategory[] = ["personne", "lieu", "organisme", "date", "numero", "autre"];
 const pageNotes = /\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE \/ PAGE NOT TRANSCRIBED)\]/g;
-const numberNotes = /\[NOMBRE À VÉRIFIER\]/g;
+const numberNotes = /\[(?:NOMBRE À VÉRIFIER|UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI)\]/g;
 const tabOf = { question: "questions", hidden: "hidden", visible: "visible", oubli: "visible" } as const;
 
 export function NamesReview({ draft, approved, busy, exporting, exportCancelled, error, conflict: refusedAt, context, language,

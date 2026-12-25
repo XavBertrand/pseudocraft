@@ -2,7 +2,7 @@
 //! One output per OCR occurrence; disagreement never introduces a second
 //! hypothesis into the transcript or claims complete native coverage.
 use super::structure::{self, Notice, PageStructure, Source, SourceLine, StructuredLine};
-use anonym_core::txt::CHECK_NUMBER_NOTE;
+use anonym_core::txt::{CHECK_NUMBER_NOTE, UNREAD_NUMBER_NOTE};
 use unicode_normalization::UnicodeNormalization;
 
 type Bounds = [f32; 4];
@@ -217,8 +217,13 @@ pub(super) fn flag_numbers(
     page.text.clear();
     for (i, line) in page.lines.iter_mut().enumerate() {
         if flagged[i] {
-            line.text.push(' ');
-            line.text.push_str(CHECK_NUMBER_NOTE);
+            if line.text.trim().is_empty() {
+                // Nothing to check: say what is missing, never the number.
+                line.text = UNREAD_NUMBER_NOTE.into();
+            } else {
+                line.text.push(' ');
+                line.text.push_str(CHECK_NUMBER_NOTE);
+            }
         }
         if i != 0 {
             page.text.push('\n');
@@ -477,6 +482,17 @@ mod tests {
             let mut page = structure::analyze(vec![line(&read, at)], PageKind::Unknown);
             assert_eq!(flag_numbers(&mut page, &[line(text, at)], unread), 0);
         }
+    }
+
+    #[test]
+    fn a_number_where_nothing_was_read_is_said_without_it() {
+        let at = [0.2, 0.2, 0.5, 0.25];
+        let mut page = structure::analyze(vec![line("", at)], PageKind::Unknown);
+        assert_eq!(
+            flag_numbers(&mut page, &[line("2 469,50", at)], |_| None),
+            1
+        );
+        assert_eq!(page.text, anonym_core::txt::UNREAD_NUMBER_NOTE);
     }
 
     fn unread(_: [f32; 4]) -> Option<String> {

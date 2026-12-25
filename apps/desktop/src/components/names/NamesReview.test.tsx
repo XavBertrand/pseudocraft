@@ -461,9 +461,9 @@ it("says what the reading of a PDF leaves out before it is saved", () => {
 
 it("counts apart the numbers to check against the PDF", () => {
   show({ draft: { ...native(), format: "pdf", ocrReviewed: true,
-    text: `${text}\n469,50 [NOMBRE À VÉRIFIER]` } });
+    text: `${text}\n469,50 [NOMBRE À VÉRIFIER]\n[UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI]` } });
   const notice = screen.getByRole("note").textContent;
-  expect(notice).toContain("1 nombre à vérifier");
+  expect(notice).toContain("2 nombres à vérifier");
   expect(notice).not.toContain("n’ont pas été lues");
   expect(notice).not.toContain("n’a pas été lue");
 });
