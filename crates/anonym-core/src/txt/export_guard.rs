@@ -286,7 +286,11 @@ impl DetectionReport {
             .chain(&suspicious)
             .chain(&known.entities)
             .chain(&known.identifier_reviews)
-            .filter(|item| item.category().requires_masking() && !protected.overlaps(item.span()))
+            .filter(|item| {
+                item.category().requires_masking()
+                    // An amount never makes room for a social security number.
+                    && (item.category() == Category::Nir || !protected.overlaps(item.span()))
+            })
             .map(Detection::span)
             .collect();
         // Only the model's ordinary words left of a cut line, and only when
@@ -730,6 +734,42 @@ mod tests {
         };
         assert_eq!(check("Zorv", "Xyzor"), Ok(()));
         assert_eq!(check("Zorv-Xyzor", "Qa-Xyzor"), Err(TxtError::NameResidual));
+    }
+
+    #[test]
+    fn a_right_key_left_untreated_stops_the_export() {
+        use crate::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+        struct Nothing;
+        impl InferenceEngine for Nothing {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                Ok(Vec::new())
+            }
+        }
+        // Invented. Beside a currency mark, an amount makes no room for it.
+        for source in [
+            "Lot 184127512345640 €\n",
+            "Matricule 184127512345640 12345\n",
+        ] {
+            let session = super::super::TxtSession::with_seed([43; 32]);
+            let mut report = session.detect(source.as_bytes(), &mut Nothing).unwrap();
+            assert!(
+                report
+                    .entities
+                    .iter()
+                    .any(|d| d.category() == Category::Nir)
+            );
+            report.entities.retain(|d| d.category() != Category::Nir);
+            let known = report.clone();
+            let plan = session
+                .prepare_review(source.as_bytes(), &mut report)
+                .unwrap();
+            let decisions = vec![ReviewDecision::Automatic; report.identifier_reviews.len()];
+            assert_eq!(
+                report.resolve_export_review(source.as_bytes(), &plan, &decisions, &known),
+                Err(TxtError::UnmaskedCritical),
+                "{source}"
+            );
+        }
     }
 
     #[test]

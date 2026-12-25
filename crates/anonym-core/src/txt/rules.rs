@@ -727,7 +727,6 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<IbanBoundaries, TxtEr
 /// Social security numbers by their own writing: those a label or their key
 /// proves, and those which only have the usual shape.
 fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
-    use super::critical_fields::{business_prefix, competing_financial_line, whole_field_value};
     const GAP: &str = r"(?:[\p{Zs}]{0,3}|[\p{Zs}]{0,2}[-\x{2010}\x{2011}][\p{Zs}]{0,2})";
     fn number() -> String {
         format!(
@@ -767,15 +766,11 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
         ))
         .expect("static keyed social security number")
     });
-    static SHORT_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\bS\.?[\p{Zs}]{0,2}S\.?[\p{Zs}]{0,8}[:=：]?[\p{Zs}]{0,8}$")
-            .expect("static short social security label")
-    });
     // Never a part of a longer number, nor the digits of an amount.
     let ends = |end: usize| {
         let mut rest = text[end..].chars();
         match rest.next() {
-            Some(c) if c.is_alphanumeric() => false,
+            Some(c) if c.is_ascii_digit() => false,
             Some(',' | '.') => !rest.next().is_some_and(|c| c.is_ascii_digit()),
             _ => true,
         }
@@ -783,7 +778,7 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
     let starts = |start: usize| {
         let mut before = text[..start].chars().rev();
         match before.next() {
-            Some(c) if c.is_alphanumeric() => false,
+            Some(c) if c.is_ascii_digit() => false,
             Some(',' | '.') => !before.next().is_some_and(|c| c.is_ascii_digit()),
             _ => true,
         }
@@ -792,10 +787,6 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
     let mut doubtful = Vec::new();
     for found in LABELLED.captures_iter(text) {
         let value = found.name("v").expect("value");
-        let label = found.get(0).expect("match").start();
-        if business_prefix().is_match(&text[..label]) {
-            continue;
-        }
         let keyed = KEY
             .find(&text[value.end()..])
             .map(|k| value.end() + k.end())
@@ -807,23 +798,17 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
             });
         }
     }
+    // Every place a number may start at: a right key is enough, whatever
+    // precedes or follows on the line.
+    let mut shaped = Vec::new();
     let mut at = 0;
     while let Some(found) = KEYED.find_at(text, at) {
         let span = ByteSpan {
             start: found.start(),
             end: found.end(),
         };
-        // A number may start inside a refused match.
         at = span.start + 1;
-        let before = &text[..span.start];
-        // The exclusions of a number whose field is not named; the short
-        // label has its own rule, which asks for more.
-        if !starts(span.start)
-            || !whole_field_value(text, span.start, span.end)
-            || SHORT_LABEL.is_match(before)
-            || business_prefix().is_match(before)
-            || competing_financial_line(before)
-        {
+        if !starts(span.start) || !ends(span.end) {
             continue;
         }
         let digits: String = found
@@ -835,34 +820,38 @@ fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
         if valid_nir(&digits) {
             certain.push(span);
         } else if usual_nir_shape(&digits) {
-            doubtful.push(span);
-        } else {
-            continue;
+            shaped.push(span);
         }
-        at = span.end;
+    }
+    certain.sort_unstable();
+    certain.dedup_by(|later, first| later.start < first.end);
+    for span in shaped {
+        let meets = |d: &ByteSpan| d.start < span.end && span.start < d.end;
+        if !certain.iter().any(meets) && !doubtful.iter().any(meets) {
+            doubtful.push(span);
+        }
     }
     (certain, doubtful)
 }
 
-/// Unlabelled numbers of the usual shape whose key is wrong, where nothing
+/// What has the shape of an identifier without the proof of one, where nothing
 /// else is found: each is a question, which the user may answer by keeping it.
-pub(super) fn doubtful_social_numbers(text: &str, found: &[Detection]) -> Vec<Detection> {
-    social_numbers(text)
-        .1
-        .into_iter()
-        .filter(|span| {
-            !found
-                .iter()
-                .any(|d| d.span.start < span.end && span.start < d.span.end)
-        })
-        .map(|span| Detection {
-            span,
-            category: Category::Nir,
-            confidence: Confidence(0.0),
-            source: DetectionSource::Rule,
-            identity: None,
-        })
-        .collect()
+pub(super) fn doubtful_identifiers(text: &str, found: &[Detection]) -> Vec<Detection> {
+    let mut asked: Vec<Detection> = Vec::new();
+    for span in social_numbers(text).1 {
+        let meets = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
+        if !found.iter().any(meets) && !asked.iter().any(meets) {
+            asked.push(Detection {
+                span,
+                category: Category::Nir,
+                confidence: Confidence(0.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
+    asked.sort_by_key(Detection::span);
+    asked
 }
 
 /// Deterministic account and personal identifier candidates. A checksum can

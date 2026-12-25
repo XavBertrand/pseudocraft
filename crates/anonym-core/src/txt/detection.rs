@@ -115,6 +115,23 @@ pub(super) fn detect_with_history(
     detect_with_policy(input, model, history, ocr_nir_fields, false, false)
 }
 
+/// The ranges rules already read as identifiers.
+pub(super) fn recognized(
+    candidates: &[Detection],
+    verified: &[Detection],
+    reviews: &[Detection],
+) -> Vec<Detection> {
+    candidates
+        .iter()
+        .filter(|d| {
+            d.category.requires_masking() || matches!(d.category, Category::Siren | Category::Siret)
+        })
+        .chain(verified)
+        .chain(reviews)
+        .cloned()
+        .collect()
+}
+
 pub(super) fn detect_with_policy(
     input: &[u8],
     model: &mut dyn InferenceEngine,
@@ -178,18 +195,14 @@ pub(super) fn detect_with_policy(
     {
         trace_detection!(item, Rules, Proposed);
     }
+    // A social security number is one, whatever amount it seems to hold.
     let unprotected_rule = |item: &Detection| {
-        let keep = !protected.overlaps(item.span);
+        let keep = item.category == Category::Nir || !protected.overlaps(item.span);
         if !keep {
             trace_detection!(item, RuleFiltering, ProtectedRange);
         }
         keep
     };
-    identifier_reviews.extend(rules::doubtful_social_numbers(
-        text,
-        &[verified_identifiers.as_slice(), &identifier_reviews].concat(),
-    ));
-    identifier_reviews.sort_by_key(Detection::span);
     verified_identifiers.retain(unprotected_rule);
     identifier_reviews.retain(unprotected_rule);
     if !ocr_nir_fields.is_empty() && ocr_nir_fields.len() <= 1024 {
@@ -329,6 +342,13 @@ pub(super) fn detect_with_policy(
     if lexical {
         return Err(TxtError::StaleReport);
     }
+    // The route of the names adds these once it knows what is recognized.
+    let doubtful =
+        rules::doubtful_identifiers(text, &recognized(&candidates, &[], &identifier_reviews));
+    reserved.extend(doubtful.iter().cloned());
+    reserved.sort_by_key(Detection::span);
+    identifier_reviews.extend(doubtful);
+    identifier_reviews.sort_by_key(Detection::span);
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
         .iter()

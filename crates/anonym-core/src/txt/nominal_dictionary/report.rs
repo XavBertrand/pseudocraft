@@ -621,17 +621,6 @@ pub(super) fn compute(
         &applied.values,
     );
     standard.keepable_remainders.extend(ill_formed);
-    // A number of the usual shape with a wrong key is the user's to decide.
-    let iban = rules::iban_amount_boundaries(text)?;
-    let (verified, suspicious) = rules::account_identifiers(text, &iban);
-    let doubtful = rules::doubtful_social_numbers(text, &[verified, suspicious].concat());
-    standard.keepable_remainders.extend(
-        standard
-            .identifier_reviews
-            .iter()
-            .filter(|row| doubtful.iter().any(|d| d.span == row.span))
-            .map(|row| row.span),
-    );
     // What a temporal certificate leaves in clear is listed too.
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
@@ -652,6 +641,25 @@ pub(super) fn compute(
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
     standard.entities.extend(wrapped.whole);
     standard.entities.sort_by_key(Detection::span);
+    // What only has the shape of an identifier is the user's to decide, where
+    // neither a rule nor the model reads anything already.
+    let taken: Vec<Detection> = standard
+        .entities
+        .iter()
+        .chain(&standard.identifier_reviews)
+        .cloned()
+        .collect();
+    for row in rules::doubtful_identifiers(text, &taken) {
+        if !policy
+            .slots
+            .iter()
+            .any(|slot| overlaps(slot.span, row.span))
+        {
+            standard.keepable_remainders.insert(row.span);
+            standard.identifier_reviews.push(row);
+        }
+    }
+    standard.identifier_reviews.sort_by_key(Detection::span);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {

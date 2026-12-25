@@ -226,3 +226,59 @@ fn a_name_among_the_words_of_a_payslip_is_still_replaced() {
         assert!(!copy.contains(name), "{text:?}: {copy}");
     }
 }
+
+/// A right key is enough, whatever stands before or after on the line; a wrong
+/// one of the usual shape is asked in the same places.
+#[test]
+fn a_key_decides_wherever_the_number_stands() {
+    let mut visible = Vec::new();
+    for (key, right) in [("40", true), ("11", false)] {
+        for separator in ["/", " / ", " ", "-", ""] {
+            for number in [
+                format!("{NUMBER}{separator}{key}"),
+                format!("1 84 12 75 123 456{separator}{key}"),
+            ] {
+                for (prefix, suffix) in [
+                    ("", ""),
+                    ("Matricule ", ""),
+                    ("Dossier ", ""),
+                    ("Réf. ", ""),
+                    ("compte ", ""),
+                    ("Montant ", ""),
+                    ("SS : ", ""),
+                    ("Lot 12 ", ""),
+                    ("", " 151,67"),
+                    ("", " 12345"),
+                    ("", " €"),
+                    ("Matricule ", " 2 450,00"),
+                ] {
+                    let text = format!("{prefix}{number}{suffix}\n");
+                    let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+                    let asked_here = asked.iter().any(|(value, keep)| *value == number && *keep);
+                    // Written together, this one also reads as a payment card,
+                    // already recognized: asked, and not to be kept.
+                    let card = number == "184127512345611"
+                        && asked.iter().any(|(value, keep)| *value == number && !*keep);
+                    if !hidden(&copy) || right == asked_here && !card {
+                        visible.push(format!("{text:?} {asked:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(visible.is_empty(), "{}: {visible:?}", visible.len());
+}
+
+/// Part of a longer number or of a decimal amount, it is no number of its own.
+#[test]
+fn a_part_of_a_number_or_an_amount_is_left() {
+    for text in [
+        "Réf 184127512345640123\n",
+        "Total 184127512345640,50\n",
+        "Total 12,184127512345640\n",
+        "Total 184127512345611,50\n",
+    ] {
+        let (asked, copy) = ruled(text, ReviewDecision::Automatic);
+        assert!(!copy.contains("NIR"), "{text:?}: {copy} {asked:?}");
+    }
+}

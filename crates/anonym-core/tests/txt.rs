@@ -2060,7 +2060,7 @@ fn short_social_security_labels_mask_complete_payroll_values_and_restore_exactly
 }
 
 #[test]
-fn ambiguous_short_social_security_labels_and_business_references_stay_visible() {
+fn a_key_decides_after_a_short_label_or_a_business_reference() {
     let body = "1000300000789";
     let key = 97 - body.parse::<u64>().unwrap() % 97;
     let valid = format!("{body}{key:02}");
@@ -2073,14 +2073,21 @@ fn ambiguous_short_social_security_labels_and_business_references_stay_visible()
          \u{000c}Registre des factures\nSS : {valid}\nSS : {invalid}"
     );
     let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
-    assert!(report.identifier_reviews().is_empty());
+    // A right key is enough. The one written as an amount is no number of its
+    // own, and is hidden as the same value met elsewhere.
+    let hidden = spans(&source, &report);
+    assert_eq!(hidden.len(), 8, "{hidden:?}");
     assert!(
-        spans(&source, &report).is_empty(),
-        "{:?}",
-        spans(&source, &report)
+        hidden.iter().all(|(_, value)| *value == valid),
+        "{hidden:?}"
     );
-    let rewrite = session(109).rewrite(source.as_bytes(), report).unwrap();
-    assert_eq!(rewrite.bytes, source.as_bytes());
+    // A wrong one of the usual shape is asked.
+    let asked: Vec<_> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| &source[item.span().start..item.span().end])
+        .collect();
+    assert_eq!(asked, [invalid, invalid]);
 }
 
 #[test]
@@ -2312,13 +2319,9 @@ fn ocr_nir_isolated_value_can_use_spatial_label_and_still_round_trip() {
 
 #[test]
 fn ocr_nir_unproven_end_blocks_export_pending_exact_choice() {
-    let body = "1000300000789";
-    let key = 97 - body.parse::<u64>().unwrap() % 97;
-    let valid = format!("{body}{key:02}");
     for (value, proven, neighbor) in [
         ("2 90 01 75 000 100 00", false, " 98765"),
         ("2 90 01 75 000 100 00", true, ""),
-        (valid.as_str(), true, " 98765"),
     ] {
         let text =
             format!("Bulletin de paie\nSS : décalage\n{value}{neighbor}\nSalaire brut : 24,50 €");
@@ -2348,43 +2351,59 @@ fn ocr_nir_unproven_end_blocks_export_pending_exact_choice() {
         assert!(output.contains(&format!("{neighbor}\n")));
         assert!(output.contains("24,50 €"));
         assert_eq!(result.restore(output).plain_text, text);
-        // Without the hint, a number of the usual shape alone on its line is
-        // still asked; one followed by other digits is not.
+        // Without the hint, the wrong key is asked whatever follows.
         assert_eq!(
             active
                 .detect(text.as_bytes(), &mut model)
                 .unwrap()
                 .identifier_reviews()
                 .len(),
-            usize::from(neighbor.is_empty())
+            1
         );
     }
 }
 
 #[test]
+fn a_right_key_followed_by_other_digits_is_hidden() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let text = format!("Bulletin de paie\nSS : décalage\n{valid} 98765\n");
+    let report = session(109)
+        .detect(text.as_bytes(), &mut Fixture(&[]))
+        .unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(spans(&text, &report), [(Category::Nir, valid)]);
+}
+
+#[test]
 fn ocr_nir_rejects_token_substrings_amounts_wrong_page_and_competing_account() {
     let value = "2 90 01 75 000 100 00";
+    // The hint refuses all of these; the key alone still asks, except where
+    // the digits are part of a longer number, an amount or an account.
     let cases = [
-        format!("Bulletin de paie\nSS : {value}9"),
-        format!("Bulletin de paie\nSS : {value},50"),
-        format!("Bulletin de paie\nSS : {value} €"),
-        format!("Bulletin de paie\nSS : {value}/002"),
-        format!("Bulletin de paie\nDossier SS : {value}\n"),
-        format!("Bulletin de paie\nSS : \nMontant : {value}\n"),
-        format!("Facture\nSS : {value}\n"),
-        format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
+        (format!("Bulletin de paie\nSS : {value}9"), 0),
+        (format!("Bulletin de paie\nSS : {value},50"), 0),
+        (format!("Bulletin de paie\nSS : {value} €"), 1),
+        (format!("Bulletin de paie\nSS : {value}/002"), 1),
+        (format!("Bulletin de paie\nDossier SS : {value}\n"), 1),
+        (format!("Bulletin de paie\nSS : \nMontant : {value}\n"), 1),
+        (format!("Facture\nSS : {value}\n"), 1),
+        (
+            format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
+            1,
+        ),
     ];
-    for text in cases {
+    for (text, asked) in cases {
         let hint = ocr_nir_hint(&text, "SS :", value, true);
         let report = session(119)
             .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
             .unwrap();
-        assert!(
-            !report
-                .entities
-                .iter()
-                .chain(report.identifier_reviews())
-                .any(|x| x.category() == Category::Nir),
+        let nir = |x: &&anonym_core::txt::Detection| x.category() == Category::Nir;
+        assert_eq!(report.entities.iter().filter(nir).count(), 0, "{text}");
+        assert_eq!(
+            report.identifier_reviews().iter().filter(nir).count(),
+            asked,
             "{text}"
         );
     }
@@ -2419,7 +2438,7 @@ fn ocr_nir_without_label_requires_independent_payroll_markers_and_never_automask
     let valid = format!("{body}{key:02}");
     let invalid = format!("{body}00");
     let payroll = "Bulletin de salaire\nCotisations sociales\nNet à payer";
-    for (context, prefix, value, suffix, end_proven, pending) in [
+    for (context, prefix, value, suffix, end_proven, _) in [
         (payroll, "", valid.as_str(), " 14452", false, true),
         (payroll, "", valid.as_str(), " 14452", true, false),
         (payroll, "", invalid.as_str(), " 14452", false, false),
@@ -2484,30 +2503,34 @@ fn ocr_nir_without_label_requires_independent_payroll_markers_and_never_automask
         let report = session(119)
             .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
             .unwrap();
-        // The hint never hides by itself: a rule does, when the key is right
-        // and nothing follows the number.
+        // The hint never hides by itself: the key does, unless the digits are
+        // those of an amount.
+        let own = !suffix.starts_with(',');
+        let nir = |e: &&anonym_core::txt::Detection| e.category() == Category::Nir;
         assert_eq!(
-            report
-                .entities
-                .iter()
-                .any(|e| e.category() == Category::Nir),
-            suffix.is_empty() && prefix.is_empty() && value == valid
+            report.entities.iter().filter(nir).count(),
+            usize::from(own && value == valid),
+            "{context:?} {prefix:?} {suffix:?}",
         );
         assert_eq!(
             report
                 .identifier_reviews()
                 .iter()
-                .filter(|e| e.category() == Category::Nir)
+                .filter(nir)
                 .map(|e| e.span())
                 .collect::<Vec<_>>(),
-            if pending { vec![hint.value] } else { vec![] },
+            if own && value != valid {
+                vec![hint.value]
+            } else {
+                vec![]
+            },
             "{context:?} {prefix:?} {suffix:?}",
         );
     }
 }
 
 #[test]
-fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
+fn a_right_key_needs_no_corroboration_farther_down_the_page() {
     let body = "1000300000789";
     let key = 97 - body.parse::<u64>().unwrap() % 97;
     let valid = format!("{body}{key:02}");
@@ -2519,7 +2542,8 @@ fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
         start,
         end: start + valid.len(),
     };
-    for (page_end, expected) in [(header.len(), 0), (text.len(), 1)] {
+    // The right key decides by itself, whatever the page of the hint.
+    for page_end in [header.len(), text.len()] {
         let hint = anonym_core::txt::OcrNirField {
             label: None,
             page: ByteSpan {
@@ -2532,14 +2556,8 @@ fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
         let report = session(119)
             .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
             .unwrap();
-        assert_eq!(
-            report
-                .identifier_reviews()
-                .iter()
-                .filter(|e| e.category() == Category::Nir)
-                .count(),
-            expected
-        );
+        assert!(report.identifier_reviews().is_empty());
+        assert_eq!(spans(&text, &report), [(Category::Nir, valid.clone())]);
     }
 }
 
