@@ -251,7 +251,10 @@ fn open_review(
     }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
-    let loaded = document::load(path)?;
+    let loaded = document::load(path).map_err(|error| match Error::from(error) {
+        Error::UnsupportedFile if cfg!(feature = "names-dictionary") => Error::UnsupportedDocument,
+        error => error,
+    })?;
     match loaded {
         document::Loaded::Review(input) => {
             // Refused before the model is loaded for nothing.

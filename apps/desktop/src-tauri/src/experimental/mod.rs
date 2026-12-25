@@ -40,6 +40,8 @@ use workspace::{
 #[serde(rename_all = "snake_case")]
 enum Error {
     UnsupportedFile,
+    /// As `UnsupportedFile`, from a build which also opens Word.
+    UnsupportedDocument,
     WordNotDocx,
     WordLegacy,
     WordEncrypted,
@@ -64,7 +66,9 @@ enum Error {
     OcrModelCache,
     OcrPreviewFailed,
     OcrUnresolved,
-    OcrPageBlocked { page: usize },
+    OcrPageBlocked {
+        page: usize,
+    },
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,

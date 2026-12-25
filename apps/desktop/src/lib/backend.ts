@@ -5,6 +5,7 @@ import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, Nat
 
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
+  unsupported_document: "Format non pris en charge. Choisissez un fichier TXT UTF-8, un PDF ou un document Word (.docx).",
   word_not_docx: "Ce fichier n’est pas un document Word (.docx).",
   word_legacy: "L’ancien format .doc n’est pas pris en charge. Enregistrez le document au format .docx, puis ouvrez cette copie.",
   word_encrypted: "Ce document Word est chiffré ou protégé par mot de passe. Ouvrez une copie non protégée si vous y êtes autorisé.",
@@ -99,6 +100,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
 
+  unsupported_document: "Unsupported format. Choose a UTF-8 TXT file, a PDF or a Word document (.docx).",
   word_not_docx: "This file is not a Word document (.docx).",
   word_legacy: "The old .doc format is not supported. Save the document as .docx, then open that copy.",
   word_encrypted: "This Word document is encrypted or password protected. Open an unprotected copy if you are authorized to do so.",
