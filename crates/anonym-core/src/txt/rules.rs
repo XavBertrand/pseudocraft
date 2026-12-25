@@ -79,10 +79,12 @@ pub(super) fn detections_observed(
         [
             (Email, r"(?i)(?<v>[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63})"),
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
-            (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
+            (PhoneNumber, r"(?:^|[^0-9/])(?<v>0[1-9](?:/[0-9]{2}){4})(?:$|[^0-9/])"),
+            // An OCR reads the I of a label as 1 or l, and a stroke may separate.
+            (Siret, r"(?i)\bS[I1L]RET[ :\t/]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?(?:/[ \x{a0}\x{202f}]?)?[0-9]{5})"),
             (Siren, concat!(
                 r"(?ix)\b(?:",
-                r"SIREN(?:[\p{Zs}\t]+n[°º])?(?:[\p{Zs}\t]{0,16}[:=][\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r"S[I1L]REN(?:[\p{Zs}\t]+n[°º])?(?:[\p{Zs}\t]{0,16}[:=/][\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
                 r"|RCS(?:[\p{Zs}]+(?:de[\p{Zs}]+|d['’])(?:[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}]+){0,3}[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}\t]{1,16}sous[\p{Zs}]+le|(?:[\p{Zs}\t]{1,16}sous[\p{Zs}]+le)?)",
                 r"[\p{Zs}\t]{1,16}(?:numéro|n[°º])[\p{Zs}\t]{0,16}:?[\p{Zs}\t]{0,16}",
                 r")(?<v>[0-9]{3}(?:[\x20\x{a0}\x{202f}]?[0-9]{3}){2})",
@@ -722,6 +724,147 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<IbanBoundaries, TxtEr
     Ok(result)
 }
 
+/// Social security numbers by their own writing: those a label or their key
+/// proves, and those which only have the usual shape.
+fn social_numbers(text: &str) -> (Vec<ByteSpan>, Vec<ByteSpan>) {
+    use super::critical_fields::{business_prefix, competing_financial_line, whole_field_value};
+    const GAP: &str = r"(?:[\p{Zs}]{0,3}|[\p{Zs}]{0,2}[-\x{2010}\x{2011}][\p{Zs}]{0,2})";
+    fn number() -> String {
+        format!(
+            r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}"
+        )
+    }
+    // The labels as an OCR reads them: 0 for O, 1 or l for I, no accent, no
+    // space.
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
+        const LABEL: &str = concat!(
+            r"(?:\bN[I1L]R\b",
+            r"|\bs[eé3]cur[i1l|][t7][eé3][\p{Zs}]{0,4}s[o0]c[i1l|]a[l1i|]e?",
+            r"|\bs[eé3]cu\b\.?",
+            r"|(?:n[°ºo]\.?|num[eé]ro)[\p{Zs}]{0,3}S\.?[\p{Zs}]{0,2}S\b\.?)",
+        );
+        Regex::new(&format!(
+            concat!(
+                r"(?i){}(?:[\p{{Zs}}]+\([^()\r\n\t]{{1,100}}\))?",
+                r"(?:[\p{{Zs}}]{{0,4}}(?:n[°ºo]\.?|num[eé]ro))?",
+                // A few words of a longer label, up to its colon.
+                r"(?:(?:[\p{{Zs}}]+\p{{L}}+){{1,4}}[\p{{Zs}}]{{0,4}}[:=])?",
+                r"[\p{{Zs}}]{{0,8}}[:=./–—-]?[\p{{Zs}}]{{0,8}}(?:\r?\n[\p{{Zs}}]{{0,24}})?",
+                r"(?<v>{})"
+            ),
+            LABEL,
+            number()
+        ))
+        .expect("static labelled social security number")
+    });
+    static KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:(?:[\p{Zs}]{0,3}|[\p{Zs}]{0,2}[-\x{2010}\x{2011}][\p{Zs}]{0,2})|[\p{Zs}]{0,3}/[\p{Zs}]{0,3})[0-9]{2}").expect("static key")
+    });
+    static KEYED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)(?<v>{}(?:{GAP}|[\p{{Zs}}]{{0,3}}/[\p{{Zs}}]{{0,3}})[0-9]{{2}})",
+            number()
+        ))
+        .expect("static keyed social security number")
+    });
+    static SHORT_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bS\.?[\p{Zs}]{0,2}S\.?[\p{Zs}]{0,8}[:=：]?[\p{Zs}]{0,8}$")
+            .expect("static short social security label")
+    });
+    // Never a part of a longer number, nor the digits of an amount.
+    let ends = |end: usize| {
+        let mut rest = text[end..].chars();
+        match rest.next() {
+            Some(c) if c.is_alphanumeric() => false,
+            Some(',' | '.') => !rest.next().is_some_and(|c| c.is_ascii_digit()),
+            _ => true,
+        }
+    };
+    let starts = |start: usize| {
+        let mut before = text[..start].chars().rev();
+        match before.next() {
+            Some(c) if c.is_alphanumeric() => false,
+            Some(',' | '.') => !before.next().is_some_and(|c| c.is_ascii_digit()),
+            _ => true,
+        }
+    };
+    let mut certain = Vec::new();
+    let mut doubtful = Vec::new();
+    for found in LABELLED.captures_iter(text) {
+        let value = found.name("v").expect("value");
+        let label = found.get(0).expect("match").start();
+        if business_prefix().is_match(&text[..label]) {
+            continue;
+        }
+        let keyed = KEY
+            .find(&text[value.end()..])
+            .map(|k| value.end() + k.end())
+            .filter(|&end| ends(end));
+        if let Some(end) = keyed.or(Some(value.end()).filter(|&end| ends(end))) {
+            certain.push(ByteSpan {
+                start: value.start(),
+                end,
+            });
+        }
+    }
+    let mut at = 0;
+    while let Some(found) = KEYED.find_at(text, at) {
+        let span = ByteSpan {
+            start: found.start(),
+            end: found.end(),
+        };
+        // A number may start inside a refused match.
+        at = span.start + 1;
+        let before = &text[..span.start];
+        // The exclusions of a number whose field is not named; the short
+        // label has its own rule, which asks for more.
+        if !starts(span.start)
+            || !whole_field_value(text, span.start, span.end)
+            || SHORT_LABEL.is_match(before)
+            || business_prefix().is_match(before)
+            || competing_financial_line(before)
+        {
+            continue;
+        }
+        let digits: String = found
+            .as_str()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_uppercase();
+        if valid_nir(&digits) {
+            certain.push(span);
+        } else if usual_nir_shape(&digits) {
+            doubtful.push(span);
+        } else {
+            continue;
+        }
+        at = span.end;
+    }
+    (certain, doubtful)
+}
+
+/// Unlabelled numbers of the usual shape whose key is wrong, where nothing
+/// else is found: each is a question, which the user may answer by keeping it.
+pub(super) fn doubtful_social_numbers(text: &str, found: &[Detection]) -> Vec<Detection> {
+    social_numbers(text)
+        .1
+        .into_iter()
+        .filter(|span| {
+            !found
+                .iter()
+                .any(|d| d.span.start < span.end && span.start < d.span.end)
+        })
+        .map(|span| Detection {
+            span,
+            category: Category::Nir,
+            confidence: Confidence(0.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+        .collect()
+}
+
 /// Deterministic account and personal identifier candidates. A checksum can
 /// confirm a format, but its failure does not make an otherwise unmistakable
 /// identifier public. Only high-specificity shapes bypass the manual queue.
@@ -888,6 +1031,27 @@ pub(super) fn account_identifiers(
     automatic.retain(|item| !covers(item));
     pending.retain(|item| !covers(item));
     automatic.extend(direct);
+    for span in social_numbers(text).0 {
+        let within = |d: &Detection| span.start <= d.span.start && d.span.end <= span.end;
+        let meets = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
+        // It takes the place of a shorter reading of the same number only.
+        if automatic
+            .iter()
+            .chain(&pending)
+            .any(|d| meets(d) && !(d.category == Category::Nir && within(d) && d.span != span))
+        {
+            continue;
+        }
+        automatic.retain(|d| !meets(d));
+        pending.retain(|d| !meets(d));
+        automatic.push(Detection {
+            span,
+            category: Category::Nir,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        });
+    }
     pending.extend(iban.malformed.iter().map(|&span| Detection {
         span,
         category: Category::SensitiveData,

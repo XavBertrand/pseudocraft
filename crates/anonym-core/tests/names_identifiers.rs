@@ -1,0 +1,169 @@
+//! A social security number stays hidden however it is written, and an
+//! ordinary number does not become one. Invented values only.
+#![cfg(all(feature = "nominal-dictionary", feature = "nemo-replay"))]
+use anonym_core::{
+    nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
+    txt::{
+        ReviewDecision, TxtError, TxtSession,
+        nominal_dictionary::{inspect_standard_review, prepare_export},
+    },
+};
+use sha2::{Digest, Sha256};
+
+/// The copy of `text` under `answer` when the model proposes `rows`, and
+/// whether each question may stay in clear.
+fn proposals(
+    text: &str,
+    rows: &[(&str, usize, usize)],
+    answer: ReviewDecision,
+) -> Result<(Vec<(String, bool)>, String), TxtError> {
+    let mut session = TxtSession::with_seed([7; 32]);
+    let chars = |b: usize| text[..b].chars().count();
+    let json: Vec<_> = rows
+        .iter()
+        .map(|&(label, s, e)| {
+            serde_json::json!({"label": label, "score": 0.96, "utf8": [s, e],
+                "chars": [chars(s), chars(e)]})
+        })
+        .collect();
+    let archive = serde_json::to_vec(&serde_json::json!({
+        "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+        "source_sha256": format!("{:x}", Sha256::digest(text)),
+        "complete": true, "window_count": 1, "decoded_unique_rows": rows.len(),
+        "rows": json,
+    }))
+    .unwrap();
+    let input = text.as_bytes();
+    let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[])
+        .map_err(|_| TxtError::StaleReport)?;
+    let (standard, plan) = inspect_standard_review(&session, input, &report, &[])?;
+    let pending = serde_json::to_value(&plan.pending).unwrap();
+    let asked: Vec<_> = standard
+        .identifier_reviews()
+        .iter()
+        .zip(pending.as_array().unwrap())
+        .map(|(row, item)| {
+            let span = row.span();
+            let keep = item["canKeepInClear"].as_bool().unwrap();
+            (text[span.start..span.end].to_owned(), keep)
+        })
+        .collect();
+    let answers = vec![answer; asked.len()];
+    let ready = prepare_export(&session, input, &report, &[], &answers)?;
+    let copy = String::from_utf8(session.rewrite(input, ready)?.bytes).unwrap();
+    Ok((asked, copy))
+}
+
+const NUMBER: &str = "1841275123456";
+
+/// The copy under rules alone, and each question with whether it may stay.
+fn ruled(text: &str, answer: ReviewDecision) -> (Vec<(String, bool)>, String) {
+    proposals(text, &[], answer).unwrap_or_else(|e| panic!("{text:?}: {e:?}"))
+}
+
+fn hidden(copy: &str) -> bool {
+    let digits: String = copy.chars().filter(char::is_ascii_digit).collect();
+    !digits.contains(&NUMBER[..10])
+}
+
+#[test]
+fn a_labelled_number_is_hidden_whatever_its_key_and_writing() {
+    for label in [
+        "N° SECURITE SOCIALE ",
+        "N° Sécurité Sociale : ",
+        "N° SECURITE S0CIALE ",
+        "N° SECUR1TE SOCIA1E : ",
+        "N° SECURITESOCIALE ",
+        "Sécu : ",
+        "N° S.S. ",
+        "NIR ",
+        "Numéro de sécurité sociale de test : ",
+    ] {
+        for writing in [
+            "1841275123456/40",
+            "1841275123456 / 40",
+            "1841275123456 40",
+            "1841275123456-11",
+            "184127512345611",
+            "1 84 12 75 123 456/11",
+            "1841275123456",
+        ] {
+            let text = format!("{label}{writing}\n");
+            // Keeping is never offered for a labelled number.
+            for answer in [ReviewDecision::Automatic, ReviewDecision::Keep] {
+                match proposals(&text, &[], answer) {
+                    Ok((asked, copy)) => {
+                        assert!(hidden(&copy), "{text:?}: {copy}");
+                        assert!(asked.iter().all(|(_, keep)| !keep), "{text:?}");
+                    }
+                    Err(e) => assert!(matches!(e, TxtError::UnmaskedCritical), "{text:?} {e:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unlabelled_number_is_hidden_with_its_key_and_asked_without() {
+    for writing in [
+        "1841275123456/40",
+        "1841275123456 / 40",
+        "1841275123456 40",
+        "1841275123456-40",
+        "184127512345640",
+        "1 84 12 75 123 456/40",
+    ] {
+        let text = format!("Dossier de {writing} reçu\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert!(
+            hidden(&copy) && asked.is_empty(),
+            "{text:?}: {copy} {asked:?}"
+        );
+    }
+    for writing in [
+        "1841275123456/11",
+        "1841275123456 11",
+        "1 84 12 75 123 456/11",
+    ] {
+        let text = format!("Dossier de {writing} reçu\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert_eq!(asked, [(writing.to_owned(), true)], "{text:?}");
+        assert!(hidden(&copy), "{copy}");
+        assert_eq!(ruled(&text, ReviewDecision::Keep).1, text, "{text:?}");
+    }
+}
+
+#[test]
+fn an_ordinary_number_is_no_social_security_number() {
+    for text in [
+        "Cumul 1 841 275,12 3 456,40\n",
+        "SIRET 732 829 320 00074 / 8411Z\n",
+        "Base 184127 512345,40\n",
+        "Référence 9912345678901/23\n",
+        "Sécurité sociale plafonnée 3 925,00 6,900 270,83\n",
+    ] {
+        let (asked, copy) = ruled(text, ReviewDecision::Automatic);
+        assert!(!copy.contains("NIR"), "{text:?}: {copy}");
+        assert!(
+            asked.iter().all(|(value, _)| !value.contains('/')),
+            "{text:?} {asked:?}"
+        );
+    }
+}
+
+/// The other identifiers written with a stroke or a misread label.
+#[test]
+fn other_identifiers_survive_a_stroke_and_a_misread_label() {
+    for (text, secret) in [
+        ("SIREN/732829320\n", "732829320"),
+        ("S1REN 732829320\n", "732829320"),
+        ("SIRET 732829320/00074\n", "732829320"),
+        ("Siret : 732 829 320 / 00074\n", "732 829 320"),
+        ("Tél 01/99/00/00/54\n", "99/00/00"),
+        ("Te1 01/99/00/00/54\n", "99/00/00"),
+        ("Joindre 01/99/00/00/54\n", "99/00/00"),
+    ] {
+        let (_, copy) = ruled(text, ReviewDecision::Automatic);
+        assert!(!copy.contains(secret), "{text:?}: {copy}");
+    }
+}

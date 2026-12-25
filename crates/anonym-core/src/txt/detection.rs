@@ -185,6 +185,11 @@ pub(super) fn detect_with_policy(
         }
         keep
     };
+    identifier_reviews.extend(rules::doubtful_social_numbers(
+        text,
+        &[verified_identifiers.as_slice(), &identifier_reviews].concat(),
+    ));
+    identifier_reviews.sort_by_key(Detection::span);
     verified_identifiers.retain(unprotected_rule);
     identifier_reviews.retain(unprotected_rule);
     if !ocr_nir_fields.is_empty() && ocr_nir_fields.len() <= 1024 {

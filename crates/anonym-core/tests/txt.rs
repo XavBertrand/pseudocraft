@@ -2293,8 +2293,9 @@ fn ocr_nir_isolated_value_can_use_spatial_label_and_still_round_trip() {
         format!("Bulletin de salaire\nS.S.：\nIdentifiant voisin : 14012\n{value}\n4 200,50 €");
     let mut active = session(109);
     let mut model = Fixture(&[]);
+    // A number with a right key is hidden wherever it stands.
     let report = active.detect(text.as_bytes(), &mut model).unwrap();
-    assert!(spans(&text, &report).is_empty());
+    assert_eq!(spans(&text, &report), [(Category::Nir, value.clone())]);
     let hint = ocr_nir_hint(&text, "S.S.：", &value, true);
     let report = active
         .detect_ocr_nir(text.as_bytes(), &mut model, &[hint])
@@ -2347,12 +2348,15 @@ fn ocr_nir_unproven_end_blocks_export_pending_exact_choice() {
         assert!(output.contains(&format!("{neighbor}\n")));
         assert!(output.contains("24,50 €"));
         assert_eq!(result.restore(output).plain_text, text);
-        assert!(
+        // Without the hint, a number of the usual shape alone on its line is
+        // still asked; one followed by other digits is not.
+        assert_eq!(
             active
                 .detect(text.as_bytes(), &mut model)
                 .unwrap()
                 .identifier_reviews()
-                .is_empty()
+                .len(),
+            usize::from(neighbor.is_empty())
         );
     }
 }
@@ -2391,7 +2395,8 @@ fn ocr_nir_rejects_token_substrings_amounts_wrong_page_and_competing_account() {
     let report = session(119)
         .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
         .unwrap();
-    assert!(report.entities.is_empty() && report.identifier_reviews().is_empty());
+    // Alone on its line, the number is asked whatever the label beside says.
+    assert!(report.entities.is_empty() && report.identifier_reviews().len() == 1);
 }
 
 #[test]
@@ -2479,11 +2484,14 @@ fn ocr_nir_without_label_requires_independent_payroll_markers_and_never_automask
         let report = session(119)
             .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
             .unwrap();
-        assert!(
-            !report
+        // The hint never hides by itself: a rule does, when the key is right
+        // and nothing follows the number.
+        assert_eq!(
+            report
                 .entities
                 .iter()
-                .any(|e| e.category() == Category::Nir)
+                .any(|e| e.category() == Category::Nir),
+            suffix.is_empty() && prefix.is_empty() && value == valid
         );
         assert_eq!(
             report

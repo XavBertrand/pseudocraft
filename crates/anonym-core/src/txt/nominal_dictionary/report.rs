@@ -621,6 +621,17 @@ pub(super) fn compute(
         &applied.values,
     );
     standard.keepable_remainders.extend(ill_formed);
+    // A number of the usual shape with a wrong key is the user's to decide.
+    let iban = rules::iban_amount_boundaries(text)?;
+    let (verified, suspicious) = rules::account_identifiers(text, &iban);
+    let doubtful = rules::doubtful_social_numbers(text, &[verified, suspicious].concat());
+    standard.keepable_remainders.extend(
+        standard
+            .identifier_reviews
+            .iter()
+            .filter(|row| doubtful.iter().any(|d| d.span == row.span))
+            .map(|row| row.span),
+    );
     // What a temporal certificate leaves in clear is listed too.
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
