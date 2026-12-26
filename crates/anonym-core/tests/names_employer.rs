@@ -477,3 +477,37 @@ fn a_place_or_company_question_may_become_any_of_the_two_others() {
         }
     }
 }
+
+/// Two spaces go on a name of one word only: after more, it is another column.
+#[test]
+fn a_column_beside_the_employer_never_hides_it_from_the_questions() {
+    let mut wrong = Vec::new();
+    for name in ["VERNOLLE OPERATIONS", "VERNOLLE  OPERATIONS"] {
+        for column in [
+            "SERVICE PAIE",
+            "NOVEMBRE 2028",
+            "LUMIVAL SERVICES",
+            "PAUL VERNET",
+            "MOIS DE PAIE",
+            "RESSOURCES HUMAINES",
+            "17 RUE DES TILLEULS",
+        ] {
+            for gap in ["  ", "   ", "    "] {
+                let text = format!("{name}{gap}{column}\nAu capital de 1 210 300 Euros\n");
+                let (asked, _, restored) = companies_hidden(&text, false);
+                // Another company beside it is asked too, and so are common
+                // words right above a capital.
+                let expected: &[&str] =
+                    if ["LUMIVAL SERVICES", "RESSOURCES HUMAINES"].contains(&column) {
+                        &[name, column]
+                    } else {
+                        &[name]
+                    };
+                if asked != expected || !restored {
+                    wrong.push(format!("{name:?}{gap:?}{column:?}: {asked:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
+}

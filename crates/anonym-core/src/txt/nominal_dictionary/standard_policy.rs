@@ -923,6 +923,16 @@ fn company_names(text: &str) -> Vec<ByteSpan> {
         let cells = std::iter::once(0).chain(CUT.find_iter(body).map(|separator| separator.end()));
         for cell in cells {
             let mut words: Vec<(usize, usize)> = Vec::new();
+            // Two spaces after some text: this cell goes on it or is a column
+            // of its own, and is not prolonged.
+            let before = &body[..cell];
+            let after_text =
+                !before.trim().is_empty() && before[before.trim_end().len()..].chars().count() == 2;
+            // How many words stand before the first two spaces gone over.
+            let mut column = None;
+            let form = |&(from, to): &(usize, usize)| {
+                COMPANY_FORMS.contains(&places::key(&body[from..to]).replace(' ', "").as_str())
+            };
             let mut next = cell + body[cell..].len() - body[cell..].trim_start().len();
             while let Some(word) = WORD.find(&body[next..]) {
                 let written = word
@@ -931,80 +941,113 @@ fn company_names(text: &str) -> Vec<ByteSpan> {
                 words.push((next, next + written.len()));
                 let after = next + written.len();
                 // One space goes on in the same cell. Two, as a PDF writes
-                // them, go on a name, not into a label, a town or a number.
+                // them, go on a name of one word only, and not into a label,
+                // a month, a town or a number: else it is another column.
                 let rest = body[after..].trim_start_matches([' ', '\u{a0}', '\u{202f}']);
                 let spaces = body[after..body.len() - rest.len()].chars().count();
                 let joined = spaces == 1
                     || spaces == 2
+                        && !after_text
+                        && words.iter().filter(|word| !form(word)).count() == 1
                         && rest.split_whitespace().next().is_some_and(|word| {
                             !labels_a_document(word)
+                                && !MONTHS.contains(&places::key(word).as_str())
                                 && !word.starts_with(|c: char| c.is_ascii_digit())
                                 && places::known(&places::key(word)).is_none()
                         });
                 if !joined || rest.starts_with(char::is_whitespace) {
                     break;
                 }
+                if spaces == 2 {
+                    column.get_or_insert(words.len());
+                }
                 next = body.len() - rest.len();
             }
-            let form = |&(from, to): &(usize, usize)| {
-                COMPANY_FORMS.contains(&places::key(&body[from..to]).replace(' ', "").as_str())
-            };
-            while words.first().is_some_and(&form) {
-                words.remove(0);
-            }
-            while words.last().is_some_and(&form) {
-                words.pop();
-            }
-            let (Some(&(from, _)), Some(&(_, to))) = (words.first(), words.last()) else {
-                continue;
-            };
-            let name = &body[from..to];
-            let titled = places::key(name)
-                .split(' ')
-                .any(|word| NOT_A_COMPANY.contains(&word) || lexicon::is_payslip_word(word));
-            if words.len() > 6
-                || titled
-                || name.chars().filter(|c| c.is_alphabetic()).count() < 3
-                || body[to..].trim_start().starts_with(':')
-            {
-                continue;
-            }
-            if name
-                .split(|c: char| !c.is_alphabetic())
-                .filter(|word| !word.is_empty())
-                .all(|word| MONTHS.contains(&places::key(word).as_str()))
-            {
-                continue;
-            }
-            let end = lines[at..lines.len().min(at + 4)]
-                .iter()
-                .map(|line| line.len())
-                .sum::<usize>();
-            let near = &text[start..start + end];
-            let clued = if name.split(|c: char| !c.is_alphabetic()).any(own_word) {
-                CLUE.is_match(&near[to..]) || CLUE.is_match(&near[..from])
-            } else {
-                // Common words alone: only what stands beside them says so.
-                CLUE.find(&body[to..]).is_some_and(|clue| {
-                    ![
-                        "SIRET", "siret", "RCS", "siège", "siege", "Siège", "Siege", "SIEGE",
-                    ]
+            // A prolonged name set aside is tried as cut before its column.
+            for count in std::iter::once(words.len()).chain(column) {
+                let prolonged = column.is_some_and(|cut| count > cut);
+                let mut words = words[..count].to_vec();
+                while words.first().is_some_and(&form) {
+                    words.remove(0);
+                }
+                while words.last().is_some_and(&form) {
+                    words.pop();
+                }
+                let (Some(&(from, _)), Some(&(_, to))) = (words.first(), words.last()) else {
+                    continue;
+                };
+                let name = &body[from..to];
+                let titled = places::key(name)
+                    .split(' ')
+                    .any(|word| NOT_A_COMPANY.contains(&word) || lexicon::is_payslip_word(word));
+                if words.len() > 6
+                    || titled
+                    || prolonged
+                        && name.split_whitespace().any(|word| {
+                            MONTHS.contains(&places::key(word).as_str())
+                                || word.chars().all(|c| c.is_ascii_digit())
+                        })
+                    || name.chars().filter(|c| c.is_alphabetic()).count() < 3
+                    || body[to..].trim_start().starts_with(':')
+                {
+                    continue;
+                }
+                if name
+                    .split(|c: char| !c.is_alphabetic())
+                    .filter(|word| !word.is_empty())
+                    .all(|word| MONTHS.contains(&places::key(word).as_str()))
+                {
+                    continue;
+                }
+                let end = lines[at..lines.len().min(at + 4)]
                     .iter()
-                    .any(|weak| clue.as_str().contains(weak))
-                }) || lines
-                    .get(at + 1)
-                    .is_some_and(|below| OWN_LINE.is_match(below))
-            };
-            if clued {
-                found.push(ByteSpan {
-                    start: start + from,
-                    end: start + to,
-                });
+                    .map(|line| line.len())
+                    .sum::<usize>();
+                let near = &text[start..start + end];
+                let clued = if name.split(|c: char| !c.is_alphabetic()).any(own_word) {
+                    CLUE.is_match(&near[to..]) || CLUE.is_match(&near[..from])
+                } else {
+                    // Common words alone: only what stands beside them says so.
+                    CLUE.find(&body[to..]).is_some_and(|clue| {
+                        ![
+                            "SIRET", "siret", "RCS", "siège", "siege", "Siège", "Siege", "SIEGE",
+                        ]
+                        .iter()
+                        .any(|weak| clue.as_str().contains(weak))
+                    }) || lines
+                        .get(at + 1)
+                        .is_some_and(|below| OWN_LINE.is_match(below))
+                };
+                if clued {
+                    found.push(ByteSpan {
+                        start: start + from,
+                        end: start + to,
+                    });
+                    break;
+                }
             }
         }
         start += line.len();
     }
     found
+}
+
+/// The employer's names which are not for the names to read: two words or
+/// more, one of them ordinary, no given name and no title. A person in the
+/// column beside them says nothing of them.
+pub(super) fn company_headers(text: &str) -> Vec<ByteSpan> {
+    company_names(text)
+        .into_iter()
+        .filter(|span| {
+            let words: Vec<&str> = text[span.start..span.end].split_whitespace().collect();
+            words.len() > 1
+                && words.iter().any(|word| !own_word(word))
+                && words.iter().all(|word| {
+                    let key = places::key(word);
+                    lexicon::female_share(&key).is_none() && !lexicon::is_civil_title(&key)
+                })
+        })
+        .collect()
 }
 
 /// Where the name of `key` is written, whatever its case.

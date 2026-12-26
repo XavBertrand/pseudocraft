@@ -580,7 +580,23 @@ pub(super) fn compute(
     held.extend(&applied.held);
     held.extend(&cut.masked);
     held.extend(cut.names.iter().map(|n| n.0));
+    // An employer the model proposed nothing on is asked as a company.
+    let companies: Vec<ByteSpan> = standard_policy::company_headers(text)
+        .into_iter()
+        .filter(|&company| !rows().any(|d| overlaps(d.span, company)))
+        .collect();
+    held.extend(&companies);
     let mut occurrences = find(text, &admission.keys, &held)?;
+    admission.keys.retain(|key, _| {
+        !companies.iter().any(|&company| {
+            super::places::key(&text[company.start..company.end])
+                .split(' ')
+                .any(|word| word == super::places::key(key))
+        }) || occurrences
+            .iter()
+            .flat_map(|o| &o.parts)
+            .any(|p| p.key == *key)
+    });
     occurrences::add_cut(
         text,
         &mut occurrences,
