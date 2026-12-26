@@ -109,6 +109,84 @@ fn neutral_gaps(
     Ok(gaps)
 }
 
+/// The field headings a proposal takes in: what our protections keep readable
+/// at the start of a line, up to its colon.
+fn field_headings(text: &str, span: ByteSpan, protected: &ProtectedRanges) -> Vec<ByteSpan> {
+    let from = text[..span.start].rfind('\n').map_or(0, |at| at + 1);
+    let mut runs: Vec<ByteSpan> = Vec::new();
+    for (at, c) in text[from..span.end].char_indices() {
+        let next = ByteSpan {
+            start: from + at,
+            end: from + at + c.len_utf8(),
+        };
+        if protected.overlaps(next) {
+            match runs.last_mut() {
+                Some(run) if run.end == next.start => run.end = next.end,
+                _ => runs.push(next),
+            }
+        }
+    }
+    runs.into_iter()
+        .filter(|run| {
+            let line = text[..run.start].rfind('\n').map_or(0, |at| at + 1);
+            run.end > span.start
+                && text[..run.end].ends_with(':')
+                && text[line..run.start]
+                    .chars()
+                    .all(|c| c.is_whitespace() || matches!(c, '#' | '-' | '*' | '+'))
+        })
+        .map(|run| ByteSpan {
+            start: run.start.max(span.start),
+            end: run.end,
+        })
+        .collect()
+}
+
+/// `neutral_gaps` of a proposal read without the headings it takes in: they
+/// stay readable, and each part between them is subtracted on its own. A rule
+/// reaching into protected content is still refused.
+fn gaps_beside_headings(
+    text: &str,
+    span: ByteSpan,
+    independent: &[Detection],
+    protected: &ProtectedRanges,
+) -> Result<Vec<ByteSpan>, NemoProductFailure> {
+    let headings = field_headings(text, span, protected);
+    // Beside rules, a heading is left out only when it names what one found:
+    // the value written right after it.
+    let names_a_value = |heading: &ByteSpan| {
+        let value = text.len() - text[heading.end..].trim_start().len();
+        independent.iter().any(|rule| rule.span.start == value)
+    };
+    if headings.is_empty()
+        || independent.iter().any(|rule| protected.overlaps(rule.span))
+        || (!independent.is_empty() && !headings.iter().all(names_a_value))
+    {
+        return neutral_gaps(text, span, independent, protected);
+    }
+    let mut gaps = Vec::new();
+    let mut start = span.start;
+    for end in headings.iter().copied().chain([ByteSpan {
+        start: span.end,
+        end: span.end,
+    }]) {
+        if start < end.start {
+            let part = ByteSpan {
+                start,
+                end: end.start,
+            };
+            gaps.extend(neutral_gaps(
+                text,
+                part,
+                automatic_overlaps(independent, part),
+                protected,
+            )?);
+        }
+        start = end.end;
+    }
+    Ok(gaps)
+}
+
 fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
     use Category::*;
     Some(match label {
@@ -1617,7 +1695,7 @@ pub(super) fn integrate(
             // Do not replace native content deliberately kept by this profile.
             Err(NemoProductFailure::IndependentRulePreservedContent)
         } else {
-            neutral_gaps(
+            gaps_beside_headings(
                 text,
                 span,
                 automatic_overlaps(&critical, span),
@@ -1690,7 +1768,7 @@ pub(super) fn integrate(
                 let projection = if needs_independent_review {
                     Err(NemoProductFailure::IndependentRuleReviewPending)
                 } else {
-                    neutral_gaps(
+                    gaps_beside_headings(
                         text,
                         span,
                         independent,
@@ -1762,7 +1840,7 @@ pub(super) fn integrate(
                 // Treat the label as unverified, but keep the exact range under
                 // the critical export guard. Use the same boundaries as other
                 // neutral NeMo reviews and keep the original label in evidence.
-                match neutral_gaps(
+                match gaps_beside_headings(
                     text,
                     span,
                     &[],
@@ -5462,5 +5540,146 @@ mod independent_overlap_qualification {
                 );
             }
         }
+    }
+}
+#[cfg(all(test, feature = "nominal-dictionary"))]
+mod heading_matrix {
+    use super::*;
+    use crate::inference::{
+        EntitySpan, InferenceEngine, InferenceInput, nominal_evidence::NominalEvidence,
+    };
+    use crate::txt::TxtSession;
+    struct Probe {
+        output: Option<NemoOutput>,
+        nominal: NominalEvidence,
+        reason: Option<NemoProductFailure>,
+    }
+
+    impl InferenceEngine for Probe {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            unreachable!()
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(self.output.take())
+        }
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            std::mem::take(&mut self.nominal)
+        }
+        fn report_nemo_product_failure(&mut self, reason: NemoProductFailure, _: usize, _: usize) {
+            self.reason = Some(reason);
+        }
+    }
+
+    fn detect(text: &str, span: ByteSpan, label: &str) -> Result<DetectionReport, String> {
+        let raw = NemoEntity {
+            start: span.start,
+            end: span.end,
+            label: label.to_owned(),
+            source: "fallback".to_owned(),
+            score: Some(0.96),
+        };
+        let mut engine = Probe {
+            output: Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![raw],
+            }),
+            nominal: NominalEvidence::from_source(text, []).unwrap(),
+            reason: None,
+        };
+        TxtSession::with_seed([7; 32])
+            .detect_c11_hybrid(text.as_bytes(), &mut engine, &[])
+            .map_err(|error| {
+                engine
+                    .reason
+                    .map_or_else(|| error.code().to_owned(), |r| format!("{r:?}"))
+            })
+    }
+
+    /// What a report masks or asks about.
+    fn covered(report: &DetectionReport) -> Vec<ByteSpan> {
+        let mut spans: Vec<_> = report
+            .entities
+            .iter()
+            .chain(report.identifier_reviews())
+            .map(Detection::span)
+            .collect();
+        spans.sort_unstable();
+        spans
+    }
+
+    /// Every label over every field, its proposal exact or reaching further:
+    /// no document is refused, and all that the rules mask stays masked.
+    #[test]
+    fn a_heading_in_a_proposal_refuses_no_document() {
+        let labels: Vec<String> =
+            serde_json::from_str(include_str!("../nemo_s2_labels.json")).unwrap();
+        let fields = [
+            ("Téléphone", "01 99 00 04 76"),
+            ("E-mail", "azur@example.invalid"),
+            ("Courriel", "azur@example.invalid"),
+            ("IBAN", "FR76 3000 6000 0112 3456 7890 189"),
+            ("SIRET", "732 829 320 00074"),
+            ("Matricule", "45712"),
+            ("Date de naissance", "03/03/1980"),
+            ("Élève", "Milo Arborin"),
+            ("Tél.", "01 99 00 04 76"),
+            ("Portable", "06 39 98 12 34"),
+            ("N° SECURITE SOCIALE", "1 84 12 75 123 456 74"),
+            ("Adresse", "17 rue des Tilleuls"),
+            ("Immatriculation", "AB-123-CD"),
+        ];
+        let mut cases = 0;
+        for (heading, value) in fields {
+            for separator in [" : ", " ", " — ", "\t", ":\n", "\n"] {
+                let text = format!("Note\n{heading}{separator}{value}\nFin");
+                let (start, end) = (5, text.len() - 4);
+                let none = detect(&text, ByteSpan { start, end }, "court_name").unwrap();
+                let ruled = covered(&none);
+                for span in [
+                    ByteSpan { start, end },
+                    ByteSpan { start: 0, end },
+                    ByteSpan {
+                        start,
+                        end: text.len(),
+                    },
+                    ByteSpan {
+                        start: 0,
+                        end: text.len(),
+                    },
+                ] {
+                    for label in &labels {
+                        let query = match label.as_str() {
+                            "person" | "full_name" => "person_name",
+                            "username" => "user_name",
+                            "state_or_region" => "state",
+                            "postal_code" => "postcode",
+                            "routing_number" => "bank_routing_number",
+                            "payment_card" => "credit_debit_card",
+                            other => other,
+                        };
+                        let report = detect(&text, span, query).unwrap_or_else(|reason| {
+                            panic!("{heading}{separator:?}{label} {span:?}: {reason}")
+                        });
+                        let now = covered(&report);
+                        for &rule in &ruled {
+                            let mut reached = rule.start;
+                            for part in &now {
+                                if part.start <= reached {
+                                    reached = reached.max(part.end);
+                                }
+                            }
+                            assert!(
+                                reached >= rule.end,
+                                "{heading}{separator:?}{label} {span:?}: {rule:?} shows"
+                            );
+                        }
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 13 * 6 * 4 * 54);
     }
 }
