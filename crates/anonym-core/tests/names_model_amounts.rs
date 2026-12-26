@@ -427,7 +427,8 @@ fn a_town_after_its_postcode_is_read_whole() {
         "Montclair-sur-Roche",
         "VAL DE SAINT ORVEL",
     ] {
-        for (tail, after) in [("", ""), (" CEDEX 09", " CEDEX 09"), ("  SIRET", "  SIRET")] {
+        // A CEDEX number is hidden with its town; another word stays.
+        for (tail, after) in [("", ""), (" CEDEX 09", ""), ("  SIRET", "  SIRET")] {
             let text = format!("Net 24,50\n83000 {town}{tail}\nBrut 99,03\n");
             let start = text.find(town).unwrap();
             let first = start + town.find([' ', '-']).unwrap();
@@ -453,6 +454,7 @@ fn a_town_after_its_postcode_is_read_whole() {
                             .any(|(value, _)| value != town && town.contains(value.as_str()));
                         let line = copy.lines().nth(1).unwrap();
                         let cut = !line.ends_with(after)
+                            || line.contains("CEDEX 09")
                             || line.contains("LAC")
                                 && !asked.is_empty()
                                 && matches!(answer, ReviewDecision::Automatic);

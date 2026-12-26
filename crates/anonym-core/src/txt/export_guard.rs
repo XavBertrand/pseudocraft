@@ -526,6 +526,8 @@ pub(super) fn verify_value_residual(
                 .any(|(at, date)| date == value.key && left(at)),
             // A code is only protected beside its place, checked by coverage.
             ValueKind::DepartmentCode => false,
+            // A CEDEX number alone names no one.
+            ValueKind::Cedex => false,
         };
         if found {
             return Err(TxtError::ValueResidual);

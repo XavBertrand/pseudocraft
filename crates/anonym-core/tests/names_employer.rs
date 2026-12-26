@@ -327,7 +327,10 @@ fn companies_hidden(text: &str, keep: bool) -> (Vec<String>, String, bool) {
     let ready = prepare_export(&session, input, &report, &[], &answers).unwrap();
     let done = session.rewrite(input, ready).unwrap();
     let copy = String::from_utf8(done.bytes.clone()).unwrap();
-    let restored = done.restore(&copy).plain_text == text;
+    // The dictionary restores it after being saved and reopened.
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    let restored =
+        done.restore(&copy).plain_text == text && reopened.restore(&copy).plain_text == text;
     (asked, copy, restored)
 }
 

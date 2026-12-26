@@ -760,6 +760,8 @@ mod choices {
         let output = session.rewrite(text.as_bytes(), ready)?.bytes;
         let output = String::from_utf8(output).unwrap();
         assert_eq!(session.restore(&output).plain_text, text);
+        let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+        assert_eq!(reopened.restore(&output).plain_text, text);
         Ok(output)
     }
 
@@ -774,6 +776,36 @@ mod choices {
     }
     fn organization(span: ByteSpan) -> NameDecision {
         NameDecision::DeclareOrganization { span }
+    }
+
+    #[test]
+    fn a_cedex_number_is_hidden_without_a_question_and_may_be_left() {
+        let text = "Siege soc. : 16 Route des Tilleuls\n74060 Montclair cedex 09\nTotal 12,00\n\
+                    Autre : 74060 MONTCLAIR CEDEX 09\nFin\n";
+        let line = "74060 Montclair cedex 09";
+        for seen in [
+            &[][..],
+            &[("Montclair cedex 09", "city")][..],
+            &[(line, "address")][..],
+            &[(line, "postal_code")][..],
+        ] {
+            let session = session();
+            let report = inspected(&session, text, seen);
+            let (standard, _) =
+                super::super::inspect_standard_review(&session, text.as_bytes(), &report, &[])
+                    .unwrap();
+            assert!(standard.identifier_reviews().is_empty(), "{seen:?}");
+            let hidden = chosen(text, seen, &[]).unwrap();
+            gone(
+                &hidden,
+                &["cedex", "CEDEX", "Montclair", "MONTCLAIR", "74060"],
+            );
+            // Neutral masks, never a street.
+            assert_eq!(hidden.matches("DONNEE-PROTEGEE-").count(), 2, "{hidden}");
+            let left = chosen(text, seen, &[("cedex 09", keep)]).unwrap();
+            kept(&left, &["cedex 09\n", "CEDEX 09\n"]);
+            gone(&left, &["Montclair", "MONTCLAIR", "74060"]);
+        }
     }
 
     #[test]

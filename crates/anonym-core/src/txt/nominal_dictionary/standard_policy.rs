@@ -34,6 +34,8 @@ pub enum ValueKind {
     Department,
     DepartmentCode,
     Organization,
+    /// "CEDEX 9" after a town or a postcode: hidden with it, and no address.
+    Cedex,
 }
 
 impl ValueKind {
@@ -47,6 +49,7 @@ impl ValueKind {
                 | Self::Place
                 | Self::Department
                 | Self::Organization
+                | Self::Cedex
         )
     }
 
@@ -57,6 +60,8 @@ impl ValueKind {
             Self::PostalCode | Self::Street => Category::Address,
             Self::Place | Self::Department | Self::DepartmentCode => Category::Location,
             Self::Organization => Category::Organization,
+            // A neutral mask: a CEDEX number is never replaced by an address.
+            Self::Cedex => Category::SensitiveData,
         }
     }
 }
@@ -727,6 +732,39 @@ fn codes_before(slots: &mut Slots, towns: &[ByteSpan]) -> Vec<ByteSpan> {
         }
     }
     blocks
+}
+
+/// The CEDEX and its number written after a postcode or a replaced town.
+fn cedex_numbers(slots: &mut Slots) {
+    static CEDEX: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\bcedex[\p{Zs}]*[0-9]{1,2}\b"));
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            r"(?:^|[^0-9,.])(?:[0-9]{5}|[0-9]{2}[\p{Zs}][0-9]{3})[\p{Zs}]+",
+            r"(?:\p{Lu}[\p{L}'’.\-]*[\p{Zs}]+",
+            r"(?:(?i:sur|sous|lès|les|en|de|du|la|le|aux)[\p{Zs}]+)*){1,6}$",
+        ))
+    });
+    let text = slots.text;
+    for found in CEDEX.find_iter(text) {
+        let before = &text[text[..found.start()].rfind('\n').map_or(0, |at| at + 1)..found.start()];
+        let near = before.trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == '-');
+        let after_town = slots.taken.values().any(|slot| {
+            matches!(slot.kind, ValueKind::Place | ValueKind::PostalCode)
+                && slot.span.end == found.start() - before.len() + near.len()
+        });
+        if after_town || CODE.is_match(before) {
+            let span = ByteSpan {
+                start: found.start(),
+                end: found.end(),
+            };
+            let key = found
+                .as_str()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            slots.add(span, ValueKind::Cedex, key.to_lowercase());
+        }
+    }
 }
 
 /// Words of the titles and labels of a payslip or an invoice, accent-folded.
@@ -1834,6 +1872,8 @@ pub(super) fn apply(
             }
         }
     }
+
+    cedex_numbers(&mut slots);
 
     let mut unmatched = choices
         .places

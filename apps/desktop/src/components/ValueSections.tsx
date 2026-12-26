@@ -17,7 +17,7 @@ const kinds: Record<ReplacedValue["kind"], readonly [string, string]> = {
   case_number: ["Numéros d’affaire", "Case numbers"], street: ["Voies", "Streets"],
   postal_code: ["Codes postaux", "Postcodes"], place: ["Lieux", "Places"],
   department: ["Départements", "Departments"], department_code: ["Codes de département", "Department codes"],
-  organization: ["Organismes", "Organizations"], masked: ["Autres valeurs", "Other values"],
+  organization: ["Organismes", "Organizations"], cedex: ["CEDEX", "CEDEX"], masked: ["Autres valeurs", "Other values"],
 };
 export const keptReasons: Record<KeptValue["reason"], readonly [string, string]> = {
   model_birth_label: ["le modèle y voit une date de naissance, sans mot de naissance",

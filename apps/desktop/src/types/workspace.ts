@@ -250,7 +250,7 @@ export interface NameCandidate {
 /** An information other than a name which the export replaces. */
 export interface ReplacedValue {
   kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
-    | "department" | "department_code" | "organization" | "masked";
+    | "department" | "department_code" | "organization" | "cedex" | "masked";
   original: string;
   replacement: string;
   occurrences: { start: number; end: number }[];
