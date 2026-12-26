@@ -892,13 +892,21 @@ fn company_names(text: &str) -> Vec<ByteSpan> {
                     .trim_end_matches(|c: char| c.is_whitespace() || ",;:()".contains(c));
                 words.push((next, next + written.len()));
                 let after = next + written.len();
-                // One space only goes on in the same cell.
-                match body[after..].strip_prefix([' ', '\u{a0}', '\u{202f}']) {
-                    Some(rest) if !rest.starts_with(char::is_whitespace) => {
-                        next = body.len() - rest.len();
-                    }
-                    _ => break,
+                // One space goes on in the same cell. Two, as a PDF writes
+                // them, go on a name, not into a label, a town or a number.
+                let rest = body[after..].trim_start_matches([' ', '\u{a0}', '\u{202f}']);
+                let spaces = body[after..body.len() - rest.len()].chars().count();
+                let joined = spaces == 1
+                    || spaces == 2
+                        && rest.split_whitespace().next().is_some_and(|word| {
+                            !labels_a_document(word)
+                                && !word.starts_with(|c: char| c.is_ascii_digit())
+                                && places::known(&places::key(word)).is_none()
+                        });
+                if !joined || rest.starts_with(char::is_whitespace) {
+                    break;
                 }
+                next = body.len() - rest.len();
             }
             let form = |&(from, to): &(usize, usize)| {
                 COMPANY_FORMS.contains(&places::key(&body[from..to]).replace(' ', "").as_str())
@@ -974,7 +982,15 @@ fn written_as(text: &str, words: &[ByteSpan], key: &str) -> Vec<ByteSpan> {
                 start: words[at].start,
                 end: words[last].end,
             };
-            if text[span.start..span.end].contains('\n') {
+            // One break may cut the name, with nothing else between.
+            let written = &text[span.start..span.end];
+            if written.contains('\n')
+                && (written.matches('\n').count() > 1
+                    || !written
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c.is_whitespace() || "-'’&.".contains(c))
+                    || written.contains(".\n"))
+            {
                 break;
             }
             if places::key(&text[span.start..span.end]) == key {
@@ -1966,16 +1982,21 @@ pub(super) fn apply(
     }
     // The employer the model did not propose, asked wherever it is written.
     let mut companies = BTreeSet::new();
-    for span in company_names(text) {
+    // The longest names first: a part of one is then no other company.
+    let mut found = company_names(text);
+    found.sort_by_key(|s| std::cmp::Reverse(places::key(&text[s.start..s.end]).len()));
+    for span in found {
         let key = places::key(&text[span.start..span.end]);
-        if decided.iter().any(|&d| overlaps(d, span))
-            || named(span)
-            || !companies.insert(key.clone())
-        {
+        let taken = |span: ByteSpan, asked: &BTreeMap<String, Vec<(ByteSpan, Category)>>| {
+            decided.iter().any(|&d| overlaps(d, span))
+                || named(span)
+                || asked.values().flatten().any(|&(s, _)| overlaps(s, span))
+        };
+        if taken(span, &asked) || !companies.insert(key.clone()) {
             continue;
         }
         for span in written_as(text, &words, &key) {
-            if !decided.iter().any(|&d| overlaps(d, span)) && !named(span) {
+            if !taken(span, &asked) {
                 asked
                     .entry(key.clone())
                     .or_default()

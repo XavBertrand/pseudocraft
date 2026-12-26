@@ -322,13 +322,13 @@ test("does not let a source without position hide an open question", () => {
   expect(model.words[0]!.actions.reopen).toBe(true);
 });
 
-test("answers one company once, however its name is capitalized", () => {
-  const source = "VORNEX INDUSTRIES ici. Vornex Industries là.";
-  const review = draft(source, {}, { identifierReviews: [
-    question(source, "VORNEX INDUSTRIES"), question(source, "Vornex Industries")] });
+test("answers one company once, however its name is capitalized or spaced", () => {
+  const writings = ["VORNEX INDUSTRIES", "Vornex Industries", "VORNEX  INDUSTRIES", "VORNEX\nINDUSTRIES"];
+  const source = writings.map(writing => `${writing} ici.`).join(" ");
+  const review = draft(source, {}, { identifierReviews: writings.map(writing => question(source, writing)) });
   const entry = word(review, "VORNEX INDUSTRIES");
-  expect(entry.occurrences).toHaveLength(2);
+  expect(entry.occurrences).toHaveLength(4);
   expect(model(review).questions).toBe(1);
   const hidden = model(review).apply("VORNEX INDUSTRIES", { kind: "hide" })!;
-  expect(decisionsFor(review, hidden)).toEqual([{ action: "separate" }, { action: "separate" }]);
+  expect(decisionsFor(review, hidden)).toEqual(writings.map(() => ({ action: "separate" })));
 });

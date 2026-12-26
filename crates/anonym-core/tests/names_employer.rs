@@ -4,11 +4,12 @@
 use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
-        ReviewDecision, TxtError, TxtSession,
+        Category, ReviewDecision, TxtError, TxtSession,
         nominal_dictionary::{inspect_standard_review, prepare_export},
     },
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The copy of `text` under `answer` when the model proposes `rows`, and
 /// whether each question may stay in clear.
@@ -287,4 +288,122 @@ fn a_company_is_asked_even_when_made_of_common_words() {
         }
     }
     assert!(missed.is_empty(), "{}: {missed:?}", missed.len());
+}
+
+const HEAD: &str = "VERNOLLE OPERATIONS  Etablissement de MONTCLAIR
+Au capital de 1 210 300 Euros
+";
+
+/// Hides every question of `text` under rules alone, and returns what was
+/// asked as a company, the copy and whether it restores to the source.
+fn companies_hidden(text: &str, keep: bool) -> (Vec<String>, String, bool) {
+    let mut session = TxtSession::with_seed([7; 32]);
+    let input = text.as_bytes();
+    let archive = serde_json::to_vec(&serde_json::json!({
+        "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+        "source_sha256": format!("{:x}", Sha256::digest(text)),
+        "complete": true, "window_count": 1, "decoded_unique_rows": 0, "rows": [],
+    }))
+    .unwrap();
+    let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[]).unwrap();
+    let (standard, _) = inspect_standard_review(&session, input, &report, &[]).unwrap();
+    let mut asked = Vec::new();
+    let answers: Vec<_> = standard
+        .identifier_reviews()
+        .iter()
+        .map(|row| {
+            if row.category() == Category::Organization {
+                asked.push(text[row.span().start..row.span().end].to_owned());
+                if keep {
+                    ReviewDecision::Keep
+                } else {
+                    ReviewDecision::Separate
+                }
+            } else {
+                ReviewDecision::Substitute
+            }
+        })
+        .collect();
+    let ready = prepare_export(&session, input, &report, &[], &answers).unwrap();
+    let done = session.rewrite(input, ready).unwrap();
+    let copy = String::from_utf8(done.bytes.clone()).unwrap();
+    let restored = done.restore(&copy).plain_text == text;
+    (asked, copy, restored)
+}
+
+/// The words of a company, lowercased and singly spaced.
+fn name(written: &str) -> String {
+    written
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The fictitious name written at the start of each line which held one.
+fn pseudonyms(copy: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut rest = copy;
+    while let Some(at) = rest.find('<') {
+        let end = at + rest[at..].find('>').unwrap();
+        found.insert(name(&rest[at + 1..end]));
+        rest = &rest[end + 1..];
+    }
+    found
+}
+
+#[test]
+fn a_company_has_one_name_however_it_is_written() {
+    for writing in [
+        "VERNOLLE OPERATIONS",
+        "Vernolle Operations",
+        "VERNOLLE\u{a0}OPERATIONS",
+        "VERNOLLE  OPERATIONS",
+        "VERNOLLE\tOPERATIONS",
+        "VERNOLLE\nOPERATIONS",
+    ] {
+        // Two pages: the header of each, and another writing in the body.
+        let text = format!("{HEAD}\nLa societe <{writing}> est la.\n\n{HEAD}");
+        let (asked, copy, restored) = companies_hidden(&text, false);
+        assert_eq!(asked.len(), 3, "{writing:?}: {asked:?}");
+        let written: BTreeSet<_> = asked.iter().map(|a| name(a)).collect();
+        assert_eq!(written.len(), 1, "{writing:?}: {asked:?}");
+        assert!(
+            !copy.to_lowercase().contains("vernolle"),
+            "{writing:?}: {copy}"
+        );
+        assert!(
+            !copy.to_lowercase().contains("operations"),
+            "{writing:?}: {copy}"
+        );
+        let headers: BTreeSet<_> = copy
+            .lines()
+            .filter_map(|line| line.split_once("  Etablissement"))
+            .map(|(company, _)| name(company))
+            .collect();
+        assert_eq!(headers.len(), 1, "{writing:?}: {copy}");
+        assert_eq!(pseudonyms(&copy), headers, "{writing:?}: {copy}");
+        assert!(restored, "{writing:?}: {copy}");
+        let (_, kept, _) = companies_hidden(&text, true);
+        assert!(kept.contains(writing), "{writing:?}: {kept}");
+    }
+}
+
+#[test]
+fn two_spaces_everywhere_are_one_question_and_two_companies_two_names() {
+    let text = "VERNOLLE  OPERATIONS  Etablissement de MONTCLAIR\nAu capital de 1 210 300 Euros\n";
+    let (asked, copy, restored) = companies_hidden(text, false);
+    assert_eq!(asked, ["VERNOLLE  OPERATIONS"], "{copy}");
+    assert!(copy.contains("  Etablissement de ") && restored, "{copy}");
+
+    let text = format!("{HEAD}\nTALMERE SERVICES  SAS au capital de 5 000 Euros\n\n{HEAD}");
+    let (asked, copy, restored) = companies_hidden(&text, false);
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    let names: BTreeSet<_> = copy
+        .lines()
+        .filter(|line| line.contains("Etablissement") || line.contains("SAS"))
+        .map(|line| name(line.split("  ").next().unwrap()))
+        .collect();
+    assert_eq!(names.len(), 2, "{copy}");
+    assert!(restored, "{copy}");
 }

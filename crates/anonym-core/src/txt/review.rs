@@ -69,6 +69,9 @@ pub struct PendingReview {
     pub(super) can_keep_in_clear: bool,
     #[serde(skip)]
     pub(super) span: ByteSpan,
+    /// Another organization of this document is written the same way.
+    #[serde(skip)]
+    pub(super) shared_name: Option<Option<Identity>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -302,6 +305,14 @@ impl DetectionReport {
                             .clone(),
                     ))
                 }
+                // A company written several times is one company, however
+                // its words are spaced: all its mentions have one identity.
+                // A writing which is the name itself needs no link.
+                ReviewDecision::Separate if pending.shared_name.is_some() => pending
+                    .shared_name
+                    .clone()
+                    .flatten()
+                    .map(IdentityChoice::Link),
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
                 ReviewDecision::MaskAmbiguousPerson

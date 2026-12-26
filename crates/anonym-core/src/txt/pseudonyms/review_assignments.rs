@@ -422,7 +422,39 @@ impl TxtSession {
                     && rules::generic_professional_role(surface, &text[..item.span.start])
                     && preceding_legal_form(&text[..item.span.start]).is_none()
                     && following_legal_form(&text[item.span.end..]).is_none();
+                let shared_name = (item.category == Category::Organization)
+                    .then(|| {
+                        let written = |span: crate::txt::ByteSpan| {
+                            canonical(&text[span.start..span.end])
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        };
+                        let name = written(item.span);
+                        let same: Vec<_> = report
+                            .entities
+                            .iter()
+                            .chain(&report.identifier_reviews)
+                            .filter(|other| {
+                                other.category == Category::Organization
+                                    && written(other.span) == name
+                            })
+                            .collect();
+                        (same.len() > 1).then(|| {
+                            // An identity already read there is kept.
+                            same.iter()
+                                .find_map(|other| other.identity.clone())
+                                .or_else(|| {
+                                    (canonical(surface) != name).then(|| Identity {
+                                        canonical: name.clone(),
+                                        form: Form::Full,
+                                    })
+                                })
+                        })
+                    })
+                    .flatten();
                 Ok(PendingReview {
+                    shared_name,
                     reason,
                     candidates,
                     span: item.span,

@@ -299,9 +299,10 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
         ops[kind] = set(other === item.category ? proposedAnswer(item) : { action: "reclassify_identity", category: other });
       }
     }
-    // A company is often written both in capitals and not: one word, one answer.
+    // A company is written in capitals or not, and spaced or cut as the file
+    // has it: one company, one answer.
     const found = entry(written(item), item.category === "organization"
-      ? `organization ${written(item).toLocaleLowerCase("fr")}` : undefined);
+      ? `organization ${written(item).replace(/\s+/g, " ").toLocaleLowerCase("fr")}` : undefined);
     found.links.push({ candidates: item.candidates, item });
     found.parts.push({ state: !decision ? "question" : decision.action === "keep"
       || decision.action === "exclude_false_positive" ? "visible" : "hidden",
