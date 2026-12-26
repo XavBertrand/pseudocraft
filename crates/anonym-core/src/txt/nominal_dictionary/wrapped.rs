@@ -183,7 +183,7 @@ fn address_line(line: &str) -> bool {
             r"|appartement|apt\.?|entr[ée]e|[ée]tage|chez|cedex)\b|(?:bp|cs|tsa)[\p{Zs}]*[0-9]))",
             // A CEDEX, a country before the postcode, a department after.
             r"|^\p{Lu}[^:]{0,40}?\b(?i:cedex)\b[\p{Zs}]*[0-9]{0,3}$",
-            r"|^[A-Z]{1,2}[\p{Zs}]?-[\p{Zs}]?[0-9]{4,5}[\p{Zs}]+\p{Lu}[^0-9:]*$",
+            r"|^(?:[A-Z]{1,2}[\p{Zs}]?-|(?:F|B|L|BE|CH|FR|LU|MC)[\p{Zs}])[\p{Zs}]?[0-9]{4,5}[\p{Zs}]+\p{Lu}[^0-9:]*$",
             r"|^\p{Lu}[^0-9:]{0,40}\((?:[0-9]{2,3}|2[AB])\)$",
         ))
         .expect("static address line")
@@ -191,27 +191,97 @@ fn address_line(line: &str) -> bool {
     FORM.is_match(line) || places::is_country(&places::key(line))
 }
 
-/// Whether a line under a street may name a place: one to five words, each
-/// with a capital, and nothing by which it is known as something else (a
-/// label, a month, an amount, a date, a number, a sentence, a heading).
+/// The start of a line, which is what may go on an address: up to its first
+/// comma or the end of its first sentence, without its final punctuation.
+/// What follows stays as it is.
+fn head(line: &str) -> &str {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r",|(\p{L}+)\.[\p{Zs}]+\p{Lu}").expect("static sentence end"));
+    let end = END
+        .captures_iter(line)
+        .find_map(|found| match found.get(1) {
+            None => Some(found.get(0).expect("match").start()),
+            // A short word before a period is an abbreviation.
+            Some(word) => (word.as_str().chars().count() > 3).then_some(word.end()),
+        });
+    line[..end.unwrap_or(line.len())]
+        .trim_end_matches(['.', ';'])
+        .trim_end()
+}
+
+/// Whether a line under a street may name a place: it opens with a capital and
+/// is short, and nothing shows it is something else (a label, a month, an
+/// amount, a date, a number, a sentence, a heading). A district number, a
+/// country or a department may go with the name.
 fn may_name_a_place(line: &str) -> bool {
     static OTHER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[:€%]|[.!?;,]$|[0-9][.,/][0-9]|[0-9]{4}").expect("static other line")
+        Regex::new(r"[:€%!?]|[0-9][.,/][0-9]|[0-9]{3}").expect("static other line")
     });
-    let words: Vec<&str> = line.split_whitespace().collect();
-    (1..=5).contains(&words.len())
-        && line.starts_with(char::is_uppercase)
-        && !OTHER.is_match(line)
-        && words.iter().all(|word| {
-            word.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
-                || lexicon::is_particle(&places::key(word))
-                || ["sur", "sous", "lès", "les", "en", "aux"].contains(word)
-        })
+    static AROUND: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^[0-9]{1,2}[\p{Zs}]+",
+            r"|[\p{Zs}]*(?:[-–—][\p{Zs}]*)?\b[0-9]{1,2}$",
+            r"|[\p{Zs}]*\(\p{Lu}[\p{L}'’\p{Zs}-]*\)$",
+        ))
+        .expect("static district")
+    });
+    if OTHER.is_match(line) {
+        return false;
+    }
+    let mut name = AROUND.replace_all(line, "").into_owned();
+    if let Some((before, after)) = name.rsplit_once([' ', '-'])
+        && places::is_country(&places::key(after))
+    {
+        name = before.trim_end_matches([' ', '-', '–', '—']).to_owned();
+    }
+    let words: Vec<&str> = name.split_whitespace().collect();
+    // A long name holds a word which places one locality by another.
+    let placed = words
+        .iter()
+        .any(|word| ["sur", "sous", "les", "en", "aux"].contains(&places::key(word).as_str()));
+    // A word in lowercase which no place name holds makes it a phrase.
+    let phrase = words.iter().any(|word| {
+        let key = places::key(word);
+        word.starts_with(char::is_lowercase)
+            && !lexicon::is_particle(&key)
+            && !["sur", "sous", "les", "en", "aux", "et", "environs"].contains(&key.as_str())
+    });
+    (1..=if placed { 8 } else { 5 }).contains(&words.len())
+        && !phrase
+        && name.starts_with(char::is_uppercase)
         && !words
             .iter()
             .any(|word| standard_policy::labels_a_document(word))
-        && (places::known(&places::key(line)).is_some()
-            || words.iter().any(|word| standard_policy::own_word(word)))
+        && (places::known(&places::key(&name)).is_some()
+            || words.iter().any(|word| {
+                word.starts_with(char::is_uppercase) && standard_policy::own_word(word)
+            }))
+}
+
+/// A line which opens with a postcode and its town.
+fn postcode_line(line: &str) -> bool {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:[A-Z]{1,2}[\p{Zs}]?-|(?:F|B|L|BE|CH|FR|LU|MC)[\p{Zs}])[\p{Zs}]?[0-9]{4,5}",
+            r"|[0-9]{2}[\p{Zs}]?[0-9]{3})[\p{Zs}]+\p{Lu}",
+        ))
+        .expect("static postcode line")
+    });
+    CODE.is_match(line)
+}
+
+/// A label, an amount or a date, which is no part of an address even between a
+/// street and a postcode.
+fn a_field(line: &str) -> bool {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"[:€]|[0-9][.,][0-9]{2}\b|[0-9]{1,2}[/.][0-9]{1,2}[/.][0-9]{2,4}",
+            r"|(?i)\b(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre",
+            r"|novembre|décembre)[\p{Zs}]+[0-9]{4}",
+        ))
+        .expect("static field")
+    });
+    FIELD.is_match(line)
 }
 
 /// What follows the line a street ends on: the lines which go on the address,
@@ -240,23 +310,40 @@ fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSp
             break;
         };
         at = next_line(start);
-        if address_line(written) {
+        let opening = head(written);
+        let start_of_line = ByteSpan {
+            start: span.start,
+            end: span.start + opening.len(),
+        };
+        if address_line(opening) {
+            hidden.push(start_of_line);
+            continue;
+        }
+        // Between a street and a postcode, a line is part of the address.
+        let mut below = at;
+        let mut between = false;
+        for _ in 0..2 {
+            let Some((_, next)) = below.and_then(cell) else {
+                break;
+            };
+            if postcode_line(next) {
+                between = true;
+                break;
+            }
+            if a_field(next) {
+                break;
+            }
+            below = below.and_then(next_line);
+        }
+        if between && !a_field(written) {
             hidden.push(span);
             continue;
         }
-        if doubt.is_some() || !may_name_a_place(written) {
+        if doubt.is_some() || !may_name_a_place(opening) {
             break;
         }
-        // Between a street and a postcode, it is part of the address.
-        let sandwiched = at.and_then(cell).is_some_and(|(_, below)| {
-            below.starts_with(|c: char| c.is_ascii_digit()) && address_line(below)
-        });
-        if sandwiched {
-            hidden.push(span);
-        } else {
-            // A country may still follow the town.
-            doubt = Some(span);
-        }
+        // A country may still follow the town.
+        doubt = Some(start_of_line);
     }
     (hidden, doubt)
 }
@@ -423,7 +510,14 @@ pub(super) fn hidden(
     for street in streets {
         let (lines, doubt) = after_street(source, street);
         following.extend(lines);
-        asked.extend(doubt.filter(|d| !covered.iter().any(|c| c.start < d.end && d.start < c.end)));
+        // Of a line already replaced in part, what is left is asked.
+        if let Some(doubt) = doubt {
+            asked.extend(
+                standard_policy::around(source, doubt, &covered)
+                    .into_iter()
+                    .filter(|left| source[left.start..left.end].contains(char::is_alphabetic)),
+            );
+        }
     }
     spans.extend(following);
     spans.retain(|s| {

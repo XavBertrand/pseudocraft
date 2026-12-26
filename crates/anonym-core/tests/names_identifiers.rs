@@ -490,3 +490,48 @@ fn a_label_under_a_street_stays_readable() {
         }
     }
 }
+
+#[test]
+fn the_town_which_opens_a_line_under_a_street_is_judged_alone() {
+    for head in [
+        "Adresse : 17 rue des Tilleuls",
+        "Adresse : 17 rue des Tilleuls,",
+        "Le requérant, demeurant 17 rue des Tilleuls",
+    ] {
+        for (line, town) in [
+            ("Montclair, né le 3 mars 1980.", "Montclair"),
+            ("MONTCLAIR, représentée par son gérant.", "MONTCLAIR"),
+            ("Montclair.", "Montclair"),
+            ("PARIS 15", "PARIS"),
+            ("74 MONTCLAIR", "MONTCLAIR"),
+            ("MONTCLAIR - FRANCE", "MONTCLAIR"),
+            ("MONTCLAIR - 74", "MONTCLAIR"),
+            ("CH 1204 VORNELLES", "VORNELLES"),
+            ("Montclair-les-Bains (Savoie)", "Montclair"),
+            ("MONTCLAIR SUR AULNE LES BAINS VIEUX", "MONTCLAIR"),
+            ("Montclair et environs", "Montclair"),
+        ] {
+            let text = format!("{head}\n{line}\nSalaire 12,00\n");
+            let (_, copy) = ruled(&text, ReviewDecision::Automatic);
+            assert!(!copy.contains(town), "{text:?} {copy:?}");
+            assert!(copy.ends_with("\nSalaire 12,00\n"), "{text:?} {copy:?}");
+            // What follows the comma stays.
+            if let Some((_, rest)) = line.split_once(", ") {
+                // A date there is still replaced as a date.
+                let opening: Vec<_> = rest.split(' ').take(2).collect();
+                let opening = format!(", {}", opening.join(" "));
+                assert!(copy.contains(&opening), "{text:?} {copy:?}");
+            }
+        }
+        // Between a street and a postcode, common words are the address too.
+        for name in ["Beau Site", "Le Moulin", "Ferme du Haut", "Grande Rivière"] {
+            let text = format!("{head}\n{name}\n74200 VORNELLES\nSalaire 12,00\n");
+            let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+            assert!(asked.is_empty(), "{text:?} {asked:?}");
+            for part in [name, "74200", "VORNELLES"] {
+                assert!(!copy.contains(part), "{text:?} {copy:?}");
+            }
+            assert!(copy.ends_with("\nSalaire 12,00\n"), "{text:?} {copy:?}");
+        }
+    }
+}
