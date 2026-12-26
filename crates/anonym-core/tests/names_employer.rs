@@ -410,3 +410,70 @@ fn two_spaces_everywhere_are_one_question_and_two_companies_two_names() {
     assert_eq!(names.len(), 2, "{copy}");
     assert!(restored, "{copy}");
 }
+
+#[test]
+fn a_place_or_company_question_may_become_any_of_the_two_others() {
+    for surface in [
+        "A&B",
+        "(VRN)",
+        "V.R.N.",
+        "Vornel",
+        "ormel",
+        "VORNEL 3B",
+        "Vornel/Sud",
+        "Vornel-",
+        "Vornel  Sud",
+    ] {
+        for (label, source) in [
+            ("city", Category::Location),
+            ("company_name", Category::Organization),
+        ] {
+            for target in [Category::Person, Category::Organization, Category::Location] {
+                let text = format!("Il passe par {surface} ce soir. Puis par {surface} demain.\n");
+                let mut session = TxtSession::with_seed([7; 32]);
+                let input = text.as_bytes();
+                let chars = |b: usize| text[..b].chars().count();
+                let rows: Vec<_> = text
+                    .match_indices(surface)
+                    .map(|(s, m)| {
+                        serde_json::json!({"label": label, "score": 0.96,
+                            "utf8": [s, s + m.len()],
+                            "chars": [chars(s), chars(s + m.len())]})
+                    })
+                    .collect();
+                let archive = serde_json::to_vec(&serde_json::json!({
+                    "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+                    "source_sha256": format!("{:x}", Sha256::digest(&text)),
+                    "complete": true, "window_count": 1,
+                    "decoded_unique_rows": rows.len(), "rows": rows,
+                }))
+                .unwrap();
+                let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[]).unwrap();
+                let (standard, plan) =
+                    inspect_standard_review(&session, input, &report, &[]).unwrap();
+                let pending = serde_json::to_value(&plan.pending).unwrap();
+                let asked = standard.identifier_reviews();
+                // The rules may hide it, or ask it in another category.
+                if asked.is_empty() || asked.iter().any(|row| row.category() != source) {
+                    continue;
+                }
+                if source == target {
+                    continue;
+                }
+                for item in pending.as_array().unwrap() {
+                    assert_eq!(item["canReclassifyIdentity"], true, "{surface:?}");
+                }
+                let answers =
+                    vec![ReviewDecision::ReclassifyIdentity { category: target }; asked.len()];
+                let ready = prepare_export(&session, input, &report, &[], &answers)
+                    .unwrap_or_else(|e| panic!("{surface:?} {target:?}: {e:?}"));
+                let done = session.rewrite(input, ready).unwrap();
+                let copy = String::from_utf8(done.bytes.clone()).unwrap();
+                assert!(!copy.contains(surface), "{copy}");
+                assert_eq!(done.restore(&copy).plain_text, text);
+                let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+                assert_eq!(reopened.restore(&copy).plain_text, text);
+            }
+        }
+    }
+}

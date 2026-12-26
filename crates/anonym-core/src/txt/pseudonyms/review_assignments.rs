@@ -12,7 +12,7 @@ use crate::txt::{
     },
     nominal_context::title_before,
     protected::ProtectedRanges,
-    review::{IdentityChoice, identity_category},
+    review::{IdentityChoice, identity_category, mapping_category},
     rules,
     surface::restoration_boundary,
 };
@@ -460,8 +460,9 @@ impl TxtSession {
                     span: item.span,
                     can_mask_ambiguous_person,
                     can_exclude_as_false_positive,
-                    can_reclassify_identity: identity_category(item.category)
-                        && complete_person_surface(text, item.span, surface),
+                    // A place, a person or an organization may always become
+                    // one of the two others, whatever its written form.
+                    can_reclassify_identity: mapping_category(item.category),
                     can_keep_in_clear: !item.category.requires_masking()
                         || report.keepable_remainders.contains(&item.span),
                 })
@@ -678,7 +679,9 @@ fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
         let location = ReviewDecision::ReclassifyIdentity {
             category: Category::Location,
         };
-        let can_reclassify = identity_category(category) && !role.contains("40822");
+        // A number in the value is no reason to fix its category: it stays
+        // replaced either way.
+        let can_reclassify = identity_category(category);
         let mut reclassified = known.clone();
         let changed =
             reclassified.resolve_export_review(input.as_bytes(), &plan, &[location], &known);
