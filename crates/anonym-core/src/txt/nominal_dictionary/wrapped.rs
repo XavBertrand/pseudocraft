@@ -4,13 +4,13 @@
 //! nothing else, is replaced as one value of its kind; anything else is hidden
 //! line by line, by neutral masks. A blank line is never crossed.
 
-use super::places;
 use super::{
     super::{ByteSpan, Category, Detection, DetectionReport},
     decisions::Choices,
     occurrences::Occurrence,
     standard_policy,
 };
+use super::{lexicon, places};
 use crate::txt::pseudonyms::generator_accepts;
 use crate::txt::{case_memory::CaseMemory, rules, surface::name_hyphen};
 use regex::Regex;
@@ -181,10 +181,37 @@ fn address_line(line: &str) -> bool {
             r"(?:rue|avenue|boulevard|impasse|all[eé]e|chemin|route|place|quai|passage|cours)\b",
             r"|(?:b[âa]timent|b[âa]t\.|immeuble|r[ée]sidence|lieu[- ]dit|za|zi|zac|zone|parc|escalier",
             r"|appartement|apt\.?|entr[ée]e|[ée]tage|chez|cedex)\b|(?:bp|cs|tsa)[\p{Zs}]*[0-9]))",
+            // A CEDEX, a country before the postcode, a department after.
+            r"|^\p{Lu}[^:]{0,40}?\b(?i:cedex)\b[\p{Zs}]*[0-9]{0,3}$",
+            r"|^[A-Z]{1,2}[\p{Zs}]?-[\p{Zs}]?[0-9]{4,5}[\p{Zs}]+\p{Lu}[^0-9:]*$",
+            r"|^\p{Lu}[^0-9:]{0,40}\((?:[0-9]{2,3}|2[AB])\)$",
         ))
         .expect("static address line")
     });
     FORM.is_match(line) || places::is_country(&places::key(line))
+}
+
+/// Whether a line under a street may name a place: one to five words, each
+/// with a capital, and nothing by which it is known as something else (a
+/// label, a month, an amount, a date, a number, a sentence, a heading).
+fn may_name_a_place(line: &str) -> bool {
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[:€%]|[.!?;,]$|[0-9][.,/][0-9]|[0-9]{4}").expect("static other line")
+    });
+    let words: Vec<&str> = line.split_whitespace().collect();
+    (1..=5).contains(&words.len())
+        && line.starts_with(char::is_uppercase)
+        && !OTHER.is_match(line)
+        && words.iter().all(|word| {
+            word.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+                || lexicon::is_particle(&places::key(word))
+                || ["sur", "sous", "lès", "les", "en", "aux"].contains(word)
+        })
+        && !words
+            .iter()
+            .any(|word| standard_policy::labels_a_document(word))
+        && (places::known(&places::key(line)).is_some()
+            || words.iter().any(|word| standard_policy::own_word(word)))
 }
 
 /// What follows the line a street ends on: the lines which go on the address,
@@ -206,6 +233,7 @@ fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSp
     };
     let next_line = |from: usize| source[from..].find('\n').map(|at| from + at + 1);
     let mut hidden = Vec::new();
+    let mut doubt = None;
     let mut at = next_line(street.end);
     while let Some(start) = at {
         let Some((span, written)) = cell(start) else {
@@ -216,16 +244,7 @@ fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSp
             hidden.push(span);
             continue;
         }
-        // A few words without a digit, with a capital and lowercase letters.
-        let named = written.split_whitespace().count() <= 5
-            && written.starts_with(char::is_uppercase)
-            && written.contains(char::is_lowercase)
-            && !written.contains(|c: char| c.is_ascii_digit() || c == ':')
-            && written.split_whitespace().count() > 1
-            && written
-                .split_whitespace()
-                .all(|word| !standard_policy::labels_a_document(word));
-        if !named {
+        if doubt.is_some() || !may_name_a_place(written) {
             break;
         }
         // Between a street and a postcode, it is part of the address.
@@ -234,11 +253,12 @@ fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSp
         });
         if sandwiched {
             hidden.push(span);
-            continue;
+        } else {
+            // A country may still follow the town.
+            doubt = Some(span);
         }
-        return (hidden, Some(span));
     }
-    (hidden, None)
+    (hidden, doubt)
 }
 
 /// Whether a street is cut by the break which ends `line`.

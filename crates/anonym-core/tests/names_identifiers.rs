@@ -417,3 +417,76 @@ fn a_doubtful_line_after_a_street_is_asked_not_masked() {
             .contains("\nLes Hauts Ormels\nFin\n")
     );
 }
+
+const HEADS: [&str; 4] = [
+    "Adresse : 17 rue des Tilleuls",
+    "Adresse : 17 rue des Tilleuls\nBP 3153",
+    "Siege soc. : 17 rue des Tilleuls",
+    "Adresse : 17 rue des Tilleuls\nBâtiment C",
+];
+
+#[test]
+fn a_town_under_a_street_is_never_left_in_clear_without_a_question() {
+    for head in HEADS {
+        for (town, sure) in [
+            ("MONTCLAIR", false),
+            ("Montclair", false),
+            ("SAINT-VORNE", false),
+            ("Saint-Vorne-sur-Aulne", false),
+            ("MONTCLAIR DU LAC", false),
+            ("Montclair du Lac", false),
+            ("MONTCLAIR CEDEX 3", true),
+            ("Montclair Cedex", true),
+            ("MONTCLAIR (74)", true),
+            ("F-74200 MONTCLAIR", true),
+            ("B-1050 Vornelles", true),
+        ] {
+            let text = format!("{head}\n{town}\nSalaire 12,00\n");
+            let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+            assert!(!copy.contains(town), "{text:?} {copy:?}");
+            assert!(copy.ends_with("\nSalaire 12,00\n"), "{text:?} {copy:?}");
+            let question = asked.iter().any(|(value, _)| value == town);
+            assert_eq!(question, !sure, "{text:?} {asked:?}");
+            if question {
+                let (_, kept) = ruled(&text, ReviewDecision::Keep);
+                assert!(kept.contains(&format!("\n{town}\n")), "{text:?} {kept:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_label_under_a_street_stays_readable() {
+    for head in HEADS {
+        for label in [
+            "TOTAL BRUT",
+            "Observations",
+            "NOVEMBRE 2028",
+            "BULLETIN DE PAIE",
+            "NET A PAYER",
+            "Cotisations",
+            "Désignation",
+            "Quantité",
+            "Montant HT",
+            "Total TTC",
+            "Conditions de règlement",
+            "Échéance",
+            "Mode de paiement",
+            "Rubriques",
+            "Retenues",
+            "Part patronale",
+            "Congés payés",
+            "Cumuls",
+            "Heures travaillées",
+            "FACTURE",
+        ] {
+            let text = format!("{head}\n{label}\nFin du document.\n");
+            let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+            assert!(asked.is_empty(), "{text:?} {asked:?}");
+            assert!(
+                copy.ends_with(&format!("\n{label}\nFin du document.\n")),
+                "{text:?} {copy:?}"
+            );
+        }
+    }
+}

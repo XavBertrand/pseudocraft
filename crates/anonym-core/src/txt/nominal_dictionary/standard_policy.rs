@@ -838,7 +838,7 @@ const HEADING_WORDS: [&str; 5] = [
 
 /// A word which tells one company from another: neither a month nor a common,
 /// grammatical or legal word, with or without its accents.
-fn own_word(word: &str) -> bool {
+pub(super) fn own_word(word: &str) -> bool {
     static FOLDED: LazyLock<BTreeSet<String>> = LazyLock::new(lexicon::folded_words);
     let key = places::key(word);
     key.chars().filter(|c| c.is_alphabetic()).count() > 1
