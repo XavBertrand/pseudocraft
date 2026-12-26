@@ -719,6 +719,17 @@ pub(super) fn compute(
             standard.identifier_reviews.push(row);
         }
     }
+    // So is a line which may go on an address.
+    for &span in &wrapped.asked {
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            span,
+            category: Category::SensitiveData,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
+        });
+    }
     standard.identifier_reviews.sort_by_key(Detection::span);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();

@@ -349,3 +349,71 @@ fn a_staff_number_is_read_from_glued_cells() {
         assert_eq!(ruled(text, ReviewDecision::Automatic).0, [], "{text:?}");
     }
 }
+
+/// Only a line of the form of an address goes on an address.
+#[test]
+fn a_line_after_a_street_stays_unless_it_has_the_form_of_an_address() {
+    for head in ["Siege soc. : ", "Siege social : ", "Adresse : ", ""] {
+        for next in [
+            "TOTAL BRUT 6.834,46",
+            "TOTAL BRUT",
+            "BULLETIN DE PAIE",
+            "Salaire de base 151,67",
+            "NET A PAYER",
+            "Matricule",
+        ] {
+            let text = format!("{head}17 rue des Tilleuls\n{next}\nFin\n");
+            let (_, copy) = ruled(&text, ReviewDecision::Automatic);
+            assert!(!copy.contains("Tilleuls\n"), "{copy}");
+            assert!(
+                copy.ends_with(&format!("\n{next}\nFin\n")),
+                "{text:?} {copy:?}"
+            );
+        }
+    }
+    let (_, copy) = ruled(
+        "Siege soc. : 17 rue des Tilleuls\nBULLETIN DE PAIE\nCODE SIRET 73282932000074\n",
+        ReviewDecision::Automatic,
+    );
+    assert!(copy.contains("\nBULLETIN DE PAIE\nCODE SIRET "), "{copy}");
+}
+
+#[test]
+fn the_following_lines_of_an_address_stay_hidden() {
+    for lines in [
+        vec!["BP 3153", "74200 MONTCLAIR"],
+        vec!["CS 40012", "74200 MONTCLAIR CEDEX 9"],
+        vec!["Bâtiment C", "74200 Montclair"],
+        vec!["Lieu-dit les Grands Prés", "74200 MONTCLAIR", "FRANCE"],
+        vec!["ZA du Levant", "74200 MONTCLAIR"],
+        vec!["Les Hauts Ormels", "74200 MONTCLAIR"],
+        vec!["74200 MONTCLAIR"],
+    ] {
+        let text = format!("17 rue des Tilleuls\n{}\nSalaire 12,00\n", lines.join("\n"));
+        let (_, copy) = ruled(&text, ReviewDecision::Automatic);
+        for line in &lines {
+            assert!(!copy.contains(line), "{text:?} {copy:?}");
+        }
+        assert!(copy.ends_with("\nSalaire 12,00\n"), "{copy:?}");
+    }
+    // A street name cut by the break is still the street.
+    let (_, copy) = ruled("17 rue des\nTilleuls\nFin\n", ReviewDecision::Automatic);
+    assert!(
+        !copy.contains("Tilleuls") && copy.ends_with("Fin\n"),
+        "{copy:?}"
+    );
+}
+
+/// A line which may be a place name, with nothing to say so, is asked.
+#[test]
+fn a_doubtful_line_after_a_street_is_asked_not_masked() {
+    let text = "17 rue des Tilleuls\nLes Hauts Ormels\nFin\n";
+    let (asked, copy) = ruled(text, ReviewDecision::Automatic);
+    assert_eq!(asked, [("Les Hauts Ormels".to_owned(), true)]);
+    assert!(!copy.contains("Ormels"), "{copy}");
+    assert!(
+        ruled(text, ReviewDecision::Keep)
+            .1
+            .contains("\nLes Hauts Ormels\nFin\n")
+    );
+}

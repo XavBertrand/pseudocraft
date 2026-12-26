@@ -847,6 +847,12 @@ fn own_word(word: &str) -> bool {
         && !HEADING_WORDS.contains(&key.as_str())
 }
 
+/// A word of a title or of a label, which no place name holds.
+pub(super) fn labels_a_document(word: &str) -> bool {
+    let key = places::key(word);
+    NOT_A_COMPANY.contains(&key.as_str()) || lexicon::is_payslip_word(&key)
+}
+
 /// Names in capitals which open a line or a cell with, on that line or the
 /// three below, a clue of a company: the employer a model does not propose.
 fn company_names(text: &str) -> Vec<ByteSpan> {

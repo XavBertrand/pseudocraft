@@ -4,6 +4,7 @@
 //! nothing else, is replaced as one value of its kind; anything else is hidden
 //! line by line, by neutral masks. A blank line is never crossed.
 
+use super::places;
 use super::{
     super::{ByteSpan, Category, Detection, DetectionReport},
     decisions::Choices,
@@ -12,6 +13,8 @@ use super::{
 };
 use crate::txt::pseudonyms::generator_accepts;
 use crate::txt::{case_memory::CaseMemory, rules, surface::name_hyphen};
+use regex::Regex;
+use std::sync::LazyLock;
 
 /// How two lines are put back together.
 #[derive(Clone, Copy, PartialEq)]
@@ -168,12 +171,111 @@ fn replaceable(category: Category, written: &str) -> bool {
     ) && generator_accepts(category, written)
 }
 
+/// A line, or its first cell, which has the form of what goes on an address:
+/// a postcode and its town, a way, a complement or a country.
+fn address_line(line: &str) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:[0-9]{2}[\p{Zs}]?[0-9]{3}[\p{Zs}]+\p{Lu}[^0-9]*(?:(?i:cedex)[\p{Zs}]*[0-9]*)?$",
+            r"|(?i:(?:[0-9]+[\p{Zs}]*(?:bis|ter|quater)?[\p{Zs}]*,?[\p{Zs}]*)?",
+            r"(?:rue|avenue|boulevard|impasse|all[eé]e|chemin|route|place|quai|passage|cours)\b",
+            r"|(?:b[âa]timent|b[âa]t\.|immeuble|r[ée]sidence|lieu[- ]dit|za|zi|zac|zone|parc|escalier",
+            r"|appartement|apt\.?|entr[ée]e|[ée]tage|chez|cedex)\b|(?:bp|cs|tsa)[\p{Zs}]*[0-9]))",
+        ))
+        .expect("static address line")
+    });
+    FORM.is_match(line) || places::is_country(&places::key(line))
+}
+
+/// What follows the line a street ends on: the lines which go on the address,
+/// and one which may name a place with nothing to say so.
+fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSpan>) {
+    static CELL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\t|\||[\p{Zs}]{2,}").expect("static cell"));
+    let cell = |start: usize| {
+        let line = source[start..].split('\n').next().unwrap_or_default();
+        let indent = line.len() - line.trim_start().len();
+        let written = &line[indent..];
+        let written = &written[..CELL.find(written).map_or(written.len(), |c| c.start())];
+        let written = written.trim_end();
+        let span = ByteSpan {
+            start: start + indent,
+            end: start + indent + written.len(),
+        };
+        (!written.is_empty()).then_some((span, written))
+    };
+    let next_line = |from: usize| source[from..].find('\n').map(|at| from + at + 1);
+    let mut hidden = Vec::new();
+    let mut at = next_line(street.end);
+    while let Some(start) = at {
+        let Some((span, written)) = cell(start) else {
+            break;
+        };
+        at = next_line(start);
+        if address_line(written) {
+            hidden.push(span);
+            continue;
+        }
+        // A few words without a digit, with a capital and lowercase letters.
+        let named = written.split_whitespace().count() <= 5
+            && written.starts_with(char::is_uppercase)
+            && written.contains(char::is_lowercase)
+            && !written.contains(|c: char| c.is_ascii_digit() || c == ':')
+            && written.split_whitespace().count() > 1
+            && written
+                .split_whitespace()
+                .all(|word| !standard_policy::labels_a_document(word));
+        if !named {
+            break;
+        }
+        // Between a street and a postcode, it is part of the address.
+        let sandwiched = at.and_then(cell).is_some_and(|(_, below)| {
+            below.starts_with(|c: char| c.is_ascii_digit()) && address_line(below)
+        });
+        if sandwiched {
+            hidden.push(span);
+            continue;
+        }
+        return (hidden, Some(span));
+    }
+    (hidden, None)
+}
+
+/// Whether a street is cut by the break which ends `line`.
+fn cut_street(line: &str) -> bool {
+    line.split_whitespace().next_back().is_some_and(|last| {
+        matches!(
+            places::key(last).as_str(),
+            "rue"
+                | "avenue"
+                | "boulevard"
+                | "impasse"
+                | "allee"
+                | "chemin"
+                | "route"
+                | "place"
+                | "quai"
+                | "passage"
+                | "cours"
+                | "de"
+                | "du"
+                | "des"
+                | "la"
+                | "le"
+                | "les"
+                | "d"
+        ) || line.ends_with(name_hyphen)
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Hidden {
     /// Whole identifiers across their break, each to replace as its kind.
     pub whole: Vec<Detection>,
     /// What else was cut, one piece per line, to mask.
     pub pieces: Vec<ByteSpan>,
+    /// Lines which may go on an address, to ask about.
+    pub asked: Vec<ByteSpan>,
 }
 
 /// Every value only found once the breaks are undone: cut by one, or announced
@@ -271,7 +373,44 @@ pub(super) fn hidden(
             whole.push(row);
         }
     }
-    covered.sort_unstable();
+    // A street takes the following lines only where they have the form of an
+    // address: the words of the next line do not go on its name.
+    let mut following = Vec::new();
+    let mut asked = Vec::new();
+    for span in &mut spans {
+        let Some(written) = source.get(span.start..span.end) else {
+            continue;
+        };
+        let mut lines = written.split_inclusive('\n');
+        let first = lines.next().unwrap_or_default();
+        let line = first.trim_end();
+        if line.len() < written.len() && standard_policy::way_end(line).is_some() {
+            // A name cut by the break takes the next line, no further.
+            let second = lines.next().unwrap_or_default().trim_end();
+            span.end = span.start
+                + if cut_street(line) && !second.is_empty() {
+                    first.len() + second.len()
+                } else {
+                    line.len()
+                };
+        }
+    }
+    let streets = policy
+        .slots
+        .iter()
+        .filter(|s| s.kind == standard_policy::ValueKind::Street)
+        .map(|s| s.span);
+    for street in streets {
+        let (lines, doubt) = after_street(source, street);
+        following.extend(lines);
+        asked.extend(doubt.filter(|d| !covered.iter().any(|c| c.start < d.end && d.start < c.end)));
+    }
+    spans.extend(following);
+    spans.retain(|s| {
+        !asked
+            .iter()
+            .any(|d: &ByteSpan| d.start < s.end && s.start < d.end)
+    });
     let mut pieces = Vec::new();
     for span in spans {
         let Some(written) = source.get(span.start..span.end) else {
@@ -292,7 +431,11 @@ pub(super) fn hidden(
         }
     }
     pieces.sort_unstable();
-    Hidden { whole, pieces }
+    Hidden {
+        whole,
+        pieces,
+        asked,
+    }
 }
 
 fn at(row: &Detection, span: ByteSpan) -> Detection {
