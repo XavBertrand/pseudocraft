@@ -159,3 +159,12 @@ fn a_field_taken_in_part_hides_no_less_than_the_rules_do() {
         );
     }
 }
+
+#[test]
+fn punctuation_beside_a_value_refuses_nothing() {
+    let text = "Fiche\nE-mail : azur@example.invalid.\nFin\n";
+    let written = copy(text, &[("email", "E-mail : azur@example.invalid.")]).unwrap();
+    assert!(written.starts_with("Fiche\nE-mail : "), "{written}");
+    assert!(written.ends_with(".\nFin\n"), "{written}");
+    assert!(!written.contains("azur@example.invalid"), "{written}");
+}

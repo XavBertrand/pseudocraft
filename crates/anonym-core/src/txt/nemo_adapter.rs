@@ -81,7 +81,11 @@ fn neutral_gaps(
             .ok_or(NemoProductFailure::IndependentRuleUnsafeBoundary)?;
         let trimmed_start = surface.trim_start();
         let trimmed = trimmed_start.trim_end();
-        if trimmed.is_empty() {
+        // Punctuation beside a rule's mask holds nothing and stays as written:
+        // replacing it would glue a pseudonym to the other.
+        let touches = (between_left && surface.starts_with(trimmed))
+            || (between_right && surface.ends_with(trimmed));
+        if trimmed.is_empty() || (touches && !trimmed.chars().any(char::is_alphanumeric)) {
             return Ok(());
         }
         let gap = ByteSpan {
