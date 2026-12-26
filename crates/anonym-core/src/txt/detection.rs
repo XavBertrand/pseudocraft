@@ -115,23 +115,6 @@ pub(super) fn detect_with_history(
     detect_with_policy(input, model, history, ocr_nir_fields, false, false)
 }
 
-/// The ranges rules already read as identifiers.
-pub(super) fn recognized(
-    candidates: &[Detection],
-    verified: &[Detection],
-    reviews: &[Detection],
-) -> Vec<Detection> {
-    candidates
-        .iter()
-        .filter(|d| {
-            d.category.requires_masking() || matches!(d.category, Category::Siren | Category::Siret)
-        })
-        .chain(verified)
-        .chain(reviews)
-        .cloned()
-        .collect()
-}
-
 pub(super) fn detect_with_policy(
     input: &[u8],
     model: &mut dyn InferenceEngine,
@@ -342,13 +325,6 @@ pub(super) fn detect_with_policy(
     if lexical {
         return Err(TxtError::StaleReport);
     }
-    // The route of the names adds these once it knows what is recognized.
-    let doubtful =
-        rules::doubtful_identifiers(text, &recognized(&candidates, &[], &identifier_reviews));
-    reserved.extend(doubtful.iter().cloned());
-    reserved.sort_by_key(Detection::span);
-    identifier_reviews.extend(doubtful);
-    identifier_reviews.sort_by_key(Detection::span);
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
         .iter()

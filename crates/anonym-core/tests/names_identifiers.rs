@@ -590,3 +590,28 @@ fn a_district_and_a_town_which_opens_a_sentence_are_asked_under_a_street() {
         "{asked:?} {copy}"
     );
 }
+
+/// The review of the names asks about a wrong key of the usual shape: the
+/// ordinary route no longer does.
+#[test]
+fn a_wrong_key_is_asked_by_the_review_of_the_names() {
+    let value = "2 90 01 75 000 100 00";
+    for text in [
+        format!("Bulletin de paie\nLot SS : {value}\n"),
+        format!("Bulletin de paie\nSS : {value} €\n"),
+        format!("Bulletin de paie\nSS : {value}/002\n"),
+        format!("Bulletin de paie\nDossier SS : {value}\n"),
+        format!("Bulletin de paie\nSS : \nMontant : {value}\n"),
+        format!("Facture\nSS : {value}\n"),
+        format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
+        format!("Bulletin de paie\n\nSS : autre colonne\n{value}"),
+        format!("Bulletin de paie\nSS : décalage\n{value} 98765\n"),
+        format!("Bulletin de salaire\nCotisations sociales\nNet à payer\n{value} 14452\n"),
+    ] {
+        let (asked, _) = ruled(&text, ReviewDecision::Substitute);
+        assert!(
+            asked.iter().any(|(written, _)| written.contains(value)),
+            "{text:?}: {asked:?}"
+        );
+    }
+}

@@ -868,6 +868,7 @@ fn register_numbers(text: &str) -> impl Iterator<Item = ByteSpan> + '_ {
         })
 }
 
+#[cfg(feature = "nominal-dictionary")]
 /// A staff number after its label, wherever that value is written. An OCR
 /// glues cells: a label may follow a number, and a value the next label. A
 /// replacement is read back only between word boundaries, so a value glued to a
@@ -950,6 +951,7 @@ fn staff_numbers(text: &str) -> Vec<(ByteSpan, Category)> {
 
 /// What has the shape of an identifier without the proof of one, where nothing
 /// else is found: each is a question, which the user may answer by keeping it.
+#[cfg(feature = "nominal-dictionary")]
 pub(super) fn doubtful_identifiers(text: &str, found: &[Detection]) -> Vec<Detection> {
     let register = register_numbers(text)
         .filter(|span| !luhn_digits(&text[span.start..span.end]))

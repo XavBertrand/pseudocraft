@@ -2081,13 +2081,8 @@ fn a_key_decides_after_a_short_label_or_a_business_reference() {
         hidden.iter().all(|(_, value)| *value == valid),
         "{hidden:?}"
     );
-    // A wrong one of the usual shape is asked.
-    let asked: Vec<_> = report
-        .identifier_reviews()
-        .iter()
-        .map(|item| &source[item.span().start..item.span().end])
-        .collect();
-    assert_eq!(asked, [invalid, invalid]);
+    // A wrong one is left to the review of the names, which asks.
+    assert!(report.identifier_reviews().is_empty());
 }
 
 #[test]
@@ -2351,14 +2346,12 @@ fn ocr_nir_unproven_end_blocks_export_pending_exact_choice() {
         assert!(output.contains(&format!("{neighbor}\n")));
         assert!(output.contains("24,50 €"));
         assert_eq!(result.restore(output).plain_text, text);
-        // Without the hint, the wrong key is asked whatever follows.
-        assert_eq!(
+        assert!(
             active
                 .detect(text.as_bytes(), &mut model)
                 .unwrap()
                 .identifier_reviews()
-                .len(),
-            1
+                .is_empty()
         );
     }
 }
@@ -2379,31 +2372,27 @@ fn a_right_key_followed_by_other_digits_is_hidden() {
 #[test]
 fn ocr_nir_rejects_token_substrings_amounts_wrong_page_and_competing_account() {
     let value = "2 90 01 75 000 100 00";
-    // The hint refuses all of these; the key alone still asks, except where
-    // the digits are part of a longer number, an amount or an account.
     let cases = [
-        (format!("Bulletin de paie\nSS : {value}9"), 0),
-        (format!("Bulletin de paie\nSS : {value},50"), 0),
-        (format!("Bulletin de paie\nSS : {value} €"), 1),
-        (format!("Bulletin de paie\nSS : {value}/002"), 1),
-        (format!("Bulletin de paie\nDossier SS : {value}\n"), 1),
-        (format!("Bulletin de paie\nSS : \nMontant : {value}\n"), 1),
-        (format!("Facture\nSS : {value}\n"), 1),
-        (
-            format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
-            1,
-        ),
+        format!("Bulletin de paie\nSS : {value}9"),
+        format!("Bulletin de paie\nSS : {value},50"),
+        format!("Bulletin de paie\nSS : {value} €"),
+        format!("Bulletin de paie\nSS : {value}/002"),
+        format!("Bulletin de paie\nDossier SS : {value}\n"),
+        format!("Bulletin de paie\nSS : \nMontant : {value}\n"),
+        format!("Facture\nSS : {value}\n"),
+        format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
     ];
-    for (text, asked) in cases {
+    for text in cases {
         let hint = ocr_nir_hint(&text, "SS :", value, true);
         let report = session(119)
             .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
             .unwrap();
-        let nir = |x: &&anonym_core::txt::Detection| x.category() == Category::Nir;
-        assert_eq!(report.entities.iter().filter(nir).count(), 0, "{text}");
-        assert_eq!(
-            report.identifier_reviews().iter().filter(nir).count(),
-            asked,
+        assert!(
+            !report
+                .entities
+                .iter()
+                .chain(report.identifier_reviews())
+                .any(|x| x.category() == Category::Nir),
             "{text}"
         );
     }
@@ -2414,8 +2403,7 @@ fn ocr_nir_rejects_token_substrings_amounts_wrong_page_and_competing_account() {
     let report = session(119)
         .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
         .unwrap();
-    // Alone on its line, the number is asked whatever the label beside says.
-    assert!(report.entities.is_empty() && report.identifier_reviews().len() == 1);
+    assert!(report.entities.is_empty() && report.identifier_reviews().is_empty());
 }
 
 #[test]
@@ -2512,18 +2500,8 @@ fn ocr_nir_without_label_requires_independent_payroll_markers_and_never_automask
             usize::from(own && value == valid),
             "{context:?} {prefix:?} {suffix:?}",
         );
-        assert_eq!(
-            report
-                .identifier_reviews()
-                .iter()
-                .filter(nir)
-                .map(|e| e.span())
-                .collect::<Vec<_>>(),
-            if own && value != valid {
-                vec![hint.value]
-            } else {
-                vec![]
-            },
+        assert!(
+            !report.identifier_reviews().iter().any(|e| nir(&e)),
             "{context:?} {prefix:?} {suffix:?}",
         );
     }
