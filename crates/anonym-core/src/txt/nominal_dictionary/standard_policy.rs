@@ -729,6 +729,191 @@ fn codes_before(slots: &mut Slots, towns: &[ByteSpan]) -> Vec<ByteSpan> {
     blocks
 }
 
+/// Words of the titles and labels of a payslip or an invoice, accent-folded.
+const NOT_A_COMPANY: [&str; 77] = [
+    "adresse",
+    "anciennete",
+    "ape",
+    "attestation",
+    "avenant",
+    "base",
+    "bic",
+    "brut",
+    "bulletin",
+    "cadre",
+    "capital",
+    "categorie",
+    "certificat",
+    "code",
+    "coefficient",
+    "collective",
+    "conges",
+    "conseil",
+    "contrat",
+    "convention",
+    "cour",
+    "cumul",
+    "cumuls",
+    "date",
+    "designation",
+    "dossier",
+    "emploi",
+    "employeur",
+    "encadrement",
+    "entree",
+    "etablissement",
+    "eur",
+    "euros",
+    "facture",
+    "heures",
+    "hommes",
+    "iban",
+    "lettre",
+    "madame",
+    "matricule",
+    "mme",
+    "mois",
+    "monsieur",
+    "montant",
+    "mutation",
+    "naf",
+    "net",
+    "nir",
+    "nom",
+    "objet",
+    "paie",
+    "payer",
+    "periode",
+    "prenom",
+    "prud",
+    "qualification",
+    "rcs",
+    "ref",
+    "rubrique",
+    "salaire",
+    "salarie",
+    "section",
+    "securite",
+    "siege",
+    "siren",
+    "siret",
+    "social",
+    "sociale",
+    "societe",
+    "sortie",
+    "statut",
+    "taux",
+    "total",
+    "travail",
+    "tribunal",
+    "tva",
+    "urssaf",
+];
+const COMPANY_FORMS: [&str; 10] = [
+    "sa", "sas", "sasu", "sarl", "eurl", "sci", "sca", "scop", "snc", "selarl",
+];
+
+/// Names in capitals which open a line or a cell with, on that line or the
+/// three below, a clue of a company: the employer a model does not propose.
+fn company_names(text: &str) -> Vec<ByteSpan> {
+    static CUT: LazyLock<Regex> = LazyLock::new(|| pattern(r"\t|\||[\p{Zs}]{2,}"));
+    static WORD: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"^(?:[\p{Lu}0-9][\p{Lu}\p{M}0-9'’.\-]*|&)(?:$|[\p{Zs},;:()])"));
+    static CLUE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            r"(?i:\bau[\p{Zs}]+capital\b|\bsi[eè]ge[\p{Zs}]+soc|\b[eé]tablissement[\p{Zs}]+de\b",
+            r"|\bsiret\b|\br\.?c\.?s\b|\bsoci[eé]t[eé][\p{Zs}]+(?:anonyme|civile|par[\p{Zs}]+actions",
+            r"|[àa][\p{Zs}]+responsabilit[eé]))|\b(?:SA|SAS|SASU|SARL|EURL|SCI|SCA|SCOP|SNC|SELARL)\b",
+        ))
+    });
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut found = Vec::new();
+    let mut start = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let cells = std::iter::once(0).chain(CUT.find_iter(body).map(|separator| separator.end()));
+        for cell in cells {
+            let mut words: Vec<(usize, usize)> = Vec::new();
+            let mut next = cell + body[cell..].len() - body[cell..].trim_start().len();
+            while let Some(word) = WORD.find(&body[next..]) {
+                let written = word
+                    .as_str()
+                    .trim_end_matches(|c: char| c.is_whitespace() || ",;:()".contains(c));
+                words.push((next, next + written.len()));
+                let after = next + written.len();
+                // One space only goes on in the same cell.
+                match body[after..].strip_prefix([' ', '\u{a0}', '\u{202f}']) {
+                    Some(rest) if !rest.starts_with(char::is_whitespace) => {
+                        next = body.len() - rest.len();
+                    }
+                    _ => break,
+                }
+            }
+            let form = |&(from, to): &(usize, usize)| {
+                COMPANY_FORMS.contains(&places::key(&body[from..to]).replace(' ', "").as_str())
+            };
+            while words.first().is_some_and(&form) {
+                words.remove(0);
+            }
+            while words.last().is_some_and(&form) {
+                words.pop();
+            }
+            let (Some(&(from, _)), Some(&(_, to))) = (words.first(), words.last()) else {
+                continue;
+            };
+            let name = &body[from..to];
+            let titled = places::key(name)
+                .split(' ')
+                .any(|word| NOT_A_COMPANY.contains(&word) || lexicon::is_payslip_word(word));
+            if words.len() > 6
+                || titled
+                || name.chars().filter(|c| c.is_alphabetic()).count() < 3
+                || body[to..].trim_start().starts_with(':')
+            {
+                continue;
+            }
+            let end = lines[at..lines.len().min(at + 4)]
+                .iter()
+                .map(|line| line.len())
+                .sum::<usize>();
+            let near = &text[start..start + end];
+            if CLUE.is_match(&near[to..]) || CLUE.is_match(&near[..from]) {
+                found.push(ByteSpan {
+                    start: start + from,
+                    end: start + to,
+                });
+            }
+        }
+        start += line.len();
+    }
+    found
+}
+
+/// Where the name of `key` is written, whatever its case.
+fn written_as(text: &str, words: &[ByteSpan], key: &str) -> Vec<ByteSpan> {
+    let count = key.split(' ').count();
+    let mut found: Vec<ByteSpan> = Vec::new();
+    for at in 0..words.len() {
+        if found.last().is_some_and(|last| words[at].start < last.end) {
+            continue;
+        }
+        for last in at..words.len().min(at + count + 2) {
+            let span = ByteSpan {
+                start: words[at].start,
+                end: words[last].end,
+            };
+            if text[span.start..span.end].contains('\n') {
+                break;
+            }
+            if places::key(&text[span.start..span.end]) == key {
+                found.push(span);
+                break;
+            }
+        }
+    }
+    found
+}
+
 const TOWN_PARTICLES: [&str; 17] = [
     "de", "du", "des", "d", "la", "le", "les", "l", "sur", "sous", "en", "lès", "lez", "aux", "au",
     "saint", "sainte",
@@ -1705,6 +1890,47 @@ pub(super) fn apply(
                 .entry(places::key(&text[span.start..span.end]))
                 .or_default()
                 .push((span, Category::Organization));
+        }
+    }
+    // The employer the model did not propose, asked wherever it is written.
+    let mut companies = BTreeSet::new();
+    for span in company_names(text) {
+        let key = places::key(&text[span.start..span.end]);
+        if decided.iter().any(|&d| overlaps(d, span))
+            || named(span)
+            || !companies.insert(key.clone())
+        {
+            continue;
+        }
+        for span in written_as(text, &words, &key) {
+            if !decided.iter().any(|&d| overlaps(d, span)) && !named(span) {
+                asked
+                    .entry(key.clone())
+                    .or_default()
+                    .push((span, Category::Organization));
+            }
+        }
+    }
+    // Its capital names a company too.
+    if !companies.is_empty() || !organizations.found.is_empty() {
+        static CAPITAL: LazyLock<Regex> = LazyLock::new(|| {
+            pattern(concat!(
+                r"(?i)\bau[\p{Zs}]+capital(?:[\p{Zs}]+social)?[\p{Zs}]+de[\p{Zs}]*:?[\p{Zs}]*",
+                r"(?P<n>[0-9]{1,3}(?:[\p{Zs}.][0-9]{3})+(?:,[0-9]{1,2})?|[0-9]+(?:,[0-9]{1,2})?)",
+            ))
+        });
+        for number in CAPITAL.captures_iter(text).filter_map(|c| c.name("n")) {
+            let span = ByteSpan {
+                start: number.start(),
+                end: number.end(),
+            };
+            if !decided.iter().any(|&d| overlaps(d, span)) {
+                standard.keepable_remainders.insert(span);
+                asked
+                    .entry(format!("capital {}", number.as_str()))
+                    .or_default()
+                    .push((span, Category::SensitiveData));
+            }
         }
     }
     for span in unclear_births {
