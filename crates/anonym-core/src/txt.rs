@@ -1,4 +1,22 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+
+/// Notes the OCR review writes in place of what it could not read. They are
+/// kept as written in every copy and hold no information of the document.
+pub const PAGE_OMITTED_NOTE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
+pub const MANUSCRIPT_NOTE: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
+pub const UNREADABLE_NOTE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+/// Written after a line whose number does not match the text of the PDF.
+pub const CHECK_NUMBER_NOTE: &str = "[NOMBRE À VÉRIFIER]";
+/// Written where the text of the PDF holds a number and nothing was read.
+pub const UNREAD_NUMBER_NOTE: &str = "[UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI]";
+pub const PAGE_NOTES: [&str; 5] = [
+    PAGE_OMITTED_NOTE,
+    MANUSCRIPT_NOTE,
+    UNREADABLE_NOTE,
+    CHECK_NUMBER_NOTE,
+    UNREAD_NUMBER_NOTE,
+];
+
 #[cfg(feature = "nominal-dictionary")]
 mod staging;
 #[cfg(feature = "nominal-dictionary")]

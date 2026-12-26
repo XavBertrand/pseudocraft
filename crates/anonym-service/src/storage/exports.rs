@@ -169,10 +169,13 @@ impl OcrReviewedPage {
 #[cfg(feature = "ocr-preview")]
 pub const MAX_OCR_REVIEW_TEXT: usize = 128 * 1024;
 
-const OCR_OMITTED_PAGE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
-const OCR_MANUSCRIPT: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
-const OCR_UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
-const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE];
+#[cfg(all(test, feature = "ocr-preview"))]
+use anonym_core::txt::MANUSCRIPT_NOTE as OCR_MANUSCRIPT;
+use anonym_core::txt::PAGE_NOTES as OCR_MARKERS;
+#[cfg(feature = "ocr-preview")]
+use anonym_core::txt::PAGE_OMITTED_NOTE as OCR_OMITTED_PAGE;
+#[cfg(all(test, feature = "nominal-dictionary", feature = "ocr-preview"))]
+use anonym_core::txt::UNREADABLE_NOTE as OCR_UNREADABLE;
 
 /// How a draft was inspected, hence how it may be reviewed and exported.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -282,6 +285,11 @@ impl TxtDraft {
 
     pub fn pdf_evidence(&self) -> Option<&PdfEvidence> {
         self.pdf.as_deref()
+    }
+
+    /// The source is a PDF, whether its text or an OCR review of it is used.
+    pub fn is_pdf(&self) -> bool {
+        self.pdf.is_some()
     }
 
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
@@ -459,6 +467,28 @@ impl TxtInspection {
         pages: Vec<OcrReviewedPage>,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Standard)
+    }
+
+    /// The same transcription, reviewed as a name map.
+    #[cfg(all(feature = "ocr-preview", feature = "nominal-dictionary"))]
+    pub fn inspect_ocr_names(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Names)
+    }
+
+    #[cfg(feature = "ocr-preview")]
+    fn inspect_ocr_mode(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+        route: Route,
+    ) -> Result<TxtDraft, ExportError> {
         if pages.is_empty() || pages.len() != original.page_count {
             return Err(TxtError::ReviewRequired.into());
         }
@@ -590,12 +620,13 @@ impl TxtInspection {
             ocr_pages: Some((count, omitted)),
             geometry: geometry::Document::new(&text, geometry_pages, geometry_elements).ok(),
         });
-        self.inspect_projection(
+        self.inspect_projection_mode(
             original.source,
             original.digest,
             std::mem::take(&mut *text).into_bytes(),
             Some(evidence),
             model,
+            route,
         )
     }
 

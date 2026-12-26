@@ -15,6 +15,8 @@ import { useNamesReview, type NamesReviewCalls } from "./useNamesReview";
 import { WordBubble } from "./WordBubble";
 
 const legend: WordCategory[] = ["personne", "lieu", "organisme", "date", "numero", "autre"];
+const pageNotes = /\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE \/ PAGE NOT TRANSCRIBED)\]/g;
+const numberNotes = /\[(?:NOMBRE À VÉRIFIER|UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI)\]/g;
 const tabOf = { question: "questions", hidden: "hidden", visible: "visible", oubli: "visible" } as const;
 
 export function NamesReview({ draft, approved, busy, exporting, exportCancelled, error, conflict: refusedAt, context, language,
@@ -204,6 +206,9 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     return () => clearTimeout(timer);
   }, [done?.key]);
 
+  // What the reading of a PDF leaves out, said before anything is saved.
+  const gaps = draft.ocrReviewed ? text.match(pageNotes)?.length ?? 0 : 0;
+  const checks = draft.ocrReviewed ? text.match(numberNotes)?.length ?? 0 : 0;
   const conflict = refusedAt ?? review.conflict;
   const conflictUnit = conflict && words.flatMap(word => word.occurrences.map((at, occurrence) => ({ word, at, occurrence })))
     .find(({ at }) => at.start < conflict.conflict.end && conflict.conflict.start < at.end);
@@ -256,6 +261,12 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           </ul>
         </div>
         <p id="names-keys" className="sr-only">{texts.keys}</p>
+        {draft.format === "pdf" && <div className="names-banner" role="note">
+          <span>{texts.pdfCopy}</span>
+          {gaps > 0 && <strong>{texts.pdfGaps(gaps)}</strong>}
+          {checks > 0 && <strong>{texts.pdfCheck(checks)}</strong>}
+          {!!draft.wrappedTablePages?.length && <span>{texts.pdfWrapped(draft.wrappedTablePages.join(", "))}</span>}
+        </div>}
         {copy && !exact && <p className="names-banner ask" role="status">
           <strong>{texts.provisional(questions)}</strong> {texts.provisionalNote}</p>}
         {errorText && <p className="names-banner danger" role="alert">{errorText}</p>}
@@ -276,7 +287,9 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           }}>{texts.conflictHere}</button>
         </div>}
         {!approved && !conflict && review.answered && review.prepareError !== undefined && <div className="names-banner danger" role="alert">
-          {texts.notPrepared} {messageFor(review.prepareError, "", true, language)}
+          {texts.notPrepared}
+          {/* The refusal of a copy says nothing more than that. */}
+          {review.prepareError !== "invalid_review" && ` ${messageFor(review.prepareError, "", true, language)}`}
           <button type="button" className="text-button" onClick={review.retry}>{texts.retry}</button>
         </div>}
         <DocumentView text={text} marks={list} texts={texts} spot={spot} provisional={copy && !exact} onOpen={openMark}

@@ -178,8 +178,9 @@ pub(super) fn detect_with_policy(
     {
         trace_detection!(item, Rules, Proposed);
     }
+    // A social security number is one, whatever amount it seems to hold.
     let unprotected_rule = |item: &Detection| {
-        let keep = !protected.overlaps(item.span);
+        let keep = item.category == Category::Nir || !protected.overlaps(item.span);
         if !keep {
             trace_detection!(item, RuleFiltering, ProtectedRange);
         }

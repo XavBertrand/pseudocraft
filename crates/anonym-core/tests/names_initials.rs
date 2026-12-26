@@ -191,3 +191,54 @@ fn an_initial_is_never_drawn_as_the_title_monsieur() {
         export(&mut TxtSession::with_seed([seed; 32]), text);
     }
 }
+
+/// An initial the copy replaces is not offered as a possible miss.
+#[test]
+fn a_replaced_initial_is_not_a_possible_miss() {
+    for text in [
+        "Une copie a été remise à G. Silvane-Prélot, qui a demandé un délai.\n",
+        "Une copie a été remise à Silvane-Prélot G. qui a demandé un délai.\n",
+        "Une copie a été remise à J.-P. Silvane-Prélot, qui a demandé un délai.\n",
+    ] {
+        let session = TxtSession::with_seed([7; 32]);
+        let name = text
+            .split("à ")
+            .nth(1)
+            .unwrap()
+            .split([',', 'q'])
+            .next()
+            .unwrap()
+            .trim();
+        let start = text.find(name).unwrap();
+        let archive = serde_json::to_vec(&serde_json::json!({
+            "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+            "source_sha256": format!("{:x}", Sha256::digest(text)),
+            "complete": true, "window_count": 1, "decoded_unique_rows": 1,
+            "rows": [{"label": "person", "score": 0.96, "utf8": [start, start + name.len()],
+                "chars": [text[..start].chars().count(),
+                    text[..start + name.len()].chars().count()]}],
+        }))
+        .unwrap();
+        let input = text.as_bytes();
+        let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[]).unwrap();
+        let plan = inspect_names(input, &report, &[]).unwrap();
+        let listed: Vec<&str> = plan
+            .candidates
+            .iter()
+            .map(|c| &text[c.span.start..c.span.end])
+            .collect();
+        let (standard, _) = inspect_standard_review(&session, input, &report, &[]).unwrap();
+        let answers = vec![ReviewDecision::Automatic; standard.identifier_reviews().len()];
+        let ready = prepare_export(&session, input, &report, &[], &answers).unwrap();
+        let mut session = session;
+        let output = String::from_utf8(session.rewrite(input, ready).unwrap().bytes).unwrap();
+        assert!(
+            !output.contains("G. ") && !output.contains("J.-P."),
+            "{output}"
+        );
+        assert!(
+            listed.iter().all(|word| word.chars().count() > 1),
+            "{listed:?} {output}"
+        );
+    }
+}

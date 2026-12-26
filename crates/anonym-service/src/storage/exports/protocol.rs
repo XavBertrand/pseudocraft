@@ -131,7 +131,8 @@ impl Store {
         )
     }
 
-    /// Publish Markdown derived only from the exact approved OCR transcript.
+    /// Publish Markdown derived only from the exact approved projection of an
+    /// OCR review, or of any PDF reviewed by name.
     pub fn export_ocr_markdown(
         &mut self,
         case_id: &str,
@@ -139,7 +140,7 @@ impl Store {
         draft: TxtDraft,
         destination: &Path,
     ) -> Result<ExportRecord, ExportError> {
-        if !draft.is_ocr() {
+        if !(draft.is_ocr() || draft.is_names() && draft.is_pdf()) {
             return Err(TxtError::ReviewRequired.into());
         }
         self.export_at(
@@ -164,6 +165,10 @@ impl Store {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
         if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
             return Err(TxtError::ReviewRequired.into());
+        }
+        // A PDF reviewed by name has one output for now, whoever asks.
+        if draft.is_names() && draft.is_pdf() && format != OutputFormat::Markdown {
+            return Err(files::Error::UnsupportedFile.into());
         }
         let (source, source_size) = draft.verify_source()?;
         let extension = match format {
@@ -654,7 +659,10 @@ impl Store {
         }
         let Some((record, same)) = found else {
             let head = self.case(case_id)?.active_revision;
-            return Ok(self.revision(case_id, &head)?.dictionary.restore(text));
+            return Ok(self
+                .revision(case_id, &head)?
+                .dictionary
+                .restore_pasted(text));
         };
         let projection = self.original_markdown_projection(&record, same)?;
         // A mark added to find the copy is not part of what was pasted.

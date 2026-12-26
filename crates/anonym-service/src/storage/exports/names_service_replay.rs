@@ -28,6 +28,8 @@ use std::{fs, path::Path};
 #[allow(dead_code)]
 mod metric;
 
+mod pdf;
+
 /// A capture whose decoded rows name each `(label, text)` at every occurrence.
 fn capture(input: &str, seen: &[(&str, &str)]) -> Vec<u8> {
     let body = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -169,7 +171,8 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
 /// by the guard, which the flag never replaces.
 #[test]
 fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
-    let text = "M. Xyzor Qorvex passe vers Zorvany. Dossier 4521 ouvert. Service 7348.\n";
+    let text = "M. Xyzor Qorvex passe vers Zorvany. Dossier 4521 ouvert. Service 7348. \
+                Carte 4111 1111 1111 1111 active.\n";
     let temp = tempfile::tempdir().unwrap();
     let mut store = open(&temp.path().join("cases.db"));
     let case = store.create_case("synthetique").unwrap().id;
@@ -180,6 +183,7 @@ fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
         ("city", "Zorvany"),
         ("employee_id", "4521"),
         ("employee_id", "7348"),
+        ("employee_id", "4111 1111 1111 1111"),
     ];
     let draft = import(&store, &case, &path, &capture(text, &seen));
     let review = store.names_review(&draft, &[]).unwrap();
@@ -1166,8 +1170,8 @@ fn a_later_replacement_may_rewrite_text_an_earlier_export_left_in_clear() {
     assert_eq!(pasted.plain_text, earlier);
 }
 
-/// Ordinary words left of a line cut around a name are asked, and may stay. The
-/// same place holding a number may not.
+/// What is left of a line cut around a name is asked, and may stay: words, or a
+/// number which the model alone proposed.
 #[test]
 fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
     const WORDS: &[(&str, &str, &str)] = &[
@@ -1182,9 +1186,9 @@ fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
     let folder = temp.path();
     let mut store = open(&folder.join("cases.db"));
     let case = store.create_case("synthetique").unwrap().id;
-    for (name, written, seen, keepable) in [
-        ("chiffre.txt", "cf 7348", NUMBER, false),
-        ("mots.txt", "cf Petit", WORDS, true),
+    for (name, written, seen) in [
+        ("chiffre.txt", "cf 7348", NUMBER),
+        ("mots.txt", "cf Petit", WORDS),
     ] {
         let text = format!("Mme Odile Vernet signe. Vu {written} Vernet ce jour.\n");
         let mut draft = names_draft(&mut store, &case, folder, name, &text, seen);
@@ -1195,16 +1199,12 @@ fn an_ordinary_line_remainder_may_be_kept_up_to_the_export() {
             .iter()
             .map(|p| serde_json::to_value(p).unwrap()["canKeepInClear"] == true)
             .collect();
-        assert_eq!(flags, [keepable], "{written}");
+        assert_eq!(flags, [true], "{written}");
         let prepared = store.prepare_names_actions(&draft, &[], &[ReviewDecision::Keep]);
-        if !keepable {
-            assert!(prepared.is_err(), "{written} was kept");
-            continue;
-        }
         *draft.report_mut() = prepared.unwrap();
         let revision = store.case(&case).unwrap().active_revision;
         store.preview_txt(&case, &revision, &mut draft).unwrap();
-        let target = folder.join("sortie.txt");
+        let target = folder.join(format!("sortie-{name}"));
         store.export_txt(&case, &revision, draft, &target).unwrap();
         let output = fs::read_to_string(target).unwrap();
         assert!(
@@ -1701,6 +1701,13 @@ fn a_cut_name_survives_a_restart_and_a_correction() {
     drop(store);
     let mut store = open(&database);
     assert_eq!(restored(&mut store, &case, &written), text);
+    // An answer which drops the breaks of the copy is restored all the same.
+    let answer = written.trim_start_matches('\u{feff}').replace("\r\n", "");
+    let read = store.restore_pasted(&case, &answer).unwrap().plain_text;
+    assert!(
+        read.contains("Kestrel au greffe"),
+        "{read:?} from {written:?}"
+    );
     let active = store.case(&case).unwrap().active_revision;
     let (draft, _, _) = store.reopen_review(&case, &active, &first.id).unwrap();
     assert_eq!(

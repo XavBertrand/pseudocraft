@@ -102,6 +102,7 @@ fn base(kind: ValueKind, surface: &str, number: u64) -> String {
         ValueKind::DepartmentCode => pick(DEPARTMENT_CODES, number).to_owned(),
         // No real postcode starts with 00.
         ValueKind::PostalCode => format!("00{:03}", number % 1000),
+        ValueKind::Cedex | ValueKind::AddressLine => format!("DONNEE-PROTEGEE-{number:016X}"),
         ValueKind::CaseId | ValueKind::BirthDate | ValueKind::Date => number.to_string(),
     }
 }
@@ -320,7 +321,11 @@ pub(super) fn assign(
             emitted.insert(slot.span, known.clone());
             continue;
         }
-        let owner = format!("{:?}:{}", slot.kind, slot.key);
+        // Each writing of a neutral mask has its own, to restore as written.
+        let owner = match slot.kind {
+            ValueKind::Cedex | ValueKind::AddressLine => format!("{:?}:{surface}", slot.kind),
+            _ => format!("{:?}:{}", slot.kind, slot.key),
+        };
         let mut chosen = None;
         let sounded = heard(original, surface);
         for attempt in 0..512u32 {
@@ -357,7 +362,10 @@ pub(super) fn assign(
                 }
                 ValueKind::Street => street(surface, &words, shared)?,
                 ValueKind::Organization => organization(surface, &words, shared),
-                ValueKind::DepartmentCode | ValueKind::PostalCode => words.clone(),
+                ValueKind::DepartmentCode
+                | ValueKind::PostalCode
+                | ValueKind::Cedex
+                | ValueKind::AddressLine => words.clone(),
                 ValueKind::CaseId => case_number(seed, surface, &words),
                 ValueKind::BirthDate | ValueKind::Date => birth_date(
                     surface,

@@ -252,16 +252,8 @@ fn open_review(
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
     let loaded = document::load(path)?;
-    // This route accepts admitted TXT content only, whatever the name says.
-    if state.model_preferences().uses_names()
-        && !matches!(&loaded, document::Loaded::Review(input) if input.is_txt())
-    {
-        return Err(Error::PdfNamesUnsupported);
-    }
     match loaded {
         document::Loaded::Review(input) => {
-            #[cfg_attr(not(feature = "names-dictionary"), allow(unused_variables))]
-            let is_txt = input.is_txt();
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
             let draft = super::nemo_engine::inspect(
@@ -273,9 +265,8 @@ fn open_review(
                     InspectRoute::Standard => inspection.inspect_loaded(input, model),
                     InspectRoute::Names => {
                         #[cfg(feature = "names-dictionary")]
-                        if is_txt {
-                            return inspection.inspect_loaded_names(input, model);
-                        }
+                        return inspection.inspect_loaded_names(input, model);
+                        #[cfg(not(feature = "names-dictionary"))]
                         Err(anonym_service::ExportError::InterventionRequired)
                     }
                 },
@@ -435,13 +426,5 @@ mod tests {
         assert_eq!(cancel(&state, &selection, job.id), Ok(false));
         assert_eq!(next.finish(), Ok(()));
         assert!(state.import_job.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn the_pdf_refusal_of_the_names_route_has_its_own_code() {
-        assert_eq!(
-            serde_json::to_string(&Error::PdfNamesUnsupported).unwrap(),
-            r#""pdf_names_unsupported""#
-        );
     }
 }

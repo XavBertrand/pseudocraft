@@ -393,8 +393,21 @@ impl Document {
                 }
             }
         }
+        let candidates = native
+            .as_ref()
+            .map(diagnostic::NativeV1::transcript_candidates);
         if table_review {
             self.add_table_review(engine, &frame, &mut result, native);
+        }
+        // After the tables, which may have taken the PDF's own text.
+        if let Some(candidates) = candidates {
+            let before = result.structure.text.clone();
+            native_review::flag_numbers(&mut result.structure, &candidates, |bounds| {
+                read_cell_crop(engine, &frame, bounds)
+            });
+            if result.structure.text != before {
+                use_structure_lines(&mut result);
+            }
         }
         if matches!(result.coverage, Coverage::NotProcessed)
             && result.lines.iter().any(|line| !line.text.trim().is_empty())

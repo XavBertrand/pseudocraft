@@ -2101,11 +2101,21 @@ fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Er
     {
         return Err(Error::InvalidSelection);
     }
-    match path.extension() {
-        Some(ext) if ext.eq_ignore_ascii_case("pdf") && draft.is_ocr() => Ok("pdf"),
-        Some(ext) if ext.eq_ignore_ascii_case("md") && draft.is_ocr() => Ok("md"),
-        Some(ext) if ext.eq_ignore_ascii_case("txt") => Ok("txt"),
-        _ => Err(Error::ExportFormatMismatch),
+    let chosen = path.extension().ok_or(Error::ExportFormatMismatch)?;
+    output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())
+        .iter()
+        .find(|format| chosen.eq_ignore_ascii_case(format))
+        .copied()
+        .ok_or(Error::ExportFormatMismatch)
+}
+
+/// What a review may be saved as, the proposed format first. A PDF reviewed
+/// by name has Markdown only for now.
+fn output_formats(pdf: bool, ocr: bool, names: bool) -> &'static [&'static str] {
+    match (pdf, ocr, names) {
+        (true, _, true) => &["md"],
+        (_, true, _) => &["pdf", "md", "txt"],
+        _ => &["txt"],
     }
 }
 
@@ -2115,7 +2125,7 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?;
-    let extension = if draft.is_ocr() { "pdf" } else { "txt" };
+    let extension = output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())[0];
     Ok(format!("{stem}.anon.{extension}"))
 }
 

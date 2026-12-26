@@ -12,7 +12,7 @@ use crate::txt::{
     },
     nominal_context::title_before,
     protected::ProtectedRanges,
-    review::{IdentityChoice, identity_category},
+    review::{IdentityChoice, identity_category, mapping_category},
     rules,
     surface::restoration_boundary,
 };
@@ -422,14 +422,49 @@ impl TxtSession {
                     && rules::generic_professional_role(surface, &text[..item.span.start])
                     && preceding_legal_form(&text[..item.span.start]).is_none()
                     && following_legal_form(&text[item.span.end..]).is_none();
+                let shared_name = (item.category == Category::Organization)
+                    .then(|| {
+                        let written = |span: crate::txt::ByteSpan| {
+                            canonical(&text[span.start..span.end])
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        };
+                        let name = written(item.span);
+                        let same: Vec<_> = report
+                            .entities
+                            .iter()
+                            .chain(&report.identifier_reviews)
+                            .filter(|other| {
+                                other.category == Category::Organization
+                                    && written(other.span) == name
+                            })
+                            .collect();
+                        (same.len() > 1).then(|| {
+                            // An identity already read there is kept.
+                            same.iter()
+                                .find_map(|other| other.identity.clone())
+                                .or_else(|| {
+                                    (canonical(surface) != name).then(|| Identity {
+                                        canonical: name.clone(),
+                                        form: Form::Full,
+                                    })
+                                })
+                        })
+                    })
+                    .flatten();
                 Ok(PendingReview {
+                    shared_name,
                     reason,
                     candidates,
                     span: item.span,
                     can_mask_ambiguous_person,
                     can_exclude_as_false_positive,
-                    can_reclassify_identity: identity_category(item.category)
-                        && complete_person_surface(text, item.span, surface),
+                    // A place, a person or an organization may always become
+                    // one of the two others, whatever its written form.
+                    // So may a question which proves no identifier.
+                    can_reclassify_identity: mapping_category(item.category)
+                        || report.keepable_remainders.contains(&item.span),
                     can_keep_in_clear: !item.category.requires_masking()
                         || report.keepable_remainders.contains(&item.span),
                 })
@@ -646,7 +681,9 @@ fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
         let location = ReviewDecision::ReclassifyIdentity {
             category: Category::Location,
         };
-        let can_reclassify = identity_category(category) && !role.contains("40822");
+        // A number in the value is no reason to fix its category: it stays
+        // replaced either way.
+        let can_reclassify = identity_category(category);
         let mut reclassified = known.clone();
         let changed =
             reclassified.resolve_export_review(input.as_bytes(), &plan, &[location], &known);

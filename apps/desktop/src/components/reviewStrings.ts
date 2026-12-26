@@ -168,7 +168,7 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
 };
 
 export const englishReviewErrors: Partial<Record<ServiceError, string>> = {
-  invalid_review: "Select complete passages with no overlap or surrounding spaces.",
+  invalid_review: "The copy could not be prepared.",
   unmasked_critical: "A critical identifier would remain visible. Review its selection before exporting.",
   unmasked_sensitive: "A sensitive passage would remain visible. Review the selection before exporting.",
   identifier_review_required: "Choose an action for each flagged passage.",

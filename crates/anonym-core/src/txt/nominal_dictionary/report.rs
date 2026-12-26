@@ -127,6 +127,8 @@ pub(super) struct Computed {
     near: Vec<(String, String)>,
     origins: BTreeMap<String, BTreeSet<&'static str>>,
     pub(super) statuses: BTreeMap<String, Status>,
+    /// Keys written nowhere but inside a question the user may leave.
+    questioned: BTreeSet<String>,
     pub(super) occurrences: Vec<Occurrence>,
     roles: BTreeMap<String, Role>,
     pub(super) standard: DetectionReport,
@@ -138,6 +140,78 @@ pub(super) struct Computed {
     pub(super) corrected: Vec<ByteSpan>,
     pub(super) candidates: Vec<Candidate>,
     filtered: usize,
+}
+
+/// The address lines which are no street and no postcode, replaced like a
+/// value the user may leave. A choice which names none of them names nothing.
+fn hide_address_lines(
+    text: &str,
+    policy: &mut standard_policy::Policy,
+    lines: &[ByteSpan],
+    keep: &[ByteSpan],
+) -> Result<(), TxtError> {
+    if policy.unmatched || policy.to_leave.iter().any(|span| !lines.contains(span)) {
+        return Err(TxtError::InvalidSpan);
+    }
+    for &span in lines {
+        if keep.contains(&span) {
+            policy
+                .kept
+                .push((span, super::clear::ClearReason::UserKept));
+            policy.user_kept.push((span, ValueKind::AddressLine));
+        } else {
+            policy.slots.push(ValueSlot {
+                span,
+                kind: ValueKind::AddressLine,
+                key: text[span.start..span.end].to_lowercase(),
+            });
+        }
+    }
+    if !lines.is_empty() {
+        policy.slots.sort_by_key(|s| s.span);
+        policy.kept.sort_by_key(|k| k.0);
+        policy.user_kept.sort_by_key(|k| k.0);
+    }
+    Ok(())
+}
+
+/// The keys whose every writing lies in a question which may stay in clear:
+/// leaving it leaves them, and nothing else is to be checked for them.
+fn only_questioned(
+    text: &str,
+    keys: &BTreeMap<String, Status>,
+    standard: &DetectionReport,
+) -> BTreeSet<String> {
+    let questions: Vec<ByteSpan> = standard
+        .identifier_reviews
+        .iter()
+        .map(|d| d.span)
+        .filter(|span| standard.keepable_remainders.contains(span))
+        .collect();
+    if questions.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut inside = BTreeMap::<String, bool>::new();
+    // Both ways a leftover name is looked for read words.
+    let read = super::tokens::words(text)
+        .into_iter()
+        .map(|w| (w.start, w.end, super::tokens::key(&text[w.start..w.end])))
+        .chain(
+            crate::txt::export_guard::scanned_words(text)
+                .map(|(at, w)| (at, at + w.len(), crate::txt::export_guard::casefold(w))),
+        );
+    for (start, end, key) in read {
+        // A common word in small letters is no writing of a name.
+        let small = !text[start..end].starts_with(char::is_uppercase);
+        if keys.contains_key(&key) && !(small && super::lexicon::is_common_word(&key)) {
+            let within = questions.iter().any(|q| q.start <= start && end <= q.end);
+            *inside.entry(key).or_insert(true) &= within;
+        }
+    }
+    inside
+        .into_iter()
+        .filter_map(|(key, within)| within.then_some(key))
+        .collect()
 }
 
 /// Whether the line holding `at` is running text rather than a heading.
@@ -157,6 +231,17 @@ fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
 
 /// Ranges found by rules that do not depend on the model.
 fn independent_spans(text: &str, standard: &DetectionReport) -> Result<Vec<ByteSpan>, TxtError> {
+    Ok(independent_rows(text, standard)?
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect())
+}
+
+/// What the rules and the account readings find, whatever the model says.
+fn independent_rows(
+    text: &str,
+    standard: &DetectionReport,
+) -> Result<Vec<(Category, ByteSpan)>, TxtError> {
     let iban = rules::iban_amount_boundaries(text)?;
     let (verified, suspicious) = rules::account_identifiers(text, &iban);
     Ok(rules::detections_observed(text, None)
@@ -171,7 +256,7 @@ fn independent_spans(text: &str, standard: &DetectionReport) -> Result<Vec<ByteS
                 .filter(|d| d.source == DetectionSource::Rule),
         )
         .filter(|d| d.category != Category::Person)
-        .map(|d| d.span)
+        .map(|d| (d.category, d.span))
         .collect())
 }
 
@@ -545,6 +630,11 @@ pub(super) fn compute(
     applied: &Applied,
 ) -> Result<Computed, TxtError> {
     let (text, _) = decode(input)?;
+    // Everything below reads the report as this route does; the guard then
+    // requires what is left of it.
+    let independent = independent_spans(text, &standard_unprepared(report))?;
+    let (known, ill_formed) = super::amounts::read(text, report, &independent);
+    let report = &known;
     let evidence = report.c11_functional_nominal();
     if !evidence.is_available() {
         return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
@@ -575,7 +665,23 @@ pub(super) fn compute(
     held.extend(&applied.held);
     held.extend(&cut.masked);
     held.extend(cut.names.iter().map(|n| n.0));
+    // An employer the model proposed nothing on is asked as a company.
+    let companies: Vec<ByteSpan> = standard_policy::company_headers(text)
+        .into_iter()
+        .filter(|&company| !rows().any(|d| overlaps(d.span, company)))
+        .collect();
+    held.extend(&companies);
     let mut occurrences = find(text, &admission.keys, &held)?;
+    admission.keys.retain(|key, _| {
+        !companies.iter().any(|&company| {
+            super::places::key(&text[company.start..company.end])
+                .split(' ')
+                .any(|word| word == super::places::key(key))
+        }) || occurrences
+            .iter()
+            .flat_map(|o| &o.parts)
+            .any(|p| p.key == *key)
+    });
     occurrences::add_cut(
         text,
         &mut occurrences,
@@ -583,6 +689,66 @@ pub(super) fn compute(
         &admission.keys,
         &protected,
     );
+    // After a postcode, what a proposal says of a part of the town is said of
+    // its whole name: a place is replaced, anything else is asked.
+    let proposed = |d: &&Detection, town: ByteSpan| {
+        d.source == DetectionSource::Nemo && overlaps(d.span, town)
+    };
+    let towns: Vec<(ByteSpan, bool)> =
+        standard_policy::towns_after_codes(text, &super::tokens::words(text))
+            .into_iter()
+            .filter(|&town| {
+                !independent.iter().any(|&s| overlaps(s, town))
+                    && !applied.held.iter().any(|&s| overlaps(s, town))
+            })
+            .filter_map(|town| {
+                let mut touching = rows().filter(|d| proposed(d, town)).peekable();
+                let named = occurrences.iter().any(|o| overlaps(o.span, town));
+                if touching.peek().is_none() && !named {
+                    return None;
+                }
+                let place = !named
+                    && touching
+                        .all(|d| matches!(d.category, Category::Location | Category::Address));
+                Some((town, !place))
+            })
+            .collect();
+    if !towns.is_empty() {
+        // Neither a name nor a row of its own is left inside such a town.
+        held.extend(towns.iter().map(|t| t.0));
+        occurrences = find(text, &admission.keys, &held)?;
+        admission.keys.retain(|key, _| {
+            !towns.iter().any(|&(town, _)| {
+                super::places::key(&text[town.start..town.end])
+                    .split(' ')
+                    .any(|word| word == super::places::key(key))
+            }) || occurrences
+                .iter()
+                .flat_map(|o| &o.parts)
+                .any(|p| p.key == *key)
+        });
+        let cuts: Vec<ByteSpan> = towns.iter().map(|t| t.0).collect();
+        for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+            *list = list
+                .iter()
+                .flat_map(|d| {
+                    if d.source == DetectionSource::Nemo
+                        && cuts.iter().any(|&c| overlaps(c, d.span))
+                    {
+                        standard_policy::around(text, d.span, &cuts)
+                            .into_iter()
+                            // What is left of a code is read on its own.
+                            .filter(|s| text[s.start..s.end].chars().any(char::is_alphabetic))
+                            .map(|span| Detection { span, ..d.clone() })
+                            .collect()
+                    } else {
+                        vec![d.clone()]
+                    }
+                })
+                .collect();
+        }
+    }
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
     let split: BTreeSet<ByteSpan> = rows()
         .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
@@ -612,15 +778,13 @@ pub(super) fn compute(
         &mut standard,
         &independent,
         &occurrences,
-        &split_rows,
+        (&split_rows, &towns),
         &applied.values,
     );
+    standard.keepable_remainders.extend(ill_formed);
     // What a temporal certificate leaves in clear is listed too.
     list_dates_left_in_clear(report, &standard, &mut policy);
     replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
-    if policy.unmatched {
-        return Err(TxtError::InvalidSpan);
-    }
     hide_cut_names(&mut standard, &mut policy, &cut.masked);
     let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
     let wrapped = wrapped::hidden(
@@ -631,7 +795,62 @@ pub(super) fn compute(
         &occurrences,
         &applied.values,
     );
-    hide_cut_names(&mut standard, &mut policy, &wrapped);
+    hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
+    hide_address_lines(text, &mut policy, &wrapped.lines, &applied.values.keep)?;
+    let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
+    standard.entities.extend(wrapped.whole);
+    standard.entities.sort_by_key(Detection::span);
+    // What only has the shape of an identifier is the user's to decide, where
+    // neither a rule nor the model reads anything already.
+    let taken: Vec<Detection> = standard
+        .entities
+        .iter()
+        .chain(&standard.identifier_reviews)
+        .cloned()
+        .collect();
+    for row in rules::doubtful_identifiers(text, &taken) {
+        if !policy
+            .slots
+            .iter()
+            .any(|slot| overlaps(slot.span, row.span))
+        {
+            standard.keepable_remainders.insert(row.span);
+            standard.identifier_reviews.push(row);
+        }
+    }
+    // So is a line which may go on an address.
+    for &span in &wrapped.asked {
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            span,
+            category: Category::SensitiveData,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
+        });
+    }
+    // What the model alone asks about is the user's to decide: no rule, no
+    // checked key and no account reading proves an identifier there. Where
+    // there is no digit, a rule which reads an address or a name proves none.
+    let proofs = independent_rows(text, &standard_unprepared(report))?;
+    for row in &standard.identifier_reviews {
+        let numbered = text[row.span.start..row.span.end].contains(|c: char| c.is_ascii_digit());
+        let proven = proofs.iter().any(|&(category, span)| {
+            overlaps(span, row.span)
+                && (numbered
+                    || !matches!(
+                        category,
+                        Category::Address | Category::Organization | Category::Location
+                    ))
+        });
+        if row.source == DetectionSource::Nemo
+            && !proven
+            && !rules::keyed(&text[row.span.start..row.span.end])
+        {
+            standard.keepable_remainders.insert(row.span);
+        }
+    }
+    standard.identifier_reviews.sort_by_key(Detection::span);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -692,10 +911,24 @@ pub(super) fn compute(
         .map(|s| s.span)
         .chain(policy.kept.iter().map(|k| k.0))
         .chain(policy.towns_asked.iter().copied())
-        .chain(cut.masked.iter().chain(&rest).chain(&wrapped).copied())
+        .chain(
+            cut.masked
+                .iter()
+                .chain(&rest)
+                .chain(&wrapped.pieces)
+                .copied(),
+        )
+        .chain(replaced_whole)
         .collect();
+    // The initials of a name are written with it: never a lone letter left.
+    let initial = |word: ByteSpan| {
+        occurrences
+            .iter()
+            .any(|o| o.initials.is_some_and(|i| overlaps(i, word)))
+    };
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word)
+            && !initial(word)
             && !protected.iter().any(|&p| overlaps(p, word))
             && !decided.iter().any(|&d| overlaps(d, word))
     };
@@ -783,6 +1016,7 @@ pub(super) fn compute(
         automatic_attachments,
         near,
         origins,
+        questioned: only_questioned(text, &admission.keys, &standard),
         statuses: admission.keys,
         occurrences,
         roles,
@@ -885,7 +1119,12 @@ impl Computed {
                 .collect(),
             roles: self.roles.clone(),
             attached: self.attached.clone(),
-            residual: self.statuses.clone(),
+            residual: self
+                .statuses
+                .iter()
+                .filter(|(key, _)| !self.questioned.contains(*key))
+                .map(|(key, status)| (key.clone(), *status))
+                .collect(),
             decisions: decisions.to_vec(),
             values: self.policy.slots.clone(),
             asked: self

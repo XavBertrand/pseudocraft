@@ -1,3 +1,5 @@
 fixtures/*.pdf binary
 
 fixtures/producers/*.pdf binary
+
+fixtures/payslips/*.pdf binary

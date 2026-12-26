@@ -8,6 +8,64 @@ mod preflight;
 pub const MAX_INPUT: usize = 1024 * 1024;
 const MAX_TEXT: usize = 128 * 1024;
 const MIN_COLUMN_GUTTER: f32 = 48.0;
+/// The part of the glyph height, close to one em, from which two glyphs of a
+/// line are two words even without a space between them. Pieces of one word
+/// touch or are kerned.
+const MIN_WORD_GAP: f32 = 0.18;
+
+/// The largest letter spacing, and what two glyphs of it may differ by.
+const MAX_TRACKING: f32 = 0.65;
+const TRACKING_SLACK: f32 = 0.08;
+
+/// The letter spacing of each line written with one: a gap which two glyphs in
+/// a row repeat. Columns set apart are never two such gaps in a row.
+fn tracking(text: &pdfcraft_render::PageText) -> std::collections::BTreeMap<u32, f32> {
+    let mut found = std::collections::BTreeMap::new();
+    let glyphs = &text.glyphs;
+    for i in 1..glyphs.len().saturating_sub(1) {
+        let line = text.line_of[i];
+        if text.line_of[i - 1] != line
+            || text.line_of[i + 1] != line
+            || text.space_before[i]
+            || text.space_before[i + 1]
+        {
+            continue;
+        }
+        let height = glyphs[i].rect[3] - glyphs[i].rect[1];
+        let before = glyphs[i].rect[0] - glyphs[i - 1].rect[2];
+        let after = glyphs[i + 1].rect[0] - glyphs[i].rect[2];
+        if before > MIN_WORD_GAP * height
+            && before <= MAX_TRACKING * height
+            && (before - after).abs() <= TRACKING_SLACK * height
+        {
+            let widest: &mut f32 = found.entry(line).or_default();
+            *widest = widest.max(before.max(after));
+        }
+    }
+    found
+}
+
+/// Whether `next`, painted after `previous` on its line, starts another word:
+/// set apart beyond the letter spacing of the line, or gone back to another
+/// column.
+fn apart(
+    text: &pdfcraft_render::PageText,
+    previous: usize,
+    next: usize,
+    tracking: &std::collections::BTreeMap<u32, f32>,
+) -> bool {
+    // A space of the document needs no other one beside it.
+    let blank = |i: usize| text.glyphs[i].text.trim().is_empty();
+    if blank(previous) || blank(next) {
+        return false;
+    }
+    let tracking = tracking.get(&text.line_of[next]);
+    let (previous, next) = (text.glyphs[previous].rect, text.glyphs[next].rect);
+    let height = next[3] - next[1];
+    let gap = next[0] - previous[2];
+    let joined = tracking.map_or(0.0, |&spacing| spacing + TRACKING_SLACK * height);
+    gap > joined.max(MIN_WORD_GAP * height) || gap < -height
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
@@ -357,6 +415,7 @@ fn append_verified_page(
         }
         return Ok(());
     }
+    let spacing = tracking(&text);
     let gutters = gutters(&text);
     let mut row_of = text.line_of.clone();
     let table = table_rows(&text);
@@ -393,7 +452,9 @@ fn append_verified_page(
                     let gap = glyph.rect[0] - prior.rect[2];
                     if gap >= MIN_COLUMN_GUTTER {
                         result.push("\t", page, Origin::CellBreak)?;
-                    } else if text.space_before[index] {
+                    } else if text.space_before[index]
+                        || apart(&text, previous_index, index, &spacing)
+                    {
                         result.push(" ", page, Origin::WordBreak)?;
                     }
                 }
@@ -417,6 +478,7 @@ fn append_skia(
         .filter_map(|(i, order)| order.map(|o| (o, i)))
         .collect();
     placed.sort_by_key(|(o, _)| o.index);
+    let spacing = tracking(text);
     let mut previous: Option<(preflight::skia::Order, usize)> = None;
     let mut seen_cells = Vec::new();
     for (item, i) in placed {
@@ -434,7 +496,7 @@ fn append_skia(
                     return Err(Refusal::IncompleteExtraction { page });
                 }
                 (None, None) if text.line_of[i] == text.line_of[p] => {
-                    item.space.then_some((" ", Origin::WordBreak))
+                    (item.space || apart(text, p, i, &spacing)).then_some((" ", Origin::WordBreak))
                 }
                 _ => Some(("\n", Origin::LineBreak)),
             };

@@ -1,6 +1,7 @@
 //! Words and dictionary keys. A key is the lexical canonical form (NFC, case
 //! insensitive, accents kept); hyphen compounds stay one word with parts.
 use super::{super::ByteSpan, lexicon};
+use crate::txt::PAGE_NOTES;
 use crate::txt::{
     nominal_context::horizontal,
     surface::{lexical_canonical, name_hyphen},
@@ -37,7 +38,8 @@ pub(super) fn upper_initial(surface: &str) -> bool {
 }
 
 /// Maximal runs of letters and digits, joined by inner hyphens and by inner
-/// apostrophes that are not elisions.
+/// apostrophes that are not elisions. The words of a page note are no words of
+/// the document: nothing about names ever reads them.
 pub(super) fn words(text: &str) -> Vec<ByteSpan> {
     let letter = |g: &str| g.chars().next().is_some_and(char::is_alphanumeric);
     let graphemes: Vec<(usize, &str)> = text.grapheme_indices(true).collect();
@@ -71,6 +73,14 @@ pub(super) fn words(text: &str) -> Vec<ByteSpan> {
             start: from,
             end: text.len(),
         });
+    }
+    let notes: Vec<_> = PAGE_NOTES
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(at, note)| at..at + note.len())
+        .collect();
+    if !notes.is_empty() {
+        words.retain(|word| !notes.iter().any(|note| note.contains(&word.start)));
     }
     words
 }
