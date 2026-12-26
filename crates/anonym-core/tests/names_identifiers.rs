@@ -535,3 +535,58 @@ fn the_town_which_opens_a_line_under_a_street_is_judged_alone() {
         }
     }
 }
+
+#[test]
+fn a_district_and_a_town_which_opens_a_sentence_are_asked_under_a_street() {
+    let street = "Adresse : 17 rue des Tilleuls";
+    for town in [
+        "Paris 1er",
+        "Paris 2e",
+        "Paris 2ème",
+        "PARIS 15EME",
+        "Paris 15ème",
+    ] {
+        let text = format!("{street}\n{town}\nSalaire 12,00\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert_eq!(asked, [(town.to_owned(), true)], "{text:?}");
+        assert!(!copy.contains(town), "{copy}");
+    }
+    for (line, town) in [
+        (
+            "Montclair et exerçant la profession de comptable.",
+            "Montclair",
+        ),
+        ("Montclair du Lac depuis son mariage.", "Montclair du Lac"),
+        ("SAINT-VORNE où il est artisan.", "SAINT-VORNE"),
+    ] {
+        let text = format!("{street}\n{line}\nFin\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert_eq!(asked, [(town.to_owned(), true)], "{text:?}");
+        let rest = &line[town.len()..];
+        assert!(
+            !copy.contains(town) && copy.contains(rest),
+            "{text:?} {copy:?}"
+        );
+    }
+    for line in [
+        "Il expose que les faits sont anciens.",
+        "Ci-après dénommé le salarié.",
+        "A comparu devant nous ce jour.",
+        "Le Tribunal constate que rien n'est dû.",
+        "Nous certifions que tout est exact.",
+        "Fait à la demande des parties.",
+        "Conformément à la loi, il est prévu.",
+    ] {
+        let text = format!("{street}\n{line}\nFin\n");
+        let (asked, copy) = ruled(&text, ReviewDecision::Automatic);
+        assert!(asked.is_empty(), "{text:?} {asked:?}");
+        assert!(copy.contains(&format!("\n{line}\n")), "{text:?} {copy:?}");
+    }
+    // After a street in the middle of a line, the next line is another.
+    let text = "Il loge 17 rue des Tilleuls, et saisit le juge.\nVornel confirme.\n";
+    let (asked, copy) = ruled(text, ReviewDecision::Automatic);
+    assert!(
+        asked.is_empty() && copy.ends_with("\nVornel confirme.\n"),
+        "{asked:?} {copy}"
+    );
+}

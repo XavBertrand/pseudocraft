@@ -220,7 +220,8 @@ fn may_name_a_place(line: &str) -> bool {
     static AROUND: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^[0-9]{1,2}[\p{Zs}]+",
-            r"|[\p{Zs}]*(?:[-–—][\p{Zs}]*)?\b[0-9]{1,2}$",
+            // A district, "15", "1er" or "15EME".
+            r"|[\p{Zs}]*(?:[-–—][\p{Zs}]*)?\b[0-9]{1,2}(?i:er|ème|eme|e)?$",
             r"|[\p{Zs}]*\(\p{Lu}[\p{L}'’\p{Zs}-]*\)$",
         ))
         .expect("static district")
@@ -256,6 +257,48 @@ fn may_name_a_place(line: &str) -> bool {
             || words.iter().any(|word| {
                 word.starts_with(char::is_uppercase) && standard_policy::own_word(word)
             }))
+}
+
+/// The capitalized words which open a sentence, when one of them is a proper
+/// word or they name a known commune: "Montclair et exerçant …".
+fn leading_place(line: &str) -> Option<&str> {
+    let capital = |word: &str| word.starts_with(char::is_uppercase);
+    let mut words = line.split(' ').peekable();
+    let mut end = 0;
+    let mut at = 0;
+    let mut run = Vec::new();
+    while let Some(word) = words.next() {
+        let particle = lexicon::is_particle(&places::key(word))
+            && words.peek().is_some_and(|next| capital(next));
+        if !(capital(word) || particle && !run.is_empty()) {
+            break;
+        }
+        run.push(word);
+        at += word.len();
+        if capital(word) {
+            end = at;
+        }
+        at += 1;
+    }
+    let name = &line[..end];
+    // A sentence goes on after them, in lowercase.
+    let goes_on = line[end..].trim_start().starts_with(char::is_lowercase);
+    // A person announced by a title is for the names to read.
+    let titled = run
+        .first()
+        .is_some_and(|word| lexicon::is_civil_title(&places::key(word)));
+    let proper = run.iter().any(|word| {
+        word.split('-')
+            .any(|part| capital(word) && standard_policy::own_word(part))
+    });
+    let commune = name.len() > 2 && places::known(&places::key(name)).is_some_and(|k| k.commune);
+    (goes_on
+        && !titled
+        && !run
+            .iter()
+            .any(|word| standard_policy::labels_a_document(word))
+        && (proper || commune))
+        .then_some(name)
 }
 
 /// A line which opens with a postcode and its town.
@@ -339,11 +382,30 @@ fn after_street(source: &str, street: ByteSpan) -> (Vec<ByteSpan>, Option<ByteSp
             hidden.push(span);
             continue;
         }
-        if doubt.is_some() || !may_name_a_place(opening) {
+        if doubt.is_some() {
             break;
         }
-        // A country may still follow the town.
-        doubt = Some(start_of_line);
+        if may_name_a_place(opening) {
+            // A country may still follow the town.
+            doubt = Some(start_of_line);
+            continue;
+        }
+        // A town may open a sentence under a street which ends its line,
+        // unless a postcode has already named it.
+        let named = hidden
+            .iter()
+            .any(|line: &ByteSpan| postcode_line(&source[line.start..line.end]));
+        let ends_line = source[street.end..].split('\n').next().is_some_and(|rest| {
+            rest.trim_matches(|c: char| c.is_whitespace() || c == ',')
+                .is_empty()
+        });
+        doubt = leading_place(opening)
+            .filter(|_| ends_line && !named)
+            .map(|name| ByteSpan {
+                start: span.start,
+                end: span.start + name.len(),
+            });
+        break;
     }
     (hidden, doubt)
 }
