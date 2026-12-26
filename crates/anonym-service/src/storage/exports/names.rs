@@ -272,6 +272,7 @@ fn kind_code(kind: ValueKind) -> &'static str {
         ValueKind::DepartmentCode => "department_code",
         ValueKind::Organization => "organization",
         ValueKind::Cedex => "cedex",
+        ValueKind::AddressLine => "address_line",
     }
 }
 

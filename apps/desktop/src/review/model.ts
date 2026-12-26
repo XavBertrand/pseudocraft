@@ -112,7 +112,8 @@ const fromNative: Record<string, WordCategory> = {
 };
 const fromKind: Record<ReplacedValue["kind"], WordCategory> = {
   birth_date: "date", date: "date", case_number: "numero", postal_code: "lieu", street: "lieu", place: "lieu",
-  department: "lieu", department_code: "lieu", organization: "organisme", cedex: "lieu", masked: "autre",
+  department: "lieu", department_code: "lieu", organization: "organisme", cedex: "lieu", address_line: "lieu",
+  masked: "autre",
 };
 const fromReason: Record<KeptValue["reason"], WordCategory | null> = {
   model_birth_label: "date", not_a_birth_date: "date", temporal: "date", public_number: "numero",

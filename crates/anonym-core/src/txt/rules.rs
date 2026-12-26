@@ -1182,6 +1182,34 @@ pub(super) fn account_identifiers(
     (automatic, pending)
 }
 
+#[cfg(feature = "nominal-dictionary")]
+/// Whether `value` is, by its form or its check key alone, an e-mail address,
+/// a French phone number, an IBAN, a NIR, a card number or a SIRET: written
+/// without its field name, no rule finds some of them.
+pub(super) fn keyed(value: &str) -> bool {
+    static EMAIL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[^\s@]+@[^\s@]+\.\p{L}{2,}").expect("valid e-mail form"));
+    static PHONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\+33|0033|\b0)[\p{Zs}.\-]?[1-9](?:[\p{Zs}.\-]?[0-9]{2}){4}\b")
+            .expect("valid phone form")
+    });
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[0-9](?:[\p{Zs}.\-]?(?:2[AB]|[0-9]))+").expect("valid number form")
+    });
+    let compact =
+        |found: &str| -> String { found.chars().filter(char::is_ascii_alphanumeric).collect() };
+    EMAIL.is_match(value)
+        || PHONE.is_match(value)
+        || valid_iban(&compact(value).to_ascii_uppercase())
+        || NUMBER.find_iter(value).any(|found| {
+            let number = compact(found.as_str());
+            (number.len() == 15 && valid_nir(&number))
+                || ((13..=19).contains(&number.len())
+                    && number.bytes().all(|b| b.is_ascii_digit())
+                    && luhn_digits(&number))
+        })
+}
+
 pub(super) fn valid_nir(compact: &str) -> bool {
     let Some((number, key)) = compact.split_at_checked(13) else {
         return false;

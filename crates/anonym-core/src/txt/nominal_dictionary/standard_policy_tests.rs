@@ -809,6 +809,24 @@ mod choices {
     }
 
     #[test]
+    fn a_line_of_an_address_may_be_left_but_not_its_street_or_postcode() {
+        let text = "Adresse : 17 rue des Tilleuls\nPAVILLON\n74200 VORNELLES\nFin\n";
+        let hidden = chosen(text, &[], &[]).unwrap();
+        gone(&hidden, &["PAVILLON", "Tilleuls", "74200", "VORNELLES"]);
+        let left = chosen(text, &[], &[("PAVILLON", keep)]).unwrap();
+        kept(&left, &["\nPAVILLON\n"]);
+        gone(&left, &["Tilleuls", "74200", "VORNELLES"]);
+        for written in ["rue des Tilleuls", "74200"] {
+            assert!(
+                chosen(text, &[], &[(written, keep)]).is_err_and(|e| e == TxtError::InvalidSpan)
+                    || !chosen(text, &[], &[(written, keep)])
+                        .unwrap()
+                        .contains(written)
+            );
+        }
+    }
+
+    #[test]
     fn a_replaced_value_is_left_in_clear_everywhere() {
         let text = "Né à Brest (29) le 3 mars 1981. Il revient à Brest le 3 mars 1981. \
                     Dossier RG 23/04567 puis 23.04567. La société Orvane répond. Puis Orvane.\n";

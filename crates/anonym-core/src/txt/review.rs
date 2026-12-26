@@ -263,8 +263,7 @@ impl DetectionReport {
             }
             let name = identity_category(item.category);
             if let ReviewDecision::ReclassifyIdentity { category } = *decision {
-                if !mapping_category(item.category)
-                    || !pending.can_reclassify_identity
+                if !pending.can_reclassify_identity
                     || !mapping_category(category)
                     || category == item.category
                     || plan.source_digest != self.source_digest

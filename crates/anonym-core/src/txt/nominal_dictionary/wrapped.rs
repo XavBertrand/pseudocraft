@@ -445,6 +445,9 @@ pub(super) struct Hidden {
     pub pieces: Vec<ByteSpan>,
     /// Lines which may go on an address, to ask about.
     pub asked: Vec<ByteSpan>,
+    /// Pieces of address lines which are no street and no postcode: hidden,
+    /// and the user may leave them.
+    pub lines: Vec<ByteSpan>,
 }
 
 /// Every value only found once the breaks are undone: cut by one, or announced
@@ -564,6 +567,7 @@ pub(super) fn hidden(
                 };
         }
     }
+    let mut loose: Vec<ByteSpan> = Vec::new();
     let streets = policy
         .slots
         .iter()
@@ -571,6 +575,10 @@ pub(super) fn hidden(
         .map(|s| s.span);
     for street in streets {
         let (lines, doubt) = after_street(source, street);
+        loose.extend(lines.iter().filter(|line| {
+            let written = &source[line.start..line.end];
+            !postcode_line(written) && standard_policy::way_end(written).is_none()
+        }));
         following.extend(lines);
         // Of a line already replaced in part, what is left is asked.
         if let Some(doubt) = doubt {
@@ -588,6 +596,7 @@ pub(super) fn hidden(
             .any(|d: &ByteSpan| d.start < s.end && s.start < d.end)
     });
     let mut pieces = Vec::new();
+    let mut lines = Vec::new();
     for span in spans {
         let Some(written) = source.get(span.start..span.end) else {
             continue;
@@ -600,14 +609,23 @@ pub(super) fn hidden(
             };
             at += line.len();
             for left in standard_policy::around(source, piece, &covered) {
-                pieces.push(left);
+                if loose
+                    .iter()
+                    .any(|l| l.start <= left.start && left.end <= l.end)
+                {
+                    lines.push(left);
+                } else {
+                    pieces.push(left);
+                }
                 covered.push(left);
                 covered.sort_unstable();
             }
         }
     }
     pieces.sort_unstable();
+    lines.sort_unstable();
     Hidden {
+        lines,
         whole,
         pieces,
         asked,

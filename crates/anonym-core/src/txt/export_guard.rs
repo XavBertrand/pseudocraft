@@ -527,7 +527,7 @@ pub(super) fn verify_value_residual(
             // A code is only protected beside its place, checked by coverage.
             ValueKind::DepartmentCode => false,
             // A CEDEX number alone names no one.
-            ValueKind::Cedex => false,
+            ValueKind::Cedex | ValueKind::AddressLine => false,
         };
         if found {
             return Err(TxtError::ValueResidual);
@@ -660,7 +660,7 @@ pub(super) fn verify_residual_scan(
 }
 
 #[cfg(feature = "nominal-dictionary")]
-fn casefold(word: &str) -> String {
+pub(in crate::txt) fn casefold(word: &str) -> String {
     unicode_normalization_alignments::UnicodeNormalization::nfc(word)
         .map(|(c, _)| if c == '’' { '\'' } else { c })
         .flat_map(char::to_lowercase)
@@ -670,7 +670,7 @@ fn casefold(word: &str) -> String {
 /// Runs of letters, digits and apostrophes, elisions removed. Hyphens separate.
 /// A word with a trailing apostrophe part also yields its head, as in "X's".
 #[cfg(feature = "nominal-dictionary")]
-fn scanned_words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(in crate::txt) fn scanned_words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     const ELIDED: [&str; 8] = [
         "d", "l", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu",
     ];

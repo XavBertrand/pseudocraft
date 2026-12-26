@@ -462,7 +462,9 @@ impl TxtSession {
                     can_exclude_as_false_positive,
                     // A place, a person or an organization may always become
                     // one of the two others, whatever its written form.
-                    can_reclassify_identity: mapping_category(item.category),
+                    // So may a question which proves no identifier.
+                    can_reclassify_identity: mapping_category(item.category)
+                        || report.keepable_remainders.contains(&item.span),
                     can_keep_in_clear: !item.category.requires_masking()
                         || report.keepable_remainders.contains(&item.span),
                 })

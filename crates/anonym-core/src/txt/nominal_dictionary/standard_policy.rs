@@ -36,6 +36,8 @@ pub enum ValueKind {
     Organization,
     /// "CEDEX 9" after a town or a postcode: hidden with it, and no address.
     Cedex,
+    /// A line our address rules hide without reading a street or a postcode.
+    AddressLine,
 }
 
 impl ValueKind {
@@ -50,6 +52,7 @@ impl ValueKind {
                 | Self::Department
                 | Self::Organization
                 | Self::Cedex
+                | Self::AddressLine
         )
     }
 
@@ -61,7 +64,7 @@ impl ValueKind {
             Self::Place | Self::Department | Self::DepartmentCode => Category::Location,
             Self::Organization => Category::Organization,
             // A neutral mask: a CEDEX number is never replaced by an address.
-            Self::Cedex => Category::SensitiveData,
+            Self::Cedex | Self::AddressLine => Category::SensitiveData,
         }
     }
 }
@@ -89,6 +92,9 @@ pub(super) struct Policy {
     pub uncertified: Vec<ByteSpan>,
     /// A choice of the user names nothing in this plan.
     pub unmatched: bool,
+    /// Values asked to be left which no slot holds: an address line, read
+    /// later, may be one.
+    pub to_leave: Vec<ByteSpan>,
     /// What the user asked to replace and only a neutral mask can.
     pub masked: Vec<ByteSpan>,
     /// Towns asked about without any observation: not also possible misses.
@@ -1918,13 +1924,14 @@ pub(super) fn apply(
 
     cedex_numbers(&mut slots);
 
-    let mut unmatched = choices
+    let unmatched = choices
         .places
         .iter()
         .chain(&choices.organizations)
         .any(|&span| !slots.taken.values().any(|s| overlaps(s.span, span)));
     let mut user_kept = Vec::new();
     let mut user_kept_kinds = Vec::new();
+    let mut to_leave = Vec::new();
     for &span in &choices.keep {
         let Some((kind, key)) = slots
             .taken
@@ -1932,7 +1939,7 @@ pub(super) fn apply(
             .filter(|s| s.span == span && s.kind.keepable())
             .map(|s| (s.kind, s.key.clone()))
         else {
-            unmatched = true;
+            to_leave.push(span);
             continue;
         };
         let same: Vec<ByteSpan> = slots
@@ -1966,6 +1973,7 @@ pub(super) fn apply(
     user_kept_kinds.sort_unstable_by_key(|&(span, _)| span);
     let mut policy = Policy {
         unmatched,
+        to_leave,
         user_kept: user_kept_kinds,
         unwritten: organizations
             .unwritten
