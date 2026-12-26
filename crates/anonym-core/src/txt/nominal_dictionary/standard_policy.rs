@@ -730,7 +730,7 @@ fn codes_before(slots: &mut Slots, towns: &[ByteSpan]) -> Vec<ByteSpan> {
 }
 
 /// Words of the titles and labels of a payslip or an invoice, accent-folded.
-const NOT_A_COMPANY: [&str; 77] = [
+const NOT_A_COMPANY: [&str; 76] = [
     "adresse",
     "anciennete",
     "ape",
@@ -748,7 +748,6 @@ const NOT_A_COMPANY: [&str; 77] = [
     "coefficient",
     "collective",
     "conges",
-    "conseil",
     "contrat",
     "convention",
     "cour",
@@ -813,6 +812,41 @@ const COMPANY_FORMS: [&str; 10] = [
     "sa", "sas", "sasu", "sarl", "eurl", "sci", "sca", "scop", "snc", "selarl",
 ];
 
+const MONTHS: [&str; 12] = [
+    "janvier",
+    "fevrier",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "aout",
+    "septembre",
+    "octobre",
+    "novembre",
+    "decembre",
+];
+
+/// Words of document headings the lexicons do not know.
+const HEADING_WORDS: [&str; 5] = [
+    "protocole",
+    "recapitulatif",
+    "recapitulatives",
+    "remuneration",
+    "transactionnel",
+];
+
+/// A word which tells one company from another: neither a month nor a common,
+/// grammatical or legal word, with or without its accents.
+fn own_word(word: &str) -> bool {
+    static FOLDED: LazyLock<BTreeSet<String>> = LazyLock::new(lexicon::folded_words);
+    let key = places::key(word);
+    key.chars().filter(|c| c.is_alphabetic()).count() > 1
+        && !MONTHS.contains(&key.as_str())
+        && !FOLDED.contains(&key)
+        && !HEADING_WORDS.contains(&key.as_str())
+}
+
 /// Names in capitals which open a line or a cell with, on that line or the
 /// three below, a clue of a company: the employer a model does not propose.
 fn company_names(text: &str) -> Vec<ByteSpan> {
@@ -824,6 +858,17 @@ fn company_names(text: &str) -> Vec<ByteSpan> {
             r"(?i:\bau[\p{Zs}]+capital\b|\bsi[eè]ge[\p{Zs}]+soc|\b[eé]tablissement[\p{Zs}]+de\b",
             r"|\bsiret\b|\br\.?c\.?s\b|\bsoci[eé]t[eé][\p{Zs}]+(?:anonyme|civile|par[\p{Zs}]+actions",
             r"|[àa][\p{Zs}]+responsabilit[eé]))|\b(?:SA|SAS|SASU|SARL|EURL|SCI|SCA|SCOP|SNC|SELARL)\b",
+        ))
+    });
+    // What says it of the name just beside it: its capital, its legal form or
+    // its establishment, not followed by the name of another company.
+    static OWN_LINE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(concat!(
+            r"^[\p{Zs}]*(?:(?:(?i:soci[eé]t[eé][\p{Zs}]+(?:anonyme|civile|par[\p{Zs}]+actions",
+            r"[\p{Zs}]+simplifi[eé]e|[àa][\p{Zs}]+responsabilit[eé][\p{Zs}]+limit[eé]e))",
+            r"|SA|SAS|SASU|SARL|EURL|SCI|SCA|SCOP|SNC|SELARL)",
+            r"(?:[\p{Zs}]*(?:$|\r|\n|[,;.\-–—(])|[\p{Zs}]+(?i:au[\p{Zs}]+capital))",
+            r"|(?i:au[\p{Zs}]+capital|capital[\p{Zs}]|[eé]tablissement[\p{Zs}]+de))",
         ))
     });
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -872,12 +917,33 @@ fn company_names(text: &str) -> Vec<ByteSpan> {
             {
                 continue;
             }
+            if name
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| !word.is_empty())
+                .all(|word| MONTHS.contains(&places::key(word).as_str()))
+            {
+                continue;
+            }
             let end = lines[at..lines.len().min(at + 4)]
                 .iter()
                 .map(|line| line.len())
                 .sum::<usize>();
             let near = &text[start..start + end];
-            if CLUE.is_match(&near[to..]) || CLUE.is_match(&near[..from]) {
+            let clued = if name.split(|c: char| !c.is_alphabetic()).any(own_word) {
+                CLUE.is_match(&near[to..]) || CLUE.is_match(&near[..from])
+            } else {
+                // Common words alone: only what stands beside them says so.
+                CLUE.find(&body[to..]).is_some_and(|clue| {
+                    ![
+                        "SIRET", "siret", "RCS", "siège", "siege", "Siège", "Siege", "SIEGE",
+                    ]
+                    .iter()
+                    .any(|weak| clue.as_str().contains(weak))
+                }) || lines
+                    .get(at + 1)
+                    .is_some_and(|below| OWN_LINE.is_match(below))
+            };
+            if clued {
                 found.push(ByteSpan {
                     start: start + from,
                     end: start + to,

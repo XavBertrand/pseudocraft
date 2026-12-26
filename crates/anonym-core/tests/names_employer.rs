@@ -173,3 +173,118 @@ fn titles_labels_and_lines_without_a_clue_are_no_names() {
         );
     }
 }
+
+/// The questions alone: a name question about one of its words does not matter.
+fn company_asked(name: &str, text: &str) -> bool {
+    let session = TxtSession::with_seed([7; 32]);
+    let archive = serde_json::to_vec(&serde_json::json!({
+        "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+        "source_sha256": format!("{:x}", Sha256::digest(text)),
+        "complete": true, "window_count": 1, "decoded_unique_rows": 0, "rows": [],
+    }))
+    .unwrap();
+    let input = text.as_bytes();
+    let report = replay_c11_hybrid_before_s2(input, &archive, &session, &[]).unwrap();
+    let (standard, _) = inspect_standard_review(&session, input, &report, &[]).unwrap();
+    standard.identifier_reviews().iter().any(|row| {
+        let span = row.span();
+        &text[span.start..span.end] == name
+    })
+}
+
+/// The headings of deeds, contracts, invoices and payslips, above another
+/// company and a registry number.
+#[test]
+fn a_heading_is_no_company() {
+    let headings = [
+        "NOVEMBRE 2028",
+        "DECEMBRE",
+        "CONCLUSIONS EN DEFENSE",
+        "CONCLUSIONS RECAPITULATIVES",
+        "ASSIGNATION EN REFERE",
+        "PAR CES MOTIFS",
+        "EXPOSE DES FAITS",
+        "BORDEREAU DE PIECES",
+        "MISE EN DEMEURE",
+        "PROTOCOLE TRANSACTIONNEL",
+        "CONTRAT DE PRESTATION",
+        "CONDITIONS GENERALES DE VENTE",
+        "CONDITIONS PARTICULIERES",
+        "AVIS DE REGLEMENT",
+        "BON DE COMMANDE",
+        "DEVIS",
+        "FACTURE ACQUITTEE",
+        "RECAPITULATIF ANNUEL",
+        "BULLETIN DE PAIE",
+        "ELEMENTS DE REMUNERATION",
+        "SOLDE DE TOUT COMPTE",
+        "ORDONNANCE",
+        "REQUETE",
+        "PIECES JOINTES",
+    ];
+    let asked: Vec<_> = headings
+        .iter()
+        .filter(|heading| {
+            company_asked(
+                heading,
+                &format!("{heading}\nPOUR : la SAS VORNEX\nCODE SIRET 73282932000074\n"),
+            )
+        })
+        .collect();
+    assert!(
+        asked.is_empty(),
+        "{}/{}: {asked:?}",
+        asked.len(),
+        headings.len()
+    );
+}
+
+#[test]
+fn a_company_is_asked_even_when_made_of_common_words() {
+    // Made of common words: a strong clue beside them is needed.
+    let common = [
+        "LES TRANSPORTS REUNIS",
+        "LA MAISON DU BOIS",
+        "LES JARDINS DU LITTORAL",
+        "SERVICES ET CONSEILS",
+        "LA BOULANGERIE CENTRALE",
+        "LES ATELIERS MODERNES",
+        "LE COMPTOIR DES FLEURS",
+        "GARAGE DE LA GARE",
+        "LA COMPAGNIE DU NORD",
+        "LES NOUVELLES IMPRIMERIES",
+    ];
+    // With a word of their own: the clue may be further.
+    let proper = [
+        "VORNEX INDUSTRIES",
+        "ZORVANE",
+        "TRANSPORTS KELMORA",
+        "BRAVELIN FRERES",
+        "ATELIER QUORVAN",
+        "OSTRELLE CONSEIL",
+        "DUVRAC ET FILS",
+        "SOLMIRE",
+        "GROUPE TAVERNIX",
+        "LUDRONE SERVICES",
+    ];
+    let mut missed = Vec::new();
+    for name in common {
+        for text in [
+            format!("{name}  au capital de 1000 euros\n"),
+            format!("{name}\nSARL au capital de 1000 euros\n"),
+            format!("{name}  SAS\n"),
+            format!("{name}\nEtablissement de MONTCLAIR\n"),
+        ] {
+            if !company_asked(name, &text) {
+                missed.push(text);
+            }
+        }
+    }
+    for name in proper {
+        let text = format!("{name}\nligne\nSIRET 73282932000074\n");
+        if !company_asked(name, &text) {
+            missed.push(text);
+        }
+    }
+    assert!(missed.is_empty(), "{}: {missed:?}", missed.len());
+}
