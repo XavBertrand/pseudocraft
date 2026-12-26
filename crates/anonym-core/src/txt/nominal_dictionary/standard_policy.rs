@@ -686,6 +686,49 @@ static POSTCODE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})(?:[\p{Zs}]+|[\p{Zs}]*\r?\n[\p{Zs}]*)")
 });
 
+/// The codes written just before the replaced or asked towns, which give them
+/// away. A detached one is a postcode like any other; one glued to a word is
+/// only read back with its whole block, which is returned to be masked.
+fn codes_before(slots: &mut Slots, towns: &[ByteSpan]) -> Vec<ByteSpan> {
+    static BEFORE: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?P<code>[0-9]{2}[\p{Zs}]?[0-9]{3})[\p{Zs}]{0,3}$"));
+    let text = slots.text;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut blocks = Vec::new();
+    for town in towns {
+        let Some(code) = BEFORE
+            .captures(&text[..town.start])
+            .and_then(|found| found.name("code"))
+        else {
+            continue;
+        };
+        // Never the end of a longer number, nor the decimals of an amount.
+        if text[..code.start()].ends_with(|c: char| c.is_ascii_digit() || c == ',' || c == '.') {
+            continue;
+        }
+        let span = ByteSpan {
+            start: code.start(),
+            end: code.end(),
+        };
+        if !slots.free(span) {
+            continue;
+        }
+        let start = text[..span.start].trim_end_matches(word).len();
+        let end = text.len() - text[span.end..].trim_start_matches(word).len();
+        if start == span.start && end == span.end {
+            slots.add(span, ValueKind::PostalCode, code.as_str().to_owned());
+        } else {
+            let block = ByteSpan { start, end };
+            // A town glued to the code goes with the block.
+            slots.taken.retain(|_, s| !overlaps(s.span, block));
+            slots.blocked.push(block);
+            slots.blocked.sort_unstable();
+            blocks.push(block);
+        }
+    }
+    blocks
+}
+
 const TOWN_PARTICLES: [&str; 17] = [
     "de", "du", "des", "d", "la", "le", "les", "l", "sur", "sous", "en", "lès", "lez", "aux", "au",
     "saint", "sainte",
@@ -1454,6 +1497,23 @@ pub(super) fn apply(
     }
     let mut unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
     unsure_towns.extend(unsure_after_codes);
+    let replaced: Vec<ByteSpan> = slots
+        .taken
+        .values()
+        .filter(|s| s.kind == ValueKind::Place)
+        .map(|s| s.span)
+        .chain(unsure_towns.iter().copied())
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .filter(|d| d.category == Category::Location && d.source == DetectionSource::Nemo)
+                .map(|d| d.span),
+        )
+        .collect();
+    let code_blocks = codes_before(&mut slots, &replaced);
+    unsure_towns.retain(|&town| !code_blocks.iter().any(|&b| overlaps(b, town)));
 
     // What the case replaced, wherever its words are written again.
     let again = written_again(text, &words, &memory.organizations);
@@ -1698,6 +1758,18 @@ pub(super) fn apply(
         .extend(questioned.iter().map(|&(span, category)| Detection {
             span,
             category,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Nemo,
+            identity: None,
+        }));
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|d| !code_blocks.iter().any(|&b| overlaps(b, d.span)));
+    }
+    standard
+        .entities
+        .extend(code_blocks.iter().map(|&span| Detection {
+            span,
+            category: Category::SensitiveData,
             confidence: Confidence(1.0),
             source: DetectionSource::Nemo,
             identity: None,

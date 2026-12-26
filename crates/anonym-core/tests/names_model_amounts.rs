@@ -505,3 +505,45 @@ fn a_town_stops_at_its_line_its_cell_and_a_label() {
         );
     }
 }
+
+/// The code written just before a replaced town gives the town away, glued to
+/// a word or not.
+#[test]
+fn a_postcode_goes_with_its_town_even_glued_to_a_word() {
+    for text in [
+        "Euros83990 BRUMELAC\n",
+        "Euros83990 MONTCLAIR\n",
+        "Euros 83990 MONTCLAIR\n",
+        "NET83 990 MONTCLAIR\n",
+        "Euros83990MONTCLAIR\n",
+    ] {
+        let town = if text.contains("BRUMELAC") {
+            "BRUMELAC"
+        } else {
+            "MONTCLAIR"
+        };
+        let start = text.find(town).unwrap();
+        let rows = [("city", start, start + town.len())];
+        let (_, copy) = proposals(text, &rows, ReviewDecision::Automatic).unwrap();
+        assert!(
+            !copy.contains("83990") && !copy.contains("83 990") && !copy.contains(town),
+            "{text:?} {copy:?}"
+        );
+    }
+    // Neither a longer number nor the digits of an amount.
+    for text in [
+        "Ref 1283990 MONTCLAIR\n",
+        "Net 12,83990 MONTCLAIR\n",
+        "Net 12.83990 MONTCLAIR\n",
+    ] {
+        let start = text.find("MONTCLAIR").unwrap();
+        let rows = [("city", start, start + 9)];
+        let (_, copy) = proposals(text, &rows, ReviewDecision::Automatic).unwrap();
+        assert!(copy.contains("83990"), "{text:?} {copy:?}");
+    }
+    // With no town replaced, the code is not touched.
+    for text in ["Euros83990 Total\n", "Euros83990 MONTCLAIR\n"] {
+        let (_, copy) = proposals(text, &[], ReviewDecision::Automatic).unwrap();
+        assert_eq!(copy, text);
+    }
+}
