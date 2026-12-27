@@ -225,3 +225,20 @@ fn a_name_in_a_replaced_street_belongs_to_the_address() {
     let (copy, _) = run(text, &[("full_name", "Victor Hugo")], false).unwrap();
     assert!(!copy.contains("Victor") && !copy.contains("Hugo"), "{copy}");
 }
+
+#[test]
+fn two_streets_above_the_same_town_ask_once() {
+    for text in [
+        "17 rue des Tilleuls et 9 avenue des Ormes\nMontclair\n",
+        "17 rue des Tilleuls\n9 avenue des Ormes\nMontclair\n",
+    ] {
+        for keep in [false, true] {
+            let (copy, asked) = run(text, &[], keep).unwrap();
+            assert!(
+                !copy.contains("Tilleuls") && !copy.contains("Ormes"),
+                "{copy}"
+            );
+            assert!(asked.len() <= 1, "{asked:?}");
+        }
+    }
+}

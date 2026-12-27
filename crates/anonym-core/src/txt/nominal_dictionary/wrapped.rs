@@ -589,6 +589,9 @@ pub(super) fn hidden(
             );
         }
     }
+    // Two streets above one town ask for the same line.
+    asked.sort_unstable();
+    asked.dedup();
     spans.extend(following);
     spans.retain(|s| {
         !asked
