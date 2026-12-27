@@ -46,6 +46,8 @@ pub struct Doubt {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord)]
 pub enum Untreated {
     Image,
+    /// The small picture of the first page, kept beside the document.
+    Thumbnail,
     EmbeddedObject,
     ChartWorkbook,
     /// A part not rewritten which holds a replacement.
@@ -63,6 +65,10 @@ pub struct Restoration {
     /// Paragraphs and other texts changed.
     pub passages: u32,
     pub doubts: Vec<Doubt>,
+    /// Replacements still written in the result, listed in no doubt.
+    pub remaining: u32,
+    /// Changes left out because two views of a tracked paragraph disagree.
+    pub conflicts: u32,
     pub untreated: Vec<(Untreated, u32)>,
 }
 
@@ -110,6 +116,8 @@ struct Pass<'a> {
     /// Where each doubt of the current part is written, so that the two views
     /// of a tracked paragraph ask it once.
     asked: BTreeMap<(usize, usize, String), bool>,
+    remaining: u32,
+    conflicts: u32,
 }
 
 fn joined(part: &Scan, stream: usize) -> String {
@@ -178,25 +186,49 @@ impl Pass<'_> {
     fn edits(&mut self, part: &Scan) -> Vec<Vec<Edit>> {
         self.asked.clear();
         let mut edits: Vec<Vec<Edit>> = vec![Vec::new(); part.streams.len()];
+        // Over paragraphs first: what is restored or asked over several is
+        // not asked again line by line.
+        let covered = self.over_paragraphs(part, &mut edits);
         for (stream, edits) in edits.iter_mut().enumerate() {
             let text = joined(part, stream);
             if text.is_empty() {
                 continue;
             }
+            let restored = |range: &Range<usize>| {
+                covered
+                    .iter()
+                    .any(|(s, c, taken)| *s == stream && *taken && overlap(c, range))
+            };
+            let told = |range: &Range<usize>| {
+                covered
+                    .iter()
+                    .any(|(s, c, _)| *s == stream && overlap(c, range))
+            };
             let search = (self.find)(&text);
-            edits.extend(search.places.into_iter().map(|p| Edit {
-                range: p.range,
-                restores: Some(p.original.clone()),
-                value: p.original,
-            }));
-            edits.extend(search.removed.into_iter().map(|range| Edit {
-                range,
-                value: String::new(),
-                restores: None,
-            }));
+            edits.extend(
+                search
+                    .places
+                    .into_iter()
+                    .filter(|p| !restored(&p.range))
+                    .map(|p| Edit {
+                        range: p.range,
+                        restores: Some(p.original.clone()),
+                        value: p.original,
+                    }),
+            );
+            edits.extend(
+                search
+                    .removed
+                    .into_iter()
+                    .filter(|range| !restored(range))
+                    .map(|range| Edit {
+                        range,
+                        value: String::new(),
+                        restores: None,
+                    }),
+            );
             for place in search.doubtful {
-                // A doubt over several paragraphs is told once, below.
-                if self.doubt_once(part, stream, &text, &place) {
+                if !told(&place.range) && self.doubt_once(part, stream, &text, &place) {
                     edits.retain(|e| !overlap(&e.range, &place.range));
                     edits.push(Edit {
                         range: place.range,
@@ -206,7 +238,6 @@ impl Pass<'_> {
                 }
             }
         }
-        self.over_paragraphs(part, &mut edits);
         for edits in &mut edits {
             edits.sort_by_key(|e| e.range.start);
         }
@@ -214,7 +245,13 @@ impl Pass<'_> {
     }
 
     /// A replacement of several lines written one line per paragraph.
-    fn over_paragraphs(&mut self, part: &Scan, edits: &mut [Vec<Edit>]) {
+    /// Returns the ranges of each stream it restored or asked about.
+    fn over_paragraphs(
+        &mut self,
+        part: &Scan,
+        edits: &mut [Vec<Edit>],
+    ) -> Vec<(usize, Range<usize>, bool)> {
+        let mut covered = Vec::new();
         let mut shown: Vec<(u32, u32, usize)> = part
             .streams
             .iter()
@@ -223,6 +260,11 @@ impl Pass<'_> {
             .collect();
         shown.sort_unstable();
         for run in shown.chunk_by(|a, b| a.0 == b.0 && a.1 + 1 == b.1) {
+            // A blank paragraph between two lines does not part them.
+            let run: Vec<_> = run
+                .iter()
+                .filter(|&&(_, _, stream)| !joined(part, stream).trim().is_empty())
+                .collect();
             if run.len() < 2 {
                 continue;
             }
@@ -266,6 +308,11 @@ impl Pass<'_> {
                 // Only what is not sure is asked.
                 let taken = (sure && filled) || self.doubt(&text, &place);
                 if !taken {
+                    for (b, stream) in &spanned {
+                        let range = b.start.max(place.range.start) - b.start
+                            ..b.end.min(place.range.end) - b.start;
+                        covered.push((*stream, range, false));
+                    }
                     continue;
                 }
                 for (at, (b, stream)) in spanned.into_iter().enumerate() {
@@ -281,6 +328,7 @@ impl Pass<'_> {
                     let Some(edits) = edits.get_mut(stream) else {
                         continue;
                     };
+                    covered.push((stream, range.clone(), true));
                     edits.retain(|e| !overlap(&e.range, &range));
                     edits.push(Edit {
                         range,
@@ -291,6 +339,59 @@ impl Pass<'_> {
                 }
             }
         }
+        covered
+    }
+
+    /// Searches the text as it will be written: a replacement still there,
+    /// outside what was put in and listed in no doubt, is counted.
+    fn left(&mut self, part: &Scan, changes: &BTreeMap<usize, Vec<Change>>) {
+        let listed: BTreeSet<&str> = self
+            .doubts
+            .iter()
+            .flat_map(|d| d.written.split('\n'))
+            .collect();
+        let mut counted = BTreeSet::new();
+        for stream in &part.streams {
+            let mut text = String::new();
+            let mut put = Vec::new();
+            let mut starts = Vec::new();
+            for &index in &stream.atoms {
+                let Some(atom) = part.atoms.get(index) else {
+                    continue;
+                };
+                starts.push((text.len(), index));
+                let Some(changes) = changes.get(&index) else {
+                    text.push_str(&atom.text);
+                    continue;
+                };
+                let mut ordered: Vec<&Change> = changes.iter().collect();
+                ordered.sort_by_key(|c| c.0.start);
+                let mut at = 0;
+                for (range, value) in ordered {
+                    text.push_str(atom.text.get(at..range.start).unwrap_or_default());
+                    put.push(text.len()..text.len() + value.len());
+                    text.push_str(value);
+                    at = range.end;
+                }
+                text.push_str(atom.text.get(at..).unwrap_or_default());
+            }
+            if text.is_empty() {
+                continue;
+            }
+            let search = (self.find)(&text);
+            for place in search.places.into_iter().chain(search.doubtful) {
+                let written = text.get(place.range.clone()).unwrap_or_default();
+                if put.iter().any(|p| overlap(p, &place.range)) || listed.contains(written) {
+                    continue;
+                }
+                // Once, whichever views of a tracked paragraph hold it.
+                let at = starts.iter().rev().find(|s| s.0 <= place.range.start);
+                if let Some(&(from, atom)) = at {
+                    counted.insert((atom, place.range.start - from));
+                }
+            }
+        }
+        self.remaining += u32::try_from(counted.len()).unwrap_or(u32::MAX);
     }
 
     /// The changes each atom takes: the value goes where the first character
@@ -329,6 +430,7 @@ impl Pass<'_> {
                     })
                 };
                 if wanted.iter().any(clashes) {
+                    self.conflicts += u32::from(edit.restores.is_some());
                     continue;
                 }
                 let mut new = false;
@@ -426,10 +528,12 @@ fn splices(
         return;
     }
     let tag = raw(&atom.tag);
-    let prefix = tag
+    let name = tag
         .get(1..)
         .and_then(|t| t.split([' ', '>', '\t', '\r', '\n']).next())
-        .and_then(|name| name.split_once(':'))
+        .unwrap_or_default();
+    let prefix = name
+        .split_once(':')
         .map_or_else(String::new, |(prefix, _)| format!("{prefix}:"));
     let spaced = |value: &str| {
         value.starts_with(char::is_whitespace) || value.ends_with(char::is_whitespace)
@@ -439,8 +543,8 @@ fn splices(
     let mut preserve = !preserved && spaced(&text) && atom.writing != Writing::Plain;
     match atom.writing {
         Writing::Word if body.contains(['\n', '\t']) => {
-            let close = format!("</{prefix}t>");
-            let open = format!("<{prefix}t xml:space=\"preserve\">");
+            let close = format!("</{name}>");
+            let open = format!("<{name} xml:space=\"preserve\">");
             body = body
                 .replace('\n', &format!("{close}<{prefix}br/>{open}"))
                 .replace('\t', &format!("{close}<{prefix}tab/>{open}"));
@@ -515,6 +619,8 @@ fn untreated(package: &package::Package) -> BTreeMap<Untreated, u32> {
         let lower = name.to_ascii_lowercase();
         let kind = if lower.starts_with("_xmlsignatures/") {
             Untreated::Signature
+        } else if lower.starts_with("docprops/thumbnail") {
+            Untreated::Thumbnail
         } else if lower.contains("/embeddings/") && lower.ends_with(".xlsx") {
             Untreated::ChartWorkbook
         } else if lower.contains("/embeddings/") || lower.contains("afchunk") {
@@ -555,6 +661,8 @@ pub fn restore(
         values: BTreeMap::new(),
         passages: 0,
         asked: BTreeMap::new(),
+        remaining: 0,
+        conflicts: 0,
     };
     let mut untreated = untreated(&package);
     let mut writer = Writer::new();
@@ -586,6 +694,7 @@ pub fn restore(
                     let part = scan(xml, properties)?;
                     let edits = pass.edits(&part);
                     let changes = pass.changes(&part, &edits);
+                    pass.left(&part, &changes);
                     let mut bytes = Vec::new();
                     for (&atom, changes) in &changes {
                         if let Some(atom) = part.atoms.get(atom) {
@@ -637,6 +746,8 @@ pub fn restore(
         values: pass.values.into_iter().collect(),
         passages: pass.passages,
         doubts: pass.doubts,
+        remaining: pass.remaining,
+        conflicts: pass.conflicts,
         untreated: untreated.into_iter().collect(),
     })
 }

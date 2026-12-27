@@ -131,5 +131,9 @@ réécrite qui contient un faux nom sont signalés.
   conteneur, et que la vraie valeur a autant de lignes ; sinon elle est
   demandée. Aucun paragraphe n'est créé ni supprimé.
 - Une écriture ambiguë ou seulement proche n'est appliquée que sur demande.
+- Après écriture, le texte est cherché de nouveau : `remaining` compte les
+  faux noms encore présents et non listés dans les doutes, `conflicts` les
+  remplacements abandonnés parce que les deux vues d'un paragraphe suivi ne
+  s'accordent pas. La vignette est signalée à part des images.
 - Le résultat est relu : textes attendus et structure inchangée, sinon rien
   n'est rendu.

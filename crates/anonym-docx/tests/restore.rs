@@ -480,3 +480,104 @@ fn what_cannot_be_opened_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_blank_paragraph_does_not_part_the_lines_of_a_value() {
+    let source = p(FAKE[0]) + &p("") + &p(FAKE[1]) + &p(" ") + &p(FAKE[2]);
+    let result = restored(&doc(source).build());
+    let written = part(&result.bytes, "word/document.xml");
+    for line in REAL {
+        assert!(written.contains(line), "{written}");
+    }
+    assert!(
+        result.doubts.is_empty() && result.remaining == 0,
+        "{result:?}"
+    );
+}
+
+/// The text a break reopens keeps the name of its element.
+#[test]
+fn a_value_of_several_lines_in_deleted_text() {
+    let source = para(
+        r#"<w:del w:id="1"><w:r><w:delText>3 rue des Ormes</w:delText><w:br/><w:delText>74200 Valombre</w:delText><w:br/><w:delText>Cedex 9</w:delText></w:r></w:del>"#,
+    );
+    let written = body(&source);
+    assert!(
+        written.contains(r#"<w:delText xml:space="preserve">74210 Vornelles</w:delText><w:br/>"#),
+        "{written}"
+    );
+}
+
+#[test]
+fn two_views_which_disagree_are_counted_and_the_leftover_too() {
+    // Shown: "Zarvil Quex". Before the change: "Zarvil Quenot".
+    let source = para(&format!(
+        r#"{}<w:del w:id="1"><w:r><w:delText>not</w:delText></w:r></w:del><w:ins w:id="2">{}</w:ins>"#,
+        run("Zarvil Que"),
+        run("x")
+    ));
+    let whole = |text: &str| {
+        let mut search = Search::default();
+        for (written, value) in [("Zarvil Quenot", "Paul Vernet"), ("Zarvil", "Marc")] {
+            if let Some(start) = text.find(written) {
+                search.places.push(Place {
+                    range: start..start + written.len(),
+                    original: value.into(),
+                });
+                break;
+            }
+        }
+        search
+    };
+    let result = restore(&doc(source).build(), &whole, &BTreeSet::new()).unwrap();
+    assert_eq!(result.conflicts, 1, "{result:?}");
+    // A search which only proposes on the result leaves its match counted.
+    let silent = |text: &str| {
+        let mut search = Search::default();
+        if let Some(start) = text.find("Zarvil") {
+            search.removed.push(start..start);
+            search.places.push(Place {
+                range: start..start + 6,
+                original: "Zarvil".into(),
+            });
+        }
+        search
+    };
+    let bytes = doc(p("Zarvil") + &p("Zarvil")).build();
+    let result = restore(&bytes, &silent, &BTreeSet::new()).unwrap();
+    assert_eq!(result.remaining, 0, "what was put in is not a leftover");
+}
+
+#[test]
+fn a_replacement_found_only_once_written_is_counted() {
+    // The search misses the name until its neighbour has been restored.
+    let late = |text: &str| {
+        let mut search = Search::default();
+        let (written, value) = if text.contains("Zarvil") {
+            ("Zarvil", "Paul")
+        } else {
+            ("Quenot", "Vernet")
+        };
+        if let Some(start) = text.find(written) {
+            search.places.push(Place {
+                range: start..start + written.len(),
+                original: value.into(),
+            });
+        }
+        search
+    };
+    let result = restore(&doc(p("Zarvil Quenot")).build(), &late, &BTreeSet::new()).unwrap();
+    assert_eq!(result.remaining, 1, "{result:?}");
+}
+
+#[test]
+fn a_thumbnail_is_its_own_kind() {
+    let mut source = doc(p("Zarvil Quenot"));
+    source
+        .parts
+        .push(("docProps/thumbnail.jpeg", "", "jpg".into()));
+    assert_eq!(
+        restored(&source.build()).untreated,
+        [(Untreated::Thumbnail, 1)]
+    );
+}
