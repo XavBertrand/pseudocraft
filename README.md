@@ -4,70 +4,81 @@
 
 # PseudoCraft
 
-PseudoCraft est une application de bureau Windows 11 x64 conçue pour pseudonymiser localement des documents juridiques en français. Elle remplace les données détectées par des pseudonymes cohérents, puis permet de restaurer les valeurs d’origine dans une réponse copiée, par exemple après utilisation d’un assistant de rédaction.
+## PseudoCraft en 2 minutes
 
-<!-- Emplacement réservé : ajouter ici une démonstration animée (GIF ou lien vers une vidéo). -->
+Les documents juridiques contiennent souvent des noms, coordonnées et autres informations confidentielles. Avant de transmettre leur texte à une IA, PseudoCraft vous aide à remplacer ces données par des pseudonymes cohérents, puis à retrouver les valeurs d’origine dans la réponse.
 
-## En un coup d’œil
+PseudoCraft est une application Windows qui traite les documents localement. Vous gardez la main sur la revue des données détectées et sur le partage du texte pseudonymisé. Les correspondances nécessaires à la restauration sont conservées sur votre ordinateur et protégées par Windows.
 
-- **Traitement local** : analyse sur CPU, sans serveur applicatif ni télémétrie. Les modèles vérifiés sont réutilisés hors ligne ; leur installation explicite peut nécessiter un téléchargement.
-- **Pseudonymisation réversible** : les correspondances sont conservées localement et protégées par Windows DPAPI. Elles permettent de restaurer un texte contenant les pseudonymes produits.
-- **Revue humaine** : les propositions et les ambiguïtés sont présentées avant l’export. La détection automatique peut manquer des données : relisez toujours le résultat avant de le partager.
-- **Documents** : le parcours TXT est la référence actuelle. Les travaux en cours étendent la prise en charge aux PDF et aux documents Word DOCX ; leur disponibilité dépend de leur intégration et de la qualification de chaque profil.
+<!-- À insérer : GIF ou vidéo de présentation de PseudoCraft. -->
 
-Pour les PDF, les travaux couvrent l’extraction du texte et l’OCR local des pages numérisées, ainsi que la production de sorties à partir du texte traité. Pour les DOCX, un parcours dédié est en préparation. La prise en charge ne signifie pas que toutes les mises en page, images ou structures de ces formats sont acceptées ou conservées. Consultez la [feuille de route](docs/roadmap.md) pour les profils et les limites de qualification.
+### 1. Télécharger et lancer l’application
 
-## Comment ça fonctionne
+1. Ouvrez la [page des releases PseudoCraft](https://github.com/XavBertrand/pseudocraft/releases).
+2. Lorsqu’une version Windows sera publiée, téléchargez son archive ZIP et extrayez **tout son contenu** dans un dossier local.
+3. Lancez l’exécutable PseudoCraft depuis ce dossier. Le programme cible Windows 11 64 bits ; consultez les notes de la release pour ses éventuels prérequis et instructions.
+4. Si l’application vous le propose, installez explicitement les modèles nécessaires. Une connexion peut être requise pour cette étape ; les modèles vérifiés sont ensuite réutilisés hors ligne.
+
+<!-- À insérer : capture du lancement et de l’installation des modèles. -->
+
+### 2. Pseudonymiser un document
+
+1. Ouvrez ou créez un dossier de travail, puis importez votre document.
+2. PseudoCraft extrait le texte et propose les données à pseudonymiser. Pour les pages numérisées prises en charge, une reconnaissance locale du texte (OCR) peut intervenir.
+3. Vérifiez les propositions, traitez les éventuelles ambiguïtés et contrôlez l’aperçu. Les pseudonymes sont attribués de manière cohérente au sein du dossier.
+4. Exportez le résultat, puis relisez-le avant de le partager avec une IA ou un autre destinataire. Le document original est conservé.
+
+<!-- À insérer : capture de l’import et de la revue. -->
+<!-- À insérer : capture de l’aperçu et de l’export. -->
+
+Le parcours prend en charge les fichiers texte TXT. Les travaux sur les PDF et les documents Word DOCX sont en cours d’intégration : leur disponibilité et les types de documents acceptés dépendront de la version publiée. Les mises en page, images et structures complexes ne sont pas nécessairement conservées ou prises en charge.
+
+### 3. Restaurer une réponse d’IA
+
+Copiez le texte pseudonymisé dans l’outil d’IA de votre choix. Une fois la réponse obtenue, revenez dans PseudoCraft, sélectionnez le dossier correspondant au document, puis collez la réponse dans l’espace de restauration. L’application utilise les correspondances locales pour remplacer les pseudonymes reconnus par leurs valeurs d’origine. Vérifiez le texte restauré avant de l’utiliser ou de le partager.
+
+La restauration dépend des correspondances du dossier et des pseudonymes effectivement présents dans la réponse : une IA peut les modifier ou en inventer, auquel cas ils peuvent ne pas être reconnus. Conservez l’accès à votre compte Windows et à vos données locales pour retrouver vos correspondances.
+
+<!-- À insérer : capture du collage de la réponse et de sa restauration. -->
+
+### Le parcours en un schéma
 
 ```mermaid
 flowchart TD
-    A[Document local] --> B[Extraction du texte<br/>et OCR si nécessaire]
+    A[Document local] --> B[Extraction du texte et OCR si nécessaire]
     B --> C[Détection des données sensibles]
-    C --> D[Revue et décisions de l’utilisateur]
-    D --> E[Attribution de pseudonymes cohérents]
-    E --> F[Contrôles et export du document pseudonymisé]
-    E --> G[Dictionnaire local protégé]
-    F --> H[Utilisation du texte pseudonymisé]
-    H --> I[Coller la réponse dans PseudoCraft]
-    G --> J[Restauration locale]
-    I --> J
+    C --> D[Revue par l’utilisateur]
+    D --> E[Pseudonymes cohérents]
+    E --> F[Contrôles et export]
+    E --> G[Correspondances locales protégées]
+    F --> H[Envoi du texte pseudonymisé à une IA]
+    H --> I[Collage de la réponse dans PseudoCraft]
+    I --> J[Restitution des valeurs d’origine]
+    G --> J
 ```
 
-Les contrôles vérifient le traitement et la cohérence de l’export ; ils ne prouvent pas que toutes les données personnelles ont été détectées. Les opérations concernées sont bloquées si les ressources nécessaires ou les contrôles obligatoires échouent.
+## Téléchargement
 
-## État du projet
+Les exécutables et les instructions propres à chaque version seront disponibles sur la [page des releases](https://github.com/XavBertrand/pseudocraft/releases). La distribution prévue est une archive ZIP à extraire, contenant l’exécutable et les fichiers nécessaires à son fonctionnement. Consultez les notes de la version pour connaître les formats disponibles et les prérequis.
 
-PseudoCraft est en cours de qualification. Le gate M4 de distribution Windows pour le parcours TXT reste ouvert ; les PDF et DOCX suivent des validations indépendantes avant toute annonce de disponibilité en production. Voir la [roadmap](docs/roadmap.md), les [critères M4](docs/milestones/M4-tasks.md) et les [exigences de sécurité](docs/security.md).
+## Limites et confidentialité
 
-## Benchmarks et performances
+La détection automatique peut manquer des informations personnelles, et l’OCR peut commettre des erreurs. **Une revue humaine reste nécessaire avant tout partage.** Les contrôles techniques vérifient le traitement et l’export, mais ne garantissent pas l’absence de données sensibles. Les documents hors des profils acceptés ou les opérations dont les ressources ou contrôles obligatoires échouent sont refusés.
 
-Les résultats et performances attendues seront ajoutés après exécution et analyse des campagnes de mesure. Le [protocole de qualification](benchmarks/m7/README.md) décrit les comparaisons prévues.
+L’application fonctionne localement sur CPU, sans serveur applicatif ni télémétrie. Les modèles sont vérifiés et réutilisés hors ligne après installation ; leur téléchargement n’a lieu qu’à la suite d’une action explicite. Le texte envoyé à une IA extérieure est ensuite soumis aux conditions et aux pratiques de ce service.
 
-## Développement
+## Licences
 
-L’aperçu navigateur est une maquette : utiliser uniquement des fichiers et textes synthétiques. Avec Rust 1.95.0 et Node.js 22.12+ (22.x) ou 24.x :
+Le code propre à PseudoCraft ne dispose pas actuellement d’une licence accordant des droits d’utilisation ou de redistribution : son accès public ne constitue pas une licence open source. Voir le fichier [LICENSE](LICENSE). Les composants et modèles tiers conservent leurs licences respectives ; leurs notices et leur provenance sont détaillées dans l’[audit des licences](docs/model-license-audit.md).
+
+## Développer et contribuer
+
+Le moteur est écrit en Rust ; l’interface utilise Tauri, React, TypeScript et Vite. Pour construire le ZIP portable Windows x64, la procédure documentée utilise WSL sur un hôte Windows avec notamment Rust 1.95.0, Node.js 24, les outils MSVC et le SDK Windows, PowerShell, LLVM, Ninja et Python 3.11+ pour certaines étapes de construction. Python n’est pas requis pour utiliser l’application produite.
+
+Depuis la racine du dépôt, après installation des prérequis décrits dans le [guide de développement](docs/development.md#construire-le-zip-portable-windows-x64-depuis-wsl) :
 
 ```bash
-cd apps/desktop
-npm ci
-npm run dev
+./scripts/build-portable-windows-from-wsl.sh --backend cpu
 ```
 
-Depuis WSL, ouvrir [http://localhost:1420](http://localhost:1420) dans le navigateur Windows. Pour les prérequis, les builds et les vérifications, consulter les [instructions de développement](docs/development.md).
-
-## Code and third-party model licenses
-
-The repository is public, but it does not currently state an open-source
-license for PseudoCraft's own code. The root [LICENSE](LICENSE) is a scope
-notice, not a software license grant. Third-party components retain their
-own terms.
-
-The models are separate downloads, not embedded in the application or its
-installer. The [OCR model release](https://github.com/XavBertrand/pseudocraft/releases/tag/models-ocr-v1)
-contains the Ocrs detector (CC BY-SA 4.0) and the two Paddle-derived models
-(Apache-2.0). The [GLiNER model release](https://github.com/XavBertrand/pseudocraft/releases/tag/model-m2-1fcf13e-aaa003a)
-contains the Apache-2.0 export and preserves the MIT terms for mDeBERTa
-materials. The application verifies the files it loads; this does not
-limit copying, modification or redistribution outside PseudoCraft as
-permitted by the applicable model license. See the [license audit and
-attributions](docs/model-license-audit.md) and the [offline model guide](docs/models-hors-ligne.md).
+Le script produit un ZIP de développement sous `target/portable-windows/`. Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).
