@@ -73,7 +73,7 @@ const NAMESPACES: &[(&str, &str)] = &[
     ),
 ];
 
-const CANONICAL: Canonical<'static> = Canonical::new(NAMESPACES);
+pub(crate) const CANONICAL: Canonical<'static> = Canonical::new(NAMESPACES);
 
 pub(crate) struct Relationship {
     /// Last segment of the relationship type.

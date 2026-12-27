@@ -15,9 +15,11 @@ mod markdown;
 mod numbering;
 mod package;
 mod reader;
+mod restore;
 mod styles;
 
 pub use markdown::{Context, Passage, RenderError, Rendered, Replacement, passage_text, render};
+pub use restore::{Doubt, Place, Restoration, RestoreError, Search, Untreated, restore};
 
 /// Largest accepted file.
 pub const MAX_FILE_BYTES: usize = 20 << 20;
