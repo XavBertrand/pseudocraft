@@ -175,6 +175,64 @@ fn hide_address_lines(
     Ok(())
 }
 
+/// The other writings of a replaced postcode or organization, which the last
+/// control would refuse: each is asked, with whatever is glued to it.
+fn other_writings(
+    text: &str,
+    values: &[ValueSlot],
+    covered: &[ByteSpan],
+) -> Vec<(Category, ByteSpan)> {
+    let words = crate::txt::export_guard::residual_words(text);
+    let glued = |c: char| c.is_alphanumeric() || c == '-';
+    let mut found = BTreeMap::new();
+    for value in values {
+        let category = match value.kind {
+            // A bare number may be no code at all: a neutral mask.
+            ValueKind::PostalCode => Category::SensitiveData,
+            ValueKind::Organization => Category::Organization,
+            _ => continue,
+        };
+        let wanted: Vec<&str> = value.key.split(' ').collect();
+        for window in words.windows(wanted.len()) {
+            let (start, end) = (window[0].0, window[window.len() - 1].1);
+            if !window
+                .iter()
+                .map(|w| w.2.as_str())
+                .eq(wanted.iter().copied())
+                || (category == Category::Organization
+                    && !text[start..].starts_with(char::is_uppercase))
+            {
+                continue;
+            }
+            let span = ByteSpan {
+                start: text[..start].trim_end_matches(glued).len(),
+                end: text.len() - text[end..].trim_start_matches(glued).len(),
+            };
+            let surface = text[span.start..span.end].trim_matches('-');
+            let start = span.start + text[span.start..span.end].find(surface).unwrap_or(0);
+            let span = ByteSpan {
+                start,
+                end: start + surface.len(),
+            };
+            if !covered.iter().any(|&other| overlaps(other, span)) {
+                found.insert(span, category);
+            }
+        }
+    }
+    let mut end = 0;
+    found
+        .into_iter()
+        .filter(|(span, _)| {
+            let free = span.start >= end;
+            if free {
+                end = span.end;
+            }
+            free
+        })
+        .map(|(span, category)| (category, span))
+        .collect()
+}
+
 /// The keys whose every writing lies in a question which may stay in clear:
 /// leaving it leaves them, and nothing else is to be checked for them.
 fn only_questioned(
@@ -849,6 +907,26 @@ pub(super) fn compute(
         {
             standard.keepable_remainders.insert(row.span);
         }
+    }
+    let covered: Vec<ByteSpan> = occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(policy.slots.iter().map(|s| s.span))
+        .chain(policy.kept.iter().map(|k| k.0))
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .map(Detection::span),
+        )
+        .collect();
+    for (category, span) in other_writings(text, &policy.slots, &covered) {
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category,
+            ..review_row(span)
+        });
     }
     standard.identifier_reviews.sort_by_key(Detection::span);
 
