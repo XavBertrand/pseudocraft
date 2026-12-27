@@ -103,3 +103,18 @@ fn a_writing_of_two_values_is_never_restored_alone() {
     assert!(found.places.is_empty(), "{found:?}");
     assert_eq!(found.doubtful.len(), 1, "{found:?}");
 }
+
+/// Pasted text also loses the padding and the mark our copy wrote with its
+/// backticks; a document loses the backticks only.
+#[test]
+fn a_document_only_loses_the_backticks() {
+    let (dictionary, matcher) = dictionary(&[(Category::Person, "a_b", "Lise Marec")]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), true);
+    let input = "Voir &#8203;` a_b ` ici";
+    let found = search.find(input);
+    assert_eq!(
+        rebuilt(input, &found),
+        "Voir &#8203; Lise Marec  ici",
+        "{found:?}"
+    );
+}

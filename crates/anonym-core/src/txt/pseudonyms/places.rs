@@ -31,7 +31,7 @@ pub struct RestorePlace {
 pub struct RestorePlaces {
     /// To restore, in text order and apart from each other.
     pub places: Vec<RestorePlace>,
-    /// The code marks our Markdown copy put around a replacement.
+    /// The backticks our Markdown copy put around a replacement.
     pub removed: Vec<Range<usize>>,
     /// Never restored without the user: an ambiguous or altered writing. One
     /// may hold places, which it replaces when taken.
@@ -281,7 +281,16 @@ impl<'a> RestoreSearch<'a> {
                     category: f.category,
                 })
                 .collect(),
-            removed,
+            // Of what our copy added, a document only loses the backticks.
+            removed: removed
+                .into_iter()
+                .flat_map(|cut| {
+                    input[cut.clone()]
+                        .match_indices('`')
+                        .map(move |(at, mark)| cut.start + at..cut.start + at + mark.len())
+                        .collect::<Vec<_>>()
+                })
+                .collect(),
             doubtful: Vec::new(),
         };
         // A Markdown writing is undone before the typography is set aside.
