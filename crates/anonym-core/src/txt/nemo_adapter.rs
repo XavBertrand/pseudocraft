@@ -57,12 +57,15 @@ pub struct NemoProductObservation {
 // Subtract verified independent masks from one final native range. Whitespace
 // at the edges of a gap is layout, not a second mixed-category replacement.
 // Keep the separator between two pseudonyms: the inverse matcher deliberately
-// does not recognize keys glued to another word.
+// does not recognize keys glued to another word. In the names review, the
+// punctuation a gap starts or ends with beside a mask stays as written, and
+// only what follows it is asked.
 fn neutral_gaps(
     text: &str,
     span: ByteSpan,
     independent: &[Detection],
     protected: &ProtectedRanges,
+    names_review: bool,
 ) -> Result<Vec<ByteSpan>, NemoProductFailure> {
     if protected.overlaps(span) || independent.iter().any(|rule| protected.overlaps(rule.span)) {
         return Err(NemoProductFailure::IndependentRulePreservedContent);
@@ -79,18 +82,29 @@ fn neutral_gaps(
         let surface = text
             .get(start..end)
             .ok_or(NemoProductFailure::IndependentRuleUnsafeBoundary)?;
-        let trimmed_start = surface.trim_start();
-        let trimmed = trimmed_start.trim_end();
+        let mut kept = surface.trim();
+        let touches_left = between_left && surface.starts_with(kept);
+        let touches_right = between_right && surface.ends_with(kept);
         // Punctuation beside a rule's mask holds nothing and stays as written:
         // replacing it would glue a pseudonym to the other.
-        let touches = (between_left && surface.starts_with(trimmed))
-            || (between_right && surface.ends_with(trimmed));
-        if trimmed.is_empty() || (touches && !trimmed.chars().any(char::is_alphanumeric)) {
+        let mark = |c: char| !c.is_alphanumeric();
+        if (touches_left || touches_right) && kept.chars().all(mark) {
             return Ok(());
         }
+        if names_review && touches_left {
+            kept = kept.trim_start_matches(mark);
+        }
+        if names_review && touches_right {
+            kept = kept.trim_end_matches(mark);
+        }
+        if kept.is_empty() {
+            return Ok(());
+        }
+        // `kept` is a part of `surface`.
+        let at = start + (kept.as_ptr() as usize - surface.as_ptr() as usize);
         let gap = ByteSpan {
-            start: end - trimmed_start.len(),
-            end: end - trimmed_start.len() + trimmed.len(),
+            start: at,
+            end: at + kept.len(),
         };
         if (between_left && gap.start == start)
             || (between_right && gap.end == end)
@@ -154,6 +168,7 @@ fn gaps_beside_headings(
     span: ByteSpan,
     independent: &[Detection],
     protected: &ProtectedRanges,
+    names_review: bool,
 ) -> Result<Vec<ByteSpan>, NemoProductFailure> {
     let headings = field_headings(text, span, protected);
     // Beside rules, a heading is left out only when it names what one found:
@@ -166,7 +181,7 @@ fn gaps_beside_headings(
         || independent.iter().any(|rule| protected.overlaps(rule.span))
         || (!independent.is_empty() && !headings.iter().all(names_a_value))
     {
-        return neutral_gaps(text, span, independent, protected);
+        return neutral_gaps(text, span, independent, protected, names_review);
     }
     let mut gaps = Vec::new();
     let mut start = span.start;
@@ -184,6 +199,7 @@ fn gaps_beside_headings(
                 part,
                 automatic_overlaps(independent, part),
                 protected,
+                names_review,
             )?);
         }
         start = end.end;
@@ -1704,6 +1720,7 @@ pub(super) fn integrate(
                 span,
                 automatic_overlaps(&critical, span),
                 protected.get_or_init(|| ProtectedRanges::find(text)),
+                hybrid_temporal,
             )
         };
         let disposition = match result {
@@ -1777,6 +1794,7 @@ pub(super) fn integrate(
                         span,
                         independent,
                         protected.get_or_init(|| ProtectedRanges::find(text)),
+                        hybrid_temporal,
                     )
                 };
                 let gaps = match projection {
@@ -1849,6 +1867,7 @@ pub(super) fn integrate(
                     span,
                     &[],
                     protected.get_or_init(|| ProtectedRanges::find(text)),
+                    hybrid_temporal,
                 ) {
                     Ok(gaps) if !gaps.is_empty() => {
                         pending.extend(gaps.into_iter().map(neutral_review));

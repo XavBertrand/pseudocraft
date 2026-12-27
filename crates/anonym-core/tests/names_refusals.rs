@@ -136,3 +136,35 @@ fn a_replaced_organization_inside_a_longer_writing_is_asked_whole() {
         &["QZK"],
     );
 }
+
+#[test]
+fn what_follows_punctuation_beside_a_value_refuses_nothing() {
+    for (text, label, proposed) in [
+        (
+            "Contact : x@exemple.invalid. L’identifiant de version 1100 désigne le formulaire.\n",
+            "employee_id",
+            "x@exemple.invalid. L’identifiant de version 1100",
+        ),
+        (
+            "Dossier:x@exemple.invalid;reste libre.\n",
+            "person",
+            "x@exemple.invalid;reste libre",
+        ),
+    ] {
+        for keep in [false, true] {
+            let (copy, _) = run(text, &[(label, proposed)], keep).unwrap();
+            assert!(!copy.contains("x@exemple.invalid"), "{copy}");
+        }
+    }
+    let (copy, asked) = run(
+        "Contact : x@exemple.invalid. L’identifiant de version 1100 désigne le formulaire.\n",
+        &[(
+            "employee_id",
+            "x@exemple.invalid. L’identifiant de version 1100",
+        )],
+        false,
+    )
+    .unwrap();
+    assert_eq!(asked, ["L’identifiant de version 1100"]);
+    assert!(copy.ends_with(" désigne le formulaire.\n"), "{copy}");
+}
