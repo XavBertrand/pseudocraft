@@ -332,3 +332,48 @@ test("answers one company once, however its name is capitalized or spaced", () =
   const hidden = model(review).apply("VORNEX INDUSTRIES", { kind: "hide" })!;
   expect(decisionsFor(review, hidden)).toEqual(writings.map(() => ({ action: "separate" })));
 });
+
+const twice = "Ville\n\nBrignoud\n\nSuite";
+const both = draft(twice, { candidates: [candidate(twice, "Brignoud", { reason: "capitalized_unknown" })] },
+  { identifierReviews: [question(twice, "Brignoud", { category: "location", reason: "identifier" })] });
+
+test.each<[Gesture["kind"], Word["state"]]>([
+  ["hide", "hidden"], ["keep", "visible"], ["person", "hidden"], ["place", "hidden"], ["organization", "hidden"],
+])("a possible miss under a question follows the answer: %s", (kind, state) => {
+  const next = model(both).apply("Brignoud", { kind } as Gesture)!;
+  const after = word(both, "Brignoud", next);
+  expect(after.state).toBe(state);
+  expect(after.occurrences.map(at => at.state)).toEqual([state]);
+});
+
+test("a question already about a place declares nothing more when hidden as a place", () => {
+  expect(model(both).apply("Brignoud", { kind: "place" })!.actions).toEqual([]);
+});
+
+test("a possible miss written elsewhere too stays flagged there", () => {
+  const two = "Brignoud arrive.\nBrignoud";
+  const review = draft(two, { candidates: [candidate(two, "Brignoud")] },
+    { identifierReviews: [question(two, "Brignoud", { category: "location", reason: "identifier" })] });
+  const next = model(review).apply("Brignoud", { kind: "hide" })!;
+  expect(word(review, "Brignoud", next).occurrences.map(at => at.state)).toEqual(["hidden", "oubli"]);
+});
+
+test("hiding all hides what a rule had kept at the place of a question", () => {
+  const review = draft(twice, { kept: [{ original: "Brignoud", reason: "geography",
+    occurrences: spans(twice, "Brignoud"), canReplace: true }] },
+  { identifierReviews: [question(twice, "Brignoud", { category: "location", reason: "identifier" })] });
+  for (const next of [model(review).hideAll()!, model(review).apply("Brignoud", { kind: "hide" })!]) {
+    expect(next.actions).toEqual([]);
+    expect(word(review, "Brignoud", next).state).toBe("hidden");
+  }
+});
+
+test.each([
+  ["declare_place", "place"], ["declare_organization", "organization"],
+] as const)("%s can be taken back from the value it made", (action, kind) => {
+  const review = draft(twice, { replaced: [{ kind, original: "Brignoud", replacement: "Valbrume",
+    occurrences: spans(twice, "Brignoud"), canKeep: true }] });
+  const declared = at([{ action, ...spans(twice, "Brignoud")[0]! }]);
+  expect(word(review, "Brignoud", declared).actions.reopen).toBe(true);
+  expect(model(review, declared).apply("Brignoud", { kind: "reopen" })).toEqual(none);
+});
