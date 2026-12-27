@@ -82,6 +82,13 @@ impl DetectionReport {
             Some(_) => return Err(TxtError::StaleReport),
             None => false,
         };
+        self.passages = passages
+            .iter()
+            .map(|p| ByteSpan {
+                start: p.start,
+                end: p.end,
+            })
+            .collect();
         cut(text, &mut self.entities, passages);
         cut(text, &mut self.identifier_reviews, passages);
         #[cfg(feature = "nominal-dictionary")]

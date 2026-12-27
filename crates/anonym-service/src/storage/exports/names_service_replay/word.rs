@@ -2,6 +2,8 @@
 use super::*;
 use crate::{document::Loaded, word::fixtures::*};
 
+mod readings;
+
 const NAME: &str = "Zyrelle Vorzan";
 
 fn source(folder: &Path) -> std::path::PathBuf {

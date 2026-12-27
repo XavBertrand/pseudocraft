@@ -459,6 +459,8 @@ pub(super) fn hidden(
     policy: &standard_policy::Policy,
     names: &[Occurrence],
     choices: &Choices,
+    // Of a second reading only: see `second_reading`.
+    passages: &[ByteSpan],
 ) -> Hidden {
     // Without a line to join as words, the text is its own view.
     let view = View::new(source, Join::Words).unwrap_or_else(|| View::whole(source));
@@ -593,6 +595,15 @@ pub(super) fn hidden(
     asked.sort_unstable();
     asked.dedup();
     spans.extend(following);
+    // Over passages, a value which runs from one into the next is none: a
+    // paragraph does not end a line.
+    let within = |span: ByteSpan| {
+        passages.is_empty()
+            || passages
+                .iter()
+                .any(|p| p.start <= span.start && span.end <= p.end)
+    };
+    spans.retain(|&s| within(s));
     spans.retain(|s| {
         !asked
             .iter()

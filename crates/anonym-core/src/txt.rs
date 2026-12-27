@@ -249,6 +249,10 @@ pub struct DetectionReport {
     /// Ordinary words left of a cut line, which the user may keep in clear.
     #[serde(skip)]
     keepable_remainders: std::collections::BTreeSet<ByteSpan>,
+    /// The paragraphs, cells and labels of a Word text, as ranges of it. Empty
+    /// for any other source. Sealed with the report and saved with its review.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    passages: Vec<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]

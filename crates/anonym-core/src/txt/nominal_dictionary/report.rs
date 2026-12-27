@@ -15,6 +15,8 @@ use super::{
     standard_policy::{self, Policy, ValueKind, ValueSlot},
     tokens, variants, wrapped, wraps,
 };
+mod second_reading;
+
 use crate::txt::case_memory::CaseMemory;
 use crate::txt::{
     rules,
@@ -756,6 +758,69 @@ fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>
     }
 }
 
+/// What the rules of values read a text with, besides the text itself.
+#[derive(Clone, Copy)]
+struct Values<'a> {
+    report: &'a DetectionReport,
+    independent: &'a [ByteSpan],
+    occurrences: &'a [Occurrence],
+    split_rows: &'a [ByteSpan],
+    towns: &'a [(ByteSpan, bool)],
+    cut: &'a wraps::Wraps,
+    ill_formed: &'a [ByteSpan],
+    applied: &'a Applied,
+    /// The passages no value may run across, in a second reading.
+    limits: &'a [ByteSpan],
+}
+
+impl Values<'_> {
+    /// The rules of values over `text`: what they replace, ask and leave.
+    fn read(
+        &self,
+        text: &str,
+        standard: &mut DetectionReport,
+    ) -> Result<(Policy, wrapped::Hidden, Vec<ByteSpan>), TxtError> {
+        let Values {
+            report,
+            independent,
+            occurrences,
+            split_rows,
+            towns,
+            cut,
+            ill_formed,
+            applied,
+            limits,
+        } = *self;
+        let mut policy = standard_policy::apply(
+            &report.case_memory,
+            text,
+            standard,
+            independent,
+            occurrences,
+            (split_rows, towns),
+            &applied.values,
+        );
+        standard
+            .keepable_remainders
+            .extend(ill_formed.iter().copied());
+        // What a temporal certificate leaves in clear is listed too.
+        list_dates_left_in_clear(report, standard, &mut policy);
+        replace_kept(text, standard, &mut policy, &applied.values.replace);
+        hide_cut_names(standard, &mut policy, &cut.masked);
+        let rest = finish_cut_words(text, standard, &mut policy, occurrences, &cut.cuts);
+        let wrapped = wrapped::hidden(
+            &report.case_memory,
+            text,
+            standard,
+            &policy,
+            occurrences,
+            &applied.values,
+            limits,
+        );
+        Ok((policy, wrapped, rest))
+    }
+}
+
 pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
@@ -904,29 +969,30 @@ pub(super) fn compute(
         .retain(|span, _| !split.contains(span));
 
     let split_rows: Vec<ByteSpan> = split.iter().copied().collect();
-    let mut policy = standard_policy::apply(
-        &report.case_memory,
-        text,
-        &mut standard,
-        &independent,
-        &occurrences,
-        (&split_rows, &towns),
-        &applied.values,
-    );
-    standard.keepable_remainders.extend(ill_formed);
-    // What a temporal certificate leaves in clear is listed too.
-    list_dates_left_in_clear(report, &standard, &mut policy);
-    replace_kept(text, &mut standard, &mut policy, &applied.values.replace);
-    hide_cut_names(&mut standard, &mut policy, &cut.masked);
-    let rest = finish_cut_words(text, &mut standard, &mut policy, &occurrences, &cut.cuts);
-    let wrapped = wrapped::hidden(
-        &report.case_memory,
-        text,
-        &standard,
-        &policy,
-        &occurrences,
-        &applied.values,
-    );
+    let values = Values {
+        report,
+        independent: &independent,
+        occurrences: &occurrences,
+        split_rows: &split_rows,
+        towns: &towns,
+        cut: &cut,
+        ill_formed: &ill_formed,
+        applied,
+        limits: &[],
+    };
+    // A Word text is read again over its passages, from the same rows.
+    let before = (!report.passages.is_empty()).then(|| standard.clone());
+    let (mut policy, mut wrapped, rest) = values.read(text, &mut standard)?;
+    if let Some(before) = before {
+        second_reading::add(
+            &values,
+            text,
+            before,
+            &mut standard,
+            &mut policy,
+            &mut wrapped,
+        )?;
+    }
     hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
     hide_address_lines(text, &mut policy, &wrapped.lines, &applied.values.keep)?;
     let in_streets = leave_streets_their_names(&mut occurrences, &policy.slots);
