@@ -404,6 +404,8 @@ fn offered(
             Recategory::Person => None,
             Recategory::Place => Some(ValueKind::Place),
             Recategory::Organization => Some(ValueKind::Organization),
+            // Never offered: any passage takes these.
+            _ => return Err(TxtError::InvalidSpan),
         };
         match source {
             Source::Name(family) => {

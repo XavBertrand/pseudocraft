@@ -2,6 +2,7 @@
 //! is replaced everywhere as the chosen category, or behind a neutral mask when
 //! its writing cannot be one. Nothing here ever shows more than before.
 use super::*;
+use crate::txt::{export_guard::residual_words, nominal_dictionary::standard_policy, rules};
 
 /// What a corrected passage designates.
 enum Thing {
@@ -9,8 +10,10 @@ enum Thing {
     Name(BTreeSet<String>),
     /// One replaced value.
     Value(ValueKind, String),
-    /// A row of the rules or of the model, a kept value, or plain words.
-    Other,
+    /// A row of the rules or of the model.
+    Row(Category),
+    /// A kept value or plain words.
+    Words,
 }
 
 struct Target {
@@ -21,13 +24,15 @@ struct Target {
 }
 
 fn meets(spans: &[ByteSpan], others: &[ByteSpan]) -> bool {
-    spans.iter().any(|&a| others.iter().any(|&b| overlaps(a, b)))
+    spans
+        .iter()
+        .any(|&a| others.iter().any(|&b| overlaps(a, b)))
 }
 
 /// The other places where the same words are written: exactly so, or again
 /// with a capital, case and accents aside.
 fn writings(text: &str, seed: ByteSpan) -> Vec<ByteSpan> {
-    let words = crate::txt::export_guard::residual_words(text);
+    let words = residual_words(text);
     let written = &text[seed.start..seed.end];
     let wanted: Vec<&str> = words
         .iter()
@@ -94,10 +99,14 @@ fn target(
             .entities
             .iter()
             .chain(&before.standard.identifier_reviews)
-            .map(Detection::span)
-            .chain(before.policy.kept.iter().map(|k| k.0))
-            .find(|&s| inside(s));
-        (Thing::Other, vec![row.unwrap_or(span)])
+            .find(|d| inside(d.span()));
+        match row {
+            Some(row) => (Thing::Row(row.category()), vec![row.span()]),
+            None => {
+                let kept = before.policy.kept.iter().map(|k| k.0).find(|&s| inside(s));
+                (Thing::Words, vec![kept.unwrap_or(span)])
+            }
+        }
     };
     let taken = taken(before);
     let mut spans: Vec<ByteSpan> = seeds
@@ -112,6 +121,16 @@ fn target(
             .map(|found| grown(text, found, &taken))
             .collect();
         spans.extend(others);
+    }
+    // The last control reads every writing of a replaced day.
+    if category == Recategory::Date {
+        let days: Vec<ByteSpan> = spans
+            .iter()
+            .filter_map(|s| standard_policy::day_written(&text[s.start..s.end]))
+            .flat_map(|date| standard_policy::writings(text, date))
+            .map(|found| grown(text, found, &taken))
+            .collect();
+        spans.extend(days);
     }
     spans.sort_unstable();
     spans.dedup_by(|next, kept| {
@@ -185,62 +204,145 @@ fn say_names(
     persons
 }
 
+/// How a written value can be replaced under a category.
+enum Writing {
+    /// One key per value, as the rules of values do.
+    Value(ValueKind, String),
+    /// A token or a fictitious value of this kind, one per writing.
+    Row(Category),
+    /// Nothing of that category can be written like this.
+    Neutral,
+}
+
+fn writing(surface: &str, thing: &Thing, category: Recategory) -> Writing {
+    let digits = surface.chars().filter(char::is_ascii_digit).count();
+    let lettered = surface.chars().any(char::is_alphabetic);
+    // A writing of a value keeps the key which gathers it.
+    let key = |fresh: String| match thing {
+        Thing::Value(_, key) => key.clone(),
+        _ => fresh,
+    };
+    let suits = match category {
+        Recategory::Place | Recategory::Organization => {
+            // A number or a sign is no place and no organization.
+            (lettered && !surface.contains(|c: char| c.is_numeric() || c == '@')).then(|| {
+                let kind = match category {
+                    Recategory::Place => ValueKind::Place,
+                    _ => ValueKind::Organization,
+                };
+                Writing::Value(kind, key(places::key(surface)))
+            })
+        }
+        Recategory::Date => standard_policy::day_written(surface)
+            .map(|date| Writing::Value(ValueKind::Date, date.to_string())),
+        // Only the digits of a reference change: a word in it would stay.
+        Recategory::Reference => (digits > 0
+            && surface
+                .split(|c: char| !c.is_alphabetic())
+                .all(|run| run.chars().count() <= 3))
+        .then(|| {
+            let parts: Vec<String> = residual_words(surface).into_iter().map(|w| w.2).collect();
+            Writing::Value(ValueKind::CaseId, parts.join("/"))
+        }),
+        Recategory::Address => standard_policy::way_end(surface)
+            .is_some()
+            .then_some(Writing::Row(Category::Address)),
+        Recategory::Phone => ((6..=15).contains(&digits)
+            && surface
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_whitespace() || "+.-()".contains(c)))
+        .then_some(Writing::Row(Category::PhoneNumber)),
+        Recategory::Email => (!surface.contains(char::is_whitespace)
+            && surface
+                .split_once('@')
+                .is_some_and(|(user, host)| !user.is_empty() && host.contains('.')))
+        .then_some(Writing::Row(Category::Email)),
+        Recategory::OfficialNumber => match thing {
+            Thing::Row(
+                origin @ (Category::Iban
+                | Category::Nir
+                | Category::CreditCard
+                | Category::BankAccount
+                | Category::Siren
+                | Category::Siret
+                | Category::Passport
+                | Category::LicensePlate
+                | Category::DrivingLicence
+                | Category::IdentityCard
+                | Category::EmployeeId
+                | Category::StudentId),
+            ) => Some(Writing::Row(*origin)),
+            _ => None,
+        },
+        Recategory::Person | Recategory::Other => None,
+    };
+    suits.unwrap_or(Writing::Neutral)
+}
+
 /// Replaces one target of `computed` as the user says. `given` are the passages
-/// the dictionary was asked to take.
-fn repose(text: &str, computed: &mut Computed, target: &Target, given: &[ByteSpan]) {
+/// the dictionary was asked to take, `proven` the accounts the rewrite requires
+/// under their own category.
+fn repose(
+    text: &str,
+    computed: &mut Computed,
+    target: &Target,
+    given: &[ByteSpan],
+    proven: &[(ByteSpan, Category)],
+) {
     for &span in &target.spans {
-        let surface = &text[span.start..span.end];
-        let kind = match target.category {
-            Recategory::Person => {
-                if named(text, computed, span) {
-                    computed.corrected.push(span);
-                // A value the dictionary leaves to another rule keeps its
-                // replacement: a town written after its postcode stays one.
-                } else if !(given.contains(&span)
-                    && computed
-                        .policy
-                        .slots
-                        .iter()
-                        .any(|s| s.span.start <= span.start && span.end <= s.span.end))
-                {
-                    mask(computed, span);
-                }
-                continue;
-            }
-            Recategory::Place => ValueKind::Place,
-            Recategory::Organization => ValueKind::Organization,
-        };
-        // A number or a sign is no place and no organization.
-        if !surface.chars().any(char::is_alphabetic)
-            || surface.contains(|c: char| c.is_numeric() || c == '@')
-        {
-            mask(computed, span);
+        computed.chosen.push((span, target.category));
+        if let Some(&(_, category)) = proven.iter().find(|p| p.0 == span) {
+            clear(computed, span);
+            put(computed, span, category);
             continue;
         }
-        // A writing of a value keeps the key which gathers it.
-        let key = match &target.thing {
-            Thing::Value(_, key) => key.clone(),
-            _ => places::key(surface),
-        };
-        clear(computed, span);
-        computed.policy.slots.push(ValueSlot { span, kind, key });
-        computed.policy.slots.sort_by_key(|s| s.span);
-        computed.corrected.push(span);
+        if target.category == Recategory::Person {
+            // A value the dictionary leaves to another rule keeps its
+            // replacement: a town written after its postcode stays one.
+            let held = given.contains(&span)
+                && computed
+                    .policy
+                    .slots
+                    .iter()
+                    .any(|s| s.span.start <= span.start && span.end <= s.span.end);
+            if named(text, computed, span) {
+                computed.corrected.push(span);
+            } else if !held {
+                mask(computed, span);
+            }
+            continue;
+        }
+        match writing(&text[span.start..span.end], &target.thing, target.category) {
+            Writing::Value(kind, key) => {
+                clear(computed, span);
+                computed.policy.slots.push(ValueSlot { span, kind, key });
+                computed.policy.slots.sort_by_key(|s| s.span);
+                // Only once cleared: clearing forgets the mark too.
+                computed.corrected.push(span);
+            }
+            Writing::Row(category) => {
+                clear(computed, span);
+                put(computed, span, category);
+            }
+            Writing::Neutral => mask(computed, span),
+        }
     }
 }
 
 /// Whether the target already is what it is said to be, with nothing to ask.
 fn already(target: &Target) -> bool {
+    use Recategory as To;
+    use ValueKind as Kind;
     matches!(
         (&target.thing, target.category),
-        (Thing::Name(_), Recategory::Person)
+        (Thing::Name(_), To::Person)
+            | (Thing::Value(Kind::Place | Kind::Department, _), To::Place)
+            | (Thing::Value(Kind::Organization, _), To::Organization)
+            | (Thing::Value(Kind::Date | Kind::BirthDate, _), To::Date)
+            | (Thing::Value(Kind::CaseId, _), To::Reference)
             | (
-                Thing::Value(ValueKind::Place | ValueKind::Department, _),
-                Recategory::Place
-            )
-            | (
-                Thing::Value(ValueKind::Organization, _),
-                Recategory::Organization
+                Thing::Value(Kind::Street | Kind::PostalCode | Kind::AddressLine, _),
+                To::Address
             )
     )
 }
@@ -262,10 +364,28 @@ pub(super) fn apply(
         targets.retain(|earlier| !meets(&earlier.spans, &next.spans));
         targets.push(next);
     }
+    let iban = rules::iban_amount_boundaries(text)?;
+    let proven: Vec<(ByteSpan, Category)> = iban
+        .splits
+        .into_iter()
+        .map(|s| (s, Category::Iban))
+        .chain(
+            iban.malformed
+                .into_iter()
+                .map(|s| (s, Category::SensitiveData)),
+        )
+        .collect();
     let finish = |mut after: Computed, given: &[ByteSpan]| {
-        for target in targets.iter().filter(|target| !already(target)) {
-            repose(text, &mut after, target, given);
+        for target in &targets {
+            if already(target) {
+                after
+                    .chosen
+                    .extend(target.spans.iter().map(|&s| (s, target.category)));
+            } else {
+                repose(text, &mut after, target, given, &proven);
+            }
         }
+        after.chosen.sort_unstable_by_key(|c| c.0);
         after.corrected.sort_unstable();
         after.corrected.dedup();
         hide(text, &mut after, &applied.passages)?;

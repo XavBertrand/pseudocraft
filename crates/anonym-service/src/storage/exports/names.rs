@@ -81,10 +81,12 @@ impl From<WordKind> for Recategory {
 fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
     offers
         .iter()
-        .map(|offer| match offer {
-            Recategory::Person => WordKind::Person,
-            Recategory::Place => WordKind::Place,
-            Recategory::Organization => WordKind::Organization,
+        // The screen does not list the other categories yet.
+        .filter_map(|offer| match offer {
+            Recategory::Person => Some(WordKind::Person),
+            Recategory::Place => Some(WordKind::Place),
+            Recategory::Organization => Some(WordKind::Organization),
+            _ => None,
         })
         .collect()
 }

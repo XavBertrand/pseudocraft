@@ -140,6 +140,9 @@ pub(super) struct Computed {
     pub(super) relabeled: BTreeSet<String>,
     /// Replaced ranges whose nature the user changed.
     pub(super) corrected: Vec<ByteSpan>,
+    /// The category chosen for what a correction the review did not offer
+    /// replaces, neutral masks included.
+    pub(super) chosen: Vec<(ByteSpan, Recategory)>,
     pub(super) candidates: Vec<Candidate>,
     filtered: usize,
 }
@@ -1408,6 +1411,7 @@ pub(super) fn compute(
         split: split.into_iter().collect(),
         relabeled: BTreeSet::new(),
         corrected: Vec::new(),
+        chosen: Vec::new(),
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
@@ -1550,6 +1554,9 @@ pub struct NamePlan {
     pub value_corrections: BTreeMap<ByteSpan, Vec<Recategory>>,
     /// Replaced values the user recategorized: only undoing that shows them.
     pub corrected: Vec<ByteSpan>,
+    /// The category chosen for what a correction which `value_corrections` and
+    /// the keys did not offer replaces: it says nothing of the replacement.
+    pub chosen: Vec<(ByteSpan, Recategory)>,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -1673,6 +1680,7 @@ fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<Name
         keys: computed.keys(),
         value_corrections: correction::of_values(text, computed),
         corrected: computed.corrected.clone(),
+        chosen: computed.chosen.clone(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
         automatic: spans(false),

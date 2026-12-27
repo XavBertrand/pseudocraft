@@ -63,6 +63,31 @@ pub enum Recategory {
     Person,
     Place,
     Organization,
+    Address,
+    Date,
+    Phone,
+    Email,
+    /// A registration number or a file reference.
+    Reference,
+    /// An official or bank number: it keeps the token of the kind it has.
+    OfficialNumber,
+    Other,
+}
+
+impl Recategory {
+    /// Every category, in the order a menu lists them.
+    pub const ALL: [Self; 10] = [
+        Self::Person,
+        Self::Place,
+        Self::Organization,
+        Self::Address,
+        Self::Date,
+        Self::Phone,
+        Self::Email,
+        Self::Reference,
+        Self::OfficialNumber,
+        Self::Other,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
