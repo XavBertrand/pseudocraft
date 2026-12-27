@@ -8,16 +8,19 @@
 #[cfg(test)]
 #[path = "places_tests.rs"]
 mod tests;
+mod values;
 
 use super::{
-    AhoCorasick, Category, Dictionary, Found, Reflowed,
+    AhoCorasick, Category, Dictionary, Found, Reflowed, fold_name, given_name_gender,
     markdown_forms::{Unescaped, View, found_markdown},
     reflow, restoration_boundary,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
+    sync::LazyLock,
 };
+use values::Values;
 
 /// A replacement standing at `range`, and the value it stands for.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -157,6 +160,20 @@ impl Forms {
     }
 }
 
+/// The given names a names review draws from, besides those of the pools.
+static DRAWN: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    include_str!("../../../data/names/pseudonym_given.tsv")
+        .lines()
+        .filter_map(|line| line.split('\t').next())
+        .map(fold_name)
+        .collect()
+});
+
+fn given(fake: &str) -> bool {
+    let folded = fold_name(fake);
+    DRAWN.contains(&folded) || given_name_gender(&folded).is_some()
+}
+
 /// Words of a title, which alone name nobody.
 const TITLES: [&str; 8] = ["m", "mm", "mme", "mlle", "me", "maître", "dr", "pr"];
 
@@ -204,6 +221,72 @@ fn altered(pseudonym: &str, category: Category, original: &str) -> Vec<(String, 
     found
 }
 
+/// Every letter is a capital, and there are several.
+fn in_capitals(written: &str) -> bool {
+    let mut letters = written.chars().filter(|c| c.is_alphabetic());
+    letters.clone().count() > 1 && letters.all(char::is_uppercase)
+}
+
+/// Longest first: a longer writing takes the place of the shorter ones it
+/// holds, so that no name is restored by halves. A doubtful one only replaces
+/// what is restored when it is surer than a close writing.
+fn merge(result: &mut RestorePlaces, place: RestorePlace, doubt: bool) {
+    let overlap = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+    let holds = |a: &Range<usize>, b: &Range<usize>| a.start <= b.start && b.end <= a.end;
+    let range = place.range.clone();
+    let fits = !result
+        .places
+        .iter()
+        .any(|p| overlap(&p.range, &range) && (p.range == range || !holds(&range, &p.range)))
+        && !result
+            .removed
+            .iter()
+            .chain(result.doubtful.iter().map(|p| &p.range))
+            .any(|r| overlap(r, &range));
+    if !fits {
+        return;
+    }
+    if doubt {
+        result.doubtful.push(place);
+    } else {
+        result.places.retain(|p| !overlap(&p.range, &range));
+        result.places.push(place);
+    }
+}
+
+/// The lines of a value which holds several, each alone and all joined by a
+/// mark an answer may put between them.
+fn parts(pseudonym: &str, original: &str) -> Vec<(String, String)> {
+    let lines = |value: &str| -> Vec<String> {
+        value
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (fake, real) = (lines(pseudonym), lines(original));
+    if fake.len() < 2 {
+        return Vec::new();
+    }
+    let mut found: Vec<(String, String)> = [", ", " - ", " \u{2013} ", "; ", " / "]
+        .iter()
+        .map(|mark| (fake.join(mark), real.join(mark)))
+        .collect();
+    for (at, line) in fake.iter().enumerate() {
+        // A single short word is found everywhere.
+        if line.contains(char::is_whitespace) || line.chars().any(|c| c.is_ascii_digit()) {
+            let value = if fake.len() == real.len() {
+                real[at].clone()
+            } else {
+                real.join(", ")
+            };
+            found.push((line.clone(), value));
+        }
+    }
+    found
+}
+
 /// The search of one dictionary, compiled once for all the texts of a document.
 pub struct RestoreSearch<'a> {
     dictionary: &'a Dictionary,
@@ -211,6 +294,11 @@ pub struct RestoreSearch<'a> {
     reflowed: Reflowed,
     unescaped: Option<Unescaped>,
     typography: Forms,
+    /// Names written in capitals.
+    capitals: Forms,
+    values: Values,
+    /// The lines of a value of several lines, alone or joined by a mark.
+    parts: Forms,
     close: Forms,
 }
 
@@ -248,14 +336,65 @@ impl<'a> RestoreSearch<'a> {
                     .map(move |(form, value)| (form, *category, value))
             });
         let close = Forms::new(loose, close, &real);
+        let capitals = written
+            .iter()
+            .filter(|(_, category, _)| names(*category))
+            .map(|(pseudonym, category, original)| {
+                (pseudonym.clone(), *category, original.to_uppercase())
+            });
+        let capitals = Forms::new(loose, capitals, &real);
+        let parts = written.iter().flat_map(|(pseudonym, category, original)| {
+            parts(pseudonym, original)
+                .into_iter()
+                .map(move |(form, value)| (form, *category, value))
+        });
+        let parts = Forms::new(typography, parts, &real);
         Self {
             dictionary,
             matcher,
             reflowed: Reflowed::new(dictionary),
             unescaped: markdown.then(|| Unescaped::new(dictionary)),
             typography: Forms::new(typography, written, &real),
+            capitals,
+            values: Values::new(dictionary),
+            parts,
             close,
         }
+    }
+
+    /// "G. Bastin", where "G." begins a given name of the dictionary: the
+    /// initial is the real one's.
+    fn initials(&self, input: &str, result: &RestorePlaces) -> Vec<RestorePlace> {
+        result
+            .places
+            .iter()
+            .chain(&result.doubtful)
+            .filter(|p| p.category == Category::Person)
+            .filter_map(|p| {
+                let before = input[..p.range.start].trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+                let before = before.strip_suffix('.')?;
+                let initial = before.chars().next_back().filter(|c| c.is_uppercase())?;
+                let start = before.len() - initial.len_utf8();
+                if input[..start].ends_with(char::is_alphanumeric) {
+                    return None;
+                }
+                let real = self.dictionary.reverse.iter().find_map(|(fake, key)| {
+                    let (category, original) = key;
+                    (*category == Category::Person
+                        && !fake.contains(char::is_whitespace)
+                        && fake.starts_with(initial)
+                        && given(fake))
+                    .then(|| original.chars().next())
+                    .flatten()
+                })?;
+                let gap = &input[start + initial.len_utf8()..p.range.start];
+                (real != initial).then(|| RestorePlace {
+                    range: start..p.range.end,
+                    original: format!("{real}{gap}{}", p.original),
+                    category: Category::Person,
+                })
+            })
+            .collect()
     }
 
     pub fn find(&self, input: &str) -> RestorePlaces {
@@ -299,44 +438,36 @@ impl<'a> RestoreSearch<'a> {
             Some(view) => forms.find(&view.text, |range| view.source(range)),
             None => forms.find(input, |range| range),
         };
-        let overlap = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
-        let holds = |a: &Range<usize>, b: &Range<usize>| a.start <= b.start && b.end <= a.end;
-        // Longest first here too: a longer writing takes the place of the
-        // shorter ones it holds, so that no name is restored by halves.
         for (place, doubt) in search(&self.typography) {
-            let range = place.range.clone();
-            let fits = !result.places.iter().any(|p| {
-                overlap(&p.range, &range) && (p.range == range || !holds(&range, &p.range))
-            }) && !result
-                .removed
-                .iter()
-                .chain(result.doubtful.iter().map(|p| &p.range))
-                .any(|r| overlap(r, &range));
-            if fits {
-                result.places.retain(|p| !overlap(&p.range, &range));
-                if doubt {
-                    result.doubtful.push(place);
-                } else {
-                    result.places.push(place);
-                }
+            merge(&mut result, place, doubt);
+        }
+        for (place, doubt) in search(&self.capitals) {
+            if in_capitals(&input[place.range.clone()]) {
+                merge(&mut result, place, doubt);
+            }
+        }
+        for (place, doubt) in self.values.find(input) {
+            merge(&mut result, place, doubt);
+        }
+        for (place, _) in search(&self.parts) {
+            if input[place.range.clone()] != place.original {
+                merge(&mut result, place, true);
             }
         }
         // A close writing only proposes: what is restored inside it stays so
         // until the user takes the longer one.
-        for (place, _) in search(&self.close) {
-            let range = place.range.clone();
-            let written = &input[range.clone()];
-            let fits = !result.places.iter().any(|p| {
-                overlap(&p.range, &range) && (p.range == range || !holds(&range, &p.range))
-            }) && !result
-                .removed
-                .iter()
-                .chain(result.doubtful.iter().map(|p| &p.range))
-                .any(|r| overlap(r, &range));
+        for (mut place, _) in search(&self.close) {
+            let written = &input[place.range.clone()];
             // A real value is not a mistake, and a name starts with a capital.
-            if fits && written.starts_with(char::is_uppercase) && written != place.original {
-                result.doubtful.push(place);
+            if written.starts_with(char::is_uppercase) && written != place.original {
+                if in_capitals(written) {
+                    place.original = place.original.to_uppercase();
+                }
+                merge(&mut result, place, true);
             }
+        }
+        for place in self.initials(input, &result) {
+            merge(&mut result, place, true);
         }
         result.places.sort_by_key(|p| p.range.start);
         result.doubtful.sort_by_key(|p| p.range.start);
