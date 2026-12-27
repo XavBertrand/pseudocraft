@@ -8,8 +8,8 @@
 mod tests;
 
 use super::{
-    AhoCorasick, DeanonymizeResult, DeanonymizeSegment, Dictionary, Found, found_reflowed,
-    push_literal, reflow, restoration_boundary,
+    AhoCorasick, DeanonymizeResult, DeanonymizeSegment, Dictionary, Found, Reflowed,
+    found_reflowed, push_literal, reflow, restoration_boundary,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,14 +21,14 @@ const NOTHING: &str = "&#8203;";
 
 /// A text with its Markdown writing undone, and where each of its bytes is
 /// written.
-struct View {
-    text: String,
+pub(super) struct View {
+    pub(super) text: String,
     from: Vec<usize>,
     to: Vec<usize>,
 }
 
 impl View {
-    fn new(input: &str) -> Self {
+    pub(super) fn new(input: &str) -> Self {
         let mut view = View {
             text: String::with_capacity(input.len()),
             from: Vec::with_capacity(input.len()),
@@ -69,7 +69,7 @@ impl View {
         view
     }
 
-    fn source(&self, found: Range<usize>) -> Range<usize> {
+    pub(super) fn source(&self, found: Range<usize>) -> Range<usize> {
         self.from[found.start]..self.to[found.end - 1]
     }
 }
@@ -252,25 +252,41 @@ fn added_by_the_copy(input: &str, found: &[Found<'_>]) -> Vec<Range<usize>> {
     cuts
 }
 
+/// The unescaped forms of a dictionary, compiled once for every text read.
+pub(super) struct Unescaped {
+    forms: Vec<Found<'static>>,
+    matcher: Option<AhoCorasick>,
+}
+
+impl Unescaped {
+    pub(super) fn new(dictionary: &Dictionary) -> Self {
+        let (names, forms): (Vec<String>, Vec<Found<'static>>) =
+            forms(dictionary).into_iter().unzip();
+        // A dictionary too large to search this way keeps the other readings.
+        let matcher = AhoCorasick::new(&names).ok();
+        Self { forms, matcher }
+    }
+}
+
 /// Longest first at each place, among the replacements written exactly, those
-/// read on one line and those read once the Markdown writing is undone.
-pub(super) fn restore_markdown(
+/// read on one line and those read once the Markdown writing is undone; then
+/// what our copy added around them.
+pub(super) fn found_markdown<'a>(
     input: &str,
-    dictionary: &Dictionary,
+    dictionary: &'a Dictionary,
     matcher: Option<&AhoCorasick>,
-) -> DeanonymizeResult {
-    let mut found = found_reflowed(input, dictionary, matcher);
-    let forms = forms(dictionary);
-    // A dictionary too large to search this way keeps the other readings.
-    if let Ok(searched) = AhoCorasick::new(forms.keys()) {
-        let patterns: Vec<_> = forms.values().collect();
+    reflowed: &Reflowed,
+    unescaped: &Unescaped,
+) -> (Vec<Found<'a>>, Vec<Range<usize>>) {
+    let mut found = found_reflowed(input, dictionary, matcher, reflowed);
+    if let Some(searched) = &unescaped.matcher {
         let view = View::new(input);
         for m in searched.find_overlapping_iter(&view.text) {
             if !restoration_boundary(&view.text, m.start(), m.end()) {
                 continue;
             }
             let place = view.source(m.start()..m.end());
-            let form = patterns[m.pattern().as_usize()];
+            let form = &unescaped.forms[m.pattern().as_usize()];
             found.push(Found {
                 start: place.start,
                 end: place.end,
@@ -291,6 +307,21 @@ pub(super) fn restore_markdown(
         free
     });
     let cuts = added_by_the_copy(input, &found);
+    (found, cuts)
+}
+
+pub(super) fn restore_markdown(
+    input: &str,
+    dictionary: &Dictionary,
+    matcher: Option<&AhoCorasick>,
+) -> DeanonymizeResult {
+    let (found, cuts) = found_markdown(
+        input,
+        dictionary,
+        matcher,
+        &Reflowed::new(dictionary),
+        &Unescaped::new(dictionary),
+    );
     assemble_without(input, found, &cuts)
 }
 

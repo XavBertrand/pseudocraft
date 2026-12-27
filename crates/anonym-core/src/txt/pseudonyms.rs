@@ -26,6 +26,8 @@ use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
 mod markdown_forms;
+mod places;
+pub use places::{RestorePlace, RestorePlaces, RestoreSearch};
 mod reflow;
 mod review_alias;
 mod review_assignments;
@@ -699,6 +701,16 @@ impl TxtSession {
             input,
             &self.revision.dictionary,
             self.revision.matcher.as_ref(),
+        )
+    }
+
+    /// The search of `restore_pasted`, or of `restore_markdown`, which tells
+    /// where each replacement stands: a document is edited in place.
+    pub fn restore_search(&self, markdown: bool) -> RestoreSearch<'_> {
+        RestoreSearch::new(
+            &self.revision.dictionary,
+            self.revision.matcher.as_ref(),
+            markdown,
         )
     }
 }
@@ -2365,7 +2377,27 @@ fn restore_reflowed(
     dictionary: &Dictionary,
     matcher: Option<&AhoCorasick>,
 ) -> DeanonymizeResult {
-    assemble(input, found_reflowed(input, dictionary, matcher))
+    assemble(
+        input,
+        found_reflowed(input, dictionary, matcher, &Reflowed::new(dictionary)),
+    )
+}
+
+/// The one-line forms of a dictionary, compiled once for every text read.
+struct Reflowed {
+    forms: Vec<(String, reflow::Joined)>,
+    matcher: Option<AhoCorasick>,
+}
+
+impl Reflowed {
+    fn new(dictionary: &Dictionary) -> Self {
+        let forms: Vec<_> = reflow::forms(dictionary).into_iter().collect();
+        // A dictionary too large to search this way keeps the exact reading.
+        let matcher = (!forms.is_empty())
+            .then(|| AhoCorasick::new(forms.iter().map(|(form, _)| form)).ok())
+            .flatten();
+        Self { forms, matcher }
+    }
 }
 
 /// The replacements of pasted text, in text order.
@@ -2373,36 +2405,32 @@ fn found_reflowed<'a>(
     input: &str,
     dictionary: &'a Dictionary,
     matcher: Option<&AhoCorasick>,
+    reflowed: &Reflowed,
 ) -> Vec<Found<'a>> {
     let mut found = exact(input, dictionary, matcher);
-    let forms = reflow::forms(dictionary);
-    if !forms.is_empty() {
-        // A dictionary too large to search this way keeps the exact reading.
-        if let Ok(reflowed) = AhoCorasick::new(forms.keys()) {
-            let patterns: Vec<_> = forms.iter().collect();
-            let mut matches: Vec<_> = reflowed
-                .find_overlapping_iter(input)
-                .filter(|m| restoration_boundary(input, m.start(), m.end()))
-                .filter(|m| !found.iter().any(|f| f.start < m.end() && m.start() < f.end))
-                .collect();
-            matches.sort_unstable_by_key(|m| (m.start(), std::cmp::Reverse(m.end())));
-            let mut cursor = 0;
-            for m in matches {
-                if m.start() < cursor {
-                    continue;
-                }
-                cursor = m.end();
-                let (form, joined) = patterns[m.pattern().as_usize()];
-                found.push(Found {
-                    start: m.start(),
-                    end: m.end(),
-                    pseudonym: form.clone(),
-                    category: joined.category,
-                    original: joined.original.clone().into(),
-                });
+    if let Some(searched) = &reflowed.matcher {
+        let mut matches: Vec<_> = searched
+            .find_overlapping_iter(input)
+            .filter(|m| restoration_boundary(input, m.start(), m.end()))
+            .filter(|m| !found.iter().any(|f| f.start < m.end() && m.start() < f.end))
+            .collect();
+        matches.sort_unstable_by_key(|m| (m.start(), std::cmp::Reverse(m.end())));
+        let mut cursor = 0;
+        for m in matches {
+            if m.start() < cursor {
+                continue;
             }
-            found.sort_unstable_by_key(|f| f.start);
+            cursor = m.end();
+            let (form, joined) = &reflowed.forms[m.pattern().as_usize()];
+            found.push(Found {
+                start: m.start(),
+                end: m.end(),
+                pseudonym: form.clone(),
+                category: joined.category,
+                original: joined.original.clone().into(),
+            });
         }
+        found.sort_unstable_by_key(|f| f.start);
     }
     found
 }

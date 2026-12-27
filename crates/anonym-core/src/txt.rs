@@ -72,7 +72,7 @@ pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
 #[cfg(feature = "identity-diagnostics")]
 pub use pseudonyms::ExactIdentityMention;
-pub use pseudonyms::{DictionarySnapshot, TxtSession};
+pub use pseudonyms::{DictionarySnapshot, RestorePlace, RestorePlaces, RestoreSearch, TxtSession};
 pub use review::{
     IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewKeys,
     ReviewPlan, ReviewProposal, ReviewReason,
