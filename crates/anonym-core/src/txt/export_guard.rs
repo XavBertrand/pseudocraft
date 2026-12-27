@@ -538,7 +538,7 @@ pub(super) fn verify_value_residual(
 
 /// Words of the emitted text, folded without the replacement finder.
 #[cfg(feature = "nominal-dictionary")]
-fn residual_words(text: &str) -> Vec<(usize, usize, String)> {
+pub(super) fn residual_words(text: &str) -> Vec<(usize, usize, String)> {
     use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
     let mut words = Vec::new();
     let mut start = None;

@@ -3,8 +3,8 @@
 use super::{Entity, EntityMap, ProductPhase, ReplayError};
 use crate::{
     inference::{
-        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoOutput, NemoProfile,
-        nominal_evidence::NominalEvidence,
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoOutput,
+        NemoProductFailure, NemoProfile, nominal_evidence::NominalEvidence,
     },
     nemo_projection::{map_offsets, project, source_offsets},
     txt::{OcrNirField, TxtSession, decode},
@@ -40,9 +40,14 @@ struct ArchivalInput {
 struct InjectedC11 {
     output: Option<NemoOutput>,
     functional: NominalEvidence,
+    failure: Option<NemoProductFailure>,
 }
 
 impl InferenceEngine for InjectedC11 {
+    fn report_nemo_product_failure(&mut self, reason: NemoProductFailure, _: usize, _: usize) {
+        self.failure = Some(reason);
+    }
+
     fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
         Err(InferenceError::IncompleteAnalysis)
     }
@@ -185,7 +190,7 @@ pub fn replay_c11_before_s2(
             Err(_) => ProductPhase::ReviewBlocked,
         },
         Err(_) => ProductPhase::MappingBlocked {
-            reason: None,
+            reason: engine.failure,
             completed: 0,
             total,
         },
@@ -208,6 +213,7 @@ fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11, usize)
             evidence: project(source, &offsets, &native.evidence, &native.final_entities),
         }),
         functional,
+        failure: None,
     };
     Ok((engine, native.final_entities.entities.len()))
 }
@@ -233,7 +239,10 @@ pub fn replay_c11_hybrid_before_s2(
     let (mut engine, _) = injected_archive(input, archive)?;
     session
         .detect_c11_hybrid(input, &mut engine, fields)
-        .map_err(|_| ReplayError::Native)
+        .map_err(|error| ReplayError::Refused {
+            code: error.code(),
+            reason: engine.failure,
+        })
 }
 
 #[cfg(test)]
@@ -320,6 +329,36 @@ mod tests {
         }
         let text = std::str::from_utf8(&serialized).unwrap();
         assert!(!text.contains("valid@example.test") && !text.contains("Varnel"));
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    #[test]
+    fn a_refused_replay_keeps_its_cause() {
+        let input = "IBAN : FR76 8419 2978 9175 8031 3145 8120\n";
+        let end = "IBAN : FR76".len();
+        let archive = serde_json::to_vec(&json!({
+            "schema": 1,
+            "complete": true,
+            "contract": "c11-decoded-pre-s2-exact-v1",
+            "source_sha256": format!("{:x}", Sha256::digest(input.as_bytes())),
+            "window_count": 1,
+            "decoded_unique_rows": 1,
+            "rows": [{ "label": "person", "utf8": [0, end], "chars": [0, end], "score": 0.96 }],
+        }))
+        .unwrap();
+        let refused = replay_c11_hybrid_before_s2(
+            input.as_bytes(),
+            &archive,
+            &TxtSession::with_seed([42; 32]),
+            &[],
+        );
+        assert_eq!(
+            refused.err(),
+            Some(ReplayError::Refused {
+                code: "inference",
+                reason: Some(NemoProductFailure::IndependentRuleReviewPending),
+            })
+        );
     }
 
     #[test]

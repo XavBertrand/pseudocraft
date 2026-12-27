@@ -175,6 +175,114 @@ fn hide_address_lines(
     Ok(())
 }
 
+/// The other writings of a replaced postcode or organization, which the last
+/// control would refuse: each is asked, with whatever is glued to it.
+fn other_writings(
+    text: &str,
+    values: &[ValueSlot],
+    covered: &[ByteSpan],
+) -> Vec<(Category, ByteSpan)> {
+    let words = crate::txt::export_guard::residual_words(text);
+    let glued = |c: char| c.is_alphanumeric() || c == '-';
+    let mut found = BTreeMap::new();
+    for value in values {
+        let category = match value.kind {
+            // A bare number may be no code at all: a neutral mask.
+            ValueKind::PostalCode => Category::SensitiveData,
+            ValueKind::Organization => Category::Organization,
+            _ => continue,
+        };
+        let wanted: Vec<&str> = value.key.split(' ').collect();
+        for window in words.windows(wanted.len()) {
+            let (start, end) = (window[0].0, window[window.len() - 1].1);
+            if !window
+                .iter()
+                .map(|w| w.2.as_str())
+                .eq(wanted.iter().copied())
+                || (category == Category::Organization
+                    && !text[start..].starts_with(char::is_uppercase))
+            {
+                continue;
+            }
+            let span = ByteSpan {
+                start: text[..start].trim_end_matches(glued).len(),
+                end: text.len() - text[end..].trim_start_matches(glued).len(),
+            };
+            let surface = text[span.start..span.end].trim_matches('-');
+            let start = span.start + text[span.start..span.end].find(surface).unwrap_or(0);
+            let span = ByteSpan {
+                start,
+                end: start + surface.len(),
+            };
+            if !covered.iter().any(|&other| overlaps(other, span)) {
+                found.insert(span, category);
+            }
+        }
+    }
+    let mut end = 0;
+    found
+        .into_iter()
+        .filter(|(span, _)| {
+            let free = span.start >= end;
+            if free {
+                end = span.end;
+            }
+            free
+        })
+        .map(|(span, category)| (category, span))
+        .collect()
+}
+
+/// A name written inside a replaced street belongs to the address. What of a
+/// name goes beyond the street is still replaced on its own. Returns the keys
+/// which are no longer written as a name anywhere.
+fn leave_streets_their_names(
+    occurrences: &mut Vec<Occurrence>,
+    slots: &[ValueSlot],
+) -> BTreeSet<String> {
+    let streets = || slots.iter().filter(|s| s.kind == ValueKind::Street);
+    let inside =
+        |span: ByteSpan| streets().any(|s| s.span.start <= span.start && span.end <= s.span.end);
+    let mut left = BTreeSet::new();
+    occurrences.retain_mut(|occurrence| {
+        if !streets().any(|s| overlaps(s.span, occurrence.span)) {
+            return true;
+        }
+        occurrence.parts.retain(|part| {
+            let taken = inside(part.span);
+            if taken {
+                left.insert(part.key.clone());
+            }
+            !taken
+        });
+        let (Some(first), Some(last)) = (occurrence.parts.first(), occurrence.parts.last()) else {
+            return false;
+        };
+        // Beside a street, what is left starts or ends with its own words.
+        let street_before =
+            streets().any(|s| overlaps(s.span, occurrence.span) && s.span.start < first.span.start);
+        let street_after =
+            streets().any(|s| overlaps(s.span, occurrence.span) && s.span.end > last.span.end);
+        let start = if street_before {
+            first.span.start
+        } else {
+            occurrence.span.start
+        };
+        let end = if street_after {
+            last.span.end
+        } else {
+            occurrence.span.end
+        };
+        occurrence.span = ByteSpan { start, end };
+        occurrence.initials = occurrence.initials.filter(|&i| !inside(i));
+        true
+    });
+    for part in occurrences.iter().flat_map(|o| &o.parts) {
+        left.remove(&part.key);
+    }
+    left
+}
+
 /// The keys whose every writing lies in a question which may stay in clear:
 /// leaving it leaves them, and nothing else is to be checked for them.
 fn only_questioned(
@@ -274,24 +382,48 @@ fn identifier_shaped(surface: &str) -> bool {
         || domain()
 }
 
-/// What is left of a split row around the names, as neutral rows.
+/// What is left of a split row around the names, as neutral rows. A mask is
+/// never glued to a name: punctuation beside one stays as written, and so do
+/// the particles written against one.
 fn remainder(text: &str, row: &Detection, occurrences: &[Occurrence]) -> Vec<Detection> {
     let mut gaps = Vec::new();
     let mut at = row.span.start;
+    let mut after_name = false;
     for occurrence in occurrences.iter().filter(|o| overlaps(o.span, row.span)) {
-        gaps.push((at, occurrence.span.start));
+        gaps.push((at, occurrence.span.start, after_name, true));
         at = occurrence.span.end;
+        after_name = true;
     }
-    gaps.push((at, row.span.end));
+    gaps.push((at, row.span.end, after_name, false));
     gaps.into_iter()
-        .filter(|(start, end)| start < end)
-        .filter_map(|(start, end)| {
+        .filter(|(start, end, ..)| start < end)
+        .filter_map(|(start, end, name_before, name_after)| {
             let gap = &text[start..end];
-            let kept = gap.trim();
+            let mark = |c: char| !c.is_alphanumeric();
+            let mut kept = gap.trim();
+            let touches_before = name_before && gap.starts_with(kept);
+            let touches_after = name_after && gap.ends_with(kept);
+            let particles = kept
+                .split(mark)
+                .filter(|word| !word.is_empty())
+                // An elided "d’" or "l’" is one too.
+                .map(tokens::key)
+                .all(|key| super::lexicon::is_particle(&key) || matches!(key.as_str(), "d" | "l"));
+            if (touches_before || touches_after) && particles {
+                return None;
+            }
+            if touches_before {
+                kept = kept.trim_start_matches(mark);
+            }
+            if touches_after {
+                kept = kept.trim_end_matches(mark);
+            }
+            kept = kept.trim();
             if !kept.chars().any(char::is_alphanumeric) {
                 return None;
             }
-            let start = start + gap.len() - gap.trim_start().len();
+            // `kept` is a part of `gap`.
+            let start = start + (kept.as_ptr() as usize - gap.as_ptr() as usize);
             Some(Detection {
                 span: ByteSpan {
                     start,
@@ -797,6 +929,8 @@ pub(super) fn compute(
     );
     hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
     hide_address_lines(text, &mut policy, &wrapped.lines, &applied.values.keep)?;
+    let in_streets = leave_streets_their_names(&mut occurrences, &policy.slots);
+    admission.keys.retain(|key, _| !in_streets.contains(key));
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
     standard.entities.extend(wrapped.whole);
     standard.entities.sort_by_key(Detection::span);
@@ -849,6 +983,26 @@ pub(super) fn compute(
         {
             standard.keepable_remainders.insert(row.span);
         }
+    }
+    let covered: Vec<ByteSpan> = occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(policy.slots.iter().map(|s| s.span))
+        .chain(policy.kept.iter().map(|k| k.0))
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .map(Detection::span),
+        )
+        .collect();
+    for (category, span) in other_writings(text, &policy.slots, &covered) {
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category,
+            ..review_row(span)
+        });
     }
     standard.identifier_reviews.sort_by_key(Detection::span);
 
@@ -1547,6 +1701,38 @@ mod tests {
     use crate::nemo_replay::c11_archive::replay_c11_hybrid_before_s2;
 
     const TEXT: &str = "M. Xyzor Qorvex signe. Xyzor paie.";
+
+    #[test]
+    fn what_of_a_name_goes_beyond_a_street_is_still_replaced() {
+        let text = "1 rue Xyzor Qorvex";
+        let at = |word: &str| {
+            let start = text.find(word).unwrap();
+            ByteSpan {
+                start,
+                end: start + word.len(),
+            }
+        };
+        let part = |word: &str| super::super::occurrences::Part {
+            span: at(word),
+            key: word.to_lowercase(),
+        };
+        let mut occurrences = vec![Occurrence {
+            span: at("Xyzor Qorvex"),
+            parts: vec![part("Xyzor"), part("Qorvex")],
+            proven_compound: false,
+            initials: None,
+        }];
+        let street = ValueSlot {
+            span: at("1 rue Xyzor"),
+            kind: ValueKind::Street,
+            key: "xyzor".into(),
+        };
+        let left = leave_streets_their_names(&mut occurrences, &[street]);
+        assert_eq!(left, BTreeSet::from(["xyzor".to_owned()]));
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(occurrences[0].span, at("Qorvex"));
+        assert_eq!(occurrences[0].parts, [part("Qorvex")]);
+    }
 
     fn prepared() -> (TxtSession, DetectionReport) {
         prepared_for(TEXT)
