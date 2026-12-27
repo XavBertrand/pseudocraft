@@ -1,7 +1,9 @@
-//! What the user says over the computed review: that a replaced word is
-//! something else, or that a passage must be hidden. The review is computed
-//! without it, then only the named ranges change: a result which would leave
-//! one replaced letter readable is refused.
+//! What the user says over the computed review: that a passage is something
+//! else, or that it must be hidden. The review is computed without it, then
+//! only the named ranges change: a result which would leave one replaced
+//! letter readable is refused.
+mod any_passage;
+
 use super::{
     super::{
         ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
@@ -308,6 +310,27 @@ fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<()
 }
 
 fn mask(computed: &mut Computed, span: ByteSpan) {
+    clear(computed, span);
+    computed.policy.masked.push(span);
+    computed.policy.masked.sort_unstable();
+    put(computed, span, Category::SensitiveData);
+}
+
+/// Asks nothing about this range: a rule row of `category` replaces it.
+fn put(computed: &mut Computed, span: ByteSpan, category: Category) {
+    let entities = &mut computed.standard.entities;
+    entities.push(Detection {
+        span,
+        category,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    });
+    entities.sort_by_key(Detection::span);
+}
+
+/// Forgets everything the review says of this range.
+fn clear(computed: &mut Computed, span: ByteSpan) {
     let outside = |other: ByteSpan| !overlaps(span, other);
     computed.occurrences.retain(|o| outside(o.span));
     computed.candidates.retain(|c| outside(c.span));
@@ -318,22 +341,12 @@ fn mask(computed: &mut Computed, span: ByteSpan) {
     policy.user_kept.retain(|k| outside(k.0));
     policy.unwritten.retain(|&s| outside(s));
     policy.masked.retain(|&s| outside(s));
-    policy.masked.push(span);
-    policy.masked.sort_unstable();
     // A temporal certificate says nothing of what the user hides.
     policy.uncertified.push(span);
     let standard = &mut computed.standard;
     standard.entities.retain(|d| outside(d.span()));
     standard.identifier_reviews.retain(|d| outside(d.span()));
     standard.identity_claims.retain(|&s, _| outside(s));
-    standard.entities.push(Detection {
-        span,
-        category: Category::SensitiveData,
-        confidence: Confidence(1.0),
-        source: DetectionSource::Nemo,
-        identity: None,
-    });
-    standard.entities.sort_by_key(Detection::span);
     // A key with no writing left has no pseudonym to show.
     let written: BTreeSet<&str> = computed
         .occurrences
@@ -350,7 +363,23 @@ fn mask(computed: &mut Computed, span: ByteSpan) {
     computed.relabeled.extend(gone);
 }
 
+/// The corrections the review offers change only what they name. Any other one
+/// is applied to the whole passage.
 pub(super) fn apply(
+    input: &[u8],
+    report: &DetectionReport,
+    applied: &Applied,
+    known: Option<&Computed>,
+) -> Result<Computed, TxtError> {
+    match offered(input, report, applied, known) {
+        Err(TxtError::InvalidSpan) if !applied.recategorized.is_empty() => {
+            any_passage::apply(input, report, applied, known)
+        }
+        result => result,
+    }
+}
+
+fn offered(
     input: &[u8],
     report: &DetectionReport,
     applied: &Applied,

@@ -44,8 +44,8 @@ pub enum NameDecision {
     DeclareOrganization {
         span: ByteSpan,
     },
-    /// The word already replaced at `span` is something else. What was
-    /// replaced stays replaced.
+    /// The passage at `span` is something else, whatever it holds. It is
+    /// hidden with every other writing of it; what was replaced stays replaced.
     Recategorize {
         span: ByteSpan,
         category: Recategory,
@@ -144,10 +144,10 @@ pub(super) fn resolve(
             NameDecision::DeclareOrganization { span } => {
                 once(&mut applied.values.organizations, span)
             }
+            // A later choice about one same thing replaces the earlier one.
             NameDecision::Recategorize { span, category } => {
-                let fresh = !applied.recategorized.iter().any(|(s, _)| *s == span);
                 applied.recategorized.push((span, category));
-                fresh
+                true
             }
             NameDecision::HidePassage { span } => once(&mut applied.passages, span),
         };

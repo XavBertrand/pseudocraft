@@ -69,13 +69,6 @@ function compare(at: number, snapshot: Snapshot, how: string, wrong: string[]) {
   }
 }
 
-/**
- * Known before this test: a second change of category, after a first one or
- * after a declared place or organization, is offered and refused. Nothing
- * changes then, and the screen says so.
- */
-const known = /(recategorize|declare_place|declare_organization)\+recategorize$/;
-
 test("after every answer, each place is shown as the copy has it", async () => {
   const wrong: string[] = [];
   cases.forEach(({ text }, at) => {
@@ -103,6 +96,6 @@ test("after every answer, each place is shown as the copy has it", async () => {
   });
   await expect(`${JSON.stringify([...asked].sort(), null, 1)}\n`).toMatchFileSnapshot("./copy.requests.json");
   expect([...missing], "replies to write").toEqual([]);
-  expect([...refusals].filter(refusal => !known.test(refusal))).toEqual([]);
+  expect([...refusals], "every offered choice is accepted").toEqual([]);
   expect(wrong).toEqual([]);
 });

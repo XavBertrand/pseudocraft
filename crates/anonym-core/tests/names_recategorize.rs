@@ -421,42 +421,79 @@ fn a_family_of_spellings_moves_together_and_leaves_its_neighbours() {
     assert!(after.plan.keys.iter().all(|k| k.key != "tervane"));
 }
 
+/// Each passage of the review, whatever it is: a name, a value, a question, a
+/// rule row, a possible miss or plain words.
+const PASSAGES: &[&str] = &[
+    "Tervane",
+    "Lœtitia",
+    "Vœrman",
+    "Anne",
+    "Anne-Sophie",
+    "Rose",
+    "Vautel",
+    "8 rue Tervane",
+    "99410",
+    "Valmorin",
+    "Tervane Conseil",
+    "Les Toits Orvalix",
+    "Orvalix",
+    "Brumanges",
+    "Saint-Brumanges-sur-Orve",
+    "4 mai 2020",
+    "signe",
+    "relit",
+];
+
+const THREE: [Recategory; 3] = [Person, Place, Organization];
+
 #[test]
-fn what_is_not_offered_is_refused() {
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier() {
     let run = dossier();
-    let plan = &run.base;
-    let none = |key: &str| {
-        plan.keys
-            .iter()
-            .find(|k| k.key == key)
-            .is_some_and(|k| k.corrections.is_empty())
-    };
-    // "Anne" is also written inside a compound holding another name.
-    assert!(none("anne"));
-    let refused = |choices: &[Choice]| run.with(choices).err().map(|error| error.code());
-    for choices in [
-        &[Choice::Say("Anne", Place)][..],
-        // Already a person.
-        &[Choice::Say("Tervane", Person)],
-        // A street is neither of the three.
-        &[Choice::Say("8 rue Tervane", Organization)],
-        // "sur" would stay readable in a name.
-        &[Choice::Say("Saint-Brumanges-sur-Orve", Person)],
-        // Never a word, or two corrections of one word.
-        &[Choice::Say("signe", Place)],
-        &[
-            Choice::Say("Tervane", Place),
-            Choice::Say("TERVANE", Organization),
-        ],
-    ] {
-        assert_eq!(refused(choices), Some("invalid_span"), "{choices:?}");
+    let before = run.with(&[]).unwrap();
+    for written in PASSAGES {
+        let span = run.span(written);
+        let say = |category| NameDecision::Recategorize { span, category };
+        let single = THREE.map(|category| {
+            run.apply(&[say(category)])
+                .unwrap_or_else(|error| panic!("{written} {category:?}: {}", error.code()))
+        });
+        for (first, alone) in THREE.into_iter().zip(&single) {
+            run.hides_as_much(&before, alone);
+            let output = alone.output.as_ref().expect(written);
+            assert!(!output.contains(&format!(" {written} ")), "{written}: {output}");
+            for (second, only) in THREE.into_iter().zip(&single) {
+                let both = run.apply(&[say(first), say(second)]).unwrap_or_else(|error| {
+                    panic!("{written} {first:?} {second:?}: {}", error.code())
+                });
+                assert_eq!(both.output, only.output, "{written} {first:?} {second:?}");
+            }
+        }
     }
-    // A rejected name has nothing left to correct.
-    let rejected = person().with(&[Choice::Reject("zarvil"), Choice::Say("Zarvil", Place)]);
-    assert_eq!(
-        rejected.err().map(|error| error.code()),
-        Some("invalid_span")
-    );
+}
+
+#[test]
+fn a_correction_of_nothing_is_refused_and_a_kept_name_is_hidden() {
+    let run = dossier();
+    let refused = |choices: &[Choice]| run.with(choices).err().map(|error| error.code());
+    assert_eq!(refused(&[Choice::Say(". ", Place)]), Some("invalid_span"));
+    let person = person();
+    for category in THREE {
+        let kept = person
+            .with(&[Choice::Reject("zarvil"), Choice::Say("Zarvil", category)])
+            .unwrap();
+        let output = kept.output.unwrap();
+        assert!(!output.contains("Zarvil"), "{category:?}: {output}");
+    }
+}
+
+/// The chosen category covers every writing, and the names beside it stay.
+#[test]
+fn a_compound_holding_another_name_is_hidden_whole_under_the_choice() {
+    let run = dossier();
+    let after = run.with(&[Choice::Say("Anne", Organization)]).unwrap();
+    assert_eq!(run.marks(&after, "Anne-Sophie"), "o");
+    assert!(run.marks(&after, "Vautel").chars().all(|c| c == 'n'));
+    assert!(!after.output.unwrap().contains("Anne"));
 }
 
 #[test]
@@ -480,4 +517,34 @@ fn a_question_answered_by_a_correction_no_longer_blocks_and_undo_is_exact() {
     run.with(&[Choice::Say("Tervane", Place)]).unwrap();
     let again = run.with(&[]).unwrap();
     assert_eq!(first.output, again.output);
+}
+
+/// Every output which could be made before any passage could be corrected,
+/// frozen on the code of then: no choice, and each correction offered.
+const FROZEN: &str = "351f27248263f165c8395fd5a1973828c7f85d963a0d4ec07abc4b5b10ec0b4a";
+
+#[test]
+fn what_could_be_made_before_is_made_byte_for_byte() {
+    let mut digest = Sha256::new();
+    for run in [dossier(), person(), city(), firm()] {
+        let before = run.with(&[]).unwrap();
+        digest.update(before.output.as_ref().unwrap());
+        let plan = &before.plan;
+        let offered = plan
+            .keys
+            .iter()
+            .flat_map(|k| k.corrections.iter().map(|&to| (k.parts[0], to)))
+            .chain(
+                plan.value_corrections
+                    .iter()
+                    .flat_map(|(&span, offers)| offers.iter().map(move |&to| (span, to))),
+            );
+        for (span, category) in offered {
+            let after = run
+                .apply(&[NameDecision::Recategorize { span, category }])
+                .unwrap();
+            digest.update(after.output.unwrap());
+        }
+    }
+    assert_eq!(format!("{:x}", digest.finalize()), FROZEN);
 }
