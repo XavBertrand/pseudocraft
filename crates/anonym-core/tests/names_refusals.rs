@@ -168,3 +168,18 @@ fn what_follows_punctuation_beside_a_value_refuses_nothing() {
     assert_eq!(asked, ["L’identifiant de version 1100"]);
     assert!(copy.ends_with(" désigne le formulaire.\n"), "{copy}");
 }
+
+#[test]
+fn a_proposal_over_a_heading_and_its_prose_is_asked() {
+    let text = "SPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 01.\n";
+    for label in ["person", "phone_number", "company_name"] {
+        let proposed = [(label, text.trim_end())];
+        let (copy, asked) = run(text, &proposed, false).unwrap();
+        assert_eq!(asked, ["vous pouvez m’appeler au"]);
+        assert!(copy.starts_with("SPEAKER_01 : "), "{copy}");
+        assert!(!copy.contains("appeler"), "{copy}");
+        let (kept, _) = run(text, &proposed, true).unwrap();
+        assert!(kept.contains("vous pouvez m’appeler au"), "{kept}");
+        assert!(!kept.contains("01 99 00 00 01"), "{kept}");
+    }
+}

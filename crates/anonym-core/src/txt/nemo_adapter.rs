@@ -172,14 +172,15 @@ fn gaps_beside_headings(
 ) -> Result<Vec<ByteSpan>, NemoProductFailure> {
     let headings = field_headings(text, span, protected);
     // Beside rules, a heading is left out only when it names what one found:
-    // the value written right after it.
+    // the value written right after it. The names review leaves it out before
+    // prose too, and asks about that prose.
     let names_a_value = |heading: &ByteSpan| {
         let value = text.len() - text[heading.end..].trim_start().len();
         independent.iter().any(|rule| rule.span.start == value)
     };
     if headings.is_empty()
         || independent.iter().any(|rule| protected.overlaps(rule.span))
-        || (!independent.is_empty() && !headings.iter().all(names_a_value))
+        || (!names_review && !independent.is_empty() && !headings.iter().all(names_a_value))
     {
         return neutral_gaps(text, span, independent, protected, names_review);
     }
