@@ -183,3 +183,26 @@ fn a_proposal_over_a_heading_and_its_prose_is_asked() {
         assert!(!kept.contains("01 99 00 00 01"), "{kept}");
     }
 }
+
+#[test]
+fn no_mask_is_glued_to_a_name_a_proposal_takes_in() {
+    for (text, label) in [
+        (
+            "POUR : ÉLISA BRUMÉCAILLE, assisté de Me Lila Dorlierre.\n",
+            "company_name",
+        ),
+        ("Mandataire : Maël d’Ormeflot\n", "iban"),
+        ("Dest. : Rémi D’Ailesève, 01.99.00.00.51\n", "person"),
+    ] {
+        for keep in [false, true] {
+            let (copy, _) = run(text, &[(label, text.trim_end())], keep).unwrap();
+            for name in ["BRUMÉCAILLE", "Ormeflot", "Ailesève", "Maël", "Rémi"] {
+                assert!(!copy.contains(name), "{copy}");
+            }
+            // The elided particle of a name is no mask of its own.
+            if text.starts_with("Dest.") {
+                assert!(copy.contains(" D’"), "{copy}");
+            }
+        }
+    }
+}

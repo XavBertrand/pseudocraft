@@ -332,24 +332,49 @@ fn identifier_shaped(surface: &str) -> bool {
         || domain()
 }
 
-/// What is left of a split row around the names, as neutral rows.
+/// What is left of a split row around the names, as neutral rows. A mask is
+/// never glued to a name: punctuation beside one stays as written, and so do
+/// the particles written against one.
 fn remainder(text: &str, row: &Detection, occurrences: &[Occurrence]) -> Vec<Detection> {
     let mut gaps = Vec::new();
     let mut at = row.span.start;
+    let mut after_name = false;
     for occurrence in occurrences.iter().filter(|o| overlaps(o.span, row.span)) {
-        gaps.push((at, occurrence.span.start));
+        gaps.push((at, occurrence.span.start, after_name, true));
         at = occurrence.span.end;
+        after_name = true;
     }
-    gaps.push((at, row.span.end));
+    gaps.push((at, row.span.end, after_name, false));
     gaps.into_iter()
-        .filter(|(start, end)| start < end)
-        .filter_map(|(start, end)| {
+        .filter(|(start, end, ..)| start < end)
+        .filter_map(|(start, end, name_before, name_after)| {
             let gap = &text[start..end];
-            let kept = gap.trim();
+            let mark = |c: char| !c.is_alphanumeric();
+            let mark = |c: char| !c.is_alphanumeric();
+            let mut kept = gap.trim();
+            let touches_before = name_before && gap.starts_with(kept);
+            let touches_after = name_after && gap.ends_with(kept);
+            let particles = kept
+                .split(mark)
+                .filter(|word| !word.is_empty())
+                // An elided "d’" or "l’" is one too.
+                .map(tokens::key)
+                .all(|key| super::lexicon::is_particle(&key) || matches!(key.as_str(), "d" | "l"));
+            if (touches_before || touches_after) && particles {
+                return None;
+            }
+            if touches_before {
+                kept = kept.trim_start_matches(mark);
+            }
+            if touches_after {
+                kept = kept.trim_end_matches(mark);
+            }
+            kept = kept.trim();
             if !kept.chars().any(char::is_alphanumeric) {
                 return None;
             }
-            let start = start + gap.len() - gap.trim_start().len();
+            // `kept` is a part of `gap`.
+            let start = start + (kept.as_ptr() as usize - gap.as_ptr() as usize);
             Some(Detection {
                 span: ByteSpan {
                     start,
