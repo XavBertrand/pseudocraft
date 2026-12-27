@@ -1,6 +1,6 @@
 import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
 import { NamesReview } from "./components/names/NamesReview";
 import { OcrPreview } from "./components/OcrPreview";
@@ -13,6 +13,7 @@ import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
 import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
+import { WordRestore, type WordActions } from "./components/WordRestore";
 import { useRestoration } from "./hooks/useRestoration";
 import { textes } from "./lib/textes";
 import { textesRevue } from "./lib/textesRevue";
@@ -20,7 +21,7 @@ import { categoryOf } from "./review/model";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, FrontendGroupProjection, NameAction, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
+  CaseStartup, FrontendGroupProjection, NameAction, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits, WordResult,
 } from "./types/workspace";
 
 /** `correct` is the copy just saved, when its review can be reopened. */
@@ -73,6 +74,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
+  const [word, setWord] = useState<WordResult | null>(null);
+  const [held, setHeld] = useState<number | null>(null);
   const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
   const [page, setPage] = useState<Page>("case");
   const [welcomeSkipped, setWelcomeSkipped] = useState(false);
@@ -131,6 +134,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setActive(view);
     setDraft(null);
     setOcr(null);
+    setWord(null);
+    setHeld(null);
     setApproved(null);
     setNameForm(null);
     setCaseSwitch(null);
@@ -181,9 +186,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   function showImported(result: ImportedDocument, scope: CaseSelection) {
     if (!sameSelection(selectionRef.current, scope)) return;
+    setHeld(null);
+    if (result.kind === "restore") {
+      setWord(result.restore);
+      setPage("restore");
+      return;
+    }
     // A file dropped on the settings or the restoration comes back to the case.
     setPage("case");
-    if (result.kind === "review") showReview(result.review);
+    if (result.kind === "held") setHeld(result.token);
+    else if (result.kind === "review") showReview(result.review);
     else {
       setNameForm(null);
       setPage("case");
@@ -429,6 +441,46 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         } else {
           failure(error, "Impossible de préparer la pseudonymisation. Vos corrections sont conservées.");
         }
+      } finally {
+        finishImportProgress();
+      }
+    });
+  }
+
+  // While the restoration is shown, a dropped Word document is restored.
+  useEffect(() => {
+    if (selection) void backend.setWordDrop?.(selection, page === "restore").catch(() => {});
+  }, [backend, page, selection?.caseId, selection?.generation]);
+  // What was read with an earlier dictionary is no longer offered.
+  useEffect(() => { setWord(null); }, [active?.case.activeRevision]);
+
+  async function guarded<T>(kind: Work, action: () => Promise<T>): Promise<T | null> {
+    let outcome: T | null = null;
+    await run(kind, async () => { outcome = await action(); });
+    return outcome;
+  }
+
+  const wordActions: WordActions | null = selection && backend.pickWordRestore && backend.saveWordRestore
+    && backend.revealWordRestore ? {
+      pick: async () => {
+        const picked = await guarded("file", () => backend.pickWordRestore!(selection));
+        return picked?.kind === "restore" && sameSelection(selectionRef.current, selection) ? picked.restore : null;
+      },
+      save: (token, answers) => guarded("export", () => backend.saveWordRestore!(selection, token, answers)),
+      reveal: async (token) => { await guarded("file", () => backend.revealWordRestore!(selection, token)); },
+    } : null;
+
+  async function openHeld(restore: boolean) {
+    const token = held;
+    if (!selection || token === null || !backend.openHeldWord) return;
+    await run("import", async () => {
+      try {
+        const imported = await backend.openHeldWord!(selection, token, restore);
+        if (sameSelection(selectionRef.current, selection)) showImported(imported, selection);
+      } catch (error) {
+        if (!sameSelection(selectionRef.current, selection)) return;
+        failure(error, "Impossible d’ouvrir ce document.");
+        if (expired(error)) await refreshAfter(selection);
       } finally {
         finishImportProgress();
       }
@@ -850,6 +902,15 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         </section>
 
         {active && <>
+          {held !== null && page === "case" && <section className="word-held" aria-label="Document déjà pseudonymisé">
+            <p role="status">Ce document contient des noms de remplacement de ce dossier.</p>
+            <button type="button" className="button primary" disabled={blocked} onClick={() => void openHeld(true)}>
+              Rétablir les vrais noms
+            </button>
+            <button type="button" className="button" disabled={blocked} onClick={() => void openHeld(false)}>
+              Anonymiser comme un nouveau document
+            </button>
+          </section>}
           <div id="section-protect" hidden={page !== "case"}>
             <section className="protect-panel" aria-label="Nouveau document à pseudonymiser">
               {!ocr && <h2>{labels.anonymize}</h2>}
@@ -889,7 +950,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </div>
           <div id="section-restore" hidden={page !== "restore"}>
             <CaseRestoration key={active.selection.generation} backend={backend} active={active} language={reviewLanguage}
-              canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+              canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)}>
+              {wordActions && <WordRestore actions={wordActions} result={word} onResult={setWord}
+                disabled={!storageReady || blocked || Boolean(draft || deleting)} />}
+            </CaseRestoration>
           </div>
         </>}
           </>}
@@ -903,7 +967,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   );
 }
 
-function CaseRestoration({ active, backend, language, canCopy, disabled }: {
+function CaseRestoration({ active, backend, language, canCopy, disabled, children }: {
+  /** The Word document, under the same title. */
+  children?: ReactNode;
   active: CaseView;
   backend: CaseBackend;
   language: ReviewLanguage;
@@ -941,7 +1007,7 @@ function CaseRestoration({ active, backend, language, canCopy, disabled }: {
   }
 
   return <section className="restore-panel" aria-labelledby="restore">
-    <h2 id="restore">Retrouver les vrais noms</h2>
+    <h2 id="restore">Rétablir les vrais noms</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
     <div className="text-grid">
@@ -987,5 +1053,6 @@ function CaseRestoration({ active, backend, language, canCopy, disabled }: {
         <Clipboard size={17} aria-hidden="true" /> Copier le résultat
       </button>
     </div>
+    {children}
   </section>;
 }

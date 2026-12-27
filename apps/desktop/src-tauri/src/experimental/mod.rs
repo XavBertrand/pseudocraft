@@ -985,6 +985,19 @@ async fn reveal_in_folder(
 }
 
 #[tauri::command]
+async fn reveal_word_restore(
+    app: AppHandle,
+    selection: workspace::Selection,
+    token: u32,
+) -> Result<(), Error> {
+    exclusive(app, move |state| {
+        let path = state.workspace()?.saved_word(&selection, token)?;
+        reveal_path(&path)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn copy_file_to_clipboard(
     app: AppHandle,
     window: Window,
@@ -1167,6 +1180,11 @@ pub fn run() {
             verify_case_export,
             set_experimental_export_history_hidden,
             deanonymize_text,
+            import_document::pick_word_restore,
+            import_document::set_word_drop,
+            import_document::open_held_word,
+            import_document::save_word_restore,
+            reveal_word_restore,
             reveal_in_folder,
             copy_file_to_clipboard,
             copy_text_to_clipboard,

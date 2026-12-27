@@ -4,6 +4,7 @@ mod canonical_labels;
 #[cfg(feature = "names-dictionary")]
 pub(super) mod names;
 pub(super) mod review_diagnostic;
+pub(super) mod word_restore;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
@@ -611,6 +612,9 @@ pub struct Workspace {
     generation: u32,
     active: Option<Selection>,
     operation: Option<ReviewOperation>,
+    word: Option<word_restore::Session>,
+    word_token: u32,
+    word_drop: bool,
 }
 
 impl Workspace {
@@ -709,6 +713,8 @@ impl Workspace {
         self.generation = generation;
         self.active = selection;
         self.operation = None;
+        self.word = None;
+        self.word_drop = false;
     }
 
     pub fn rename(&mut self, selection: &Selection, name: &str) -> Result<Case, Error> {
@@ -734,6 +740,7 @@ impl Workspace {
         {
             self.active = None;
             self.operation = None;
+            self.word = None;
         }
         Ok(())
     }

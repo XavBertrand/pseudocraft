@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
 use super::nemo_engine::InspectRoute;
+use super::workspace::word_restore::{Answer, Saved, View};
 use super::workspace::{Review, Selection};
 use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, files, runtime_path};
 
@@ -26,6 +27,14 @@ pub(super) enum Imported {
     },
     Ocr {
         page: Box<super::ocr_review::Preview>,
+    },
+    /// A Word document whose real names may be put back.
+    Restore {
+        restore: Box<View>,
+    },
+    /// A Word document holding replacements of this dossier: what to do?
+    Held {
+        token: u32,
     },
 }
 
@@ -239,6 +248,7 @@ fn open_review(
     window: &Window,
     selection: &Selection,
     path: &Path,
+    ask: bool,
 ) -> Result<Imported, Error> {
     let inspection = state.workspace()?.import_revision(selection)?;
     if state
@@ -257,6 +267,13 @@ fn open_review(
     })?;
     match loaded {
         document::Loaded::Review(input) => {
+            if ask && input.is_word() {
+                let mut workspace = state.workspace()?;
+                if workspace.holds_word(selection, path) {
+                    let token = workspace.ask_about_word(selection, path)?;
+                    return Ok(Imported::Held { token });
+                }
+            }
             // Refused before the model is loaded for nothing.
             if input.is_word() && !state.model_preferences().uses_names() {
                 return Err(Error::WordNeedsNames);
@@ -355,7 +372,7 @@ pub(super) async fn pick_document(
             return Ok(None);
         };
         let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
-        open_review(state, &window, &selection, &path).map(Some)
+        open_review(state, &window, &selection, &path, true).map(Some)
     })
     .await
 }
@@ -378,16 +395,124 @@ fn emit(window: &Window, event: DropEvent<'_>) {
     }
 }
 
+fn is_word(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
+}
+
+fn restoration(state: &State, selection: &Selection, path: &Path) -> Result<Imported, Error> {
+    let restore = state.workspace()?.restore_word(selection, path)?;
+    Ok(Imported::Restore {
+        restore: Box::new(restore),
+    })
+}
+
+#[tauri::command]
+pub(super) async fn pick_word_restore(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+) -> Result<Option<Imported>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let _ = state.workspace()?.snapshot(&selection)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir un document Word")
+            .add_filter("Document Word", &["docx"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        restoration(state, &selection, &path).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn set_word_drop(
+    app: AppHandle,
+    selection: Selection,
+    on: bool,
+) -> Result<(), Error> {
+    super::worker(app, move |state| {
+        state.workspace()?.set_word_drop(&selection, on)
+    })
+    .await
+}
+
+/// The answer to the question asked about a document given to the import.
+#[tauri::command]
+pub(super) async fn open_held_word(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: u32,
+    restore: bool,
+) -> Result<Imported, Error> {
+    exclusive(app, move |state| {
+        let path = state.workspace()?.asked_word(&selection, token)?;
+        if restore {
+            restoration(state, &selection, &path)
+        } else {
+            open_review(state, &window, &selection, &path, false)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn save_word_restore(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: u32,
+    answers: Vec<Answer>,
+) -> Result<Option<Saved>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let (directory, filename) = state.workspace()?.word_destination(&selection, token)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Enregistrer le document")
+            .set_directory(directory)
+            .set_file_name(filename)
+            .add_filter("Document Word", &["docx"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let file = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        // The Windows save dialog returns an existing name only after the user
+        // confirmed, by name, that it is to be replaced.
+        let replace = cfg!(windows) && file.exists();
+        state
+            .workspace()?
+            .save_word(&selection, token, &file, &answers, replace)
+            .map(Some)
+    })
+    .await
+}
+
 pub(super) fn file_drop(window: &Window, paths: Vec<PathBuf>) {
     let state = window.state::<State>();
     if state.operating.load(Ordering::Acquire) {
         return;
     }
-    let Ok(selection) = state
+    let Ok((selection, to_restore)) = state
         .workspace
         .try_lock()
         .map_err(|_| Error::Busy)
-        .and_then(|workspace| workspace.active())
+        .and_then(|workspace| {
+            let selection = workspace.active()?;
+            let to_restore = workspace.takes_word_drop(&selection);
+            Ok((selection, to_restore))
+        })
     else {
         return;
     };
@@ -403,7 +528,11 @@ pub(super) fn file_drop(window: &Window, paths: Vec<PathBuf>) {
                             selection: &selection,
                         },
                     );
-                    open_review(state, &handle, &selection, path)
+                    if to_restore && is_word(path) {
+                        restoration(state, &selection, path)
+                    } else {
+                        open_review(state, &handle, &selection, path, true)
+                    }
                 }
                 _ => Err(Error::InvalidSelection),
             };

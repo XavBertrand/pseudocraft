@@ -198,6 +198,11 @@ export async function connectBackend(): Promise<BackendConnection> {
           copyFile: (selection, operationId) => invoke("copy_file_to_clipboard", { selection, operationId }),
           restore: (selection, text) => invoke("deanonymize_text", { selection, text }),
           copyText: (selection, text) => invoke("copy_text_to_clipboard", { selection, text }),
+          pickWordRestore: (selection) => invoke("pick_word_restore", { selection }),
+          setWordDrop: (selection, on) => invoke("set_word_drop", { selection, on }),
+          openHeldWord: (selection, token, restore) => invoke("open_held_word", { selection, token, restore }),
+          saveWordRestore: (selection, token, answers) => invoke("save_word_restore", { selection, token, answers }),
+          revealWordRestore: (selection, token) => invoke("reveal_word_restore", { selection, token }),
         },
       };
     }

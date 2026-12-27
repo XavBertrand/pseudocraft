@@ -477,7 +477,30 @@ export type ReviewApproval = ApprovedReview | ReviewPreparation;
 
 export type ImportedDocument =
   | { kind: "review"; review: CaseReview }
-  | { kind: "ocr"; page: OcrPreviewPage };
+  | { kind: "ocr"; page: OcrPreviewPage }
+  /** A Word document whose real names may be put back. */
+  | { kind: "restore"; restore: WordResult }
+  /** A Word document holding replacements of this dossier: what to do? */
+  | { kind: "held"; token: number };
+
+export interface WordLeft {
+  kind: "image" | "embedded_object" | "chart_workbook" | "unread_part" | "signature";
+  count: number;
+}
+
+/** What restoring a Word document would do. Its path stays native. */
+export interface WordResult {
+  token: number;
+  name: string;
+  values: { value: string; count: number }[];
+  doubts: { id: number; before: string; written: string; after: string; choices: string[] }[];
+  untreated: WordLeft[];
+  remaining: number;
+  conflicts: number;
+}
+
+export type WordAnswer = { id: number; choice: number };
+export type WordSaved = { remaining: number; conflicts: number };
 
 export type ImportProgress = {
   selection: CaseSelection;
@@ -603,6 +626,12 @@ export interface CaseBackend {
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
   restore(selection: CaseSelection, text: string): Promise<DeanonymizeResult>;
   copyText(selection: CaseSelection, text: string): Promise<void>;
+  pickWordRestore?(selection: CaseSelection): Promise<ImportedDocument | null>;
+  /** While on, a Word document dropped on the window is restored, not imported. */
+  setWordDrop?(selection: CaseSelection, on: boolean): Promise<void>;
+  openHeldWord?(selection: CaseSelection, token: number, restore: boolean): Promise<ImportedDocument>;
+  saveWordRestore?(selection: CaseSelection, token: number, answers: WordAnswer[]): Promise<WordSaved | null>;
+  revealWordRestore?(selection: CaseSelection, token: number): Promise<void>;
 }
 
 export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };

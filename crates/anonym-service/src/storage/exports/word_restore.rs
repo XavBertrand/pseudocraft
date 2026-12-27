@@ -30,6 +30,13 @@ pub struct WordRestoreDraft {
     pub report: WordRestoreReport,
 }
 
+impl WordRestoreDraft {
+    /// The document which was read.
+    pub fn source(&self) -> &Path {
+        &self.path
+    }
+}
+
 #[cfg(not(any(windows, all(test, target_os = "linux"))))]
 impl Store {
     pub fn inspect_word_restore(
