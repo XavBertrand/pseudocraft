@@ -15,7 +15,9 @@ use std::{path::PathBuf, sync::Arc};
 mod markdown;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod word_copy;
+mod word_restore;
 mod word_review;
+pub use word_restore::{WordRestoreDraft, WordRestoreReport};
 #[cfg(all(test, feature = "pdf-compat-research"))]
 pub(crate) fn markdown_shape_for_research(
     document: &crate::document_geometry::Document,

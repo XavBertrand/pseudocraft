@@ -12,7 +12,7 @@ use std::{ops::Range, sync::mpsc, time::Duration};
 use zeroize::Zeroizing;
 
 /// Far above what the reader limits allow; it only ends a stalled read.
-const DEADLINE: Duration = Duration::from_secs(30);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Something the reader left out which the user may have seen in the document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -44,7 +44,7 @@ pub(crate) fn read(bytes: Vec<u8>) -> Result<Read, DocxError> {
 
 /// A panic or a missed deadline is a refusal. A stalled thread is left behind,
 /// still held by the limits of the reader.
-fn bounded<T: Send + 'static>(
+pub(crate) fn bounded<T: Send + 'static>(
     deadline: Duration,
     work: impl FnOnce() -> Result<T, DocxError> + Send + 'static,
 ) -> Result<T, DocxError> {

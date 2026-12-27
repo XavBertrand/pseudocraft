@@ -7,6 +7,7 @@ pub mod ocr_preview;
 pub mod pdf;
 mod word;
 pub use anonym_docx::DocxError;
+pub use anonym_docx::{Doubt, Untreated};
 pub use word::WordWarning;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod pdf_output;
@@ -20,6 +21,7 @@ pub use storage::exports::names::{
 pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,
+    WordRestoreDraft, WordRestoreReport,
 };
 #[cfg(feature = "ocr-preview")]
 pub use storage::exports::{MAX_OCR_REVIEW_TEXT, OcrReviewedPage};

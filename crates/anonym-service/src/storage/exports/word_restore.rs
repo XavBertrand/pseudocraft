@@ -1,0 +1,178 @@
+//! The real names put back into a Word document, with the current dictionary of
+//! a dossier. Nothing of it is kept: no record, no copy, no temporary file but
+//! the one of the atomic write, beside the destination.
+
+use super::*;
+use anonym_docx::{Doubt, Untreated};
+use std::{collections::BTreeSet, path::Path};
+
+/// What restoring a document does, or did.
+#[derive(Debug, Eq, PartialEq)]
+pub struct WordRestoreReport {
+    /// Each real value put back, with how many times.
+    pub values: Vec<(String, u32)>,
+    /// What only the user may apply, by its number.
+    pub doubts: Vec<Doubt>,
+    pub untreated: Vec<(Untreated, u32)>,
+    /// Replacements still written, listed in no doubt.
+    pub remaining: u32,
+    /// Changes left out because two views of a tracked paragraph disagree.
+    pub conflicts: u32,
+}
+
+/// A document which was read for one dossier at one revision.
+#[cfg_attr(not(any(windows, all(test, target_os = "linux"))), allow(dead_code))]
+pub struct WordRestoreDraft {
+    case_id: String,
+    revision: String,
+    path: PathBuf,
+    sha256: [u8; 32],
+    pub report: WordRestoreReport,
+}
+
+#[cfg(not(any(windows, all(test, target_os = "linux"))))]
+impl Store {
+    pub fn inspect_word_restore(
+        &self,
+        _: &str,
+        _: &str,
+        _: &Path,
+    ) -> Result<WordRestoreDraft, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn write_word_restore(
+        &self,
+        _: &WordRestoreDraft,
+        _: &str,
+        _: &Path,
+        _: &BTreeSet<usize>,
+        _: bool,
+    ) -> Result<WordRestoreReport, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn holds_pseudonyms(&self, _: &str, _: &Path) -> Result<bool, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+}
+
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod native {
+    use super::*;
+    use anonym_docx::{RestoreError, Search};
+
+    impl Store {
+        /// Reads a document and says what restoring it would do. Writes nothing.
+        pub fn inspect_word_restore(
+            &self,
+            case_id: &str,
+            expected: &str,
+            path: &Path,
+        ) -> Result<WordRestoreDraft, ExportError> {
+            let (source, bytes) = files::read_docx_source(path)?;
+            let sha256 = Sha256::digest(&bytes).into();
+            let (_, report) = self.restored(case_id, expected, bytes, BTreeSet::new())?;
+            Ok(WordRestoreDraft {
+                case_id: case_id.into(),
+                revision: expected.into(),
+                path: source.path,
+                sha256,
+                report,
+            })
+        }
+
+        /// Writes the restored document, with the doubts the user accepted.
+        /// The dossier and its revision must be those of the reading, and the
+        /// file unchanged. A destination which exists is replaced only when
+        /// `replace` says the user agreed, and never the document itself.
+        pub fn write_word_restore(
+            &self,
+            draft: &WordRestoreDraft,
+            expected: &str,
+            destination: &Path,
+            accepted: &BTreeSet<usize>,
+            replace: bool,
+        ) -> Result<WordRestoreReport, ExportError> {
+            if draft.revision != expected {
+                return Err(StoreError::Conflict.into());
+            }
+            let (source, bytes) = files::read_docx_source(&draft.path)?;
+            if <[u8; 32]>::from(Sha256::digest(&bytes)) != draft.sha256 {
+                return Err(ExportError::SourceChanged);
+            }
+            let destination = files::inspect_destination_with_extension(
+                destination,
+                std::iter::once(&source),
+                "docx",
+            )?;
+            if destination.exists() && !replace {
+                return Err(ExportError::DestinationOccupied);
+            }
+            let (bytes, report) =
+                self.restored(&draft.case_id, expected, bytes, accepted.clone())?;
+            files::publish(destination, std::iter::once(&source), &bytes)?;
+            Ok(report)
+        }
+
+        /// Whether a document holds replacements of this dossier, so that an
+        /// import may ask what to do with it. Only a sure finding counts.
+        pub fn holds_pseudonyms(&self, case_id: &str, path: &Path) -> Result<bool, ExportError> {
+            let (_, bytes) = files::read_docx_source(path)?;
+            let head = self.case(case_id)?.active_revision;
+            let (_, report) = self.restored(case_id, &head, bytes, BTreeSet::new())?;
+            Ok(!report.values.is_empty())
+        }
+
+        fn restored(
+            &self,
+            case_id: &str,
+            expected: &str,
+            bytes: Vec<u8>,
+            accepted: BTreeSet<usize>,
+        ) -> Result<(Zeroizing<Vec<u8>>, WordRestoreReport), ExportError> {
+            let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+            // Only a Word copy writes Markdown which an answer may rewrite.
+            let mut markdown = false;
+            for id in self.list_exports(case_id)? {
+                markdown |= self.export_record(&id).is_ok_and(|record| {
+                    record.case_id == case_id
+                        && record.state == ExportState::Published
+                        && record.document.format == "docx"
+                });
+            }
+            let bytes = Zeroizing::new(bytes);
+            let restored = crate::word::bounded(crate::word::DEADLINE, move || {
+                let search = dictionary.restore_search(markdown);
+                let find = |text: &str| {
+                    let found = search.find(text);
+                    let place = |p: anonym_core::txt::RestorePlace| anonym_docx::Place {
+                        range: p.range,
+                        original: p.original,
+                    };
+                    Search {
+                        places: found.places.into_iter().map(place).collect(),
+                        removed: found.removed,
+                        doubtful: found.doubtful.into_iter().map(place).collect(),
+                    }
+                };
+                Ok(anonym_docx::restore(&bytes, &find, &accepted))
+            })
+            .map_err(ExportError::Word)?
+            .map_err(|error| match error {
+                RestoreError::Document(error) => ExportError::Word(error),
+                RestoreError::Check => ExportError::File(files::Error::Integrity),
+            })?;
+            Ok((
+                Zeroizing::new(restored.bytes),
+                WordRestoreReport {
+                    values: restored.values,
+                    doubts: restored.doubts,
+                    untreated: restored.untreated,
+                    remaining: restored.remaining,
+                    conflicts: restored.conflicts,
+                },
+            ))
+        }
+    }
+}
