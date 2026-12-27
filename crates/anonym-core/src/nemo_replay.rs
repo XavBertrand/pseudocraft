@@ -49,6 +49,12 @@ pub enum ReplayError {
     Source,
     Native,
     OffsetContract,
+    /// The product refused the replayed document: its error code and, when a
+    /// proposal could not be placed, why.
+    Refused {
+        code: &'static str,
+        reason: Option<NemoProductFailure>,
+    },
 }
 
 struct ReplayedModel {
