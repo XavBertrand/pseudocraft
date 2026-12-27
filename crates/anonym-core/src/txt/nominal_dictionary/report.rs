@@ -233,6 +233,56 @@ fn other_writings(
         .collect()
 }
 
+/// A name written inside a replaced street belongs to the address. What of a
+/// name goes beyond the street is still replaced on its own. Returns the keys
+/// which are no longer written as a name anywhere.
+fn leave_streets_their_names(
+    occurrences: &mut Vec<Occurrence>,
+    slots: &[ValueSlot],
+) -> BTreeSet<String> {
+    let streets = || slots.iter().filter(|s| s.kind == ValueKind::Street);
+    let inside =
+        |span: ByteSpan| streets().any(|s| s.span.start <= span.start && span.end <= s.span.end);
+    let mut left = BTreeSet::new();
+    occurrences.retain_mut(|occurrence| {
+        if !streets().any(|s| overlaps(s.span, occurrence.span)) {
+            return true;
+        }
+        occurrence.parts.retain(|part| {
+            let taken = inside(part.span);
+            if taken {
+                left.insert(part.key.clone());
+            }
+            !taken
+        });
+        let (Some(first), Some(last)) = (occurrence.parts.first(), occurrence.parts.last()) else {
+            return false;
+        };
+        // Beside a street, what is left starts or ends with its own words.
+        let street_before =
+            streets().any(|s| overlaps(s.span, occurrence.span) && s.span.start < first.span.start);
+        let street_after =
+            streets().any(|s| overlaps(s.span, occurrence.span) && s.span.end > last.span.end);
+        let start = if street_before {
+            first.span.start
+        } else {
+            occurrence.span.start
+        };
+        let end = if street_after {
+            last.span.end
+        } else {
+            occurrence.span.end
+        };
+        occurrence.span = ByteSpan { start, end };
+        occurrence.initials = occurrence.initials.filter(|&i| !inside(i));
+        true
+    });
+    for part in occurrences.iter().flat_map(|o| &o.parts) {
+        left.remove(&part.key);
+    }
+    left
+}
+
 /// The keys whose every writing lies in a question which may stay in clear:
 /// leaving it leaves them, and nothing else is to be checked for them.
 fn only_questioned(
@@ -880,6 +930,8 @@ pub(super) fn compute(
     );
     hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
     hide_address_lines(text, &mut policy, &wrapped.lines, &applied.values.keep)?;
+    let in_streets = leave_streets_their_names(&mut occurrences, &policy.slots);
+    admission.keys.retain(|key, _| !in_streets.contains(key));
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
     standard.entities.extend(wrapped.whole);
     standard.entities.sort_by_key(Detection::span);
@@ -1650,6 +1702,38 @@ mod tests {
     use crate::nemo_replay::c11_archive::replay_c11_hybrid_before_s2;
 
     const TEXT: &str = "M. Xyzor Qorvex signe. Xyzor paie.";
+
+    #[test]
+    fn what_of_a_name_goes_beyond_a_street_is_still_replaced() {
+        let text = "1 rue Xyzor Qorvex";
+        let at = |word: &str| {
+            let start = text.find(word).unwrap();
+            ByteSpan {
+                start,
+                end: start + word.len(),
+            }
+        };
+        let part = |word: &str| super::super::occurrences::Part {
+            span: at(word),
+            key: word.to_lowercase(),
+        };
+        let mut occurrences = vec![Occurrence {
+            span: at("Xyzor Qorvex"),
+            parts: vec![part("Xyzor"), part("Qorvex")],
+            proven_compound: false,
+            initials: None,
+        }];
+        let street = ValueSlot {
+            span: at("1 rue Xyzor"),
+            kind: ValueKind::Street,
+            key: "xyzor".into(),
+        };
+        let left = leave_streets_their_names(&mut occurrences, &[street]);
+        assert_eq!(left, BTreeSet::from(["xyzor".to_owned()]));
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(occurrences[0].span, at("Qorvex"));
+        assert_eq!(occurrences[0].parts, [part("Qorvex")]);
+    }
 
     fn prepared() -> (TxtSession, DetectionReport) {
         prepared_for(TEXT)

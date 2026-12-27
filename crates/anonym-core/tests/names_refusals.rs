@@ -206,3 +206,22 @@ fn no_mask_is_glued_to_a_name_a_proposal_takes_in() {
         }
     }
 }
+
+#[test]
+fn a_name_in_a_replaced_street_belongs_to_the_address() {
+    for text in [
+        "Il habite 11 rue Victor Hugo.\n",
+        "Adresse : 11 rue du Docteur Roux\n",
+        "11 rue Victor Hugo 74200 Vornelles\n",
+        "11 rue du Cristal Bleu\n",
+    ] {
+        let (copy, _) = run(text, &[], false).unwrap();
+        for value in ["Hugo", "Roux", "Cristal"] {
+            assert!(!copy.contains(value), "{copy}");
+        }
+    }
+    // The same name as a person of the file is still replaced elsewhere.
+    let text = "M. Victor Hugo signe.\nIl habite 11 rue Victor Hugo.\nVictor Hugo confirme.\n";
+    let (copy, _) = run(text, &[("full_name", "Victor Hugo")], false).unwrap();
+    assert!(!copy.contains("Victor") && !copy.contains("Hugo"), "{copy}");
+}
