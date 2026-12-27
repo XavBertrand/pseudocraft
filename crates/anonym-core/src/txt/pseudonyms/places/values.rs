@@ -323,9 +323,11 @@ impl Values {
 
     pub(super) fn find(&self, input: &str) -> Vec<(RestorePlace, bool)> {
         let mut found = Vec::new();
-        let place = |range: Range<usize>, category, original: String| RestorePlace {
+        let place = |range: Range<usize>, category, original: String, source: &str| RestorePlace {
             range,
             original,
+            others: Vec::new(),
+            source: source.to_owned(),
             category,
         };
         for written in dates(input) {
@@ -345,7 +347,7 @@ impl Values {
                     .and_then(|real| date_as(&input[written.range.clone()], real))
                     .unwrap_or_else(|| original.clone());
                 let doubt = written.short || matching.len() > 1 || self.days.doubtful(day, values);
-                found.push((place(written.range, *category, value), doubt));
+                found.push((place(written.range, *category, value, original), doubt));
             }
         }
         for matched in PHONE.find_iter(input) {
@@ -357,7 +359,7 @@ impl Values {
                 let value =
                     phone_as(matched.as_str(), original).unwrap_or_else(|| original.clone());
                 let doubt = self.phones.doubtful(&fake, values);
-                found.push((place(matched.range(), *category, value), doubt));
+                found.push((place(matched.range(), *category, value, original), doubt));
             }
         }
         if self.codes.fakes.is_empty() {
@@ -388,7 +390,7 @@ impl Values {
                 })
                 .unwrap_or_else(|| original.clone());
                 let doubt = self.codes.doubtful(fake, values);
-                found.push((place(range, *category, value), doubt));
+                found.push((place(range, *category, value, original), doubt));
             }
         }
         found

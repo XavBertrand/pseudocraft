@@ -27,6 +27,10 @@ use values::Values;
 pub struct RestorePlace {
     pub range: Range<usize>,
     pub original: String,
+    /// Other values it may stand for: the user chooses, none is preferred.
+    pub others: Vec<String>,
+    /// The value as the dictionary holds it, whatever its writing here.
+    pub source: String,
     pub category: Category,
 }
 
@@ -118,7 +122,9 @@ impl Forms {
             let doubt = real.contains(&form);
             let place = RestorePlace {
                 range: 0..0,
+                source: original.clone(),
                 original,
+                others: Vec::new(),
                 category,
             };
             forms
@@ -378,19 +384,32 @@ impl<'a> RestoreSearch<'a> {
                 if input[..start].ends_with(char::is_alphanumeric) {
                     return None;
                 }
-                let real = self.dictionary.reverse.iter().find_map(|(fake, key)| {
-                    let (category, original) = key;
-                    (*category == Category::Person
-                        && !fake.contains(char::is_whitespace)
-                        && fake.starts_with(initial)
-                        && given(fake))
-                    .then(|| original.chars().next())
-                    .flatten()
-                })?;
+                // Every real initial one of these given names may stand for.
+                let reals: BTreeSet<char> = self
+                    .dictionary
+                    .reverse
+                    .iter()
+                    .filter(|(fake, (category, _))| {
+                        *category == Category::Person
+                            && !fake.contains(char::is_whitespace)
+                            && fake.starts_with(initial)
+                            && given(fake)
+                    })
+                    .filter_map(|(_, (_, original))| original.chars().next())
+                    .collect();
+                if reals.len() < 2 && reals.contains(&initial) {
+                    return None;
+                }
                 let gap = &input[start + initial.len_utf8()..p.range.start];
-                (real != initial).then(|| RestorePlace {
+                let mut values = reals
+                    .into_iter()
+                    .map(|real| format!("{real}{gap}{}", p.original));
+                let original = values.next()?;
+                Some(RestorePlace {
                     range: start..p.range.end,
-                    original: format!("{real}{gap}{}", p.original),
+                    source: original.clone(),
+                    original,
+                    others: values.collect(),
                     category: Category::Person,
                 })
             })
@@ -416,7 +435,9 @@ impl<'a> RestoreSearch<'a> {
                 .into_iter()
                 .map(|f| RestorePlace {
                     range: f.start..f.end,
+                    source: f.original.clone().into_owned(),
                     original: f.original.into_owned(),
+                    others: Vec::new(),
                     category: f.category,
                 })
                 .collect(),

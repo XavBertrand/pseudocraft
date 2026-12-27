@@ -20,6 +20,8 @@ use crate::{DocxError, MAX_ENTRIES, MAX_EXPANDED_BYTES, package};
 pub struct Place {
     pub range: Range<usize>,
     pub original: String,
+    /// Other values it may stand for, for the user to choose from.
+    pub others: Vec<String>,
 }
 
 /// What the caller's search finds in one text.
@@ -38,9 +40,12 @@ pub struct Search {
 pub struct Doubt {
     /// Stable for the same file and search: pass it back to take it.
     pub id: usize,
-    pub context: String,
+    /// What stands around the writing, to show it in its sentence.
+    pub before: String,
     pub written: String,
-    pub original: String,
+    pub after: String,
+    /// The values it may stand for, never empty; none is preferred.
+    pub choices: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord)]
@@ -109,13 +114,13 @@ struct Edit {
 
 struct Pass<'a> {
     find: &'a dyn Fn(&str) -> Search,
-    accepted: &'a BTreeSet<usize>,
+    accepted: &'a BTreeMap<usize, usize>,
     doubts: Vec<Doubt>,
     values: BTreeMap<String, u32>,
     passages: u32,
     /// Where each doubt of the current part is written, so that the two views
     /// of a tracked paragraph ask it once.
-    asked: BTreeMap<(usize, usize, String), bool>,
+    asked: BTreeMap<(usize, usize, String), Option<String>>,
     remaining: u32,
     conflicts: u32,
 }
@@ -130,15 +135,19 @@ fn joined(part: &Scan, stream: usize) -> String {
     })
 }
 
-fn context(text: &str, range: &Range<usize>) -> String {
+/// What stands around a writing, on each side.
+fn context(text: &str, range: &Range<usize>) -> (String, String) {
     let before = text.get(..range.start).unwrap_or_default();
     let from = before.char_indices().rev().nth(39).map_or(0, |(at, _)| at);
     let after = text.get(range.end..).unwrap_or_default();
     let to = after
         .char_indices()
         .nth(40)
-        .map_or(text.len(), |(at, _)| range.end + at);
-    text.get(from..to).unwrap_or_default().to_owned()
+        .map_or(after.len(), |(at, _)| at);
+    (
+        before.get(from..).unwrap_or_default().to_owned(),
+        after.get(..to).unwrap_or_default().to_owned(),
+    )
 }
 
 fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
@@ -150,18 +159,33 @@ fn lines(value: &str) -> Vec<&str> {
 }
 
 impl Pass<'_> {
-    fn doubt(&mut self, text: &str, place: &Place) -> bool {
+    /// The value the user chose for this doubt, if any.
+    fn doubt(&mut self, text: &str, place: &Place) -> Option<String> {
         let id = self.doubts.len();
+        let mut choices = vec![place.original.clone()];
+        choices.extend(place.others.iter().cloned());
+        let (before, after) = context(text, &place.range);
+        let chosen = self
+            .accepted
+            .get(&id)
+            .and_then(|&choice| choices.get(choice).cloned());
         self.doubts.push(Doubt {
             id,
-            context: context(text, &place.range),
+            before,
             written: text.get(place.range.clone()).unwrap_or_default().to_owned(),
-            original: place.original.clone(),
+            after,
+            choices,
         });
-        self.accepted.contains(&id)
+        chosen
     }
 
-    fn doubt_once(&mut self, part: &Scan, stream: usize, text: &str, place: &Place) -> bool {
+    fn doubt_once(
+        &mut self,
+        part: &Scan,
+        stream: usize,
+        text: &str,
+        place: &Place,
+    ) -> Option<String> {
         let mut at = 0;
         let written_at = part.streams.get(stream).and_then(|s| {
             s.atoms.iter().find_map(|&a| {
@@ -174,11 +198,11 @@ impl Pass<'_> {
             return self.doubt(text, place);
         };
         let written = text.get(place.range.clone()).unwrap_or_default().to_owned();
-        if let Some(&taken) = self.asked.get(&(atom, offset, written.clone())) {
-            return taken;
+        if let Some(taken) = self.asked.get(&(atom, offset, written.clone())) {
+            return taken.clone();
         }
         let taken = self.doubt(text, place);
-        self.asked.insert((atom, offset, written), taken);
+        self.asked.insert((atom, offset, written), taken.clone());
         taken
     }
 
@@ -228,12 +252,15 @@ impl Pass<'_> {
                     }),
             );
             for place in search.doubtful {
-                if !told(&place.range) && self.doubt_once(part, stream, &text, &place) {
+                if told(&place.range) {
+                    continue;
+                }
+                if let Some(value) = self.doubt_once(part, stream, &text, &place) {
                     edits.retain(|e| !overlap(&e.range, &place.range));
                     edits.push(Edit {
                         range: place.range,
-                        restores: Some(place.original.clone()),
-                        value: place.original,
+                        restores: Some(value.clone()),
+                        value,
                     });
                 }
             }
@@ -284,7 +311,7 @@ impl Pass<'_> {
                 .into_iter()
                 .map(|p| (p, true))
                 .chain(search.doubtful.into_iter().map(|p| (p, false)));
-            for (place, sure) in found {
+            for (mut place, sure) in found {
                 let spanned: Vec<_> = bounds
                     .iter()
                     .filter(|(b, _)| overlap(b, &place.range))
@@ -294,11 +321,11 @@ impl Pass<'_> {
                     continue;
                 }
                 let written = text.get(place.range.clone()).unwrap_or_default();
-                let originals = lines(&place.original);
+                let height = lines(written).len();
                 let matched =
-                    lines(written).len() == spanned.len() && originals.len() == spanned.len();
+                    |value: &str| height == spanned.len() && lines(value).len() == spanned.len();
                 // Each line fills its paragraph.
-                let filled = matched
+                let filled = matched(&place.original)
                     && spanned.iter().all(|(b, _)| {
                         let inside = b.start.max(place.range.start)..b.end.min(place.range.end);
                         let before = text.get(b.start..inside.start).unwrap_or_default();
@@ -306,19 +333,23 @@ impl Pass<'_> {
                         before.trim().is_empty() && after.trim().is_empty()
                     });
                 // Only what is not sure is asked.
-                let taken = (sure && filled) || self.doubt(&text, &place);
-                if !taken {
-                    for (b, stream) in &spanned {
-                        let range = b.start.max(place.range.start) - b.start
-                            ..b.end.min(place.range.end) - b.start;
-                        covered.push((*stream, range, false));
-                    }
-                    continue;
+                if !(sure && filled) {
+                    let Some(chosen) = self.doubt(&text, &place) else {
+                        for (b, stream) in &spanned {
+                            let range = b.start.max(place.range.start) - b.start
+                                ..b.end.min(place.range.end) - b.start;
+                            covered.push((*stream, range, false));
+                        }
+                        continue;
+                    };
+                    place.original = chosen;
                 }
+                let matched = matched(&place.original);
+                let originals = lines(&place.original);
                 for (at, (b, stream)) in spanned.into_iter().enumerate() {
                     let range = b.start.max(place.range.start) - b.start
                         ..b.end.min(place.range.end) - b.start;
-                    let value = if originals.len() == lines(written).len() && matched {
+                    let value = if matched {
                         originals.get(at).copied().unwrap_or_default().to_owned()
                     } else if at == 0 {
                         place.original.clone()
@@ -644,7 +675,7 @@ fn untreated(package: &package::Package) -> BTreeMap<Untreated, u32> {
 pub fn restore(
     bytes: &[u8],
     find: &dyn Fn(&str) -> Search,
-    accepted: &BTreeSet<usize>,
+    accepted: &BTreeMap<usize, usize>,
 ) -> Result<Restoration, RestoreError> {
     // The limits and refusals of the reader; unknown content is left alone.
     let package = package::open(bytes)?;

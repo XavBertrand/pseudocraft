@@ -264,3 +264,19 @@ fn lines_of_a_value_apart_or_joined_are_asked() {
         );
     }
 }
+
+#[test]
+fn an_initial_of_several_given_names_offers_each_and_prefers_none() {
+    let (dictionary, matcher) = dictionary(&[
+        (Category::Person, "Bastin", "Marcad\u{e9}c"),
+        (Category::Person, "Ghislaine", "Sol\u{e8}ne"),
+        (Category::Person, "Gabriel", "Yannick"),
+        (Category::Person, "Gilles", "Sami"),
+    ]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    let found = search.find("G. Bastin");
+    let asked = &found.doubtful[0];
+    let mut choices = vec![asked.original.clone()];
+    choices.extend(asked.others.clone());
+    assert_eq!(choices, ["S. Marcad\u{e9}c", "Y. Marcad\u{e9}c"]);
+}

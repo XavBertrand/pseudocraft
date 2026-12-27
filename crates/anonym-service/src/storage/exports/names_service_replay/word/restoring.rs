@@ -1,7 +1,7 @@
 //! An answer received as a Word document, restored with the dictionary a real
 //! names review built. Every name and value is invented.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 const PERSON: &str = "Ghislaine Bastin";
 const BORN: &str = "12 mai 1984";
@@ -86,10 +86,10 @@ fn an_answer_in_word_is_restored_with_the_dictionary_of_the_dossier() {
     assert_eq!((report.remaining, report.conflicts), (0, 0), "{report:?}");
     // The initial alone is asked.
     assert_eq!(report.doubts.len(), 1, "{report:?}");
-    assert_eq!(report.doubts[0].original, "G. Bastin");
+    assert_eq!(report.doubts[0].choices, ["G. Bastin"]);
 
     let target = temp.path().join("reponse (noms rétablis).docx");
-    let accepted = BTreeSet::from([report.doubts[0].id]);
+    let accepted = BTreeMap::from([(report.doubts[0].id, 0)]);
     store
         .write_word_restore(&draft, &revision, &target, &accepted, false)
         .unwrap();
@@ -129,7 +129,7 @@ fn a_restoration_is_refused_when_anything_changed() {
     let draft = store
         .inspect_word_restore(&case, &revision, &answer)
         .unwrap();
-    let none = BTreeSet::new();
+    let none = BTreeMap::new();
     let target = temp.path().join("sortie.docx");
     let write = |store: &Store, revision: &str, target: &Path, replace: bool| {
         store
@@ -186,4 +186,22 @@ fn a_restoration_is_refused_when_anything_changed() {
         Some(ExportError::SourceChanged)
     );
     assert!(!late.exists());
+}
+
+#[test]
+fn a_date_alone_does_not_say_a_document_holds_replacements() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut store, case, _) = dossier(temp.path());
+    let born = pseudonym(&mut store, &case, BORN);
+    let surname = pseudonym(&mut store, &case, "Bastin");
+    let path = temp.path().join("autre.docx");
+    let holds = |body: String| {
+        fs::write(&path, docx(&body)).unwrap();
+        store.holds_pseudonyms(&case, &path).unwrap()
+    };
+    assert!(!holds(paragraph(&format!("Audience du {born}."))));
+    assert!(!holds(
+        paragraph(&format!("Le {born}.")) + &paragraph(&format!("Soit le {}.", in_figures(&born)))
+    ));
+    assert!(holds(paragraph(&format!("{surname}, le {born}."))));
 }

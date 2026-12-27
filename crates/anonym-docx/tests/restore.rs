@@ -1,6 +1,6 @@
 //! Every document and value here is invented and assembled by the test.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use anonym_docx::{DocxError, Place, Restoration, RestoreError, Search, Untreated, read, restore};
 use craft_zip::{Archive, Compression, Limits, Writer};
@@ -41,6 +41,7 @@ fn find(text: &str) -> Search {
                     let place = Place {
                         range,
                         original: real.into(),
+                        others: Vec::new(),
                     };
                     if sure {
                         search.places.push(place);
@@ -168,7 +169,7 @@ fn part(bytes: &[u8], name: &str) -> String {
 }
 
 fn restored(bytes: &[u8]) -> Restoration {
-    restore(bytes, &find, &BTreeSet::new()).unwrap()
+    restore(bytes, &find, &BTreeMap::new()).unwrap()
 }
 
 /// The document part, restored.
@@ -374,8 +375,8 @@ fn an_address_over_paragraphs_which_do_not_fit_is_asked() {
         let asked = restored(&bytes);
         assert_eq!(asked.bytes, bytes);
         assert_eq!(asked.doubts.len(), 1, "{:?}", asked.doubts);
-        assert_eq!(asked.doubts[0].original, NAMES[2].1);
-        let taken = restore(&bytes, &find, &BTreeSet::from([asked.doubts[0].id])).unwrap();
+        assert_eq!(asked.doubts[0].choices, [NAMES[2].1]);
+        let taken = restore(&bytes, &find, &BTreeMap::from([(asked.doubts[0].id, 0)])).unwrap();
         let written = part(&taken.bytes, "word/document.xml");
         for line in REAL {
             assert!(written.contains(line), "{written}");
@@ -427,8 +428,14 @@ fn a_doubtful_writing_is_only_taken_on_request() {
     );
     assert_eq!(asked.doubts.len(), 1);
     assert_eq!(asked.doubts[0].written, "ZARVIL QUENOT");
-    assert!(asked.doubts[0].context.contains("et Zarvil"));
-    let taken = restore(&bytes, &find, &BTreeSet::from([0])).unwrap();
+    assert!(
+        format!(
+            "{}{}{}",
+            asked.doubts[0].before, asked.doubts[0].written, asked.doubts[0].after
+        )
+        .contains("et Zarvil")
+    );
+    let taken = restore(&bytes, &find, &BTreeMap::from([(0, 0)])).unwrap();
     assert_eq!(taken.values, [("Paul Vernet".to_owned(), 2)]);
 }
 
@@ -475,7 +482,7 @@ fn what_cannot_be_opened_is_refused() {
         (b"PK\x03\x04abime".to_vec(), DocxError::Damaged),
     ] {
         assert_eq!(
-            restore(&bytes, &find, &BTreeSet::new()),
+            restore(&bytes, &find, &BTreeMap::new()),
             Err(RestoreError::Document(error))
         );
     }
@@ -523,13 +530,14 @@ fn two_views_which_disagree_are_counted_and_the_leftover_too() {
                 search.places.push(Place {
                     range: start..start + written.len(),
                     original: value.into(),
+                    others: Vec::new(),
                 });
                 break;
             }
         }
         search
     };
-    let result = restore(&doc(source).build(), &whole, &BTreeSet::new()).unwrap();
+    let result = restore(&doc(source).build(), &whole, &BTreeMap::new()).unwrap();
     assert_eq!(result.conflicts, 1, "{result:?}");
     // A search which only proposes on the result leaves its match counted.
     let silent = |text: &str| {
@@ -539,12 +547,13 @@ fn two_views_which_disagree_are_counted_and_the_leftover_too() {
             search.places.push(Place {
                 range: start..start + 6,
                 original: "Zarvil".into(),
+                others: Vec::new(),
             });
         }
         search
     };
     let bytes = doc(p("Zarvil") + &p("Zarvil")).build();
-    let result = restore(&bytes, &silent, &BTreeSet::new()).unwrap();
+    let result = restore(&bytes, &silent, &BTreeMap::new()).unwrap();
     assert_eq!(result.remaining, 0, "what was put in is not a leftover");
 }
 
@@ -562,11 +571,12 @@ fn a_replacement_found_only_once_written_is_counted() {
             search.places.push(Place {
                 range: start..start + written.len(),
                 original: value.into(),
+                others: Vec::new(),
             });
         }
         search
     };
-    let result = restore(&doc(p("Zarvil Quenot")).build(), &late, &BTreeSet::new()).unwrap();
+    let result = restore(&doc(p("Zarvil Quenot")).build(), &late, &BTreeMap::new()).unwrap();
     assert_eq!(result.remaining, 1, "{result:?}");
 }
 
@@ -580,4 +590,27 @@ fn a_thumbnail_is_its_own_kind() {
         restored(&source.build()).untreated,
         [(Untreated::Thumbnail, 1)]
     );
+}
+
+#[test]
+fn the_chosen_value_of_several_is_applied_and_none_by_default() {
+    let find = |text: &str| {
+        let mut search = Search::default();
+        if let Some(start) = text.find("G. Quex") {
+            search.doubtful.push(Place {
+                range: start..start + 7,
+                original: "S. Vernet".into(),
+                others: vec!["Y. Vernet".into()],
+            });
+        }
+        search
+    };
+    let bytes = doc(p("Signé G. Quex.")).build();
+    let asked = restore(&bytes, &find, &BTreeMap::new()).unwrap();
+    assert_eq!(asked.doubts[0].choices, ["S. Vernet", "Y. Vernet"]);
+    assert_eq!(asked.bytes, bytes);
+    let taken = restore(&bytes, &find, &BTreeMap::from([(0, 1)])).unwrap();
+    assert!(part(&taken.bytes, "word/document.xml").contains("Y. Vernet."));
+    let outside = restore(&bytes, &find, &BTreeMap::from([(0, 2)])).unwrap();
+    assert_eq!(outside.bytes, bytes);
 }

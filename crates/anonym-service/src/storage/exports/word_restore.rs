@@ -4,14 +4,14 @@
 
 use super::*;
 use anonym_docx::{Doubt, Untreated};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 /// What restoring a document does, or did.
 #[derive(Debug, Eq, PartialEq)]
 pub struct WordRestoreReport {
     /// Each real value put back, with how many times.
     pub values: Vec<(String, u32)>,
-    /// What only the user may apply, by its number.
+    /// What only the user may apply, by its number, with the value chosen.
     pub doubts: Vec<Doubt>,
     pub untreated: Vec<(Untreated, u32)>,
     /// Replacements still written, listed in no doubt.
@@ -46,7 +46,7 @@ impl Store {
         _: &WordRestoreDraft,
         _: &str,
         _: &Path,
-        _: &BTreeSet<usize>,
+        _: &BTreeMap<usize, usize>,
         _: bool,
     ) -> Result<WordRestoreReport, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
@@ -60,7 +60,15 @@ impl Store {
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod native {
     use super::*;
+    use anonym_core::txt::Category;
     use anonym_docx::{RestoreError, Search};
+    use std::{
+        collections::BTreeSet,
+        sync::{Arc, Mutex},
+    };
+
+    /// The kind and dictionary value of everything surely found.
+    type Found = Arc<Mutex<BTreeSet<(Category, String)>>>;
 
     impl Store {
         /// Reads a document and says what restoring it would do. Writes nothing.
@@ -72,7 +80,8 @@ mod native {
         ) -> Result<WordRestoreDraft, ExportError> {
             let (source, bytes) = files::read_docx_source(path)?;
             let sha256 = Sha256::digest(&bytes).into();
-            let (_, report) = self.restored(case_id, expected, bytes, BTreeSet::new())?;
+            let (_, report) =
+                self.restored(case_id, expected, bytes, BTreeMap::new(), &Found::default())?;
             Ok(WordRestoreDraft {
                 case_id: case_id.into(),
                 revision: expected.into(),
@@ -91,7 +100,7 @@ mod native {
             draft: &WordRestoreDraft,
             expected: &str,
             destination: &Path,
-            accepted: &BTreeSet<usize>,
+            accepted: &BTreeMap<usize, usize>,
             replace: bool,
         ) -> Result<WordRestoreReport, ExportError> {
             if draft.revision != expected {
@@ -109,19 +118,30 @@ mod native {
             if destination.exists() && !replace {
                 return Err(ExportError::DestinationOccupied);
             }
-            let (bytes, report) =
-                self.restored(&draft.case_id, expected, bytes, accepted.clone())?;
+            let (bytes, report) = self.restored(
+                &draft.case_id,
+                expected,
+                bytes,
+                accepted.clone(),
+                &Found::default(),
+            )?;
             files::publish(destination, std::iter::once(&source), &bytes)?;
             Ok(report)
         }
 
         /// Whether a document holds replacements of this dossier, so that an
-        /// import may ask what to do with it. Only a sure finding counts.
+        /// import may ask what to do with it. Only a sure finding counts, and
+        /// a date alone does not: an ordinary document may hold the same one.
         pub fn holds_pseudonyms(&self, case_id: &str, path: &Path) -> Result<bool, ExportError> {
             let (_, bytes) = files::read_docx_source(path)?;
             let head = self.case(case_id)?.active_revision;
-            let (_, report) = self.restored(case_id, &head, bytes, BTreeSet::new())?;
-            Ok(!report.values.is_empty())
+            let found = Found::default();
+            let (_, report) = self.restored(case_id, &head, bytes, BTreeMap::new(), &found)?;
+            let found = found
+                .lock()
+                .map_err(|_| ExportError::File(files::Error::Integrity))?;
+            Ok(!report.values.is_empty()
+                && (found.iter().any(|(kind, _)| *kind != Category::Date) || found.len() > 1))
         }
 
         fn restored(
@@ -129,7 +149,8 @@ mod native {
             case_id: &str,
             expected: &str,
             bytes: Vec<u8>,
-            accepted: BTreeSet<usize>,
+            accepted: BTreeMap<usize, usize>,
+            found: &Found,
         ) -> Result<(Zeroizing<Vec<u8>>, WordRestoreReport), ExportError> {
             let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
             // Only a Word copy writes Markdown which an answer may rewrite.
@@ -142,13 +163,18 @@ mod native {
                 });
             }
             let bytes = Zeroizing::new(bytes);
+            let sure = Arc::clone(found);
             let restored = crate::word::bounded(crate::word::DEADLINE, move || {
                 let search = dictionary.restore_search(markdown);
                 let find = |text: &str| {
                     let found = search.find(text);
+                    if let Ok(mut sure) = sure.lock() {
+                        sure.extend(found.places.iter().map(|p| (p.category, p.source.clone())));
+                    }
                     let place = |p: anonym_core::txt::RestorePlace| anonym_docx::Place {
                         range: p.range,
                         original: p.original,
+                        others: p.others,
                     };
                     Search {
                         places: found.places.into_iter().map(place).collect(),
