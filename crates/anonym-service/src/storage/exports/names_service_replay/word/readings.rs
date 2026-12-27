@@ -319,3 +319,218 @@ fn a_value_of_the_second_reading_left_by_the_user_is_listed_as_such() {
     // Its kind is what the review shows it under.
     assert_eq!(kept["kind"], "birth_date", "{map}");
 }
+
+/// One value the model proposed under one label, or nothing.
+type Proposal = &'static [(&'static str, &'static str, &'static str)];
+
+fn proposed(value: &'static str, label: &'static str) -> Proposal {
+    Box::leak(Box::new([(value, label, "")]))
+}
+
+impl Case {
+    fn draft_with(&mut self, body: &str, model: Proposal) -> TxtDraft {
+        let path = self.temp.path().join("piece.docx");
+        fs::write(&path, docx(body)).unwrap();
+        let expected = self.store.case(&self.id).unwrap().active_revision;
+        let mut engine = Injected(model, None);
+        self.store
+            .txt_inspection(&self.id, &expected)
+            .unwrap()
+            .inspect_loaded_names(input(&path), &mut engine)
+            .unwrap()
+    }
+}
+
+/// The copy under the default answers; a copy with nothing replaced is the text.
+fn readable(body: &str, value: &'static str, label: Option<&'static str>) -> bool {
+    let model = label.map_or(&[][..], |label| proposed(value, label));
+    let mut case = Case::new();
+    let draft = case.draft_with(body, model);
+    let target = case.target();
+    match case.save(draft, &[], None, &target) {
+        Ok(copy) => copy.contains(value),
+        Err(ExportError::NoSubstitutions) => true,
+        Err(e) => panic!("{value} {label:?}: {e:?}"),
+    }
+}
+
+const DATE_LABELS: [&str; 3] = ["date_of_birth", "date", "date_time"];
+
+#[test]
+fn a_birth_date_the_model_proposes_is_replaced() {
+    let date = "12/05/1984";
+    for body in [
+        table(&[&["Date de naissance", date]]),
+        paragraphs(&["Date de naissance", date]),
+    ] {
+        for label in [None].into_iter().chain(DATE_LABELS.map(Some)) {
+            assert!(!readable(&body, date, label), "{label:?} {body}");
+        }
+    }
+    for body in [
+        table(&[&["Date d'embauche", date]]),
+        paragraphs(&["Date d'embauche", date]),
+    ] {
+        for label in [None].into_iter().chain(DATE_LABELS.map(Some)) {
+            assert!(readable(&body, date, label), "{label:?} {body}");
+        }
+    }
+}
+
+#[test]
+fn a_birth_date_left_by_the_user_stays_and_stays_theirs() {
+    let date = "12/05/1984";
+    let bodies = [
+        table(&[
+            &["Date de naissance", date],
+            &["SIRET", "732 829 320 00074"],
+        ]),
+        paragraphs(&["Date de naissance", date, "SIRET", "732 829 320 00074"]),
+    ];
+    for body in &bodies {
+        for label in [None].into_iter().chain(DATE_LABELS.map(Some)) {
+            let model = label.map_or(&[][..], |label| proposed(date, label));
+            let mut case = Case::new();
+            let draft = case.draft_with(body, model);
+            let start = draft.text().find(date).unwrap();
+            let keep = [NameAction::KeepValue {
+                start,
+                end: start + date.len(),
+            }];
+            let listed = |store: &Store, draft: &TxtDraft| {
+                let review = store.names_review(draft, &keep).unwrap();
+                let map = serde_json::to_value(&review.map).unwrap();
+                let rows: Vec<_> = map["kept"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["original"] == date)
+                    .map(|row| (row["reason"].clone(), row["kind"].clone()))
+                    .collect();
+                assert_eq!(rows.len(), 1, "{label:?} {map}");
+                assert_eq!(rows[0].0, "user_kept", "{label:?} {map}");
+                assert_eq!(rows[0].1, "birth_date", "{label:?} {map}");
+            };
+            listed(&case.store, &draft);
+            let target = case.target();
+            let copy = case.save(draft, &keep, None, &target).unwrap();
+            assert!(copy.contains(date), "{label:?}: {copy}");
+
+            let active = case.store.case(&case.id).unwrap().active_revision;
+            let id = case.saved.clone();
+            let (again, _, _) = case.store.reopen_review(&case.id, &active, &id).unwrap();
+            listed(&case.store, &again);
+            let corrected = case.save(again, &keep, None, &target).unwrap();
+            assert_eq!(corrected, copy, "{label:?}");
+        }
+    }
+}
+
+/// What the second reading hides stays hidden when the model proposed it and
+/// the first reading would have left it for a reason of its own.
+#[test]
+fn an_automatic_reason_does_not_keep_what_the_second_reading_hides() {
+    for (lines, value, label) in [
+        (
+            ["Matricule", "3919", "Emploi : cadre"],
+            "3919",
+            "phone_number",
+        ),
+        // A date certified as left in clear, hidden as a number: no refusal.
+        (
+            ["Matricule", "12/05/1984", "Emploi : cadre"],
+            "12/05/1984",
+            "date",
+        ),
+        (
+            ["Adresse : 17 rue des Tilleuls", "Europe", "74200 VORNELLES"],
+            "Europe",
+            "city",
+        ),
+        (
+            [
+                "Adresse : 17 rue des Tilleuls",
+                "les jardins",
+                "74200 VORNELLES",
+            ],
+            "les jardins",
+            "city",
+        ),
+    ] {
+        let body = paragraphs(&lines);
+        assert!(!readable(&body, value, None), "{value}");
+        assert!(!readable(&body, value, Some(label)), "{value} {label}");
+    }
+}
+
+/// A proposal of the model never makes readable what is hidden without it.
+#[test]
+fn a_proposal_never_makes_a_hidden_value_readable() {
+    let documents: &[(&[&str], &str)] = &[
+        (&["SIRET", "732 829 320 00074"], "732 829 320 00074"),
+        (&["SIREN", "732 829 320"], "732 829 320"),
+        (&["Matricule", "A48213"], "A48213"),
+        (&["Matricule :", "48213"], "48213"),
+        (&["Matricule", "3919"], "3919"),
+        (&["Date de naissance", "03/03/1980"], "03/03/1980"),
+        (&["Né(e) le", "3 mars 1980"], "3 mars 1980"),
+        (&["Né le", "3 mars 1980 à Vornelles"], "Vornelles"),
+        (&["RG n°", "24/01234"], "24/01234"),
+        (
+            &[
+                "Adresse : 17 rue des Tilleuls",
+                "Le Moulin",
+                "74200 VORNELLES",
+            ],
+            "Le Moulin",
+        ),
+        (
+            &["Adresse : 17 rue des Tilleuls", "Europe", "74200 VORNELLES"],
+            "Europe",
+        ),
+        (
+            &[
+                "Adresse : 17 rue des Tilleuls",
+                "BP 3153",
+                "74200 VORNELLES",
+            ],
+            "3153",
+        ),
+        (
+            &[
+                "M. Paul Vernet, gérant de la société",
+                "Zarvil Conseil, atteste.",
+            ],
+            "Zarvil Conseil",
+        ),
+    ];
+    let labels = [
+        "date_of_birth",
+        "date",
+        "date_time",
+        "city",
+        "location",
+        "country",
+        "address",
+        "postal_code",
+        "phone_number",
+        "organization_name",
+        "employee_id",
+        "account_number",
+    ];
+    let mut shown = Vec::new();
+    for &(lines, value) in documents {
+        let cells: Vec<&[&str]> = vec![lines];
+        for body in [paragraphs(lines), table(&cells)] {
+            if readable(&body, value, None) {
+                continue;
+            }
+            for label in labels {
+                if readable(&body, value, Some(label)) {
+                    shown.push((value, label));
+                }
+            }
+        }
+    }
+    assert!(shown.is_empty(), "{shown:?}");
+}

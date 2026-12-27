@@ -1,11 +1,12 @@
 //! A second reading of a Word text, where paragraphs and cells follow one
 //! another as lines do. Same length, so every position holds. It only adds, and
 //! each addition lies within one passage: a label and its value, the lines
-//! under a street, a company announced by the line above.
+//! under a street, a company announced by the line above. Only the user's
+//! choice to leave a value holds against it.
 use super::{Occurrence, Policy, Values};
 use crate::txt::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
-    nominal_dictionary::{standard_policy::ValueKind, wrapped::Hidden},
+    nominal_dictionary::{clear::ClearReason, standard_policy::ValueKind, wrapped::Hidden},
     rules,
 };
 use regex::Regex;
@@ -67,14 +68,17 @@ struct Taken<'a> {
 }
 
 impl Taken<'_> {
+    /// Whether `span` lies within one passage.
+    fn inside(&self, span: ByteSpan) -> bool {
+        let after = self.passages.partition_point(|p| p.end < span.end);
+        self.passages
+            .get(after)
+            .is_some_and(|p| p.start <= span.start)
+    }
+
     /// Whether `span` is new and within one passage; then it is taken.
     fn takes(&mut self, span: ByteSpan) -> bool {
-        let after = self.passages.partition_point(|p| p.end < span.end);
-        let inside = self
-            .passages
-            .get(after)
-            .is_some_and(|p| p.start <= span.start);
-        let free = inside
+        let free = self.inside(span)
             && !self
                 .spans
                 .iter()
@@ -99,7 +103,13 @@ fn decided(
         .chain(&wrapped.whole)
         .map(|d| d.span)
         .chain(policy.slots.iter().map(|s| s.span))
-        .chain(policy.kept.iter().map(|k| k.0))
+        .chain(
+            policy
+                .kept
+                .iter()
+                .filter(|k| k.1 == ClearReason::UserKept)
+                .map(|k| k.0),
+        )
         .chain(policy.user_kept.iter().map(|k| k.0))
         .chain(policy.masked.iter().copied())
         .chain(occurrences.iter().flat_map(|o| &o.parts).map(|p| p.span))
@@ -125,6 +135,7 @@ pub(super) fn add(
         passages,
         spans: decided(standard, policy, wrapped, values.occurrences),
     };
+    let first = taken.spans.len();
     // What the inspection's rules of labels only see line after line. Names are
     // not read again.
     let mut held = Taken {
@@ -142,74 +153,96 @@ pub(super) fn add(
             .filter(|d| d.category != Category::Person && held.takes(d.span)),
     );
     before.entities.sort_by_key(Detection::span);
-    let again = Values {
-        limits: passages,
-        ..*values
-    };
-    let (mut second, under, _) = again.read(&view, &mut before)?;
-    let company = |span: ByteSpan| !heading(&text[span.start..span.end]);
+    let mut automatic = Vec::new();
+    let mut theirs = Vec::new();
+    // By the rules alone first, so that a proposal of the model never makes
+    // readable what they hide without it; then as the proposals shape it.
+    for rules_only in [true, false] {
+        let again = Values {
+            limits: passages,
+            rules_only,
+            ..*values
+        };
+        let mut rows = before.clone();
+        let (mut second, under, _) = again.read(&view, &mut rows)?;
+        let company = |span: ByteSpan| !heading(&text[span.start..span.end]);
 
-    for (into, from) in [
-        (&mut standard.entities, before.entities),
-        (&mut standard.identifier_reviews, before.identifier_reviews),
-    ] {
-        for row in from {
+        for (into, from) in [
+            (&mut standard.entities, rows.entities),
+            (&mut standard.identifier_reviews, rows.identifier_reviews),
+        ] {
+            for row in from {
+                if row.category != Category::Person
+                    && (row.category != Category::Organization || company(row.span))
+                    && taken.takes(row.span)
+                {
+                    if rows.keepable_remainders.contains(&row.span) {
+                        standard.keepable_remainders.insert(row.span);
+                    }
+                    into.push(row);
+                }
+            }
+        }
+        for slot in second.slots.drain(..) {
+            if (slot.kind != ValueKind::Organization || company(slot.span))
+                && taken.takes(slot.span)
+            {
+                policy.slots.push(slot);
+            }
+        }
+        // A value the user left is listed twice: in clear, and as left by them.
+        let mut left = Vec::new();
+        for kept in second.kept.drain(..) {
+            if kept.1 != ClearReason::UserKept {
+                if taken.inside(kept.0) {
+                    automatic.push(kept);
+                }
+            } else if taken.takes(kept.0) {
+                left.push(kept.0);
+                theirs.push(kept.0);
+                policy.kept.push(kept);
+            }
+        }
+        policy.user_kept.extend(
+            second
+                .user_kept
+                .iter()
+                .filter(|k| left.contains(&k.0))
+                .copied(),
+        );
+        policy.masked.extend(
+            second
+                .masked
+                .iter()
+                .copied()
+                .filter(|&span| taken.takes(span)),
+        );
+        for row in under.whole {
             if row.category != Category::Person
                 && (row.category != Category::Organization || company(row.span))
                 && taken.takes(row.span)
             {
-                if before.keepable_remainders.contains(&row.span) {
-                    standard.keepable_remainders.insert(row.span);
-                }
-                into.push(row);
+                wrapped.whole.push(row);
             }
         }
-    }
-    for slot in second.slots.drain(..) {
-        if (slot.kind != ValueKind::Organization || company(slot.span)) && taken.takes(slot.span) {
-            policy.slots.push(slot);
+        // A value announced by the passage above, or a line under a street.
+        for (into, from) in [
+            (&mut wrapped.pieces, under.pieces),
+            (&mut wrapped.lines, under.lines),
+            (&mut wrapped.asked, under.asked),
+        ] {
+            into.extend(
+                from.into_iter()
+                    .filter(|&span| company(span) && taken.takes(span)),
+            );
         }
-    }
-    // A value the user left is listed twice: in clear, and as left by them.
-    let mut left = Vec::new();
-    for kept in second.kept.drain(..) {
-        if taken.takes(kept.0) {
-            left.push(kept.0);
-            policy.kept.push(kept);
-        }
-    }
-    policy.user_kept.extend(
-        second
-            .user_kept
-            .iter()
-            .filter(|k| left.contains(&k.0))
-            .copied(),
-    );
-    policy.masked.extend(
-        second
-            .masked
-            .iter()
-            .copied()
-            .filter(|&span| taken.takes(span)),
-    );
-    for row in under.whole {
-        if row.category != Category::Person
-            && (row.category != Category::Organization || company(row.span))
-            && taken.takes(row.span)
-        {
-            wrapped.whole.push(row);
-        }
-    }
-    // A value announced by the passage above, or a line under a street.
-    for (into, from) in [
-        (&mut wrapped.pieces, under.pieces),
-        (&mut wrapped.lines, under.lines),
-        (&mut wrapped.asked, under.asked),
-    ] {
-        into.extend(
-            from.into_iter()
-                .filter(|&span| company(span) && taken.takes(span)),
-        );
+        policy.questions = policy.questions.max(second.questions);
+        policy.uncertified.extend(second.uncertified);
+        // A choice names something if either reading holds it.
+        policy.unmatched &= second.unmatched;
+        policy
+            .to_leave
+            .retain(|span| second.to_leave.contains(span));
     }
     for span in numbers_under_a_label(text, passages) {
         if taken.takes(span) {
@@ -223,6 +256,25 @@ pub(super) fn add(
             });
         }
     }
+    for line in automatic {
+        if !policy
+            .kept
+            .iter()
+            .any(|k| k.0.start < line.0.end && line.0.start < k.0.end)
+        {
+            policy.kept.push(line);
+        }
+    }
+    // An automatic line goes where this reading hides, asks or takes the user's
+    // choice. What it hides is no date certified as left in clear either.
+    let added = &taken.spans[first..];
+    policy.kept.retain(|k| {
+        k.1 == ClearReason::UserKept
+            || !added.iter().any(|t| t.start < k.0.end && k.0.start < t.end)
+    });
+    policy
+        .uncertified
+        .extend(added.iter().filter(|t| !theirs.contains(t)).copied());
     standard.entities.sort_by_key(Detection::span);
     policy.slots.sort_by_key(|s| s.span);
     policy.kept.sort_by_key(|k| k.0);
@@ -230,12 +282,5 @@ pub(super) fn add(
     policy.masked.sort_unstable();
     wrapped.pieces.sort_unstable();
     wrapped.lines.sort_unstable();
-    policy.questions = policy.questions.max(second.questions);
-    policy.uncertified.extend(second.uncertified);
-    // A choice names something if either reading holds it.
-    policy.unmatched &= second.unmatched;
-    policy
-        .to_leave
-        .retain(|span| second.to_leave.contains(span));
     Ok(())
 }

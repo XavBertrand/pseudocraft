@@ -771,6 +771,8 @@ struct Values<'a> {
     applied: &'a Applied,
     /// The passages no value may run across, in a second reading.
     limits: &'a [ByteSpan],
+    /// Nothing the model alone would leave in clear holds the rules back.
+    rules_only: bool,
 }
 
 impl Values<'_> {
@@ -790,6 +792,7 @@ impl Values<'_> {
             ill_formed,
             applied,
             limits,
+            rules_only,
         } = *self;
         let mut policy = standard_policy::apply(
             &report.case_memory,
@@ -803,8 +806,15 @@ impl Values<'_> {
         standard
             .keepable_remainders
             .extend(ill_formed.iter().copied());
-        // What a temporal certificate leaves in clear is listed too.
-        list_dates_left_in_clear(report, standard, &mut policy);
+        if !rules_only {
+            // What a temporal certificate leaves in clear is listed too.
+            list_dates_left_in_clear(report, standard, &mut policy);
+        } else {
+            use super::clear::ClearReason::{NotABirthDate, UserKept};
+            policy
+                .kept
+                .retain(|k| matches!(k.1, UserKept | NotABirthDate));
+        }
         replace_kept(text, standard, &mut policy, &applied.values.replace);
         hide_cut_names(standard, &mut policy, &cut.masked);
         let rest = finish_cut_words(text, standard, &mut policy, occurrences, &cut.cuts);
@@ -979,6 +989,7 @@ pub(super) fn compute(
         ill_formed: &ill_formed,
         applied,
         limits: &[],
+        rules_only: false,
     };
     // A Word text is read again over its passages, from the same rows.
     let before = (!report.passages.is_empty()).then(|| standard.clone());
