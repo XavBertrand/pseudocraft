@@ -423,12 +423,13 @@ impl Store {
             TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
             _ => error.into(),
         })?;
-        let draft = TxtDraft {
+        let mut draft = TxtDraft {
             source: files::Source {
                 path: document.source_path.clone(),
                 identity: intent.source,
             },
             pdf: payload.pdf.take().map(Arc::new),
+            word: None,
             case_id: case_id.to_owned(),
             revision_id: expected.to_owned(),
             operation_id: random_id()?,
@@ -448,6 +449,16 @@ impl Store {
             replacing: None,
             corrects: Some(document.destination_path.clone()),
         };
+        if document.format == "docx" {
+            // Without its source a Word review has no passage and no warning;
+            // whatever is asked of it then fails on the source.
+            draft.word = Some(Arc::default());
+            match draft.reread_word() {
+                Ok(read) => draft.word = Some(Arc::new(read.layout)),
+                Err(ExportError::SourceChanged) => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok((
             draft,
             payload.basis.clone(),

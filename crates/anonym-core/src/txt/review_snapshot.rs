@@ -145,6 +145,9 @@ pub struct ReviewBasis {
     /// saved before has none.
     #[serde(default, skip_serializing_if = "CaseMemory::is_empty")]
     case_memory: CaseMemory,
+    /// The passages of a Word text; none for any other source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    passages: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -212,6 +215,7 @@ impl ReviewBasis {
             },
             c11_diagnostic_omitted: false,
             case_memory: (*report.case_memory).clone(),
+            passages: report.passages.clone(),
             dictionary_digest: report.dictionary_digest.ok_or(TxtError::StaleReport)?,
             occurrence_scope: report
                 .historical_occurrence_scope
@@ -411,6 +415,12 @@ impl ReviewBasis {
             || self.entities.len().saturating_add(self.pending.len()) > body.len()
             || self.claims.len() > body.len()
             || self.homonym_reviews.len() > self.pending.len()
+            || self.passages.len() > body.len()
+            || self
+                .passages
+                .iter()
+                .any(|p| body.get(p.start..p.end).is_none())
+            || self.passages.windows(2).any(|p| p[0].end > p[1].start)
         {
             return Err(TxtError::StaleReport);
         }
@@ -496,6 +506,7 @@ impl ReviewBasis {
             identifier_reviews,
             homonym_reviews,
             keepable_remainders: Default::default(),
+            passages: self.passages.clone(),
             identity_claims,
             reviewed_aliases: Vec::new(),
             review_choices: BTreeMap::new(),

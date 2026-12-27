@@ -251,9 +251,16 @@ fn open_review(
     }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
-    let loaded = document::load(path)?;
+    let loaded = document::load(path).map_err(|error| match Error::from(error) {
+        Error::UnsupportedFile if cfg!(feature = "names-dictionary") => Error::UnsupportedDocument,
+        error => error,
+    })?;
     match loaded {
         document::Loaded::Review(input) => {
+            // Refused before the model is loaded for nothing.
+            if input.is_word() && !state.model_preferences().uses_names() {
+                return Err(Error::WordNeedsNames);
+            }
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
             let draft = super::nemo_engine::inspect(
@@ -331,12 +338,18 @@ pub(super) async fn pick_document(
     let handle = app.clone();
     exclusive(app, move |state| {
         let _ = state.workspace()?.import_revision(&selection)?;
+        // Word is only reviewed by name, which not every build has.
+        let (label, extensions): (_, &[&str]) = if cfg!(feature = "names-dictionary") {
+            ("Documents TXT, PDF et Word", &["txt", "pdf", "docx"])
+        } else {
+            ("Documents TXT et PDF", &["txt", "pdf"])
+        };
         let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Choisir un document")
-            .add_filter("Documents TXT et PDF", &["txt", "pdf"])
+            .add_filter(label, extensions)
             .blocking_pick_file()
         else {
             return Ok(None);

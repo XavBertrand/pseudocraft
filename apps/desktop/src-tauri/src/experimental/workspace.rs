@@ -143,6 +143,8 @@ pub struct Review {
     grouped_review: Vec<GroupedReview>,
     filename: String,
     format: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    word_warnings: Vec<anonym_service::WordWarning>,
     ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
@@ -2042,7 +2044,14 @@ fn review_view_with_report(
             grouped_review(draft, plan)?
         },
         filename,
-        format: if page_starts.is_some() { "pdf" } else { "txt" },
+        format: if draft.is_word() {
+            "docx"
+        } else if page_starts.is_some() {
+            "pdf"
+        } else {
+            "txt"
+        },
+        word_warnings: draft.word_warnings().to_vec(),
         ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,
@@ -2102,11 +2111,20 @@ fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Er
         return Err(Error::InvalidSelection);
     }
     let chosen = path.extension().ok_or(Error::ExportFormatMismatch)?;
-    output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())
+    draft_formats(draft)
         .iter()
         .find(|format| chosen.eq_ignore_ascii_case(format))
         .copied()
         .ok_or(Error::ExportFormatMismatch)
+}
+
+/// A Word review has Markdown only.
+fn draft_formats(draft: &TxtDraft) -> &'static [&'static str] {
+    if draft.is_word() {
+        &["md"]
+    } else {
+        output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())
+    }
 }
 
 /// What a review may be saved as, the proposed format first. A PDF reviewed
@@ -2125,7 +2143,7 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?;
-    let extension = output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())[0];
+    let extension = draft_formats(draft)[0];
     Ok(format!("{stem}.anon.{extension}"))
 }
 

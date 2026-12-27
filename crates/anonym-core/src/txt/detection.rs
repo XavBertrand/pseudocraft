@@ -649,6 +649,7 @@ pub(super) fn detect_with_policy(
         identifier_reviews,
         homonym_reviews,
         keepable_remainders: Default::default(),
+        passages: Vec::new(),
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),

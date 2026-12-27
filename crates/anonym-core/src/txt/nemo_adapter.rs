@@ -2013,6 +2013,7 @@ pub(super) fn integrate(
         identifier_reviews: pending,
         homonym_reviews,
         keepable_remainders: Default::default(),
+        passages: Vec::new(),
         reviewed_aliases: Vec::new(),
         identity_claims: Default::default(),
         review_choices: Default::default(),

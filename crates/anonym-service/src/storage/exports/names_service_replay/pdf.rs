@@ -14,7 +14,7 @@ fn native(store: &Store, case: &str, source: &Path, engine: &mut Injected) -> Tx
 }
 
 /// Answer every question in the most protective way and preview the copy.
-fn prepared(store: &Store, draft: &mut TxtDraft) -> String {
+pub(super) fn prepared(store: &Store, draft: &mut TxtDraft) -> String {
     let names = affirm(&draft.names_plan().unwrap());
     let (standard, _) = store.inspect_names_standard_review(draft, &names).unwrap();
     let answers: Vec<_> = standard
@@ -216,7 +216,12 @@ fn the_words_of_the_page_notes_are_never_names() {
 }
 
 /// Save as the desktop does, keeping the review so that it can be corrected.
-fn keep(store: &mut Store, mut draft: TxtDraft, actions: &[NameAction], to: &Path) -> String {
+pub(super) fn keep(
+    store: &mut Store,
+    mut draft: TxtDraft,
+    actions: &[NameAction],
+    to: &Path,
+) -> String {
     let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
     let review = store.names_review(&draft, actions).unwrap();
     let answers: Vec<_> = review

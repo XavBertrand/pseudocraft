@@ -104,6 +104,7 @@ impl TxtSession {
             entities,
             homonym_reviews,
             keepable_remainders: Default::default(),
+            passages: Vec::new(),
             observations: Default::default(),
             recovery_budget: Default::default(),
             identifier_reviews,

@@ -58,6 +58,7 @@ pub mod nemo_organization_group_research;
 mod nominal_context;
 pub use nemo_adapter::{NemoDisposition, NemoObservationMeaning, NemoProductObservation};
 pub mod observations;
+mod passages;
 mod protected;
 mod pseudonyms;
 mod review;
@@ -248,6 +249,10 @@ pub struct DetectionReport {
     /// Ordinary words left of a cut line, which the user may keep in clear.
     #[serde(skip)]
     keepable_remainders: std::collections::BTreeSet<ByteSpan>,
+    /// The paragraphs, cells and labels of a Word text, as ranges of it. Empty
+    /// for any other source. Sealed with the report and saved with its review.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    passages: Vec<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]

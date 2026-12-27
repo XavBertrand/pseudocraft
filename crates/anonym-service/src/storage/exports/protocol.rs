@@ -140,7 +140,7 @@ impl Store {
         draft: TxtDraft,
         destination: &Path,
     ) -> Result<ExportRecord, ExportError> {
-        if !(draft.is_ocr() || draft.is_names() && draft.is_pdf()) {
+        if !(draft.is_ocr() || draft.is_names() && (draft.is_pdf() || draft.is_word())) {
             return Err(TxtError::ReviewRequired.into());
         }
         self.export_at(
@@ -163,7 +163,13 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
-        if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
+        // Never its plain text as a .txt: the Word copy has its own writer.
+        if draft.is_word() && format != OutputFormat::Markdown {
+            return Err(files::Error::UnsupportedFile.into());
+        }
+        if format != OutputFormat::Txt
+            && (draft.pdf.is_none() && !draft.is_word() || draft.preview_digest.is_none())
+        {
             return Err(TxtError::ReviewRequired.into());
         }
         // A PDF reviewed by name has one output for now, whoever asks.
@@ -222,16 +228,28 @@ impl Store {
                 if approved.len() > files::MAX_INPUT {
                     return Err(TxtError::InvalidEncoding.into());
                 }
-                let bytes = markdown::render(
-                    draft.document_geometry(),
-                    draft.text(),
-                    approved,
-                    output.replacement_spans(),
-                )
-                .into_bytes();
-                if bytes.len() > files::MAX_INPUT {
-                    return Err(TxtError::InvalidEncoding.into());
-                }
+                let bytes = if draft.is_word() {
+                    let read = draft.reread_word()?;
+                    let copy =
+                        word_copy::markdown(&read.document, approved, output.replacement_spans())?
+                            .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(ExportError::Word(anonym_docx::DocxError::TooLarge));
+                    }
+                    copy
+                } else {
+                    let copy = markdown::render(
+                        draft.document_geometry(),
+                        draft.text(),
+                        approved,
+                        output.replacement_spans(),
+                    )
+                    .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(TxtError::InvalidEncoding.into());
+                    }
+                    copy
+                };
                 markdown_snapshot = Some(MarkdownSnapshot {
                     version: markdown::VERSION,
                     transcript: approved.to_owned(),
@@ -255,25 +273,39 @@ impl Store {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
         }
-        let document = DocumentDetails {
-            format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
-            output_format: (format != OutputFormat::Txt).then(|| extension.into()),
-            preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
-            markdown_snapshot,
-            source_name: file_name(&source.path)?,
-            source_path: source.path.clone(),
-            source_sha256: draft.digest,
-            projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256),
-            source_size,
-            destination_name: file_name(&destination.path)?,
-            destination_path: destination.path,
-            export_sha256,
-            export_size: bytes.len() as u64,
-            processed_at: now()?,
-            adapter_version: ADAPTER_VERSION,
-            engine_version: DICTIONARY_ENGINE_VERSION,
-            statistics,
-        };
+        let document =
+            DocumentDetails {
+                format: if draft.is_word() {
+                    "docx"
+                } else if draft.pdf.is_some() {
+                    "pdf"
+                } else {
+                    "txt"
+                }
+                .into(),
+                output_format: (format != OutputFormat::Txt).then(|| extension.into()),
+                preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
+                markdown_snapshot,
+                source_name: file_name(&source.path)?,
+                source_path: source.path.clone(),
+                source_sha256: draft.digest,
+                projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256).or_else(
+                    || {
+                        draft
+                            .is_word()
+                            .then(|| Sha256::digest(draft.input.as_slice()).into())
+                    },
+                ),
+                source_size,
+                destination_name: file_name(&destination.path)?,
+                destination_path: destination.path,
+                export_sha256,
+                export_size: bytes.len() as u64,
+                processed_at: now()?,
+                adapter_version: ADAPTER_VERSION,
+                engine_version: DICTIONARY_ENGINE_VERSION,
+                statistics,
+            };
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
         let _source_guard = verified_source(&document, source.identity)?;
@@ -638,11 +670,16 @@ impl Store {
             .map(|v| Sha256::digest(v.as_bytes()).into())
             .collect();
         let mut found: Option<(ExportRecord, &str)> = None;
+        // Only a Word copy writes Markdown which an answer may rewrite.
+        let mut word = false;
         for id in self.list_exports(case_id)? {
             // A record which cannot be read is reported by the history.
             let Ok(record) = self.export_record(&id) else {
                 continue;
             };
+            word |= record.case_id == case_id
+                && record.state == ExportState::Published
+                && record.document.format == "docx";
             let document = &record.document;
             let same = written.iter().zip(&digests).find(|(v, digest)| {
                 v.len() as u64 == document.export_size && **digest == document.export_sha256
@@ -659,10 +696,12 @@ impl Store {
         }
         let Some((record, same)) = found else {
             let head = self.case(case_id)?.active_revision;
-            return Ok(self
-                .revision(case_id, &head)?
-                .dictionary
-                .restore_pasted(text));
+            let dictionary = self.revision(case_id, &head)?.dictionary;
+            return Ok(if word {
+                dictionary.restore_markdown(text)
+            } else {
+                dictionary.restore_pasted(text)
+            });
         };
         let projection = self.original_markdown_projection(&record, same)?;
         // A mark added to find the copy is not part of what was pasted.

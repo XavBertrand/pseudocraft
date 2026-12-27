@@ -19,6 +19,18 @@ déjà pour la distribution actuelle et n’est pas causé par un futur choix
 MPL. Certains éléments natifs Microsoft restent soumis à leurs propres
 conditions.
 
+## Ajout du 24 décembre 2026 : lecteur DOCX
+
+La crate `anonym-docx` ajoute au verrou `craft-zip`, `craft-xml`, `zip` 9.10.1,
+`quick-xml` 0.41.0 et quelques transitives, toutes sous licences permissives
+(lignes ajoutées à [l’inventaire Rust](license-audit/rust.tsv), sans refaire les
+comptes ci-dessous). Depuis le raccordement, `anonym-service` en dépend : ces
+paquets sont dans le graphe Windows des variantes `experimental` et
+`names-dictionary`, et leurs notices sont à joindre à la prochaine
+distribution. `zip` 9.10.1 n’active que DEFLATE ; il coexiste avec le `zip`
+4.6.1 de l’application, `craft-zip` imposant la version 9. `nix` et
+`cfg_aliases` sont verrouillés sans entrer dans le graphe Windows.
+
 ## 1. Inventaire verrouillé et méthode
 
 | Inventaire | Résultat et périmètre |

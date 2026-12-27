@@ -12,6 +12,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'crates/anonym-core/**'
+      - 'crates/anonym-docx/**'
       - 'crates/anonym-service/**'
       - 'apps/desktop/**'
       - '!apps/desktop/docs/**'
@@ -35,12 +36,15 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal --component clippy
           rustup default 1.95.0
+      - name: Test the Word reader
+        run: cargo test --locked -p anonym-docx
       - name: Test the engine with the name dictionary
         run: cargo test --locked -p anonym-core --features nominal-dictionary,nemo-replay,identity-diagnostics
       - name: Test the service with the name dictionary
         run: cargo test --locked -p anonym-service --features nominal-dictionary,neural-replay,ocr-preview
       - name: Lint the name dictionary without warnings
         run: |
+          cargo clippy --locked -p anonym-docx --all-targets -- -D warnings
           cargo clippy --locked -p anonym-core --features nominal-dictionary,nemo-replay,identity-diagnostics --all-targets -- -D warnings
           cargo clippy --locked -p anonym-service --features nominal-dictionary,neural-replay,ocr-preview --all-targets -- -D warnings
       - name: Test the interface

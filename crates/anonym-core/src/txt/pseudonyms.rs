@@ -16,6 +16,7 @@ use aho_corasick::AhoCorasick;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, LazyLock, OnceLock},
 };
@@ -24,6 +25,7 @@ use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_
 
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
+mod markdown_forms;
 mod reflow;
 mod review_alias;
 mod review_assignments;
@@ -684,6 +686,16 @@ impl TxtSession {
     /// it also reads a replacement whose line break an answer did not keep.
     pub fn restore_pasted(&self, input: &str) -> DeanonymizeResult {
         restore_reflowed(
+            input,
+            &self.revision.dictionary,
+            self.revision.matcher.as_ref(),
+        )
+    }
+
+    /// `restore_pasted` for a case which has a Markdown copy of a Word
+    /// document: an answer may also have rewritten its Markdown.
+    pub fn restore_markdown(&self, input: &str) -> DeanonymizeResult {
+        markdown_forms::restore_markdown(
             input,
             &self.revision.dictionary,
             self.revision.matcher.as_ref(),
@@ -2275,7 +2287,7 @@ struct Found<'a> {
     end: usize,
     pseudonym: String,
     category: Category,
-    original: &'a str,
+    original: Cow<'a, str>,
 }
 
 /// The replacements written exactly, longest first at each place.
@@ -2307,7 +2319,7 @@ fn exact<'a>(
                 end: found.end(),
                 pseudonym: pseudonym.clone(),
                 category: *category,
-                original,
+                original: original.as_str().into(),
             })
         })
         .collect()
@@ -2320,7 +2332,7 @@ fn assemble(input: &str, found: Vec<Found<'_>>) -> DeanonymizeResult {
     for found in found {
         push_literal(&mut segments, &input[cursor..found.start]);
         segments.push(DeanonymizeSegment {
-            text: found.original.to_owned(),
+            text: found.original.into_owned(),
             is_restored: true,
             original_pseudonym: Some(found.pseudonym),
             category: Some(found.category),
@@ -2353,6 +2365,15 @@ fn restore_reflowed(
     dictionary: &Dictionary,
     matcher: Option<&AhoCorasick>,
 ) -> DeanonymizeResult {
+    assemble(input, found_reflowed(input, dictionary, matcher))
+}
+
+/// The replacements of pasted text, in text order.
+fn found_reflowed<'a>(
+    input: &str,
+    dictionary: &'a Dictionary,
+    matcher: Option<&AhoCorasick>,
+) -> Vec<Found<'a>> {
     let mut found = exact(input, dictionary, matcher);
     let forms = reflow::forms(dictionary);
     if !forms.is_empty() {
@@ -2377,14 +2398,13 @@ fn restore_reflowed(
                     end: m.end(),
                     pseudonym: form.clone(),
                     category: joined.category,
-                    original: &joined.original,
+                    original: joined.original.clone().into(),
                 });
             }
             found.sort_unstable_by_key(|f| f.start);
-            return assemble(input, found);
         }
     }
-    assemble(input, found)
+    found
 }
 
 #[cfg(test)]
