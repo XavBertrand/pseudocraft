@@ -400,7 +400,6 @@ fn remainder(text: &str, row: &Detection, occurrences: &[Occurrence]) -> Vec<Det
         .filter_map(|(start, end, name_before, name_after)| {
             let gap = &text[start..end];
             let mark = |c: char| !c.is_alphanumeric();
-            let mark = |c: char| !c.is_alphanumeric();
             let mut kept = gap.trim();
             let touches_before = name_before && gap.starts_with(kept);
             let touches_after = name_after && gap.ends_with(kept);
