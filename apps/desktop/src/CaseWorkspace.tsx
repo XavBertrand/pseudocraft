@@ -724,6 +724,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     ? (nameDecisions: NameAction[], start: number, end: number) =>
       backend.previewHiddenPassage!(draft.selection, draft.token, draft.names!.revision, nameDecisions, start, end)
     : undefined;
+  const previewLeft = draft?.names && backend.previewLeftValue
+    ? (nameDecisions: NameAction[], start: number, end: number) =>
+      backend.previewLeftValue!(draft.selection, draft.token, draft.names!.revision, nameDecisions, start, end)
+    : undefined;
 
   return (
     <div className="shell case-shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
@@ -742,7 +746,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           exporting={work === "export" || directPublishing} exportCancelled={exportCancelled} error={reviewError}
           conflict={reviewConflict} context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
           onPrepare={backend.prepareReview ? prepareReview : undefined} onDecideNames={decideNames}
-          onPreviewPassage={previewPassage}
+          onPreviewPassage={previewPassage} onPreviewLeft={previewLeft}
           onBack={() => void resumeReview()} onExport={() => void exportFile()} onSaveDiagnostic={saveDiagnostic}
           onResolveIssue={() => setReviewConflict(null)} /> :
       draft ?

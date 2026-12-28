@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { NameAction, ReviewDraft } from "../types/workspace";
+import { wordKinds } from "./categories";
 import { candidate, draft, name, question, rejectedName, spans } from "./fixtures";
 import { decisionsFor, reviewModel, type Gesture, type Snapshot, type Word } from "./model";
 
@@ -11,8 +12,10 @@ const word = (review: ReviewDraft, text: string, snapshot = none) => {
   expect(found, text).toHaveLength(1);
   return found[0]!;
 };
-const offered = (entry: Word) => (["hide", "keep", "person", "place", "organization", "detach", "reopen"] as const)
+const offered = (entry: Word) => (["hide", "keep", "leave", "detach", "reopen"] as const)
   .filter(kind => entry.actions[kind]);
+/** The three categories a review may have its own way of declaring. */
+const as = (category: "person" | "place" | "organization"): Gesture => ({ kind: "category", category });
 
 const text = "Martel et Rose écrivent à Zorvany depuis Belrive le 9 juin 2021, ref AB-44, courriel a@example.invalid, Lisières.";
 const email = spans(text, "a@example.invalid")[0]!;
@@ -47,48 +50,78 @@ test("lists each source once, in reading order, with its state, category and pre
 test.each([
   ["Martel", ["keep"]],
   ["Rose", ["hide", "keep"]],
-  ["Zorvany", ["person", "place", "organization"]],
+  ["Zorvany", ["hide"]],
   ["Belrive", ["keep"]],
-  ["AB-44", []],
+  ["AB-44", ["leave"]],
   ["9 juin 2021", ["hide"]],
-  ["a@example.invalid", []],
-  ["Lisières", ["hide", "keep", "person", "place"]],
-])("offers for %s only what the native side accepts", (value, actions) => {
+  ["a@example.invalid", ["leave"]],
+  ["Lisières", ["hide", "keep"]],
+])("offers for %s what can be done at once, or once confirmed", (value, actions) => {
   expect(offered(word(review, value))).toEqual(actions);
-  for (const kind of ["hide", "keep", "person", "place", "organization"] as const) {
+  for (const kind of ["hide", "keep", "leave"] as const) {
     if (!actions.includes(kind)) expect(model(review).apply(value, { kind })).toBeNull();
   }
 });
 
-test.each<[string, Gesture["kind"], NameAction]>([
-  ["Martel", "keep", { action: "not_a_name", key: "martel" }],
-  ["Rose", "hide", { action: "is_name", key: "rose" }],
-  ["Rose", "keep", { action: "not_a_name", key: "rose" }],
-  ["Zorvany", "person", { action: "is_name", key: "zorvany" }],
-  ["Zorvany", "place", { action: "declare_place", ...spans(text, "Zorvany")[0]! }],
-  ["Zorvany", "organization", { action: "declare_organization", ...spans(text, "Zorvany")[0]! }],
-  ["Belrive", "keep", { action: "keep_value", ...spans(text, "Belrive")[0]! }],
-  ["9 juin 2021", "hide", { action: "replace_kept", ...spans(text, "9 juin 2021")[0]! }],
-])("%s, %s, is one name action", (value, kind, action) => {
-  expect(model(review).apply(value, { kind } as Gesture)).toEqual(at([action]));
+test("any word can be said to be any of the ten categories", () => {
+  for (const entry of model(review).words) {
+    for (const category of wordKinds) {
+      const next = model(review).apply(entry.id, { kind: "category", category });
+      expect(next === null, `${entry.text} ${category}`).toBe(category === entry.kind);
+    }
+  }
+});
+
+test("a sensitive value is left by its own action, taken back by hiding it again", () => {
+  const span = spans(text, "AB-44")[0]!;
+  const next = model(review).apply("AB-44", { kind: "leave" })!;
+  expect(next.actions).toEqual([{ action: "leave_sensitive", ...span }]);
+  const left = draft(text, { confirmed: [span] });
+  const entry = word(left, "AB-44", next);
+  expect(entry).toMatchObject({ state: "visible", confirmed: true });
+  expect(model(left, next).apply("AB-44", { kind: "hide" })).toEqual(none);
+  expect(model(left, next).apply("AB-44", { kind: "reopen" })).toEqual(none);
+});
+
+test("a chosen category is the one shown, even under a neutral label", () => {
+  const span = spans(text, "Belrive")[0]!;
+  const chosen = draft(text, { replaced: [{ kind: "masked", original: "Belrive", replacement: "DONNEE-PROTEGEE-1",
+    occurrences: [span], canKeep: false }], chosen: [{ span, category: "phone" }] });
+  expect(word(chosen, "Belrive")).toMatchObject({ kind: "phone", chosen: "phone", category: "numero" });
+});
+
+test.each<[string, Gesture, NameAction]>([
+  ["Martel", { kind: "keep" }, { action: "not_a_name", key: "martel" }],
+  ["Rose", { kind: "hide" }, { action: "is_name", key: "rose" }],
+  ["Rose", { kind: "keep" }, { action: "not_a_name", key: "rose" }],
+  ["Zorvany", as("person"), { action: "is_name", key: "zorvany" }],
+  ["Zorvany", as("place"), { action: "declare_place", ...spans(text, "Zorvany")[0]! }],
+  ["Zorvany", as("organization"), { action: "declare_organization", ...spans(text, "Zorvany")[0]! }],
+  ["Zorvany", { kind: "hide" }, { action: "hide_passage", ...spans(text, "Zorvany")[0]! }],
+  ["Belrive", { kind: "keep" }, { action: "keep_value", ...spans(text, "Belrive")[0]! }],
+  ["Belrive", { kind: "category", category: "date" },
+    { action: "recategorize", ...spans(text, "Belrive")[0]!, category: "date" }],
+  ["9 juin 2021", { kind: "hide" }, { action: "replace_kept", ...spans(text, "9 juin 2021")[0]! }],
+])("%s, %o, is one name action", (value, gesture, action) => {
+  expect(model(review).apply(value, gesture)).toEqual(at([action]));
 });
 
 test.each([
-  ["hide", { action: "separate" }],
-  ["keep", { action: "keep" }],
-  ["person", { action: "reclassify_identity", category: "person" }],
-  ["place", { action: "reclassify_identity", category: "location" }],
-] as const)("a standard question answers %s locally", (kind, decision) => {
-  const next = model(review).apply("Lisières", { kind })!;
+  ["hide", { kind: "hide" }, { action: "separate" }],
+  ["keep", { kind: "keep" }, { action: "keep" }],
+  ["person", as("person"), { action: "reclassify_identity", category: "person" }],
+  ["place", as("place"), { action: "reclassify_identity", category: "location" }],
+] as const)("a standard question answers %s locally", (_, gesture, decision) => {
+  const next = model(review).apply("Lisières", gesture)!;
   expect(next.actions).toEqual([]);
   expect(decisionsFor(review, next)).toEqual([decision]);
 });
 
 test("an answered question moves, shows its new category and can be reopened", () => {
-  const moved = model(review).apply("Lisières", { kind: "place" })!;
+  const moved = model(review).apply("Lisières", as("place"))!;
   expect(word(review, "Lisières", moved)).toMatchObject({ state: "hidden", category: "lieu" });
   // Back to its own category is the plain protective answer, not a reclassification.
-  const back = model(review, moved).apply("Lisières", { kind: "organization" })!;
+  const back = model(review, moved).apply("Lisières", as("organization"))!;
   expect(decisionsFor(review, back)).toEqual([{ action: "separate" }]);
   const kept = model(review, moved).apply("Lisières", { kind: "keep" })!;
   expect(word(review, "Lisières", kept).state).toBe("visible");
@@ -99,7 +132,7 @@ test("an answered question moves, shows its new category and can be reopened", (
 test("never offers to leave in clear what the export refuses", () => {
   const only = draft(text, {}, { identifierReviews: [question(text, "AB-44",
     { category: "iban", reason: "identifier", canKeepInClear: false, canReclassifyIdentity: false })] });
-  expect(offered(word(only, "AB-44"))).toEqual(["hide"]);
+  expect(offered(word(only, "AB-44"))).toEqual(["hide", "leave"]);
   expect(decisionsFor(only, model(only).apply("AB-44", { kind: "hide" })!)).toEqual([{ action: "substitute" }]);
 });
 
@@ -116,7 +149,7 @@ test("a choice made on a value is taken back by removing its action", () => {
 
   // A code which only follows a kept place has no choice of its own.
   const code = draft(text, { kept: [{ original: "44", reason: "user_kept", occurrences: spans(text, "44"), canReplace: false }] });
-  expect(offered(word(code, "44", chosen))).toEqual([]);
+  expect(offered(word(code, "44", chosen))).toEqual(["hide"]);
 });
 
 test("each word of a compound name has its own positions", () => {
@@ -164,7 +197,7 @@ test("one word found by several sources keeps every occurrence and question", ()
   expect(decisionsFor(merged, hidden)).toEqual([{ action: "separate" }, { action: "separate" }]);
   expect(word(merged, "Orvane", hidden).state).toBe("oubli");
   // Naming it an organization covers the questions and the miss in one step.
-  const declared = model(merged).apply("Orvane", { kind: "organization" });
+  const declared = model(merged).apply("Orvane", as("organization"));
   expect(declared!.actions).toEqual([{ action: "declare_organization", ...third! }]);
   expect(decisionsFor(merged, declared!)).toEqual([{ action: "separate" }, { action: "separate" }]);
 });
@@ -180,7 +213,7 @@ test("keeps one decision per name and drops attachments to a rejected name", () 
   expect(word(family, "Montrevall").actions.attach).toEqual([{ key: "montreval", original: "Montreval" }]);
   const attached = model(family).apply("Montrevall", { kind: "attach", base: "montreval" })!;
   expect(attached.actions).toEqual([{ action: "attach", variant: "montrevall", base: "montreval" }]);
-  expect(model(family, attached).apply("Montrevall", { kind: "person" })!.actions)
+  expect(model(family, attached).apply("Montrevall", as("person"))!.actions)
     .toEqual([{ action: "is_name", key: "montrevall" }]);
   expect(model(family, attached).apply("Montreval", { kind: "keep" })!.actions)
     .toEqual([{ action: "not_a_name", key: "montreval" }]);
@@ -220,9 +253,11 @@ test("a name the user added is removed by dropping its addition", () => {
 test("a candidate the native side cannot decide as a name is added instead, or not at all", () => {
   const span = spans(text, "Zorvany")[0]!;
   const addable = draft(text, { candidates: [candidate(text, "Zorvany", { attach: false, add: span })] });
-  expect(model(addable).apply("Zorvany", { kind: "person" })!.actions).toEqual([{ action: "add_name", ...span }]);
+  expect(model(addable).apply("Zorvany", as("person"))!.actions).toEqual([{ action: "add_name", ...span }]);
   const refused = draft(text, { candidates: [candidate(text, "Zorvany", { attach: false })] });
-  expect(word(refused, "Zorvany").actions.person).toBe(false);
+  // It can still be hidden under the category, as a passage.
+  expect(model(refused).apply("Zorvany", as("person"))!.actions)
+    .toEqual([{ action: "recategorize", ...span, category: "person" }]);
 });
 
 test("folds the unknown capitalized words the current screen folds", () => {
@@ -309,7 +344,7 @@ test("shows a name rejected and then added again as hidden", () => {
   const [word] = model.words;
   expect(word).toMatchObject({ state: "hidden", replacement: "Faux-Zorvane" });
   expect(word!.occurrences.map(at => at.state)).toEqual(["hidden", "hidden"]);
-  expect(word!.actions).toMatchObject({ keep: true, hide: false, reopen: false });
+  expect(word!.actions).toMatchObject({ keep: true, hide: false, reopen: true });
   expect(model.apply(word!.id, { kind: "keep" })!.actions).toEqual([actions[0]]);
 });
 
@@ -337,17 +372,18 @@ const twice = "Ville\n\nBrignoud\n\nSuite";
 const both = draft(twice, { candidates: [candidate(twice, "Brignoud", { reason: "capitalized_unknown" })] },
   { identifierReviews: [question(twice, "Brignoud", { category: "location", reason: "identifier" })] });
 
-test.each<[Gesture["kind"], Word["state"]]>([
-  ["hide", "hidden"], ["keep", "visible"], ["person", "hidden"], ["place", "hidden"], ["organization", "hidden"],
-])("a possible miss under a question follows the answer: %s", (kind, state) => {
-  const next = model(both).apply("Brignoud", { kind } as Gesture)!;
+test.each<[Gesture, Word["state"]]>([
+  [{ kind: "hide" }, "hidden"], [{ kind: "keep" }, "visible"], [as("person"), "hidden"], [as("organization"), "hidden"],
+])("a possible miss under a question follows the answer: %o", (gesture, state) => {
+  const next = model(both).apply("Brignoud", gesture)!;
   const after = word(both, "Brignoud", next);
   expect(after.state).toBe(state);
   expect(after.occurrences.map(at => at.state)).toEqual([state]);
 });
 
 test("a question already about a place declares nothing more when hidden as a place", () => {
-  expect(model(both).apply("Brignoud", { kind: "place" })!.actions).toEqual([]);
+  expect(word(both, "Brignoud").kind).toBe("place");
+  expect(model(both).apply("Brignoud", { kind: "hide" })!.actions).toEqual([]);
 });
 
 test("a possible miss written elsewhere too stays flagged there", () => {

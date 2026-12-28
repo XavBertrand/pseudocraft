@@ -24,6 +24,7 @@ fn main() {
             "approve_txt_review",
             "decide_txt_names",
             "preview_hidden_passage",
+            "preview_left_value",
             "advise_txt_review",
             "start_txt_assistance",
             "poll_txt_assistance",

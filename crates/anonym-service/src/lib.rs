@@ -14,7 +14,7 @@ mod storage;
 
 #[cfg(feature = "nominal-dictionary")]
 pub use storage::exports::names::{
-    ChosenCategory, KeptValue, NameAction, NameCandidate, NameEntry, NameMap, NamesReview,
+    ChosenCategory, KeptValue, LeftValue, NameAction, NameCandidate, NameEntry, NameMap, NamesReview,
     RejectedName, ReplacedValue, WordKind, carry_decisions,
 };
 pub use storage::exports::{

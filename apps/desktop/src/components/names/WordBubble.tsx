@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word } from "../../review/model";
-import { Corrections, corrections } from "./WordChoices";
+import { WordMenu, WordNotes } from "./WordMenu";
 
 /** What can be done with a word, next to it. */
-export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, onGesture, onStep, onClose }: {
+export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, canLeave, onGesture, onStep, onClose }: {
   word: Word;
   /** Index of the occurrence the bubble points at. */
   occurrence: number;
@@ -13,12 +13,12 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
   texts: TextesRevue;
   busy: boolean;
   locked: boolean;
+  canLeave: boolean;
   onGesture(gesture: Gesture): void;
   onStep(by: 1 | -1): void;
   onClose(restoreFocus: boolean): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [correcting, setCorrecting] = useState(false);
   const count = word.occurrences.length;
   const state = word.occurrences[occurrence]?.state ?? word.state;
 
@@ -50,36 +50,13 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
     box.current?.querySelector<HTMLElement>("button, select")?.focus({ preventScroll: true });
   }, []);
 
-  const act = (kind: "hide" | "keep" | "reopen", label: string, main = false) => !locked && word.actions[kind]
-    && <button type="button" className={main ? "button primary" : "button"} aria-disabled={busy}
-      onClick={() => onGesture({ kind })}>{label}</button>;
-  const choices = (className: string) => <Corrections word={word} texts={texts} className={className} busy={busy}
-    onGesture={onGesture} />;
-  const offered = !locked && (word.actions.hide || word.actions.keep || word.actions.reopen || corrections(word));
-
   return <div ref={box} className="names-bubble" role="dialog" aria-label={texts.bubble}
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onClose(true); } }}>
     {word.state === "question" ? <p><strong>{texts.question(word.text, word.category ?? "autre")}</strong></p>
       : state === "hidden" ? <p className={`names-arrow of-${word.category ?? "autre"}`}>{word.text} → <strong>{replacement ?? "…"}</strong></p>
-      : <p><strong>{word.text}</strong> {texts.staysVisible} {!locked && word.state === "oubli" && corrections(word) && texts.hideIt}</p>}
-    {word.attachedTo !== undefined && <p className="names-note">{texts.attachedTo(word.attachedTo)}</p>}
-    {word.near !== undefined && <p className="names-note">{texts.alike(word.near)}</p>}
-    {word.state === "question" ? <>
-      {act("hide", texts.hide, true)}
-      {act("keep", texts.keep)}
-    </> : <>
-      {act("hide", count > 1 ? texts.hideEverywhere : texts.hide, true)}
-      {word.state === "hidden" && act("keep", count > 1 ? texts.keepEverywhere : texts.keepVisible)}
-      {act("reopen", texts.reopen)}
-    </>}
-    {!locked && corrections(word) && (word.state === "oubli" ? choices("button") : <div className="names-nature">
-      {word.state !== "question" && word.category && <span>{texts.recognized(texts.kinds[word.category])}</span>}
-      <button type="button" className="text-button" aria-expanded={correcting} onClick={() => setCorrecting(!correcting)}>
-        {word.state === "question" ? texts.other
-          : word.actions.recategorize.length ? texts.notA(word.category ?? "autre") : texts.correct}</button>
-      {correcting && <div className="names-sorts">{choices("button")}</div>}
-    </div>)}
-    {!offered && !locked && <p className="names-note">{texts.noChoice}</p>}
+      : <p><strong>{word.text}</strong> {texts.staysVisible}</p>}
+    <WordNotes word={word} texts={texts} replacement={replacement} />
+    {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture} />}
     <div className="names-steps">
       {count > 1 ? <>
         <button type="button" className="text-button" onClick={() => onStep(-1)}>{texts.previous}</button>

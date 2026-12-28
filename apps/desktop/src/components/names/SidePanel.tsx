@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { excerpt } from "../../review/view";
-import { Corrections, corrections } from "./WordChoices";
+import { Categories, NameChoices, WordNotes } from "./WordMenu";
 
 export type Tab = "questions" | "hidden" | "visible";
 /** A word to bring into view in the panel. `seq` asks again for the same one. */
@@ -19,7 +19,7 @@ function Eye({ crossed }: { crossed: boolean }) {
 }
 
 export function SidePanel({ text, words, asked, chosen, tab, target, replacements, texts, busy, working, locked, onTab, onShow,
-  onOpen, onGesture, onHideAll, children }: {
+  canLeave, onOpen, onGesture, onHideAll, children }: {
   text: string;
   words: Word[];
   /** Words which have been a question in this review: they keep their card. */
@@ -34,6 +34,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
   /** Words whose choice is being applied. */
   working: ReadonlySet<string>;
   locked: boolean;
+  canLeave: boolean;
   onTab(tab: Tab): void;
   /** Shows the next occurrence of a word in the document. */
   onShow(word: Word): void;
@@ -50,6 +51,8 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
   const hidden = words.filter(word => word.state === "hidden");
   const visible = words.filter(word => word.state === "visible" || word.state === "oubli");
   const cards = words.filter(word => word.state === "question" || asked.has(word.id));
+  const edit = (word: Word) => !locked && <button type="button" className="text-button" data-opens=""
+    aria-label={`${texts.change} : ${word.text}`} onClick={() => onOpen(word)}>{texts.change}</button>;
 
   useEffect(() => {
     if (!target) return;
@@ -69,11 +72,10 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       {word.attachedTo !== undefined && ` ${texts.attachedTo(word.attachedTo)}`}
       {word.near !== undefined && ` ${texts.alike(word.near)}`}</small>
   </>;
-  const row = (word: Word, action: "hide" | "keep", label: string) =>
+  const row = (word: Word) =>
     <li key={word.id} data-word={word.id} {...applying(word)} className={`names-row of-${word.category ?? "autre"}${target?.id === word.id ? " here" : ""}`}>
       <button type="button" className="names-show" data-opens="" onClick={() => onShow(word)}>{name(word)}</button>
-      {!locked && word.actions[action] && <button type="button" className="text-button" aria-disabled={busy}
-        aria-label={`${label} : ${word.text}`} onClick={() => onGesture(word, { kind: action })}>{label}</button>}
+      {edit(word)}
     </li>;
   const chip = (word: Word) => <li key={word.id} data-word={word.id}>
     <button type="button" className={`names-chip${target?.id === word.id ? " here" : ""}`} data-opens=""
@@ -88,13 +90,15 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
         <button type="button" className="names-show" data-opens="" onClick={() => onShow(word)}>
           <strong>{word.text}</strong> {hiddenNow ? texts.answeredHidden(texts.kinds[word.category ?? "autre"]) : texts.answeredVisible}
         </button>
-        {!locked && word.actions.reopen && <button type="button" className="text-button" aria-disabled={busy}
-          aria-label={`${texts.change} : ${word.text}`} onClick={() => onGesture(word, { kind: "reopen" })}>{texts.change}</button>}
+        {edit(word)}
       </li>;
     }
     const at = word.occurrences.find(item => item.state === "question") ?? word.occurrences[0];
     const quote = at && excerpt(text, at.from, at.to);
     const question = texts.question(word.text, word.category ?? "autre");
+    const left: Gesture | null = word.actions.keep ? { kind: "keep" }
+      : word.actions.leave && canLeave ? { kind: "leave" } : null;
+    const folded = correcting === word.id;
     return <li key={word.id} data-word={word.id} {...applying(word)} className={`names-card${here}`} aria-label={question}>
       <strong>{question}</strong>
       {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
@@ -102,14 +106,16 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       <div className="names-card-actions">
         {!locked && word.actions.hide && <button type="button" className="button primary" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "hide" })}>{texts.hide}</button>}
-        {!locked && word.actions.keep && <button type="button" className="button" aria-disabled={busy}
-          onClick={() => onGesture(word, { kind: "keep" })}>{texts.keep}</button>}
-        {!locked && corrections(word) && <button type="button" className="text-button" aria-expanded={correcting === word.id}
-          onClick={() => setCorrecting(correcting === word.id ? null : word.id)}>{texts.other}</button>}
+        {!locked && left && <button type="button" className="button" aria-disabled={busy}
+          onClick={() => onGesture(word, left)}>{texts.keep}</button>}
+        {!locked && <button type="button" className="text-button" aria-expanded={folded}
+          onClick={() => setCorrecting(folded ? null : word.id)}>{texts.changeCategory}</button>}
       </div>
-      {correcting === word.id && !locked && <div className="names-sorts">
-        <Corrections word={word} texts={texts} className="button" busy={busy} onGesture={gesture => onGesture(word, gesture)} />
-      </div>}
+      <WordNotes word={word} texts={texts} />
+      {folded && !locked && <>
+        <Categories word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
+        <NameChoices word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
+      </>}
     </li>;
   }
 
@@ -121,25 +127,36 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       <input type="search" className="names-search" placeholder={texts.search} aria-label={texts.search} value={search}
         onChange={event => setSearch(event.target.value)} />
       {mine.length > 0 && <section className="names-mine"><h2>{texts.choices}</h2>
-        <ul>{mine.map(word => row(word, "keep", texts.keepVisible))}</ul></section>}
+        <ul>{mine.map(row)}</ul></section>}
       {categories.map(category => {
         const list = found.filter(word => !chosen.has(word.id) && (word.category ?? "autre") === category);
         return list.length > 0 && <section key={category} className="names-group">
           <h2 className={`names-key of-${category}`}>{texts.legend[category]}</h2>
-          <ul>{list.map(word => row(word, "keep", texts.keepVisible))}</ul></section>;
+          <ul>{list.map(row)}</ul></section>;
       })}
       {found.length === 0 && <p>{hidden.length ? texts.noMatch : texts.nothingHidden}</p>}
     </>;
   }
 
   function visiblePanel() {
-    const mine = visible.filter(word => word.state === "visible" && chosen.has(word.id));
-    const missed = visible.filter(word => word.state === "oubli" && !word.folded);
-    const folded = visible.filter(word => word.state === "oubli" && word.folded);
-    const ordinary = visible.filter(word => word.state === "visible" && !chosen.has(word.id));
+    // Sensitive values the user left visible are always flagged, first.
+    const flagged = words.filter(word => word.confirmed);
+    const rest = visible.filter(word => !word.confirmed);
+    const mine = rest.filter(word => word.state === "visible" && chosen.has(word.id));
+    const missed = rest.filter(word => word.state === "oubli" && !word.folded);
+    const folded = rest.filter(word => word.state === "oubli" && word.folded);
+    const ordinary = rest.filter(word => word.state === "visible" && !chosen.has(word.id));
     return <>
+      {flagged.length > 0 && <section className="names-flagged"><h2>{texts.leftTitle}</h2>
+        <ul>{flagged.map(word => <li key={word.id} data-word={word.id} {...applying(word)}
+          className={`names-row${target?.id === word.id ? " here" : ""}`}>
+          <button type="button" className="names-show" data-opens="" onClick={() => onShow(word)}>{name(word)}</button>
+          {!locked && word.actions.hide && <button type="button" className="text-button" aria-disabled={busy}
+            aria-label={`${texts.hideAgain} : ${word.text}`} onClick={() => onGesture(word, { kind: "hide" })}>{texts.hideAgain}</button>}
+          {edit(word)}
+        </li>)}</ul></section>}
       {mine.length > 0 && <section className="names-mine"><h2>{texts.choices}</h2>
-        <ul>{mine.map(word => row(word, "hide", texts.hide))}</ul></section>}
+        <ul>{mine.map(row)}</ul></section>}
       {missed.length + folded.length > 0 && <section className="names-group">
         <h2>{texts.missTitle}</h2><p>{texts.missNote}</p>
         <ul className="names-chips">{missed.map(chip)}</ul>
@@ -147,7 +164,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
           <ul className="names-chips">{folded.map(chip)}</ul></details>}
       </section>}
       {ordinary.length > 0 && <details><summary>{texts.ordinary(ordinary.length)}</summary>
-        <ul>{ordinary.map(word => row(word, "hide", texts.hide))}</ul></details>}
+        <ul>{ordinary.map(row)}</ul></details>}
       {visible.length === 0 && <p>{texts.nothingVisible}</p>}
     </>;
   }

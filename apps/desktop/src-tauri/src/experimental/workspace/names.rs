@@ -18,6 +18,12 @@ pub(in crate::experimental) struct Passage {
 }
 
 #[derive(Serialize)]
+pub(in crate::experimental) struct Left {
+    left: Vec<Passage>,
+    hidden: Vec<Passage>,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::experimental) struct Decided {
     pub(super) review: Review,
@@ -58,6 +64,45 @@ impl Workspace {
                 end: span.end,
             })
             .collect())
+    }
+
+    /// What leaving a sensitive value in clear would show. Nothing of the
+    /// review changes.
+    pub(in crate::experimental) fn left_value(
+        &self,
+        selection: &Selection,
+        token: &str,
+        revision: &str,
+        name_decisions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<Left, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() {
+            return Err(Error::ReviewExpired);
+        }
+        if !operation.draft.is_names()
+            || name_decisions.len() > MAX_NAME_DECISIONS
+            || operation.names_revision.as_deref() != Some(revision)
+        {
+            return Err(Error::InvalidReview);
+        }
+        let shown =
+            self.store()?
+                .names_left_value(&operation.draft, name_decisions, start, end)?;
+        let passages = |spans: Vec<anonym_core::txt::ByteSpan>| {
+            spans
+                .into_iter()
+                .map(|span| Passage {
+                    start: span.start,
+                    end: span.end,
+                })
+                .collect()
+        };
+        Ok(Left {
+            left: passages(shown.left),
+            hidden: passages(shown.hidden),
+        })
     }
 
     /// Back to the names review of a saved copy, with every choice. The model

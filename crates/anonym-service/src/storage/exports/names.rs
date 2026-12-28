@@ -236,6 +236,15 @@ pub struct NameCandidate {
     pub add: Option<ByteSpan>,
 }
 
+/// Everything a confirmation shows before a sensitive value is left in clear.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct LeftValue {
+    /// Every writing of the value which would be left.
+    pub left: Vec<ByteSpan>,
+    /// What stays replaced inside them: a name keeps its own decision.
+    pub hidden: Vec<ByteSpan>,
+}
+
 /// The name map and the review of everything else, computed together.
 pub struct NamesReview {
     pub map: NameMap,
@@ -674,6 +683,42 @@ impl Store {
             return Err(ExportError::AcrossPassages);
         }
         Ok(after)
+    }
+
+    /// What leaving the sensitive value at these bytes would show, for the user
+    /// to confirm. Read only.
+    pub fn names_left_value(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<LeftValue, ExportError> {
+        let before = self.names_review(draft, actions)?.map.confirmed;
+        let mut chosen = actions.to_vec();
+        chosen.push(NameAction::LeaveSensitive { start, end });
+        let after = self.names_review(draft, &chosen)?;
+        let mut left = after.map.confirmed.clone();
+        left.retain(|span| !before.contains(span));
+        let inside =
+            |span: &ByteSpan| left.iter().any(|l| l.start <= span.start && span.end <= l.end);
+        let mut hidden: Vec<ByteSpan> = after
+            .map
+            .names
+            .iter()
+            .flat_map(|name| name.parts.iter().copied())
+            .chain(
+                after
+                    .map
+                    .replaced
+                    .iter()
+                    .flat_map(|value| value.occurrences.iter().copied()),
+            )
+            .filter(inside)
+            .collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        Ok(LeftValue { left, hidden })
     }
 
     pub fn prepare_names_actions(
