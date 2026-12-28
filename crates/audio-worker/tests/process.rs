@@ -3,13 +3,20 @@
 
 #[cfg(not(any(feature = "bench", windows)))]
 use std::io::Read;
+#[cfg(any(feature = "bench", windows))]
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
+#[cfg(any(feature = "bench", windows))]
 use std::sync::atomic::AtomicBool;
 
+#[cfg(feature = "bench")]
+use anonym_audio::Refusal;
+#[cfg(any(feature = "bench", windows))]
 use anonym_audio::protocol::{Failure, Request, SCHEMA, write_frame};
-use anonym_audio::{Output, Refusal, receive};
+#[cfg(any(feature = "bench", windows))]
+use anonym_audio::{Output, receive};
 
+#[cfg(any(feature = "bench", windows))]
 const TONE: &[u8] = include_bytes!("../../anonym-audio/tests/fixtures/tone.wav");
 
 fn start() -> Child {
@@ -30,6 +37,7 @@ fn start() -> Child {
         .unwrap()
 }
 
+#[cfg(any(feature = "bench", windows))]
 fn input(recording: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     write_frame(
@@ -46,6 +54,7 @@ fn input(recording: &[u8]) -> Vec<u8> {
     bytes
 }
 
+#[cfg(any(feature = "bench", windows))]
 fn finish(mut child: Child) -> Result<Output, Failure> {
     let output = child.stdout.take().unwrap();
     receive(
@@ -56,6 +65,7 @@ fn finish(mut child: Child) -> Result<Output, Failure> {
     )
 }
 
+#[cfg(any(feature = "bench", windows))]
 fn run(input: Vec<u8>) -> Result<Output, Failure> {
     let mut child = start();
     let _ = child.stdin.take().unwrap().write_all(&input);

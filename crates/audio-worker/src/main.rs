@@ -41,7 +41,7 @@ fn tuning(threads: u8) -> Tuning {
         parallel: false,
         voice_threads: threads,
         word_threads: threads,
-        chunk_seconds: 120,
+        chunk_seconds: 30,
     }
 }
 
