@@ -107,6 +107,9 @@ fn cache_error(error: cache::Error) -> Error {
         cache::Error::Integrity => Error::OcrModelInvalid,
         cache::Error::Local => Error::OcrModelCache,
         cache::Error::Missing => Error::ModelMissing,
+        cache::Error::Busy => Error::ModelInstallBusy,
+        cache::Error::Cancelled => Error::ModelInstallCancelled,
+        cache::Error::DiskFull => Error::ModelDiskFull,
     }
 }
 
@@ -228,8 +231,8 @@ fn fetch_selected(
             Err(Error::OperationUnavailable)
         }
         ModelKind::Ocr | ModelKind::Orientation | ModelKind::Slanet => {
+            // The store takes its own lock, and says when it is taken.
             let path = ocr_cache()?;
-            let _lock = ocr_lock(&path, kind)?;
             let (pack, legacy) = match kind {
                 ModelKind::Ocr => (
                     cache::Pack::Base,

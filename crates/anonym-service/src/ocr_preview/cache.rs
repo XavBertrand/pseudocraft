@@ -1,23 +1,17 @@
 //! Provision pinned local OCR models. No input document reaches this module.
-use crate::files;
+use crate::{
+    files,
+    model_store::{self, Install},
+};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::OnceCell,
     fs,
     io::{self, Read, Write},
     path::Path,
-    sync::Arc,
-    time::Duration,
 };
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Copy)]
-pub(super) struct Asset {
-    pub name: &'static str,
-    pub bytes: u64,
-    pub sha256: &'static str,
-    url: &'static str,
-}
+pub(super) type Asset = model_store::Asset<'static>;
 
 pub(super) const DETECTOR: Asset = Asset {
     name: "text-detection.onnx",
@@ -58,6 +52,24 @@ pub enum Error {
     Download,
     Integrity,
     Missing,
+    /// Another installation is running.
+    Busy,
+    Cancelled,
+    DiskFull,
+}
+
+impl From<model_store::Error> for Error {
+    fn from(error: model_store::Error) -> Self {
+        match error {
+            model_store::Error::Missing => Self::Missing,
+            model_store::Error::Busy => Self::Busy,
+            model_store::Error::Cancelled => Self::Cancelled,
+            model_store::Error::Network => Self::Download,
+            model_store::Error::Integrity => Self::Integrity,
+            model_store::Error::DiskFull => Self::DiskFull,
+            model_store::Error::Local => Self::Local,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -77,8 +89,8 @@ impl Pack {
     }
 }
 
-/// The caller creates and locks the per-user directory. Verify existing files
-/// first; only missing assets without a verified local source can use the network.
+/// The caller creates the per-user directory. Verify existing files first; only
+/// missing assets without a verified local source can use the network.
 pub fn prepare(dir: &Path, previous: Option<&Path>) -> Result<(), Error> {
     prepare_pack(dir, previous, Pack::Base, || true, |_, _| {})
 }
@@ -94,91 +106,19 @@ pub fn prepare_pack(
     allow_fetch: impl Fn() -> bool,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
-    let agent = OnceCell::new();
-    stage_pack(
+    let lock = match pack {
+        Pack::Base => ".download.lock",
+        Pack::Orientation => ".download-orientation.lock",
+        Pack::Slanet => ".download-slanet.lock",
+    };
+    Install {
         dir,
+        lock,
         previous,
-        pack.assets(),
-        |spec| {
-            if !allow_fetch() {
-                return Err(Error::Missing);
-            }
-            let response = agent
-                .get_or_init(https_agent)
-                .get(spec.url)
-                .set("Accept-Encoding", "identity")
-                .call()
-                .map_err(|_| Error::Download)?;
-            Ok(CancelledRead {
-                reader: response.into_reader(),
-                active: &allow_fetch,
-            })
-        },
-        progress,
-    )
-}
-
-fn stage_pack<R: Read>(
-    dir: &Path,
-    previous: Option<&Path>,
-    assets: &[Asset],
-    mut fetch: impl FnMut(Asset) -> Result<R, Error>,
-    mut progress: impl FnMut(u64, u64),
-) -> Result<(), Error> {
-    files::validate_local(dir, false).map_err(|_| Error::Local)?;
-    let previous = previous.filter(|path| files::validate_local(path, false).is_ok());
-    let mut missing = Vec::new();
-    for &spec in assets {
-        let path = dir.join(spec.name);
-        if !valid(&path, spec)? {
-            missing.push((path, spec));
-        }
+        origin: model_store::PUBLIC,
     }
-    let mut staged = Vec::new();
-    let mut downloads = Vec::new();
-    for (path, spec) in missing {
-        if let Some(local) = previous.map(|d| d.join(spec.name))
-            && valid(&local, spec).unwrap_or(false)
-            && let Ok(reader) = files::open_read(&local)
-        {
-            staged.push((path, spec, stage_bytes(dir, spec, reader, |_| {})?));
-        } else {
-            downloads.push((path, spec));
-        }
-    }
-
-    let total = downloads.iter().map(|(_, asset)| asset.bytes).sum();
-    let mut verified = 0;
-    for (path, spec) in downloads {
-        let reader = fetch(spec)?;
-        progress(verified, total);
-        let temporary = stage_bytes(dir, spec, reader, |n| progress(verified + n, total))?;
-        verified += spec.bytes;
-        staged.push((path, spec, temporary));
-    }
-
-    // No installation is reported ready until the whole pinned pack verifies.
-    // Stage both base files before first publication (even on legacy import).
-    // If a publish fails, previously valid files are untouched; callers must
-    // use base_ready to distinguish an incomplete set from a usable pack.
-    for (path, spec, temporary) in staged {
-        publish(&path, spec, temporary)?;
-    }
-    Ok(())
-}
-
-struct CancelledRead<R, F> {
-    reader: R,
-    active: F,
-}
-
-impl<R: Read, F: Fn() -> bool> Read for CancelledRead<R, F> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if !(self.active)() {
-            return Err(io::Error::other("model provisioning was disabled"));
-        }
-        self.reader.read(buf)
-    }
+    .run(pack.assets(), allow_fetch, progress)
+    .map_err(Error::from)
 }
 
 /// Read-only cache checks. These never download, mutate, or need a model runtime.
@@ -254,70 +194,8 @@ fn import_files(dir: &Path, files: &[(Asset, std::path::PathBuf)]) -> Result<(),
     Ok(())
 }
 
-fn https_agent() -> ureq::Agent {
-    // Keep public roots and honor the host trust store (e.g. a managed
-    // workstation's proxy). Do not change the separate GLiNER HTTP client.
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-    let tls = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    ureq::AgentBuilder::new()
-        .https_only(true)
-        .try_proxy_from_env(true)
-        .tls_config(Arc::new(tls))
-        .redirects(5)
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60))
-        .build()
-}
-
 fn valid(path: &Path, spec: Asset) -> Result<bool, Error> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() => {
-            files::validate_local(path, false).map_err(|_| Error::Local)?;
-            let file = files::open_read(path).map_err(|_| Error::Local)?;
-            if file.metadata().map_err(|_| Error::Local)?.len() != spec.bytes {
-                return Ok(false);
-            }
-            let mut hash = Sha256::new();
-            let n =
-                io::copy(&mut file.take(spec.bytes + 1), &mut hash).map_err(|_| Error::Local)?;
-            Ok(n == spec.bytes && format!("{:x}", hash.finalize()) == spec.sha256)
-        }
-        Ok(_) => Err(Error::Local),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(Error::Local),
-    }
-}
-
-#[cfg(test)]
-fn install<R: Read>(
-    dir: &Path,
-    previous: Option<&Path>,
-    spec: Asset,
-    fetch: impl FnOnce() -> Result<R, Error>,
-) -> Result<(), Error> {
-    let path = dir.join(spec.name);
-    if valid(&path, spec)? {
-        return Ok(());
-    }
-    if let Some(old) = previous.map(|d| d.join(spec.name))
-        && valid(&old, spec).unwrap_or(false)
-        && let Ok(reader) = files::open_read(&old)
-        && stage(dir, &path, spec, reader).is_ok()
-    {
-        return Ok(());
-    }
-    stage(dir, &path, spec, fetch()?)
-}
-
-#[cfg(test)]
-fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), Error> {
-    let temporary = stage_bytes(dir, spec, reader, |_| {})?;
-    publish(path, spec, temporary)
+    model_store::valid(path, spec).map_err(Error::from)
 }
 
 fn stage_bytes(
@@ -364,7 +242,6 @@ fn publish(path: &Path, spec: Asset, temporary: NamedTempFile) -> Result<(), Err
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, io::Cursor};
 
     const FIXTURE: Asset = Asset {
         name: "test.onnx",
@@ -372,68 +249,6 @@ mod tests {
         sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         url: "",
     };
-
-    #[test]
-    fn download_stages_every_file_before_publishing_the_pack() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = Asset {
-            name: "other.onnx",
-            ..FIXTURE
-        };
-        let specs = [FIXTURE, other];
-        let fetches = Cell::new(0);
-        let mut progress = Vec::new();
-        assert_eq!(
-            stage_pack(
-                dir.path(),
-                None,
-                &specs,
-                |spec| {
-                    fetches.set(fetches.get() + 1);
-                    if spec.name == other.name {
-                        return Err(Error::Download);
-                    }
-                    Ok(Cursor::new(b"abc"))
-                },
-                |n, total| progress.push((n, total))
-            ),
-            Err(Error::Download)
-        );
-        assert_eq!(fetches.get(), 2);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-        assert_eq!(progress, vec![(0, 6), (3, 6)]);
-
-        stage_pack(
-            dir.path(),
-            None,
-            &specs,
-            |_| Ok(Cursor::new(b"abc")),
-            |_, _| {},
-        )
-        .unwrap();
-        stage_pack::<Cursor<&[u8]>>(
-            dir.path(),
-            None,
-            &specs,
-            |_| panic!("no fetch on a verified complete pack"),
-            |_, _| {},
-        )
-        .unwrap();
-
-        // A repair failure cannot alter any still-valid file.
-        fs::write(dir.path().join(other.name), b"xyz").unwrap();
-        assert_eq!(
-            stage_pack::<Cursor<&[u8]>>(
-                dir.path(),
-                None,
-                &specs,
-                |_| Err(Error::Missing),
-                |_, _| {}
-            ),
-            Err(Error::Missing)
-        );
-        assert_eq!(fs::read(dir.path().join(FIXTURE.name)).unwrap(), b"abc");
-    }
 
     #[test]
     fn release_registry_uses_existing_ocr_pins_and_exact_slanet_pin() {
@@ -468,72 +283,6 @@ mod tests {
                 SLANET.name
             )
         );
-    }
-
-    #[test]
-    fn caches_and_repairs_only_when_needed() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FIXTURE.name);
-        let fetches = Cell::new(0);
-        let fetch = || {
-            fetches.set(fetches.get() + 1);
-            Ok(Cursor::new(b"abc"))
-        };
-        install(dir.path(), None, FIXTURE, fetch).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"abc");
-        install(dir.path(), None, FIXTURE, fetch).unwrap();
-        assert_eq!(fetches.get(), 1);
-        fs::write(&path, b"xyz").unwrap();
-        install(dir.path(), None, FIXTURE, fetch).unwrap();
-        assert_eq!(fetches.get(), 2);
-        assert!(valid(&path, FIXTURE).unwrap());
-    }
-
-    #[test]
-    fn rejects_truncated_oversize_or_tampered_bytes_without_publishing() {
-        let dir = tempfile::tempdir().unwrap();
-        for data in [b"ab".as_slice(), b"abcd", b"xyz"] {
-            assert_eq!(
-                install(dir.path(), None, FIXTURE, || Ok(Cursor::new(data))),
-                Err(Error::Integrity)
-            );
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-        }
-        assert_eq!(
-            install::<Cursor<&[u8]>>(dir.path(), None, FIXTURE, || Err(Error::Download)),
-            Err(Error::Download)
-        );
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-        install(dir.path(), None, FIXTURE, || Ok(Cursor::new(b"abc"))).unwrap();
-    }
-
-    #[test]
-    fn migrates_a_verified_legacy_asset_even_offline() {
-        let old = tempfile::tempdir().unwrap();
-        let new = tempfile::tempdir().unwrap();
-        fs::write(old.path().join(FIXTURE.name), b"abc").unwrap();
-        install::<Cursor<&[u8]>>(new.path(), Some(old.path()), FIXTURE, || {
-            panic!("valid legacy assets do not need a download")
-        })
-        .unwrap();
-        assert!(valid(&old.path().join(FIXTURE.name), FIXTURE).unwrap());
-        assert!(valid(&new.path().join(FIXTURE.name), FIXTURE).unwrap());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn refuses_symlink_destinations_without_fetching() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("unrelated");
-        fs::write(&target, b"keep").unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join(FIXTURE.name)).unwrap();
-        assert_eq!(
-            install::<Cursor<&[u8]>>(dir.path(), None, FIXTURE, || {
-                panic!("do not follow a symlink")
-            }),
-            Err(Error::Local)
-        );
-        assert_eq!(fs::read(&target).unwrap(), b"keep");
     }
 
     #[test]
@@ -618,10 +367,7 @@ mod tests {
         assert!(orientation_ready(cache.path()).unwrap());
         for spec in [DETECTOR, LATIN, ORIENTATION] {
             assert!(valid(&cache.path().join(spec.name), spec).unwrap());
-            install::<Cursor<&[u8]>>(cache.path(), None, spec, || {
-                panic!("verified models must be reusable offline")
-            })
-            .unwrap();
+            prepare_pack(cache.path(), None, Pack::Base, || false, |_, _| {}).unwrap();
         }
     }
 }
