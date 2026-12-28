@@ -139,19 +139,29 @@ it("sends one native call at a time and drops a reply about a review no longer s
   expect(view.props.onPrepare).not.toHaveBeenCalled();
 });
 
-it("answers a question from the document and from its card, and offers only what is possible", async () => {
+const ten = ["Personne", "Lieu", "Organisme", "Adresse", "Date", "Téléphone", "E-mail", "Référence",
+  "Numéro officiel ou bancaire", "Autre"];
+const categoriesIn = (where: ReturnType<typeof within>) =>
+  within(where.getByRole("group", { name: "Catégorie" })).getAllByRole("button").map(item => item.textContent);
+
+it("answers a question from its card and from the document, every category a click away", async () => {
   show();
-  // A name question: it can be hidden or left, nothing else today.
-  expect(card("Zorvane").queryByRole("button", { name: "C’est autre chose" })).toBeNull();
-  await click(card("Solvaret").getByRole("button", { name: "C’est autre chose" }));
-  expect(card("Solvaret").getByRole("button", { name: "C’est un lieu" })).toBeTruthy();
+  // A question stays simple: hide, leave, and the categories folded.
+  expect(card("Solvaret").queryByRole("group", { name: "Catégorie" })).toBeNull();
+  await click(card("Solvaret").getByRole("button", { name: "Changer la catégorie" }));
+  expect(categoriesIn(card("Solvaret"))).toEqual(ten);
   const mark = [...document.querySelectorAll<HTMLElement>("[data-from]")].find(element => element.textContent === "Solvaret")!;
   await click(mark);
   const bubble = within(screen.getByRole("dialog", { name: "Que faire de ce passage ?" }));
-  await click(bubble.getByRole("button", { name: "Laisser" }));
+  expect(categoriesIn(bubble)).toEqual(ten);
+  await click(bubble.getByRole("button", { name: "Laisser visible" }));
   expect(screen.queryByRole("dialog", { name: "Que faire de ce passage ?" })).toBeNull();
   expect(card2("Solvaret").getByRole("button", { name: /Solvaret visible/ })).toBeTruthy();
-  await click(button("Changer : Solvaret"));
+  // An answered card opens the same menu.
+  await click(button("Modifier : Solvaret"));
+  const again = within(screen.getByRole("dialog"));
+  expect(again.getByRole("button", { name: "Laisser visible" }).getAttribute("aria-pressed")).toBe("true");
+  await click(again.getByRole("button", { name: "Annuler mon choix" }));
   expect(card("Solvaret").getByRole("button", { name: "Cacher" })).toBeTruthy();
 });
 const card2 = (word: string) => within(document.querySelector<HTMLElement>(`[data-word="${word}"]`)!);
@@ -163,7 +173,7 @@ it("keeps the word of the text and the tabs in step, both ways", async () => {
   expect(document.querySelector("[data-here]")!.textContent).toBe("Quillon");
   const bubble = within(screen.getByRole("dialog"));
   expect(bubble.getByText(/reste visible/)).toBeTruthy();
-  expect(bubble.getByRole("button", { name: "C’est un lieu" })).toBeTruthy();
+  expect(categoriesIn(bubble)).toEqual(ten);
   await click(bubble.getByRole("button", { name: "Fermer" }));
   // From the text to the tab of the word.
   const elise = [...document.querySelectorAll<HTMLElement>("[data-from]")].find(element => element.textContent === "Élise")!;
@@ -357,21 +367,21 @@ function select(from: number, to: number) {
   fireEvent.mouseUp(root);
 }
 
-it("changes what a word is from its bubble, with only the announced categories, and takes it back", async () => {
+it("changes what a word is from its bubble, to any category, and takes it back", async () => {
   const onDecideNames = correct();
   show({ draft: corrected(), onDecideNames });
   await click(mark("Élise"));
   const bubble = () => within(screen.getByRole("dialog", { name: "Que faire de ce passage ?" }));
-  await click(bubble().getByRole("button", { name: "Ce n’est pas une personne ?" }));
-  expect(bubble().queryByRole("button", { name: "Une personne" })).toBeNull();
-  expect(bubble().getByRole("button", { name: "Un organisme" })).toBeTruthy();
-  await click(bubble().getByRole("button", { name: "Un lieu" }));
+  expect(categoriesIn(bubble())).toEqual(ten);
+  expect(bubble().getByRole("button", { name: "Personne" }).getAttribute("aria-pressed")).toBe("true");
+  await click(bubble().getByRole("button", { name: "Personne" }));
+  expect(onDecideNames).not.toHaveBeenCalled();
+  await click(bubble().getByRole("button", { name: "Lieu" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
     [{ action: "recategorize", ...byteSpan("Élise"), category: "place" }], expect.anything());
-  expect(screen.getByText("« Élise » est un lieu, caché partout.")).toBeTruthy();
+  expect(screen.getByText("« Élise » : lieu, caché partout.")).toBeTruthy();
   await click(mark("Élise"));
-  expect(bubble().queryByRole("button", { name: /Ce n’est pas/ })).toBeNull();
-  await click(bubble().getByRole("button", { name: "Revenir sur ce choix" }));
+  await click(bubble().getByRole("button", { name: "Annuler mon choix" }));
   expect(onDecideNames).toHaveBeenLastCalledWith([], expect.anything());
 });
 
@@ -427,8 +437,7 @@ it("leaves the review as it was when the native side refuses a passage or a corr
   await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Annuler" }));
   window.getSelection()!.removeAllRanges(); // a real click collapses it
   await click(mark("Élise"));
-  await click(button("Ce n’est pas une personne ?"));
-  await click(button("Un lieu"));
+  await click(button("Lieu"));
   await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
   expect(documentText()).toBe(before);
   expect(head().getByRole("button", { name: "Annuler" }).getAttribute("aria-disabled")).toBe("true");
@@ -466,4 +475,70 @@ it("counts apart the numbers to check against the PDF", () => {
   expect(notice).toContain("2 nombres à vérifier");
   expect(notice).not.toContain("n’ont pas été lues");
   expect(notice).not.toContain("n’a pas été lue");
+});
+
+// A phone number replaced by rule, invented.
+const call = "Élise appelle le 06 11 22 33 44, puis le 06 11 22 33 44.";
+const number = spans(call, "06 11 22 33 44");
+/** The native side of a value which can be left, once confirmed. */
+function phone(actions: NameAction[] = []): ReviewDraft {
+  const left = actions.some(action => action.action === "leave_sensitive");
+  return draft(call, { names: [name(call, "Élise")], ...(left && { confirmed: number.map(span => ({ ...span, by: [number[0]!.start] })) }) }, {
+    nameDecisions: actions,
+    entities: left ? [] : number.map((span, index) => ({ ...span, index, category: "phone_number" as const,
+      source: "rule" as const, pseudonym: "07 00 00 00 00" })),
+  });
+}
+const phoneCalls = () => ({
+  draft: phone(), onPrepare: undefined,
+  onDecideNames: vi.fn(async (actions: NameAction[]): Promise<NameDecisionResult> =>
+    ({ review: phone(actions), decisions: [], droppedDecisions: 0 })),
+  onPreviewLeft: vi.fn(async () => ({ left: number, hidden: [] })),
+});
+
+it("leaves a sensitive value only after showing what will be visible and how many times", async () => {
+  const calls = phoneCalls();
+  show(calls);
+  await click(screen.getByRole("tab", { name: /Cachés/ }));
+  await click(button("Modifier : 06 11 22 33 44"));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Que faire de ce passage ?" }));
+  await click(bubble().getByRole("button", { name: "Laisser visible partout" }));
+  const asked = () => within(screen.getByRole("dialog", { name: "Laisser cette donnée visible ?" }));
+  expect(asked().getByText("Seront visibles dans la copie, à 2 endroits :")).toBeTruthy();
+  expect(asked().getByRole("listitem").textContent).toBe("06 11 22 33 44 2 fois");
+  // The keyboard starts on the protective answer, which changes nothing.
+  expect(document.activeElement?.textContent).toBe("Garder cachée");
+  await click(asked().getByRole("button", { name: "Garder cachée" }));
+  expect(calls.onDecideNames).not.toHaveBeenCalled();
+
+  await click(button("Modifier : 06 11 22 33 44"));
+  await click(bubble().getByRole("button", { name: "Laisser visible partout" }));
+  await click(asked().getByRole("button", { name: "Laisser visible" }));
+  expect(calls.onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "leave_sensitive", ...number[0]! }], expect.anything());
+
+  // Always flagged, with a way back in one click.
+  await click(screen.getByRole("tab", { name: /Visibles/ }));
+  expect(screen.getByRole("heading", { name: "Données sensibles visibles" })).toBeTruthy();
+  await click(button("Cacher à nouveau : 06 11 22 33 44"));
+  expect(calls.onDecideNames).toHaveBeenLastCalledWith([], expect.anything());
+});
+
+it("offers no leaving of a sensitive value which cannot be shown first", async () => {
+  show({ ...phoneCalls(), onPreviewLeft: undefined });
+  await click(screen.getByRole("tab", { name: /Cachés/ }));
+  await click(button("Modifier : 06 11 22 33 44"));
+  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /Laisser visible/ })).toBeNull();
+});
+
+it("says why a chosen category gives a neutral label, and keeps it pressed", async () => {
+  const span = number[0]!;
+  show({ onPrepare: undefined, draft: draft(call, {
+    replaced: [{ kind: "masked", original: "06 11 22 33 44", replacement: "DONNEE-PROTEGEE-1", occurrences: number, canKeep: false }],
+    chosen: [{ span, category: "email" }],
+  }) });
+  await click(mark("06 11 22 33 44"));
+  const bubble = within(screen.getByRole("dialog"));
+  expect(bubble.getByText(/étiquette neutre/)).toBeTruthy();
+  expect(bubble.getByRole("button", { name: "E-mail" }).getAttribute("aria-pressed")).toBe("true");
 });

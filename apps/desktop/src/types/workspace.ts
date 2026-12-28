@@ -212,10 +212,11 @@ export type NameAction =
   | { action: "attach"; variant: string; base: string }
   | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
   | { action: "recategorize"; start: number; end: number; category: WordKind }
-  | { action: "hide_passage"; start: number; end: number };
+  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number };
 
 /** What the user may say a word is. */
-export type WordKind = "person" | "place" | "organization";
+export type WordKind = "person" | "place" | "organization" | "address" | "date" | "phone" | "email" | "reference"
+  | "official_number" | "other";
 
 export interface NameEntry {
   key: string;
@@ -288,7 +289,20 @@ export interface NameMap {
   rejected?: RejectedName[];
   /** Indices of standard questions about one same value: one answer each. */
   questionGroups?: number[][];
+  /** The category the user chose, where the review did not offer it. */
+  chosen?: { span: { start: number; end: number }; category: WordKind }[];
+  /** Sensitive values the user confirmed as visible; `by`: the start of every
+   * confirmation which shows it, one covering every writing of a value. */
+  confirmed?: { start: number; end: number; by: number[] }[];
   revision: string;
+}
+
+/** Everything a confirmation shows before a sensitive value is left in clear. */
+export interface LeftValue {
+  /** Every writing of the value which would be left. */
+  left: { start: number; end: number }[];
+  /** What stays replaced inside them: a name keeps its own decision. */
+  hidden: { start: number; end: number }[];
 }
 
 /** Response of `decide_txt_names`: both views are recomputed together. */
@@ -584,6 +598,9 @@ export interface CaseBackend {
   /** Only in builds with the name dictionary. Read only: what hiding these bytes would mask. */
   previewHiddenPassage?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
     start: number, end: number): Promise<{ start: number; end: number }[]>;
+  /** Read only: what leaving the sensitive value at these bytes would show. */
+  previewLeftValue?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    start: number, end: number): Promise<LeftValue>;
   confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
     spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
   confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,

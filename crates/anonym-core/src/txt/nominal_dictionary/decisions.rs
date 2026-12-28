@@ -44,8 +44,8 @@ pub enum NameDecision {
     DeclareOrganization {
         span: ByteSpan,
     },
-    /// The word already replaced at `span` is something else. What was
-    /// replaced stays replaced.
+    /// The passage at `span` is something else, whatever it holds. It is
+    /// hidden with every other writing of it; what was replaced stays replaced.
     Recategorize {
         span: ByteSpan,
         category: Recategory,
@@ -53,6 +53,11 @@ pub enum NameDecision {
     /// Masks the passage at `span` and every other writing of it, whatever it
     /// holds.
     HidePassage {
+        span: ByteSpan,
+    },
+    /// Leaves in clear every writing of the sensitive value at `span`, which
+    /// the user has confirmed. A name it holds keeps its own decision.
+    LeaveSensitive {
         span: ByteSpan,
     },
 }
@@ -63,6 +68,31 @@ pub enum Recategory {
     Person,
     Place,
     Organization,
+    Address,
+    Date,
+    Phone,
+    Email,
+    /// A registration number or a file reference.
+    Reference,
+    /// An official or bank number: it keeps the token of the kind it has.
+    OfficialNumber,
+    Other,
+}
+
+impl Recategory {
+    /// Every category, in the order a menu lists them.
+    pub const ALL: [Self; 10] = [
+        Self::Person,
+        Self::Place,
+        Self::Organization,
+        Self::Address,
+        Self::Date,
+        Self::Phone,
+        Self::Email,
+        Self::Reference,
+        Self::OfficialNumber,
+        Self::Other,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -80,7 +110,13 @@ pub(super) struct Applied {
     pub detached: BTreeSet<String>,
     pub values: Choices,
     pub recategorized: Vec<(ByteSpan, Recategory)>,
+    /// A passage was given a category twice, which an earlier engine refuses.
+    pub repeated: bool,
     pub passages: Vec<ByteSpan>,
+    /// The values confirmed as left in clear, as chosen.
+    pub leave: Vec<ByteSpan>,
+    /// Every writing of those, once located in the review.
+    pub left: Vec<ByteSpan>,
     /// Ranges no name may take: set while a correction is applied.
     pub held: Vec<ByteSpan>,
 }
@@ -98,6 +134,10 @@ fn once(list: &mut Vec<ByteSpan>, span: ByteSpan) -> bool {
     let fresh = !list.contains(&span);
     list.push(span);
     fresh
+}
+
+fn meets(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
 }
 
 /// A stale revision is `StaleReport`; an unknown key, a second decision on the
@@ -144,12 +184,18 @@ pub(super) fn resolve(
             NameDecision::DeclareOrganization { span } => {
                 once(&mut applied.values.organizations, span)
             }
+            // A later choice about one same thing replaces the earlier one.
             NameDecision::Recategorize { span, category } => {
-                let fresh = !applied.recategorized.iter().any(|(s, _)| *s == span);
+                applied.leave.retain(|&left| !meets(left, span));
+                applied.repeated |= applied.recategorized.iter().any(|c| c.0 == span);
                 applied.recategorized.push((span, category));
-                fresh
+                true
             }
-            NameDecision::HidePassage { span } => once(&mut applied.passages, span),
+            NameDecision::HidePassage { span } => {
+                applied.leave.retain(|&left| !meets(left, span));
+                once(&mut applied.passages, span)
+            }
+            NameDecision::LeaveSensitive { span } => once(&mut applied.leave, span),
         };
         if !fresh {
             return Err(TxtError::InvalidSpan);

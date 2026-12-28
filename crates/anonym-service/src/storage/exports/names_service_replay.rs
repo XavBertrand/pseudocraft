@@ -28,6 +28,8 @@ use std::{fs, path::Path};
 #[allow(dead_code)]
 mod metric;
 
+mod categories;
+mod menu;
 mod pdf;
 mod screen;
 mod word;
@@ -1292,8 +1294,8 @@ fn a_correction_and_a_hidden_passage_are_offered_exported_and_restored() {
 
     // A refused correction changes nothing, and the answers given are kept.
     let refused = [NameAction::Recategorize {
-        start: at("signe").0,
-        end: at("signe").1,
+        start: at(".").0,
+        end: at(".").1,
         category: WordKind::Place,
     }];
     assert_eq!(

@@ -3,8 +3,8 @@
 use super::*;
 use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, Recategory, ValueKind,
-    addable_occurrence, analyze_names, lexicon, name_key,
+    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
+    Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
 };
 use std::collections::BTreeMap;
 
@@ -58,6 +58,12 @@ pub enum NameAction {
         start: usize,
         end: usize,
     },
+    /// Every writing of the sensitive value at this range stays in clear: the
+    /// user has confirmed it.
+    LeaveSensitive {
+        start: usize,
+        end: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,6 +72,13 @@ pub enum WordKind {
     Person,
     Place,
     Organization,
+    Address,
+    Date,
+    Phone,
+    Email,
+    Reference,
+    OfficialNumber,
+    Other,
 }
 
 impl From<WordKind> for Recategory {
@@ -74,6 +87,30 @@ impl From<WordKind> for Recategory {
             WordKind::Person => Self::Person,
             WordKind::Place => Self::Place,
             WordKind::Organization => Self::Organization,
+            WordKind::Address => Self::Address,
+            WordKind::Date => Self::Date,
+            WordKind::Phone => Self::Phone,
+            WordKind::Email => Self::Email,
+            WordKind::Reference => Self::Reference,
+            WordKind::OfficialNumber => Self::OfficialNumber,
+            WordKind::Other => Self::Other,
+        }
+    }
+}
+
+impl From<Recategory> for WordKind {
+    fn from(category: Recategory) -> Self {
+        match category {
+            Recategory::Person => Self::Person,
+            Recategory::Place => Self::Place,
+            Recategory::Organization => Self::Organization,
+            Recategory::Address => Self::Address,
+            Recategory::Date => Self::Date,
+            Recategory::Phone => Self::Phone,
+            Recategory::Email => Self::Email,
+            Recategory::Reference => Self::Reference,
+            Recategory::OfficialNumber => Self::OfficialNumber,
+            Recategory::Other => Self::Other,
         }
     }
 }
@@ -81,12 +118,25 @@ impl From<WordKind> for Recategory {
 fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
     offers
         .iter()
-        .map(|offer| match offer {
-            Recategory::Person => WordKind::Person,
-            Recategory::Place => WordKind::Place,
-            Recategory::Organization => WordKind::Organization,
+        // The screen only offers these yet; any category is accepted.
+        .filter(|offer| {
+            matches!(
+                offer,
+                Recategory::Person | Recategory::Place | Recategory::Organization
+            )
         })
+        .map(|&offer| offer.into())
         .collect()
+}
+
+/// A value confirmed as visible.
+#[derive(Clone, Debug, Serialize)]
+pub struct ConfirmedValue {
+    #[serde(flatten)]
+    pub span: ByteSpan,
+    /// The start of every confirmation which shows it: one covers every
+    /// writing of a value.
+    pub by: Vec<usize>,
 }
 
 /// Holds document text: for local display, never to be logged or stored.
@@ -103,8 +153,20 @@ pub struct NameMap {
     pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
+    /// The category the user chose where the replacement does not say it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<ChosenCategory>,
+    /// Sensitive values confirmed as visible, to be flagged as such.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub confirmed: Vec<ConfirmedValue>,
     /// Changes with every accepted set of decisions.
     pub revision: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ChosenCategory {
+    pub span: ByteSpan,
+    pub category: WordKind,
 }
 
 #[derive(Clone, Serialize)]
@@ -184,6 +246,15 @@ pub struct NameCandidate {
     pub add: Option<ByteSpan>,
 }
 
+/// Everything a confirmation shows before a sensitive value is left in clear.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct LeftValue {
+    /// Every writing of the value which would be left.
+    pub left: Vec<ByteSpan>,
+    /// What stays replaced inside them: a name keeps its own decision.
+    pub hidden: Vec<ByteSpan>,
+}
+
 /// The name map and the review of everything else, computed together.
 pub struct NamesReview {
     pub map: NameMap,
@@ -191,61 +262,86 @@ pub struct NamesReview {
     pub plan: ReviewPlan,
 }
 
-/// Bind key texts to the indices of the plan without decisions.
-fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, ExportError> {
+/// One action as the engine takes it; `id` gives the index of a name key.
+fn decision(
+    action: &NameAction,
+    id: impl Fn(&str) -> Result<KeyId, ExportError>,
+) -> Result<NameDecision, ExportError> {
+    Ok(match action {
+        NameAction::IsName { key } => NameDecision::IsName { key: id(key)? },
+        NameAction::NotAName { key } => NameDecision::NotAName { key: id(key)? },
+        &NameAction::AddName { start, end } => NameDecision::AddName {
+            span: ByteSpan { start, end },
+        },
+        NameAction::Attach { variant, base } => NameDecision::Attach {
+            variant: id(variant)?,
+            base: id(base)?,
+        },
+        NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
+        &NameAction::KeepValue { start, end } => NameDecision::KeepValue {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::ReplaceKept { start, end } => NameDecision::ReplaceKept {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::DeclarePlace { start, end } => NameDecision::DeclarePlace {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::DeclareOrganization { start, end } => NameDecision::DeclareOrganization {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::Recategorize {
+            start,
+            end,
+            category,
+        } => NameDecision::Recategorize {
+            span: ByteSpan { start, end },
+            category: category.into(),
+        },
+        &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::LeaveSensitive { start, end } => NameDecision::LeaveSensitive {
+            span: ByteSpan { start, end },
+        },
+    })
+}
+
+/// Bind key texts to the engine's indices, and say which keys these are: a
+/// name which only shows once a value is left in clear takes a decision too.
+fn decisions(
+    analysis: &NamesAnalysis,
+    draft: &TxtDraft,
+    actions: &[NameAction],
+) -> Result<(Vec<Decision>, Vec<PlanKey>), ExportError> {
+    let base = analysis.base(&draft.input)?;
+    let bound = |name| Decision {
+        revision: base.revision,
+        name,
+    };
+    use NameAction as A;
+    let keyless = actions
+        .iter()
+        .filter(|a| {
+            !matches!(
+                a,
+                A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. }
+            )
+        })
+        .map(|action| decision(action, |_| Err(TxtError::InvalidSpan.into())).map(bound))
+        .collect::<Result<Vec<_>, _>>()?;
+    let keys = analysis.keys_under(&draft.input, &draft.report, &keyless)?;
     let id = |key: &str| {
-        base.keys
-            .iter()
+        keys.iter()
             .position(|k| k.key == key)
             .map(KeyId)
             .ok_or(ExportError::from(TxtError::InvalidSpan))
     };
-    actions
+    let decisions = actions
         .iter()
-        .map(|action| {
-            let name = match action {
-                NameAction::IsName { key } => NameDecision::IsName { key: id(key)? },
-                NameAction::NotAName { key } => NameDecision::NotAName { key: id(key)? },
-                &NameAction::AddName { start, end } => NameDecision::AddName {
-                    span: ByteSpan { start, end },
-                },
-                NameAction::Attach { variant, base } => NameDecision::Attach {
-                    variant: id(variant)?,
-                    base: id(base)?,
-                },
-                NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
-                &NameAction::KeepValue { start, end } => NameDecision::KeepValue {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::ReplaceKept { start, end } => NameDecision::ReplaceKept {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::DeclarePlace { start, end } => NameDecision::DeclarePlace {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::DeclareOrganization { start, end } => {
-                    NameDecision::DeclareOrganization {
-                        span: ByteSpan { start, end },
-                    }
-                }
-                &NameAction::Recategorize {
-                    start,
-                    end,
-                    category,
-                } => NameDecision::Recategorize {
-                    span: ByteSpan { start, end },
-                    category: category.into(),
-                },
-                &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
-                    span: ByteSpan { start, end },
-                },
-            };
-            Ok(Decision {
-                revision: base.revision,
-                name,
-            })
-        })
-        .collect()
+        .map(|action| decision(action, id).map(bound))
+        .collect::<Result<_, ExportError>>()?;
+    Ok((decisions, keys))
 }
 
 fn revision(base: &NamePlan, actions: &[NameAction]) -> Result<String, ExportError> {
@@ -386,7 +482,7 @@ fn kept_values(
 /// The rejected names, from the plan without decisions: their written form and
 /// the places which the current review leaves to nothing else.
 fn rejected_names(
-    base: &NamePlan,
+    keys: &[PlanKey],
     plan: &NamePlan,
     standard: &DetectionReport,
     actions: &[NameAction],
@@ -403,7 +499,7 @@ fn rejected_names(
     actions
         .iter()
         .filter_map(|action| match action {
-            NameAction::NotAName { key } => base.keys.iter().find(|k| k.key == *key),
+            NameAction::NotAName { key } => keys.iter().find(|k| k.key == *key),
             _ => None,
         })
         .map(|name| RejectedName {
@@ -442,13 +538,14 @@ fn question_groups(text: &str, standard: &DetectionReport) -> Result<Vec<Vec<usi
 fn map(
     text: &str,
     base: &NamePlan,
+    keys: &[PlanKey],
     plan: &NamePlan,
     pseudonyms: &BTreeMap<String, String>,
     revision: String,
 ) -> Result<NameMap, ExportError> {
     let key = |id: KeyId| plan.keys.get(id.0).map(|k| k.key.clone());
     // Decisions on a key are bound to the plan without decisions.
-    let known = |name: &str| base.keys.iter().any(|k| k.key == name);
+    let known = |name: &str| keys.iter().any(|k| k.key == name);
     let names = plan
         .keys
         .iter()
@@ -514,6 +611,23 @@ fn map(
         kept: kept_values(text, base, plan)?,
         rejected: Vec::new(),
         question_groups: Vec::new(),
+        chosen: plan
+            .chosen
+            .iter()
+            .map(|&(span, category)| ChosenCategory {
+                span,
+                category: category.into(),
+            })
+            .collect(),
+        confirmed: plan
+            .confirmed
+            .iter()
+            .zip(&plan.confirmed_by)
+            .map(|(&span, by)| ConfirmedValue {
+                span,
+                by: by.clone(),
+            })
+            .collect(),
         revision,
     })
 }
@@ -530,7 +644,7 @@ impl Store {
         within_passages(draft, actions)?;
         let analysis = draft.analysis()?;
         let base = analysis.base(&draft.input)?;
-        let decisions = decisions(base, actions)?;
+        let (decisions, keys) = decisions(analysis, draft, actions)?;
         let state = analysis.under(&draft.input, &draft.report, &decisions)?;
         let plan = state.plan()?;
         let pseudonyms = state.pseudonyms(&dictionary)?;
@@ -539,13 +653,14 @@ impl Store {
         let mut names = map(
             draft.text(),
             base,
+            &keys,
             &plan,
             &pseudonyms,
             revision(base, actions)?,
         )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
-        names.rejected = rejected_names(base, &plan, &standard, actions);
+        names.rejected = rejected_names(&keys, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,
             standard,
@@ -570,8 +685,7 @@ impl Store {
             return Err(ExportError::AcrossPassages);
         }
         let analysis = draft.analysis()?;
-        let base = analysis.base(&draft.input)?;
-        let mut chosen = decisions(base, actions)?;
+        let (mut chosen, _) = decisions(analysis, draft, actions)?;
         let masked = |chosen: &[Decision]| -> Result<Vec<ByteSpan>, ExportError> {
             Ok(analysis
                 .under(&draft.input, &draft.report, chosen)?
@@ -579,7 +693,7 @@ impl Store {
                 .masked)
         };
         let before = masked(&chosen)?;
-        chosen.extend(decisions(base, &[NameAction::HidePassage { start, end }])?);
+        chosen.extend(decisions(analysis, draft, &[NameAction::HidePassage { start, end }])?.0);
         let mut after = masked(&chosen)?;
         after.retain(|span| !before.contains(span));
         // Another writing of the same words may run over a paragraph end.
@@ -587,6 +701,45 @@ impl Store {
             return Err(ExportError::AcrossPassages);
         }
         Ok(after)
+    }
+
+    /// What leaving the sensitive value at these bytes would show, for the user
+    /// to confirm. Read only.
+    pub fn names_left_value(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+        start: usize,
+        end: usize,
+    ) -> Result<LeftValue, ExportError> {
+        let spans = |found: &[ConfirmedValue]| found.iter().map(|c| c.span).collect::<Vec<_>>();
+        let before = spans(&self.names_review(draft, actions)?.map.confirmed);
+        let mut chosen = actions.to_vec();
+        chosen.push(NameAction::LeaveSensitive { start, end });
+        let after = self.names_review(draft, &chosen)?;
+        let mut left = spans(&after.map.confirmed);
+        left.retain(|span| !before.contains(span));
+        let inside = |span: &ByteSpan| {
+            left.iter()
+                .any(|l| l.start <= span.start && span.end <= l.end)
+        };
+        let mut hidden: Vec<ByteSpan> = after
+            .map
+            .names
+            .iter()
+            .flat_map(|name| name.parts.iter().copied())
+            .chain(
+                after
+                    .map
+                    .replaced
+                    .iter()
+                    .flat_map(|value| value.occurrences.iter().copied()),
+            )
+            .filter(inside)
+            .collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        Ok(LeftValue { left, hidden })
     }
 
     pub fn prepare_names_actions(
@@ -599,7 +752,7 @@ impl Store {
         // never exported.
         within_passages(draft, actions)?;
         let analysis = analyze_names(&draft.input, &draft.report)?;
-        let decisions = decisions(analysis.base(&draft.input)?, actions)?;
+        let (decisions, _) = decisions(&analysis, draft, actions)?;
         if standard
             .iter()
             .any(|d| matches!(d, ReviewDecision::Automatic))
@@ -623,6 +776,7 @@ fn within_passages(draft: &TxtDraft, actions: &[NameAction]) -> Result<(), Expor
         | A::DeclarePlace { start, end }
         | A::DeclareOrganization { start, end }
         | A::HidePassage { start, end }
+        | A::LeaveSensitive { start, end }
         | A::Recategorize { start, end, .. } => Some(ByteSpan { start, end }),
         A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
     });

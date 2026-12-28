@@ -213,6 +213,7 @@ impl Store {
             .strip_prefix(b"\xef\xbb\xbf")
             .unwrap_or(&output.bytes)
             .len();
+        let needs_newer_review = output.needs_newer_review();
         let substitutions = draft
             .review_snapshot
             .as_ref()
@@ -366,6 +367,7 @@ impl Store {
                     approved_digest: preview_sha256,
                     approved_len,
                     substitutions: substitutions.as_deref().ok_or(TxtError::Integrity)?,
+                    needs_newer_review,
                 },
                 snapshot,
             )?;

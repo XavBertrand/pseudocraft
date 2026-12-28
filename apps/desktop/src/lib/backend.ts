@@ -184,6 +184,8 @@ export async function connectBackend(): Promise<BackendConnection> {
             invoke("decide_txt_names", { selection, token, revision, nameDecisions, decisions }),
           previewHiddenPassage: (selection, token, revision, nameDecisions, start, end) =>
             invoke("preview_hidden_passage", { selection, token, revision, nameDecisions, start, end }),
+          previewLeftValue: (selection, token, revision, nameDecisions, start, end) =>
+            invoke("preview_left_value", { selection, token, revision, nameDecisions, start, end }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
           approve: (selection, token, edits, expectedStamp) =>
             invoke("approve_txt_review", { selection, token, edits, expectedStamp }),

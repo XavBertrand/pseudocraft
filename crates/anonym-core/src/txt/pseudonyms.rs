@@ -219,6 +219,12 @@ impl Dictionary {
 }
 
 impl ProcessingResult {
+    /// The names review behind this copy holds what a first version of that
+    /// review would refuse.
+    pub fn needs_newer_review(&self) -> bool {
+        self.needs_newer_review
+    }
+
     /// Exact substituted ranges, in source and output order.
     ///
     /// Offsets are relative to the UTF-8 body, after any BOM. The gaps
@@ -462,15 +468,23 @@ impl TxtSession {
         // Direct rewrite (including an old report) must not bypass the new
         // ambiguity guard or omit a checksum-proven independent IBAN.
         let iban = super::rules::iban_amount_boundaries(text)?;
+        #[cfg(feature = "nominal-dictionary")]
+        let confirmed: &[ByteSpan] = match &report.lexical_staging {
+            Some(super::staging::ExportStaging::Nominal { plan, .. }) => &plan.confirmed,
+            _ => &[],
+        };
+        #[cfg(not(feature = "nominal-dictionary"))]
+        let confirmed: &[ByteSpan] = &[];
         for (span, category) in iban.splits.into_iter().map(|s| (s, Category::Iban)).chain(
             iban.malformed
                 .into_iter()
                 .map(|s| (s, Category::SensitiveData)),
         ) {
-            if !report
-                .entities
-                .iter()
-                .any(|d| d.category() == category && d.span() == span)
+            if !super::export_guard::confirmed_clear(confirmed, span)
+                && !report
+                    .entities
+                    .iter()
+                    .any(|d| d.category() == category && d.span() == span)
             {
                 return Err(TxtError::UnmaskedCritical);
             }
@@ -662,7 +676,9 @@ impl TxtSession {
                     bytes.extend_from_slice(output.as_bytes());
                     let substitution_count = replacements.len();
                     self.revision = Arc::clone(&revision);
+                    let needs_newer_review = newer_review(&report, &replacements);
                     return Ok(ProcessingResult {
+                        needs_newer_review,
                         bytes,
                         detections: report,
                         substitution_count,
@@ -701,6 +717,31 @@ impl TxtSession {
             self.revision.matcher.as_ref(),
         )
     }
+}
+
+/// Whether an engine which only knows the first names review would refuse to
+/// make this copy again from the saved choices.
+fn newer_review(report: &DetectionReport, replacements: &[String]) -> bool {
+    #[cfg(feature = "nominal-dictionary")]
+    if let Some(super::staging::ExportStaging::Nominal { plan, .. }) = &report.lexical_staging {
+        // A label where none was written before: the word is part of the
+        // usual one, or no writing of its shape was free.
+        return plan.newer
+            || report
+                .entities
+                .iter()
+                .zip(replacements)
+                .any(|(entity, written)| {
+                    written.starts_with("SECRET-")
+                        || written.starts_with(NEUTRAL)
+                            && plan.values.iter().any(|value| {
+                                value.span == entity.span
+                                    && value.kind.category() != Category::SensitiveData
+                            })
+                });
+    }
+    let _ = (report, replacements);
+    false
 }
 
 // A historical key in a passage being replaced cannot be mistaken for an
@@ -1486,6 +1527,19 @@ pub(super) fn fold_name(name: &str) -> String {
         .collect()
 }
 
+const NEUTRAL: &str = "DONNEE-PROTEGEE-";
+
+/// The label of what has no fictitious writing. A word which is read inside its
+/// usual one ("né", "Donn") takes another, with no piece in common.
+pub(super) fn neutral_label(real: &str, number: u64) -> String {
+    let stem = if holds(NEUTRAL, real) {
+        "SECRET-"
+    } else {
+        NEUTRAL
+    };
+    format!("{stem}{number:016X}")
+}
+
 /// Whether the real writing can still be read inside its replacement. A single
 /// letter, as in an initial, is read inside almost any word.
 pub(super) fn holds(replacement: &str, real: &str) -> bool {
@@ -2089,7 +2143,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 std::str::from_utf8(&digits).expect("ASCII digits"),
             )
         }
-        SensitiveData => format!("DONNEE-PROTEGEE-{:016X}", number),
+        SensitiveData => neutral_label(original, number),
         Nir => format!("NIR FICTIF-{:016X}", number),
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
         StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),

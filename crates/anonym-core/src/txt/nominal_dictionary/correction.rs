@@ -1,13 +1,15 @@
-//! What the user says over the computed review: that a replaced word is
-//! something else, or that a passage must be hidden. The review is computed
-//! without it, then only the named ranges change: a result which would leave
-//! one replaced letter readable is refused.
+//! What the user says over the computed review: that a passage is something
+//! else, or that it must be hidden. The review is computed without it, then
+//! only the named ranges change: a result which would leave one replaced
+//! letter readable is refused.
+mod any_passage;
+
 use super::{
     super::{
         ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
         decode,
         identity::name_component,
-        surface::{name_hyphen, word},
+        surface::{name_hyphen, restoration_boundary, word},
     },
     admission::title_key,
     decisions::{Applied, Recategory},
@@ -307,7 +309,78 @@ fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<()
     Ok(())
 }
 
-fn mask(computed: &mut Computed, span: ByteSpan) {
+/// A range which cuts a word could not be restored: what replaces it would be
+/// glued to the rest. The whole word is hidden instead, or asked about if that
+/// range was a question.
+pub(super) fn hide_cut_words(text: &str, computed: &mut Computed) {
+    loop {
+        let taken = taken(computed);
+        let Some(cut) = taken
+            .iter()
+            .find(|s| !restoration_boundary(text, s.start, s.end))
+            .copied()
+        else {
+            return;
+        };
+        let mut whole = grown(text, cut, &taken);
+        // An underscore or a digit joins a word too.
+        while !restoration_boundary(text, whole.start, whole.end) {
+            let joined = |c: char| word(c) || name_hyphen(c);
+            let wider = ByteSpan {
+                start: text[..whole.start].trim_end_matches(joined).len(),
+                end: text.len() - text[whole.end..].trim_start_matches(joined).len(),
+            };
+            if wider == whole {
+                return;
+            }
+            whole = grown(text, wider, &taken);
+        }
+        widen(computed, &taken, cut, whole);
+    }
+}
+
+fn widen(computed: &mut Computed, taken: &[ByteSpan], cut: ByteSpan, whole: ByteSpan) {
+    let alone = taken.iter().filter(|&&t| overlaps(t, whole)).count() == 1;
+    let standard = &mut computed.standard;
+    let question = standard
+        .identifier_reviews
+        .iter_mut()
+        .find(|d| d.span == cut);
+    match question {
+        Some(row) if alone => {
+            row.span = whole;
+            row.category = Category::SensitiveData;
+            if standard.keepable_remainders.remove(&cut) {
+                standard.keepable_remainders.insert(whole);
+            }
+            standard.identity_claims.remove(&cut);
+        }
+        _ => mask(computed, whole),
+    }
+}
+
+pub(super) fn mask(computed: &mut Computed, span: ByteSpan) {
+    clear(computed, span);
+    computed.policy.masked.push(span);
+    computed.policy.masked.sort_unstable();
+    put(computed, span, Category::SensitiveData);
+}
+
+/// Asks nothing about this range: a rule row of `category` replaces it.
+fn put(computed: &mut Computed, span: ByteSpan, category: Category) {
+    let entities = &mut computed.standard.entities;
+    entities.push(Detection {
+        span,
+        category,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    });
+    entities.sort_by_key(Detection::span);
+}
+
+/// Forgets everything the review says of this range.
+fn clear(computed: &mut Computed, span: ByteSpan) {
     let outside = |other: ByteSpan| !overlaps(span, other);
     computed.occurrences.retain(|o| outside(o.span));
     computed.candidates.retain(|c| outside(c.span));
@@ -318,22 +391,12 @@ fn mask(computed: &mut Computed, span: ByteSpan) {
     policy.user_kept.retain(|k| outside(k.0));
     policy.unwritten.retain(|&s| outside(s));
     policy.masked.retain(|&s| outside(s));
-    policy.masked.push(span);
-    policy.masked.sort_unstable();
     // A temporal certificate says nothing of what the user hides.
     policy.uncertified.push(span);
     let standard = &mut computed.standard;
     standard.entities.retain(|d| outside(d.span()));
     standard.identifier_reviews.retain(|d| outside(d.span()));
     standard.identity_claims.retain(|&s, _| outside(s));
-    standard.entities.push(Detection {
-        span,
-        category: Category::SensitiveData,
-        confidence: Confidence(1.0),
-        source: DetectionSource::Nemo,
-        identity: None,
-    });
-    standard.entities.sort_by_key(Detection::span);
     // A key with no writing left has no pseudonym to show.
     let written: BTreeSet<&str> = computed
         .occurrences
@@ -350,7 +413,43 @@ fn mask(computed: &mut Computed, span: ByteSpan) {
     computed.relabeled.extend(gone);
 }
 
+/// The corrections the review offers change only what they name. Any other one
+/// is applied to the whole passage.
 pub(super) fn apply(
+    input: &[u8],
+    report: &DetectionReport,
+    applied: &Applied,
+    known: Option<&Computed>,
+) -> Result<Computed, TxtError> {
+    match offered(input, report, applied, known) {
+        Err(TxtError::InvalidSpan) if !applied.recategorized.is_empty() => {
+            let mut computed = any_passage::apply(input, report, applied, known)?;
+            computed.newer = true;
+            super::glued::hide_glued(decode(input)?.0, &mut computed);
+            Ok(computed)
+        }
+        result => {
+            let mut computed = result?;
+            computed.newer |= applied.repeated;
+            said_person(&mut computed, applied);
+            Ok(computed)
+        }
+    }
+}
+
+/// A town written after a postcode does not become a name when it is said to
+/// be a person: it stays hidden or asked, and the screen still shows what was
+/// said.
+fn said_person(computed: &mut Computed, applied: &Applied) {
+    for &(span, category) in &applied.recategorized {
+        let named = computed.occurrences.iter().any(|o| overlaps(o.span, span));
+        if category == Recategory::Person && !named {
+            computed.chosen.push((span, category));
+        }
+    }
+}
+
+fn offered(
     input: &[u8],
     report: &DetectionReport,
     applied: &Applied,
@@ -375,6 +474,8 @@ pub(super) fn apply(
             Recategory::Person => None,
             Recategory::Place => Some(ValueKind::Place),
             Recategory::Organization => Some(ValueKind::Organization),
+            // Never offered: any passage takes these.
+            _ => return Err(TxtError::InvalidSpan),
         };
         match source {
             Source::Name(family) => {

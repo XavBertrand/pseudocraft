@@ -4,9 +4,11 @@ import { messageFor } from "../../lib/backend";
 import type { Language } from "../../lib/textes";
 import { textesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
+import { positions } from "../../review/positions";
 import { marks as layMarks, type Mark } from "../../review/view";
 import type { ApprovedReview, ReviewConflict, ReviewDraft } from "../../types/workspace";
 import { ConfirmAbandon } from "./ConfirmAbandon";
+import { ConfirmLeave, type Leaving } from "./ConfirmLeave";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { DocumentView, markAt, type Spot } from "./DocumentView";
 import { PassageBubble } from "./PassageBubble";
@@ -39,6 +41,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
   const texts = textesRevue[language];
   const locked = busy || exporting || approved !== null;
   const [abandoning, setAbandoning] = useState(false);
+  const [leaving, setLeaving] = useState<Leaving & { word: Word; fromBubble: boolean } | null>(null);
   const review = useNamesReview({ draft, locked, language, texts, ...calls });
   const { model, pending } = review;
   const { words, questions } = model;
@@ -128,8 +131,21 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
 
   /** The focus goes to the next open question, so that the keyboard can go on. */
   const follow = useRef<{ id: string; fromBubble: boolean } | null>(null);
-  async function act(word: Word, gesture: Gesture, fromBubble = false) {
+  /** A sensitive value is first shown to the user, who confirms or not. */
+  async function ask(word: Word, fromBubble: boolean) {
+    const span = word.actions.leave;
+    if (pending || locked || !span) return;
+    const found = await review.previewLeft(span.start, span.end);
+    if (!found) return;
+    const offsets = positions(text);
+    const written = ({ start, end }: { start: number; end: number }) =>
+      text.slice(offsets.units[start], offsets.units[end]);
+    setBubble(null);
+    setLeaving({ word, fromBubble, shown: found.left.map(written), hidden: found.hidden.map(written) });
+  }
+  async function act(word: Word, gesture: Gesture, fromBubble = false, confirmed = false) {
     if (pending || locked) return;
+    if (gesture.kind === "leave" && !confirmed) return ask(word, fromBubble);
     resolved();
     const at = bubble;
     if (fromBubble) setBubble(null);
@@ -304,7 +320,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
             : (from, to, anchor) => { setBubble(null); setPassage({ selected: { from, to }, anchor, key: next() }); }} />
       </section>
       <SidePanel text={text} words={words} asked={asked} chosen={chosen} tab={tab} target={target} replacements={replacements}
-        texts={texts} busy={pending || busy} working={working} locked={approved !== null} onTab={id => { setTab(id); setTarget(null); }}
+        texts={texts} busy={pending || busy} working={working} locked={approved !== null} canLeave={review.canLeave} onTab={id => { setTab(id); setTarget(null); }}
         onShow={show} onOpen={word => open(word, 0)} onGesture={(word, gesture) => void act(word, gesture)}
         onHideAll={() => {
           if (pending || locked) return;
@@ -319,7 +335,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     </div>
     {bubble && shownWord && <WordBubble key={bubble.key} word={shownWord} occurrence={bubble.occurrence}
       replacement={replacements.get(shownWord.id)} anchor={() => anchorAt(shownWord, bubble.occurrence)} texts={texts}
-      busy={pending || busy} locked={approved !== null} onGesture={gesture => void act(shownWord, gesture, true)}
+      busy={pending || busy} locked={approved !== null} canLeave={review.canLeave} onGesture={gesture => void act(shownWord, gesture, true)}
       onStep={by => {
         const occurrence = (bubble.occurrence + by + shownWord.occurrences.length) % shownWord.occurrences.length;
         point(shownWord, occurrence);
@@ -329,6 +345,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     {passage && !approved && <PassageBubble key={passage.key} text={text} words={words} selected={passage.selected}
       anchor={passage.anchor} texts={texts} busy={pending || busy} onPreview={review.preview}
       onHide={(span, written) => void hidePassage(span, written)} onClose={() => setPassage(null)} />}
+    {leaving && <ConfirmLeave leaving={leaving} texts={texts} busy={busy || pending} onStay={() => setLeaving(null)}
+      onLeave={() => { setLeaving(null); void act(leaving.word, { kind: "leave" }, leaving.fromBubble, true); }} />}
     {abandoning && <ConfirmAbandon texts={texts} busy={busy || pending} onStay={() => setAbandoning(false)}
       onAbandon={() => { setAbandoning(false); onClose(); }} />}
     {done && <div className="names-toast" role="status">

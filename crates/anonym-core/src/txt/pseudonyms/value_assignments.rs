@@ -102,7 +102,7 @@ fn base(kind: ValueKind, surface: &str, number: u64) -> String {
         ValueKind::DepartmentCode => pick(DEPARTMENT_CODES, number).to_owned(),
         // No real postcode starts with 00.
         ValueKind::PostalCode => format!("00{:03}", number % 1000),
-        ValueKind::Cedex | ValueKind::AddressLine => format!("DONNEE-PROTEGEE-{number:016X}"),
+        ValueKind::Cedex | ValueKind::AddressLine => super::neutral_label(surface, number),
         ValueKind::CaseId | ValueKind::BirthDate | ValueKind::Date => number.to_string(),
     }
 }
@@ -331,9 +331,14 @@ pub(super) fn assign(
         for attempt in 0..512u32 {
             let number = random(seed, category, &owner, attempt);
             let fixed = dict.value_bases.get(&owner).cloned();
+            // A label is chosen on the written word itself.
+            let read = match slot.kind {
+                ValueKind::Cedex | ValueKind::AddressLine => surface,
+                _ => sounded,
+            };
             let words = fixed
                 .clone()
-                .unwrap_or_else(|| base(slot.kind, sounded, number));
+                .unwrap_or_else(|| base(slot.kind, read, number));
             // A new name keeps the elisions written before the real one, as
             // long as the lists can: the other family beats a failure.
             if fixed.is_none()
@@ -387,8 +392,25 @@ pub(super) fn assign(
                 break;
             }
         }
-        let (candidate, words) = chosen.ok_or(TxtError::PseudonymExhausted)?;
-        dict.value_bases.entry(owner).or_insert(words);
+        // A writing too short for another of its shape ("M", "4") is written
+        // everywhere else in the document: it takes the label.
+        let (candidate, words) = match chosen {
+            Some((candidate, words)) => (candidate, Some(words)),
+            None => (0..512u32)
+                .map(|attempt| {
+                    super::neutral_label(surface, random(seed, category, &owner, attempt))
+                })
+                .find(|label| {
+                    !super::holds(label, surface)
+                        && !unaccented.contains(&fold_name(label))
+                        && !dict.reverse.contains_key(label)
+                })
+                .map(|label| (label, None))
+                .ok_or(TxtError::PseudonymExhausted)?,
+        };
+        if let Some(words) = words {
+            dict.value_bases.entry(owner).or_insert(words);
+        }
         dict.values.insert(dict_key.clone(), candidate.clone());
         dict.reverse.insert(candidate.clone(), dict_key);
         emitted.insert(slot.span, candidate);
@@ -409,6 +431,8 @@ mod accent_tests {
             end: surface.len(),
         };
         let plan = NominalStaging {
+            confirmed: Vec::new(),
+            newer: false,
             slots: Vec::new(),
             roles: BTreeMap::new(),
             attached: BTreeMap::new(),

@@ -408,6 +408,7 @@ pub struct ProcessingResult {
     pub substitution_count: usize,
     replacement_spans: Vec<ReplacementSpan>,
     revision: std::sync::Arc<pseudonyms::Revision>,
+    needs_newer_review: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

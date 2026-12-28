@@ -10,12 +10,13 @@ import { initialHistory, needsNative, record, redo, settle, undo, type History }
 import { decisionsFor, reviewModel, type Gesture } from "../../review/model";
 import { exactMarks, uncovered } from "../../review/view";
 import type {
-  NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
+  LeftValue, NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
 } from "../../types/workspace";
 
 export interface NamesReviewCalls {
   onDecideNames?(nameDecisions: NameAction[], decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
   onPreviewPassage?(nameDecisions: NameAction[], start: number, end: number): Promise<{ start: number; end: number }[]>;
+  onPreviewLeft?(nameDecisions: NameAction[], start: number, end: number): Promise<LeftValue>;
   onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
   onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
 }
@@ -23,7 +24,7 @@ export interface NamesReviewCalls {
 /** What a successful change says. */
 export interface Done { text: string; key: number }
 
-export function useNamesReview({ draft, locked, language, texts, onDecideNames, onPreviewPassage, onPrepare, onApprove }: NamesReviewCalls & {
+export function useNamesReview({ draft, locked, language, texts, onDecideNames, onPreviewPassage, onPreviewLeft, onPrepare, onApprove }: NamesReviewCalls & {
   draft: ReviewDraft;
   /** Nothing can change: the parent is working, or the copy is already approved. */
   locked: boolean;
@@ -153,14 +154,23 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
     gesture(id: string, gesture: Gesture) {
       const next = model.apply(id, gesture);
       const word = model.words.find(entry => entry.id === id);
-      const said = gesture.kind === "recategorize" ? gesture.category : gesture.kind;
-      return next && word ? move(record(history, next), texts.done[said](word.text)) : Promise.resolve(false);
+      if (!next || !word) return Promise.resolve(false);
+      const said = gesture.kind === "category"
+        ? texts.done.category(word.text, texts.sort[gesture.category]) : texts.done[gesture.kind](word.text);
+      return move(record(history, next), said);
     },
     hideAll() {
       const next = model.hideAll();
       return next ? move(record(history, next), texts.done.all(model.questions)) : Promise.resolve(false);
     },
     canHide: Boolean(onPreviewPassage),
+    canLeave: Boolean(onPreviewLeft),
+    /** What leaving this value would show. Changes nothing; says why it cannot. */
+    previewLeft: (start: number, end: number) => serial(() => onPreviewLeft!(history.present.actions, start, end))
+      .catch(error => {
+        if (alive.current) setRefusal(messageFor(error, texts.refused, true, language));
+        return null;
+      }),
     /** What the native side would mask for these bytes. Changes nothing. */
     preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
     hidePassage: (span: { start: number; end: number }, written: string) =>

@@ -47,6 +47,12 @@ pub(in crate::txt) struct NominalStaging {
     /// The initials inside an occurrence, by the start of that occurrence.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub initials: BTreeMap<usize, ByteSpan>,
+    /// Sensitive values the user confirmed as left in clear.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub confirmed: Vec<ByteSpan>,
+    /// The decisions are ones an earlier engine refuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newer: bool,
 }
 
 pub(in crate::txt) fn staging_seal(
@@ -140,6 +146,15 @@ pub(super) struct Computed {
     pub(super) relabeled: BTreeSet<String>,
     /// Replaced ranges whose nature the user changed.
     pub(super) corrected: Vec<ByteSpan>,
+    /// The category chosen for what a correction the review did not offer
+    /// replaces, neutral masks included.
+    pub(super) chosen: Vec<(ByteSpan, Recategory)>,
+    /// Sensitive values left in clear at the user's confirmation.
+    pub(super) confirmed: Vec<ByteSpan>,
+    /// Each of them again, with the start of each confirmation which shows it.
+    pub(super) left_by: Vec<(ByteSpan, usize)>,
+    /// The decisions are ones an earlier engine refuses.
+    pub(super) newer: bool,
     pub(super) candidates: Vec<Candidate>,
     filtered: usize,
 }
@@ -706,7 +721,7 @@ fn set_broken_proposals_aside(text: &str, report: &mut DetectionReport) -> Vec<B
     found
 }
 
-fn review_row(span: ByteSpan) -> Detection {
+pub(super) fn review_row(span: ByteSpan) -> Detection {
     Detection {
         span,
         category: Category::SensitiveData,
@@ -931,6 +946,13 @@ impl Values<'_> {
     }
 }
 
+/// Removes the rows of the review which `shown` names.
+fn without(standard: &mut DetectionReport, shown: &impl Fn(ByteSpan) -> bool) {
+    standard.entities.retain(|d| !shown(d.span));
+    standard.identifier_reviews.retain(|d| !shown(d.span));
+    standard.identity_claims.retain(|&span, _| !shown(span));
+}
+
 pub(super) fn compute(
     input: &[u8],
     report: &DetectionReport,
@@ -962,6 +984,9 @@ pub(super) fn compute(
     // gets its dictionary pseudonym and the rest keeps a neutral mask.
     let mut standard = standard_unprepared(report);
     let independent = independent_spans(text, &standard)?;
+    // What the user leaves in clear is no row any more: a name inside is read.
+    let shown = |span: ByteSpan| super::leave::within(&applied.left, span);
+    without(&mut standard, &shown);
     let splittable = |d: &Detection| {
         d.source == DetectionSource::Nemo
             && !identifier_shaped(&text[d.span.start..d.span.end])
@@ -1107,6 +1132,10 @@ pub(super) fn compute(
     }
     hide_cut_names(&mut standard, &mut policy, &wrapped.pieces);
     hide_address_lines(text, &mut policy, &wrapped.lines, &applied.values.keep)?;
+    without(&mut standard, &shown);
+    policy.slots.retain(|s| !shown(s.span));
+    policy.masked.retain(|&s| !shown(s));
+    policy.uncertified.extend(&applied.left);
     let in_streets = leave_streets_their_names(&mut occurrences, &policy.slots);
     admission.keys.retain(|key, _| !in_streets.contains(key));
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
@@ -1218,6 +1247,7 @@ pub(super) fn compute(
         .map(|o| o.span)
         .chain(policy.slots.iter().map(|s| s.span))
         .chain(policy.kept.iter().map(|k| k.0))
+        .chain(applied.left.iter().copied())
         .chain(
             standard
                 .entities
@@ -1234,6 +1264,7 @@ pub(super) fn compute(
         });
     }
     standard.identifier_reviews.sort_by_key(Detection::span);
+    without(&mut standard, &shown);
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -1302,6 +1333,7 @@ pub(super) fn compute(
                 .copied(),
         )
         .chain(replaced_whole)
+        .chain(applied.left.iter().copied())
         .collect();
     // The initials of a name are written with it: never a lone letter left.
     let initial = |word: ByteSpan| {
@@ -1393,7 +1425,7 @@ pub(super) fn compute(
             }
         }
     }
-    Ok(Computed {
+    let mut computed = Computed {
         originals,
         attached,
         automatic_attachments,
@@ -1408,12 +1440,19 @@ pub(super) fn compute(
         split: split.into_iter().collect(),
         relabeled: BTreeSet::new(),
         corrected: Vec::new(),
+        chosen: Vec::new(),
+        confirmed: applied.left.clone(),
+        left_by: Vec::new(),
+        newer: false,
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
             .collect(),
         filtered: admission.filtered.len(),
-    })
+    };
+    super::correction::hide_cut_words(text, &mut computed);
+    super::glued::hide_glued(text, &mut computed);
+    Ok(computed)
 }
 
 impl Computed {
@@ -1517,6 +1556,8 @@ impl Computed {
                 .map(Detection::span)
                 .chain(self.policy.unwritten.iter().copied())
                 .collect(),
+            confirmed: self.confirmed.clone(),
+            newer: self.newer,
         }
     }
 
@@ -1550,6 +1591,13 @@ pub struct NamePlan {
     pub value_corrections: BTreeMap<ByteSpan, Vec<Recategory>>,
     /// Replaced values the user recategorized: only undoing that shows them.
     pub corrected: Vec<ByteSpan>,
+    /// The category chosen for what a correction which `value_corrections` and
+    /// the keys did not offer replaces: it says nothing of the replacement.
+    pub chosen: Vec<(ByteSpan, Recategory)>,
+    /// Sensitive values the user confirmed as visible: always to be flagged.
+    pub confirmed: Vec<ByteSpan>,
+    /// For each of them, the start of every confirmation which shows it.
+    pub confirmed_by: Vec<Vec<usize>>,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -1565,6 +1613,16 @@ fn check_sealed(report: &DetectionReport) -> Result<(), TxtError> {
 fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError> {
     session.check_inspection(report)?;
     check_sealed(report)
+}
+
+fn names_a_key(decision: &NameDecision) -> bool {
+    matches!(
+        decision,
+        NameDecision::IsName { .. }
+            | NameDecision::NotAName { .. }
+            | NameDecision::Attach { .. }
+            | NameDecision::Detach { .. }
+    )
 }
 
 /// The plan without decisions of one sealed report. A host may keep it while
@@ -1609,6 +1667,32 @@ impl NamesAnalysis {
         Ok(self.plan.get_or_init(|| plan))
     }
 
+    /// The keys a decision may name: those of the plan without decisions, then
+    /// those of the names which only show once a value is left in clear.
+    pub fn keys_under<'a>(
+        &'a self,
+        input: &'a [u8],
+        report: &'a DetectionReport,
+        decisions: &[Decision],
+    ) -> Result<Vec<PlanKey>, TxtError> {
+        let mut keys = self.base(input)?.keys.clone();
+        let leaves = |d: &Decision| matches!(d.name, NameDecision::LeaveSensitive { .. });
+        if decisions.iter().any(leaves) {
+            // Without the decisions about names, this does not come back here.
+            let keyless: Vec<Decision> = decisions
+                .iter()
+                .filter(|d| !names_a_key(&d.name))
+                .cloned()
+                .collect();
+            for found in self.under(input, report, &keyless)?.plan()?.keys {
+                if !keys.iter().any(|k| k.key == found.key) {
+                    keys.push(found);
+                }
+            }
+        }
+        Ok(keys)
+    }
+
     /// The review under `decisions`, refused when they belong to another plan,
     /// or when the report is no longer the one analyzed.
     pub fn under<'a>(
@@ -1627,26 +1711,53 @@ impl NamesAnalysis {
         let computed = if decisions.is_empty() {
             Cow::Borrowed(&self.computed)
         } else {
-            let keys = self.computed.keys();
+            let keys = if decisions.iter().any(|d| names_a_key(&d.name)) {
+                self.keys_under(input, report, decisions)?
+            } else {
+                Vec::new()
+            };
             let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-            let applied = resolve(decisions, self.revision, &names)?;
+            let mut applied = resolve(decisions, self.revision, &names)?;
             for &span in &applied.added {
                 span.slice(text)?;
             }
-            Cow::Owned(
+            // Corrections alone start from the plan already computed.
+            let alone = decisions.iter().all(|d| {
+                matches!(
+                    d.name,
+                    NameDecision::Recategorize { .. } | NameDecision::HidePassage { .. }
+                )
+            });
+            let under = |applied: &Applied| {
                 if applied.recategorized.is_empty() && applied.passages.is_empty() {
-                    compute(input, report, &applied)?
+                    compute(input, report, applied)
                 } else {
-                    // Corrections alone start from the plan already computed.
-                    let alone = decisions.iter().all(|d| {
-                        matches!(
-                            d.name,
-                            NameDecision::Recategorize { .. } | NameDecision::HidePassage { .. }
-                        )
-                    });
-                    correction::apply(input, report, &applied, alone.then_some(&self.computed))?
-                },
-            )
+                    correction::apply(input, report, applied, alone.then_some(&self.computed))
+                }
+            };
+            let computed = if applied.leave.is_empty() {
+                under(&applied)?
+            } else {
+                // A confirmed name may cut the value it is written in, and may
+                // not exist before that value is left: it is said after.
+                let mut values = applied.clone();
+                values.accepted.clear();
+                let left_by = super::leave::spans(text, &under(&values)?, &applied.leave)?;
+                applied.left = left_by.iter().map(|l| l.0).collect();
+                applied.left.dedup();
+                // An earlier correction of what is now left gives way. A later
+                // one has already set the confirmation aside.
+                let left = applied.left.clone();
+                let apart = |span: ByteSpan| !left.iter().any(|&shown| overlaps(shown, span));
+                applied.recategorized.retain(|c| apart(c.0));
+                applied.passages.retain(|&p| apart(p));
+                let mut computed = under(&applied)?;
+                super::leave::keep_hidden(text, &mut computed);
+                computed.left_by = left_by;
+                computed.newer = true;
+                computed
+            };
+            Cow::Owned(computed)
         };
         Ok(NamesState {
             input,
@@ -1673,6 +1784,16 @@ fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<Name
         keys: computed.keys(),
         value_corrections: correction::of_values(text, computed),
         corrected: computed.corrected.clone(),
+        chosen: computed.chosen.clone(),
+        confirmed: computed.confirmed.clone(),
+        confirmed_by: computed
+            .confirmed
+            .iter()
+            .map(|&span| {
+                let left = computed.left_by.iter().filter(|l| l.0 == span);
+                left.map(|l| l.1).collect()
+            })
+            .collect(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
         automatic: spans(false),
@@ -1882,7 +2003,13 @@ impl NamesState<'_> {
         staged.entities.extend(replaced);
         staged.entities.sort_by_key(Detection::span);
         source.entities.sort_by_key(Detection::span);
-        staged.resolve_export_review(input, &normal_plan, other, &source)?;
+        staged.resolve_export_review_confirmed(
+            input,
+            &normal_plan,
+            other,
+            &source,
+            &computed.confirmed,
+        )?;
         // A temporal certificate is not an export-guard exemption.
         for proof in report
             .nemo_product_observations()

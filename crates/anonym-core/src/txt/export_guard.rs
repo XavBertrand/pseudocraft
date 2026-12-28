@@ -66,6 +66,35 @@ fn overlaps(items: &[Detection], span: ByteSpan) -> bool {
         .is_some_and(|item| item.span().start < span.end)
 }
 
+pub(super) fn confirmed_clear(confirmed: &[ByteSpan], span: ByteSpan) -> bool {
+    confirmed
+        .iter()
+        .any(|c| c.start <= span.start && span.end <= c.end)
+}
+
+/// Whether part of `span` was confirmed as visible, and every other letter and
+/// digit of it is replaced.
+fn confirmed_or_replaced(
+    text: &str,
+    span: ByteSpan,
+    confirmed: &[ByteSpan],
+    replaced: &[Detection],
+) -> bool {
+    confirmed
+        .iter()
+        .any(|c| c.start < span.end && span.start < c.end)
+        && text[span.start..span.end]
+            .char_indices()
+            .filter(|(_, c)| c.is_alphanumeric())
+            .all(|(at, c)| {
+                let one = ByteSpan {
+                    start: span.start + at,
+                    end: span.start + at + c.len_utf8(),
+                };
+                confirmed_clear(confirmed, one) || covers(replaced, one)
+            })
+}
+
 /// Only geometry is carried beyond key matching.
 struct NameKey {
     first_anchor: ByteSpan,
@@ -223,6 +252,19 @@ impl DetectionReport {
         decisions: &[ReviewDecision],
         known: &DetectionReport,
     ) -> Result<usize, TxtError> {
+        self.resolve_export_review_confirmed(input, plan, decisions, known, &[])
+    }
+
+    /// `confirmed` holds the sensitive values the user saw and confirmed as
+    /// visible. They alone may stay in clear.
+    pub(super) fn resolve_export_review_confirmed(
+        &mut self,
+        input: &[u8],
+        plan: &ReviewPlan,
+        decisions: &[ReviewDecision],
+        known: &DetectionReport,
+        confirmed: &[ByteSpan],
+    ) -> Result<usize, TxtError> {
         let (text, _) = decode(input)?;
         let digest: [u8; 32] = Sha256::digest(input).into();
         if self.source_digest != digest
@@ -273,11 +315,12 @@ impl DetectionReport {
         let (verified, suspicious) = rules::account_identifiers(text, &iban);
         let protected = ProtectedRanges::find_with_iban_splits(text, &iban.splits);
         if iban.malformed.iter().any(|&span| {
-            protected.overlaps(span)
-                || !staged
-                    .entities
-                    .iter()
-                    .any(|d| d.category() == Category::SensitiveData && d.span() == span)
+            !confirmed_clear(confirmed, span)
+                && (protected.overlaps(span)
+                    || !staged
+                        .entities
+                        .iter()
+                        .any(|d| d.category() == Category::SensitiveData && d.span() == span))
         }) {
             return Err(TxtError::UnmaskedCritical);
         }
@@ -305,6 +348,8 @@ impl DetectionReport {
                 && kept.contains(span)
                 && !ruled.contains(span))
         });
+        // What was confirmed is owed no replacement; what surrounds it still is.
+        required.retain(|&span| !confirmed_or_replaced(text, span, confirmed, &staged.entities));
         if required.iter().any(|&span| !covers(&staged.entities, span)) {
             return Err(TxtError::UnmaskedCritical);
         }
