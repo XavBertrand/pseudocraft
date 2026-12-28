@@ -76,11 +76,25 @@ test("a sensitive value is left by its own action, taken back by hiding it again
   const span = spans(text, "AB-44")[0]!;
   const next = model(review).apply("AB-44", { kind: "leave" })!;
   expect(next.actions).toEqual([{ action: "leave_sensitive", ...span }]);
-  const left = draft(text, { confirmed: [span] });
+  const left = draft(text, { confirmed: [{ ...span, by: [span.start] }] });
   const entry = word(left, "AB-44", next);
   expect(entry).toMatchObject({ state: "visible", confirmed: true });
   expect(model(left, next).apply("AB-44", { kind: "hide" })).toEqual(none);
   expect(model(left, next).apply("AB-44", { kind: "reopen" })).toEqual(none);
+});
+
+test("taking back a value written two ways takes back that value only", () => {
+  const source = "Le 03/04/2024, soit le 3 avril 2024. Tél. 06 11 22 33 44, IBAN FR76 3000.";
+  const [first, second, phone, iban] = ["03/04/2024", "3 avril 2024", "06 11 22 33 44", "FR76 3000"]
+    .map(value => spans(source, value)[0]!);
+  const actions: NameAction[] = [first!, phone!, iban!].map(span => ({ action: "leave_sensitive", ...span }));
+  const left = draft(source, { confirmed: [
+    { ...first!, by: [first!.start] }, { ...second!, by: [first!.start] },
+    { ...phone!, by: [phone!.start] }, { ...iban!, by: [iban!.start] },
+  ] });
+  for (const kind of ["reopen", "hide"] as const) {
+    expect(model(left, at(actions)).apply("3 avril 2024", { kind })!.actions, kind).toEqual(actions.slice(1));
+  }
 });
 
 test("a chosen category is the one shown, even under a neutral label", () => {

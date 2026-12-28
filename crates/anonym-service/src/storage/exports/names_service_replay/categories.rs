@@ -197,7 +197,13 @@ fn a_confirmed_value_is_listed_as_visible() {
     let (start, end) = at("06 12 34 56 78");
     let actions = [NameAction::LeaveSensitive { start, end }];
     let review = case.store.names_review(&draft, &actions).unwrap();
-    assert_eq!(review.map.confirmed, [ByteSpan { start, end }]);
+    let shown: Vec<_> = review
+        .map
+        .confirmed
+        .iter()
+        .map(|c| (c.span, &c.by))
+        .collect();
+    assert_eq!(shown, [(ByteSpan { start, end }, &vec![start])]);
     let wire = serde_json::to_value(&review.map).unwrap();
     assert_eq!(wire["confirmed"][0]["start"], start);
     let plain = case.store.names_review(&draft, &[]).unwrap();

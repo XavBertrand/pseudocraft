@@ -43,7 +43,7 @@ pub(super) fn spans(
     text: &str,
     computed: &Computed,
     chosen: &[ByteSpan],
-) -> Result<Vec<ByteSpan>, TxtError> {
+) -> Result<Vec<(ByteSpan, usize)>, TxtError> {
     let slots = &computed.policy.slots;
     let mut left = Vec::new();
     for &span in chosen {
@@ -73,7 +73,9 @@ pub(super) fn spans(
                     rows(computed)
                         .map(Detection::span)
                         .filter(|&row| letters(text, row) == same),
-                ),
+                )
+                // With the confirmation which shows it.
+                .map(|found| (found, span.start)),
         );
     }
     left.sort_unstable();

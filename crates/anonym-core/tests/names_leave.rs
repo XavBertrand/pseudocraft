@@ -301,3 +301,15 @@ fn a_confirmed_account_passes_both_iban_controls() {
         assert_eq!(output, text);
     }
 }
+
+#[test]
+fn each_value_left_says_which_confirmation_shows_it() {
+    let run = Run::new(TEXT, SEEN);
+    let numbers = ["06 12 34 56 78", "06 98 76 54 32"];
+    let (plan, _) = run.apply(&numbers.map(|number| run.leave(number))).unwrap();
+    assert_eq!(plan.confirmed.len(), 3);
+    for (span, by) in plan.confirmed.iter().zip(&plan.confirmed_by) {
+        let first = run.span(&TEXT[span.start..span.end]).start;
+        assert_eq!(by, &[first]);
+    }
+}

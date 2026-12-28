@@ -483,7 +483,7 @@ const number = spans(call, "06 11 22 33 44");
 /** The native side of a value which can be left, once confirmed. */
 function phone(actions: NameAction[] = []): ReviewDraft {
   const left = actions.some(action => action.action === "leave_sensitive");
-  return draft(call, { names: [name(call, "Élise")], ...(left && { confirmed: number }) }, {
+  return draft(call, { names: [name(call, "Élise")], ...(left && { confirmed: number.map(span => ({ ...span, by: [number[0]!.start] })) }) }, {
     nameDecisions: actions,
     entities: left ? [] : number.map((span, index) => ({ ...span, index, category: "phone_number" as const,
       source: "rule" as const, pseudonym: "07 00 00 00 00" })),

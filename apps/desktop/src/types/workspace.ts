@@ -291,8 +291,9 @@ export interface NameMap {
   questionGroups?: number[][];
   /** The category the user chose, where the review did not offer it. */
   chosen?: { span: { start: number; end: number }; category: WordKind }[];
-  /** Sensitive values the user confirmed as visible. */
-  confirmed?: { start: number; end: number }[];
+  /** Sensitive values the user confirmed as visible; `by`: the start of every
+   * confirmation which shows it, one covering every writing of a value. */
+  confirmed?: { start: number; end: number; by: number[] }[];
   revision: string;
 }
 

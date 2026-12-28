@@ -130,6 +130,16 @@ fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
 }
 
 /// Holds document text: for local display, never to be logged or stored.
+/// A value confirmed as visible.
+#[derive(Clone, Debug, Serialize)]
+pub struct ConfirmedValue {
+    #[serde(flatten)]
+    pub span: ByteSpan,
+    /// The start of every confirmation which shows it: one covers every
+    /// writing of a value.
+    pub by: Vec<usize>,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NameMap {
@@ -148,7 +158,7 @@ pub struct NameMap {
     pub chosen: Vec<ChosenCategory>,
     /// Sensitive values confirmed as visible, to be flagged as such.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub confirmed: Vec<ByteSpan>,
+    pub confirmed: Vec<ConfirmedValue>,
     /// Changes with every accepted set of decisions.
     pub revision: String,
 }
@@ -609,7 +619,15 @@ fn map(
                 category: category.into(),
             })
             .collect(),
-        confirmed: plan.confirmed.clone(),
+        confirmed: plan
+            .confirmed
+            .iter()
+            .zip(&plan.confirmed_by)
+            .map(|(&span, by)| ConfirmedValue {
+                span,
+                by: by.clone(),
+            })
+            .collect(),
         revision,
     })
 }
@@ -694,11 +712,12 @@ impl Store {
         start: usize,
         end: usize,
     ) -> Result<LeftValue, ExportError> {
-        let before = self.names_review(draft, actions)?.map.confirmed;
+        let spans = |found: &[ConfirmedValue]| found.iter().map(|c| c.span).collect::<Vec<_>>();
+        let before = spans(&self.names_review(draft, actions)?.map.confirmed);
         let mut chosen = actions.to_vec();
         chosen.push(NameAction::LeaveSensitive { start, end });
         let after = self.names_review(draft, &chosen)?;
-        let mut left = after.map.confirmed.clone();
+        let mut left = spans(&after.map.confirmed);
         left.retain(|span| !before.contains(span));
         let inside = |span: &ByteSpan| {
             left.iter()

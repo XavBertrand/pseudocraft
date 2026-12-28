@@ -359,7 +359,7 @@ fn widen(computed: &mut Computed, taken: &[ByteSpan], cut: ByteSpan, whole: Byte
     }
 }
 
-fn mask(computed: &mut Computed, span: ByteSpan) {
+pub(super) fn mask(computed: &mut Computed, span: ByteSpan) {
     clear(computed, span);
     computed.policy.masked.push(span);
     computed.policy.masked.sort_unstable();
@@ -425,6 +425,7 @@ pub(super) fn apply(
         Err(TxtError::InvalidSpan) if !applied.recategorized.is_empty() => {
             let mut computed = any_passage::apply(input, report, applied, known)?;
             computed.newer = true;
+            super::glued::hide_glued(decode(input)?.0, &mut computed);
             Ok(computed)
         }
         result => {

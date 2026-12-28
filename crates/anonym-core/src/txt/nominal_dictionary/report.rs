@@ -151,6 +151,8 @@ pub(super) struct Computed {
     pub(super) chosen: Vec<(ByteSpan, Recategory)>,
     /// Sensitive values left in clear at the user's confirmation.
     pub(super) confirmed: Vec<ByteSpan>,
+    /// Each of them again, with the start of each confirmation which shows it.
+    pub(super) left_by: Vec<(ByteSpan, usize)>,
     /// The decisions are ones an earlier engine refuses.
     pub(super) newer: bool,
     pub(super) candidates: Vec<Candidate>,
@@ -719,7 +721,7 @@ fn set_broken_proposals_aside(text: &str, report: &mut DetectionReport) -> Vec<B
     found
 }
 
-fn review_row(span: ByteSpan) -> Detection {
+pub(super) fn review_row(span: ByteSpan) -> Detection {
     Detection {
         span,
         category: Category::SensitiveData,
@@ -1440,6 +1442,7 @@ pub(super) fn compute(
         corrected: Vec::new(),
         chosen: Vec::new(),
         confirmed: applied.left.clone(),
+        left_by: Vec::new(),
         newer: false,
         candidates: candidates
             .into_iter()
@@ -1448,6 +1451,7 @@ pub(super) fn compute(
         filtered: admission.filtered.len(),
     };
     super::correction::hide_cut_words(text, &mut computed);
+    super::glued::hide_glued(text, &mut computed);
     Ok(computed)
 }
 
@@ -1592,6 +1596,8 @@ pub struct NamePlan {
     pub chosen: Vec<(ByteSpan, Recategory)>,
     /// Sensitive values the user confirmed as visible: always to be flagged.
     pub confirmed: Vec<ByteSpan>,
+    /// For each of them, the start of every confirmation which shows it.
+    pub confirmed_by: Vec<Vec<usize>>,
 }
 
 /// Only an untouched C11 inspection may be planned.
@@ -1736,7 +1742,9 @@ impl NamesAnalysis {
                 // not exist before that value is left: it is said after.
                 let mut values = applied.clone();
                 values.accepted.clear();
-                applied.left = super::leave::spans(text, &under(&values)?, &applied.leave)?;
+                let left_by = super::leave::spans(text, &under(&values)?, &applied.leave)?;
+                applied.left = left_by.iter().map(|l| l.0).collect();
+                applied.left.dedup();
                 // An earlier correction of what is now left gives way. A later
                 // one has already set the confirmation aside.
                 let left = applied.left.clone();
@@ -1745,6 +1753,7 @@ impl NamesAnalysis {
                 applied.passages.retain(|&p| apart(p));
                 let mut computed = under(&applied)?;
                 super::leave::keep_hidden(text, &mut computed);
+                computed.left_by = left_by;
                 computed.newer = true;
                 computed
             };
@@ -1777,6 +1786,14 @@ fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<Name
         corrected: computed.corrected.clone(),
         chosen: computed.chosen.clone(),
         confirmed: computed.confirmed.clone(),
+        confirmed_by: computed
+            .confirmed
+            .iter()
+            .map(|&span| {
+                let left = computed.left_by.iter().filter(|l| l.0 == span);
+                left.map(|l| l.1).collect()
+            })
+            .collect(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
         automatic: spans(false),

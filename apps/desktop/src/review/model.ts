@@ -390,7 +390,12 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
 
   /** Whether this decision of the user bears on this word. */
   function about(word: Word, noted: Entry) {
+    // Confirmations which show this word, from whichever writing they were made.
+    const showing = new Set((names?.confirmed ?? [])
+      .filter(span => word.occurrences.some(at => at.start < span.end && span.start < at.end))
+      .flatMap(span => span.by));
     return (action: NameAction) => {
+      if (action.action === "leave_sensitive" && showing.has(action.start)) return true;
       if (action.action === "attach") return noted.keys.has(action.variant);
       if ("key" in action) return noted.keys.has(action.key);
       return word.occurrences.some(at => at.start <= action.start && action.start < at.end
@@ -400,12 +405,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   /** Takes back every choice about the word. */
   function reset(edit: Edit, word: Word, noted: Entry) {
     const mine = about(word, noted);
-    let kept = edit.actions.filter(action => !mine(action));
-    // A value written in two ways: its other writing has no decision of its own.
-    if (word.confirmed && kept.length === edit.actions.length) {
-      kept = kept.filter(action => action.action !== "leave_sensitive");
-    }
-    edit.actions = kept;
+    edit.actions = edit.actions.filter(action => !mine(action));
     for (const { item } of noted.links) edit.answers.delete(questionKey(item));
   }
 
@@ -470,9 +470,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       attachedTo: noted.attachedTo, near: noted.near,
     };
     word.actions.reopen = snapshot.actions.some(about(word, noted))
-      || noted.links.some(({ item }) => answers.has(questionKey(item)))
-      // A value left under another of its writings is taken back from here too.
-      || word.confirmed;
+      || noted.links.some(({ item }) => answers.has(questionKey(item)));
     built.set(id, { entry: noted, word });
   }
   const words = [...built.values()].map(({ word }) => word).sort((a, b) =>
