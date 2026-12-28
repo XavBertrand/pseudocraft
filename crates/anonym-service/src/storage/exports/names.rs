@@ -129,7 +129,6 @@ fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
         .collect()
 }
 
-/// Holds document text: for local display, never to be logged or stored.
 /// A value confirmed as visible.
 #[derive(Clone, Debug, Serialize)]
 pub struct ConfirmedValue {
@@ -140,6 +139,7 @@ pub struct ConfirmedValue {
     pub by: Vec<usize>,
 }
 
+/// Holds document text: for local display, never to be logged or stored.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NameMap {
