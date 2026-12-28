@@ -1377,6 +1377,16 @@ describe("persistent TXT desktop workspace", () => {
     onlyTheModelsBlock();
   });
 
+  it("warns about the names version without naming a format, in both languages", async () => {
+    renderBackend(namesBackend());
+    expect(await screen.findByText(/Version d’essai — utilisez uniquement des documents inventés, sans données client\./)).toBeTruthy();
+    expect(screen.queryByText(/Import expérimental/)).toBeNull();
+    fireEvent.click(button("Continuer sans installer"));
+    fireEvent.click(button("Réglages"));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "en" } });
+    expect(screen.getByText(/Trial version — use only made-up documents, with no client data\./)).toBeTruthy();
+  });
+
   it("shows the options of the names version the same block, with nothing to choose", async () => {
     renderBackend(namesBackend([first]));
     fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
@@ -1449,6 +1459,9 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(install);
     await screen.findByText("En cours…");
     expect(await screen.findByText(/640\sMo \/ 1,17\sGo/)).toBeTruthy();
+    // The installation goes on behind: the way out of this screen says so.
+    expect(button("Continuer pendant l’installation")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continuer sans installer" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     expect(await screen.findByText(/le modèle n’est pas en cause/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();

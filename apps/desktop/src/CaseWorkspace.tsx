@@ -873,7 +873,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
-        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>
+        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> {namesVersion ? textes[reviewLanguage].trial
+          : <>Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</>}</p>
         <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)} onInstall={() => setPage("settings")}
           onCorrect={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined} />
         {reading && progress && <div className="reading-screen">
@@ -905,7 +906,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <p>{labels.welcomeNote}</p>
             {oneClick ?? <ModelTools {...tools} technical={false} />}
             <div className="result-actions">
-              <button className="button" onClick={() => setWelcomeSkipped(true)}>{labels.later}</button>
+              <button className="button" onClick={() => setWelcomeSkipped(true)}>{installing || model.installation ? labels.laterInstalling : labels.later}</button>
             </div>
           </div>
           : <>
