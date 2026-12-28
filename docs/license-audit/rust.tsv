@@ -73,6 +73,7 @@ chacha20	0.10.2	MIT OR Apache-2.0	https://crates.io/crates/chacha20/0.10.2	deskt
 chrono	0.4.45	MIT OR Apache-2.0	https://crates.io/crates/chrono/0.4.45	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 cipher	0.5.2	MIT OR Apache-2.0	https://crates.io/crates/cipher/0.5.2	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 clipboard-win	5.4.3	BSL-1.0	https://crates.io/crates/clipboard-win/5.4.3	desktop	anonymapp:normal	normal
+cmake	0.1.58	MIT OR Apache-2.0	https://crates.io/crates/cmake/0.1.58	audio-worker	—	hors graphe publié
 color	0.3.3	Apache-2.0 OR MIT	https://crates.io/crates/color/0.3.3	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 color_quant	1.1.0	MIT	https://crates.io/crates/color_quant/1.1.0	m5d-ocr-bench	—	hors graphe publié
 combine	4.6.9	MIT	https://crates.io/crates/combine/4.6.9	desktop	—	hors graphe publié
@@ -412,6 +413,7 @@ proc-macro-crate	3.5.0	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-cra
 proc-macro-error	1.0.4	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-error/1.0.4	desktop	—	hors graphe publié
 proc-macro-error-attr	1.0.4	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-error-attr/1.0.4	desktop	—	hors graphe publié
 proc-macro2	1.0.107	MIT OR Apache-2.0	https://crates.io/crates/proc-macro2/1.0.107	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
+pseudocraft-audio-worker	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	audio-worker	—	hors graphe publié
 pseudocraft-pdfium-worker	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	worker	—	normal
 pseudocraft-windows-sandbox-probe	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop,sandbox	anonym-service:normal	normal
 pxfm	0.1.30	BSD-3-Clause OR Apache-2.0	https://crates.io/crates/pxfm/0.1.30	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
@@ -589,6 +591,9 @@ tower-service	0.3.3	MIT	https://crates.io/crates/tower-service/0.3.3	desktop	—
 tracing	0.1.44	MIT	https://crates.io/crates/tracing/0.1.44	desktop	—	normal
 tracing-attributes	0.1.31	MIT	https://crates.io/crates/tracing-attributes/0.1.31	desktop	—	hors graphe publié
 tracing-core	0.1.36	MIT	https://crates.io/crates/tracing-core/0.1.36	desktop	—	normal
+transcribe-cpp	0.6.0	MIT	https://crates.io/crates/transcribe-cpp/0.6.0	audio-worker	pseudocraft-audio-worker:normal	hors graphe publié
+transcribe-cpp-sys	0.6.0	MIT	https://crates.io/crates/transcribe-cpp-sys/0.6.0	audio-worker	pseudocraft-audio-worker:normal	hors graphe publié
+transcribe-cpp-types	0.6.0	MIT	https://crates.io/crates/transcribe-cpp-types/0.6.0	audio-worker	—	hors graphe publié
 tray-icon	0.24.2	MIT OR Apache-2.0	https://crates.io/crates/tray-icon/0.24.2	desktop	—	hors graphe publié
 try-lock	0.2.5	MIT	https://crates.io/crates/try-lock/0.2.5	desktop	—	hors graphe publié
 typed-path	0.13.0	MIT OR Apache-2.0	https://crates.io/crates/typed-path/0.13.0	desktop	—	normal

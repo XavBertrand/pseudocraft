@@ -42,6 +42,15 @@ AAC, MP4, MP3, WAV et PCM. Elle n’est encore liée à aucun exécutable. Dès
 qu’elle le sera, la distribution devra joindre le texte de la MPL-2.0 et
 indiquer où obtenir ses sources.
 
+## Ajout du 28 décembre 2026 : processus de transcription
+
+`crates/audio-worker` (verrou séparé, lié à aucun paquet publié) ajoute
+`transcribe-cpp`, `transcribe-cpp-sys` et `transcribe-cpp-types` 0.6.0 (**MIT**),
+qui compilent `ggml` et `miniz` (MIT) dans l’exécutable, CPU seul. Les fichiers
+Apache-2.0 du paquet source appartiennent aux moteurs SYCL et OpenVINO, non
+compilés. La distribution devra joindre ces notices, ainsi que celles des
+modèles (CC-BY-4.0 pour Parakeet Ultra, OpenMDW-1.1 pour Nemotron).
+
 ## 1. Inventaire verrouillé et méthode
 
 | Inventaire | Résultat et périmètre |
