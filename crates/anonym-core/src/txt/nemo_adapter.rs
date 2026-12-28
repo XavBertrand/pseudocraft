@@ -54,6 +54,32 @@ pub struct NemoProductObservation {
     pub disposition: NemoDisposition,
 }
 
+// `span`, taken on to the ends of a number or a word it cuts, and of the groups
+// of digits written after or before that.
+fn whole_number(text: &str, span: ByteSpan) -> ByteSpan {
+    let word = char::is_alphanumeric;
+    let group = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '/' | '-' | '.');
+    let (Some(written), Some(head), Some(tail)) = (
+        text.get(span.start..span.end),
+        text.get(..span.start),
+        text.get(span.end..),
+    ) else {
+        return span;
+    };
+    let mut whole = span;
+    if written.starts_with(word) && head.ends_with(word) {
+        let rest = head.trim_end_matches(word).trim_end_matches(group);
+        let gap = head.get(rest.len()..).unwrap_or_default();
+        whole.start = rest.len() + gap.len() - gap.trim_start_matches(|c| !word(c)).len();
+    }
+    if written.ends_with(word) && tail.starts_with(word) {
+        let rest = tail.trim_start_matches(word).trim_start_matches(group);
+        let gap = tail.get(..tail.len() - rest.len()).unwrap_or_default();
+        whole.end = span.end + gap.trim_end_matches(|c| !word(c)).len();
+    }
+    whole
+}
+
 // Subtract verified independent masks from one final native range. Whitespace
 // at the edges of a gap is layout, not a second mixed-category replacement.
 // Keep the separator between two pseudonyms: the inverse matcher deliberately
@@ -1863,13 +1889,21 @@ pub(super) fn integrate(
                 // Treat the label as unverified, but keep the exact range under
                 // the critical export guard. Use the same boundaries as other
                 // neutral NeMo reviews and keep the original label in evidence.
-                match gaps_beside_headings(
-                    text,
-                    span,
-                    &[],
-                    protected.get_or_init(|| ProtectedRanges::find(text)),
-                    hybrid_temporal,
-                ) {
+                let asked = |span| {
+                    gaps_beside_headings(
+                        text,
+                        span,
+                        &[],
+                        protected.get_or_init(|| ProtectedRanges::find(text)),
+                        hybrid_temporal,
+                    )
+                };
+                // A range which stops inside a number cannot be replaced as
+                // it is: the whole number is asked about.
+                match asked(span).or_else(|error| match whole_number(text, span) {
+                    whole if whole != span => asked(whole),
+                    _ => Err(error),
+                }) {
                     Ok(gaps) if !gaps.is_empty() => {
                         pending.extend(gaps.into_iter().map(neutral_review));
                         NemoDisposition::NeutralGeneratorReview
