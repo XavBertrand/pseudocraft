@@ -88,6 +88,14 @@ interface Part {
   replacement?: string;
   ops: Partial<Record<Kind, Op>>;
   again?: Partial<Record<WordKind, Op>>;
+  /** Decides its positions: a name, a value, a question, a rejected name. */
+  holds?: boolean;
+  /** What the copy replaces around them: a compound name goes whole. */
+  covers?: Span[];
+  /** A rejected name: what another word replaces around it is hidden all the same. */
+  yields?: boolean;
+  /** Holding parts of the word decide all its positions: it has their state. */
+  follows?: boolean;
 }
 interface Entry {
   text: string;
@@ -199,7 +207,8 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   const again = (span: Span | undefined, kinds: WordKind[] = []): Part["again"] => span && Object.fromEntries(
     kinds.map(category => [category, push({ action: "recategorize", start: span.start, end: span.end, category })]));
   /** Choices about a range of this word: only taking them back shows it again. */
-  const takeBack = (kind: "recategorize" | "hide_passage", occurrences: Span[]) => {
+  const takeBack = (kind: "recategorize" | "hide_passage" | "declare_place" | "declare_organization",
+    occurrences: Span[]) => {
     const made = (action: NameAction) => action.action === kind && startsIn(action, occurrences);
     return snapshot.actions.some(made) ? drop(made) : undefined;
   };
@@ -220,8 +229,8 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     found.attachedTo = name.attachedTo && (nameByKey.get(name.attachedTo)?.original ?? name.attachedTo);
     const corrected = takeBack("recategorize", name.occurrences);
     if (corrected) ops.reopen = corrected;
-    found.parts.push({ state: ask ? "question" : "hidden", category: "personne",
-      occurrences: name.parts, replacement: name.pseudonym, ops, again: again(name.parts[0], name.corrections) });
+    found.parts.push({ holds: true, state: ask ? "question" : "hidden", category: "personne",
+      occurrences: name.parts, covers: name.occurrences, replacement: name.pseudonym, ops, again: again(name.parts[0], name.corrections) });
   }
 
   const rejected = new Map((names?.rejected ?? []).map(name => [name.key, name]));
@@ -261,12 +270,14 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     const forced = (action: NameAction) => action.action === "replace_kept" && startsIn(action, value.occurrences);
     const ops: Part["ops"] = {};
     const passage = value.kind === "masked" ? takeBack("hide_passage", value.occurrences) : undefined;
-    const corrected = takeBack("recategorize", value.occurrences);
+    // A declared place or organization is a value too: undoing that asks again.
+    const corrected = takeBack("recategorize", value.occurrences)
+      ?? takeBack("declare_place", value.occurrences) ?? takeBack("declare_organization", value.occurrences);
     if (snapshot.actions.some(forced)) ops.keep = drop(forced);
     else if (passage) ops.keep = passage;
     else if (value.canKeep) ops.keep = push({ action: "keep_value", ...value.occurrences[0]! });
     if (corrected) ops.reopen = corrected;
-    entry(value.original).parts.push({ state: "hidden", category: fromKind[value.kind],
+    entry(value.original).parts.push({ holds: true, state: "hidden", category: fromKind[value.kind],
       occurrences: value.occurrences, replacement: value.replacement || undefined, ops,
       again: again(value.occurrences[0], value.corrections) });
   }
@@ -305,7 +316,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     const found = entry(written(item), item.category === "organization"
       ? `organization ${written(item).replace(/\s+/g, " ").toLocaleLowerCase("fr")}` : undefined);
     found.links.push({ candidates: item.candidates, item });
-    found.parts.push({ state: !decision ? "question" : decision.action === "keep"
+    found.parts.push({ holds: true, state: !decision ? "question" : decision.action === "keep"
       || decision.action === "exclude_false_positive" ? "visible" : "hidden",
     category: fromNative[category] ?? "autre", occurrences: [item], ops });
   }
@@ -314,18 +325,62 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   // clear, so they offer nothing.
   for (const entity of review.entities) {
     if (values.has(spanKey(entity))) continue;
-    entry(written(entity)).parts.push({ state: "hidden", category: fromNative[entity.category] ?? "autre",
+    entry(written(entity)).parts.push({ holds: true, state: "hidden", category: fromNative[entity.category] ?? "autre",
       occurrences: [entity], replacement: entity.pseudonym ?? undefined, ops: {} });
   }
 
   // A rejected name may be in no other list: the choice can still be taken back.
   for (const { key, original, occurrences } of rejected.values()) {
-    entry(original, key).parts.push({ state: "visible", category: null, occurrences,
+    // A rejected name decides its places: hiding it is the whole gesture.
+    entry(original, key).parts.push({ holds: true, yields: true, state: "visible", category: null, occurrences,
       ops: { hide: push({ action: "is_name", key }), reopen: drop(decided(key)) } });
+  }
+
+  /**
+   * A place may be listed twice: a possible miss under a question, a value kept
+   * by a rule under a hidden name. Only what holds it says what the copy does
+   * there. Within one word the other listing takes that state; a place which
+   * other words hold entirely is theirs alone.
+   */
+  const letters = (span: Span) => [...written(span).matchAll(/[\p{L}\p{N}]/gu)]
+    .map(letter => index(span.start) + letter.index);
+  function holding(parts: Part[]) {
+    const held = new Map<number, WordState>();
+    for (const part of parts) {
+      if (!part.holds) continue;
+      for (const at of (part.covers ?? part.occurrences).flatMap(letters)) {
+        if (!held.has(at) || urgency[part.state] < urgency[held.get(at)!]) held.set(at, part.state);
+      }
+    }
+    /** The most urgent state there, or none when a letter is left free. */
+    return (span: Span) => {
+      const states = letters(span).map(at => held.get(at));
+      if (states.some(state => !state)) return undefined;
+      return (states as WordState[]).sort((a, b) => urgency[a] - urgency[b])[0];
+    };
+  }
+  const anywhere = holding([...entries.values()].flatMap(noted => noted.parts).filter(part => !part.yields));
+  function follow(noted: Entry) {
+    const here = holding(noted.parts);
+    noted.parts = noted.parts.flatMap(part => {
+      if (part.holds && !part.yields || !part.occurrences.length) return [part];
+      const covered = (span: Span) => anywhere(span) !== undefined || !part.yields && here(span) !== undefined;
+      const free = part.occurrences.filter(span => !covered(span));
+      if (free.length === part.occurrences.length) return [part];
+      const taken = part.occurrences.filter(covered);
+      const rest: Part[] = free.length ? [{ ...part, occurrences: free }] : [];
+      // The choice of a rejected name stays to be taken back where it is.
+      const state = part.yields ? anywhere(taken[0]!) : here(taken[0]!);
+      if (state) rest.push({ ...part, occurrences: taken, state, follows: true });
+      // Without a place of its own, only a way back is left to it.
+      else if (!free.length && part.ops.reopen) rest.push({ ...part, occurrences: [] });
+      return rest;
+    });
   }
 
   const built = new Map<string, { word: Word; entry: Entry }>();
   for (const [id, noted] of entries) {
+    follow(noted);
     // A source without any position (a rejected name written again elsewhere)
     // says nothing about a word which has occurrences: it only keeps the way
     // back on a choice, and not even that once the word is hidden.
@@ -337,7 +392,9 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
         .map(part => ({ ...part, state: located[0]!.state, ops: { reopen: part.ops.reopen } }));
       noted.parts = [...located, ...ways];
     }
-    const parts = [...noted.parts].sort((a, b) => urgency[a.state] - urgency[b.state]);
+    // What follows comes last: the category and the pseudonym are the holder's.
+    const parts = [...noted.parts].sort((a, b) =>
+      urgency[a.state] - urgency[b.state] || Number(a.follows ?? false) - Number(b.follows ?? false));
     if (!parts.length) continue;
     const seen = new Map<string, Occurrence>();
     for (const part of parts) {
@@ -348,10 +405,12 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     }
     /** Offered when some part can do it and none of the parts which need it cannot. */
     const offers = (kind: Kind, needs: (part: Part) => boolean) =>
-      parts.some(part => part.ops[kind]) && parts.every(part => part.ops[kind] || already(part, kind) || !needs(part));
+      some(kind) && parts.every(part => part.ops[kind] || part.follows || already(part, kind) || !needs(part));
     const asked = (part: Part) => part.state === "question";
-    const some = (kind: Kind) => parts.some(part => part.ops[kind]);
-    const link = noted.links.length === 1 && parts.length === 1 ? noted.links[0]! : undefined;
+    // Hiding or keeping is the holder's choice alone.
+    const some = (kind: Kind) => parts.some(part => part.ops[kind]
+      && !(part.follows && (kind === "hide" || kind === "keep")));
+    const link = noted.links.length === 1 && parts.filter(part => !part.follows).length === 1 ? noted.links[0]! : undefined;
     built.set(id, { entry: noted, word: {
       id, text: noted.text,
       category: parts.find(part => part.category !== null)?.category ?? null,
@@ -365,7 +424,8 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
         detach: some("detach"), reopen: some("reopen"),
         recategorize: (["person", "place", "organization"] as const).filter(category =>
           parts.some(part => part.again?.[category])
-          && parts.every(part => part.again?.[category] || part.state === "visible" || part.state === "oubli")),
+          && parts.every(part => part.again?.[category] || part.follows
+            || part.state === "visible" || part.state === "oubli")),
         attach: noted.attach,
         links: link ? link.candidates.filter(candidate => candidate.compatible) : [],
       },
@@ -402,7 +462,10 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       if (!word.actions[gesture.kind]) return null;
       const { kind } = gesture;
       // What is already in the wanted state keeps its answer, a link for one.
+      // Already in the wanted category: what follows has nothing to declare.
+      const same = noted.parts.some(part => already(part, kind));
       for (const part of noted.parts) {
+        if (part.follows && (same || kind === "hide" || kind === "keep")) continue;
         if (kind === "hide" && part.state === "hidden") continue;
         if (kind === "keep" && part.state === "visible") continue;
         (already(part, kind) ? part.ops.hide : part.ops[kind])?.(edit);
@@ -414,7 +477,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   /** Answers every open question protectively, as one step. */
   function hideAll(): Snapshot | null {
     const open = [...built.values()].flatMap(({ entry: noted }) => noted.parts)
-      .filter(part => part.state === "question");
+      .filter(part => part.state === "question" && !part.follows);
     if (!open.length) return null;
     const edit = begin();
     for (const part of open) part.ops.hide?.(edit);

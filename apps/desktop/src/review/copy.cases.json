@@ -1,0 +1,90 @@
+[
+ {
+  "text": "Ville\n\nBrignoud\n\nSuite\n",
+  "seen": [
+   [
+    "city",
+    "Brignoud"
+   ]
+  ]
+ },
+ {
+  "text": "Brignoud 2\n",
+  "seen": [
+   [
+    "employee_id",
+    "Brignoud"
+   ]
+  ]
+ },
+ {
+  "text": "Réunion à Brignoud demain.\n",
+  "seen": [
+   [
+    "city",
+    "Brignoud"
+   ]
+  ]
+ },
+ {
+  "text": "Emma Lerat signe. Emma relit.\n",
+  "seen": [
+   [
+    "date",
+    "Emma"
+   ]
+  ]
+ },
+ {
+  "text": "Mme Rose Daubrel arrive. Rose part.\n",
+  "seen": [
+   [
+    "date",
+    "Rose"
+   ]
+  ]
+ },
+ {
+  "text": "12 rue des Lilas\nENS\n",
+  "seen": [
+   [
+    "date",
+    "ENS"
+   ],
+   [
+    "phone_number",
+    "Lilas"
+   ]
+  ]
+ },
+ {
+  "text": "M. Amina-Sarah Le Floch signe avec Amina.\n",
+  "seen": [
+   [
+    "date",
+    "Amina-Sarah"
+   ]
+  ]
+ },
+ {
+  "text": "Mme Zyrelle Vorzan habite au 12 rue des Lilas à Quorlune.\nDossier 4521 ouvert le 3 mars 2024.\nLa porte Brignoud reste close. Tél. 06 12 34 56 78\n",
+  "seen": [
+   [
+    "person",
+    "Zyrelle Vorzan"
+   ],
+   [
+    "city",
+    "Quorlune"
+   ],
+   [
+    "company_name",
+    "Brignoud"
+   ],
+   [
+    "employee_id",
+    "4521"
+   ]
+  ]
+ }
+]
