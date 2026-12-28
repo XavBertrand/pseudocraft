@@ -1,6 +1,6 @@
 //! Places the words around them announce, listed or not: hamlets, localities,
 //! foreign towns, former communes, misspellings.
-use super::{super::ByteSpan, lexicon, places, tokens};
+use super::{super::ByteSpan, lexicon, organizations, places};
 use crate::txt::surface::lexical_canonical;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -31,9 +31,9 @@ static LABEL: LazyLock<Regex> = LazyLock::new(|| {
 /// What follows the town at the head of a letter.
 static DATED: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
-        r"(?i),[\p{Zs}]*le[\p{Zs}]+[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+",
+        r"(?i),[\p{Zs}]*le[\p{Zs}]+(?:[0-9]{1,2}(?:er|ᵉʳ)?[\p{Zs}]+",
         r"(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre",
-        r"|d[ée]cembre)\b",
+        r"|d[ée]cembre)\b|[0-9]{1,2}[/.-][0-9]{1,2}[/.-](?:[0-9]{4}|[0-9]{2})\b)",
     ))
 });
 
@@ -47,7 +47,13 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-static THEN_AT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)^[\p{Zs}]*,[\p{Zs}]*à[\p{Zs}]+"));
+/// ", à" after a person or a company, whose legal form may come first.
+static THEN_AT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(&format!(
+        r"^[\p{{Zs}}]*(?:(?:{}|SASU|SNC|GIE|SCEA|GAEC|EARL)\b[\p{{Zs}}]*)?,[\p{{Zs}}]*(?i:à)[\p{{Zs}}]+",
+        organizations::FORMS.join("|")
+    ))
+});
 
 /// "X-en-Y" and the like, a capital at both ends, a line possibly ending after
 /// a hyphen.
@@ -59,8 +65,8 @@ static COMPOSED: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// Capitalized where a town would be, and no place.
-const NOT_PLACES: [&str; 17] = [
+/// Capitalized where a town would be, and no place, wherever it is written.
+const NOT_PLACES: [&str; 29] = [
     "neant",
     "non",
     "aucun",
@@ -78,7 +84,52 @@ const NOT_PLACES: [&str; 17] = [
     "lui",
     "elle",
     "partir",
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+    "visioconference",
+    "visio",
+    "teletravail",
+    "distance",
+    "chez",
 ];
+
+/// What opens the name of an office or of a court, never that of a town.
+const NOT_HEADS: [&str; 9] = [
+    "cabinet",
+    "etude",
+    "greffe",
+    "siege",
+    "bureau",
+    "tribunal",
+    "cour",
+    "conseil",
+    "prefecture",
+];
+
+/// The words of a writing, its opening article aside.
+fn heads(written: &str) -> impl Iterator<Item = String> + '_ {
+    written
+        .split_whitespace()
+        .map(lexical_canonical)
+        .skip_while(|word| matches!(word.as_str(), "le" | "la" | "les"))
+}
+
+/// Whether `written` is no town, whatever announces it.
+pub(super) fn no_place(written: &str) -> bool {
+    let key = places::key(written);
+    key.is_empty()
+        || places::is_country(&key)
+        || key.split(' ').any(|part| NOT_PLACES.contains(&part))
+        || heads(&key)
+            .next()
+            .is_some_and(|head| NOT_HEADS.contains(&head.as_str()))
+        || FIELD.is_match(written)
+}
 
 const PARTICLES: [&str; 12] = [
     "sur", "sous", "les", "lès", "la", "le", "de", "des", "du", "en", "aux", "d",
@@ -93,8 +144,9 @@ fn ordinary(folded: &str) -> bool {
         || lexicon::is_payslip_word(folded)
 }
 
-/// The name written at `at`, or nothing when it names no place.
-fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<ByteSpan> {
+/// The name written at `at`, or nothing when it names no place, and whether it
+/// is surely one.
+fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<(ByteSpan, bool)> {
     let from = words.partition_point(|w| w.start < at);
     words.get(from).filter(|w| w.start == at)?;
     let mut span = places::written_at(text, words, from)?;
@@ -108,31 +160,54 @@ fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<ByteSpan> {
         }
     }
     let written = &text[span.start..span.end];
-    let key = places::key(written);
-    if key.is_empty()
-        || key.split(' ').any(|part| NOT_PLACES.contains(&part))
-        || FIELD.is_match(written)
-    {
+    if no_place(written) {
         return None;
     }
-    // "Salle des Fêtes", "Bureau du Maire": an ordinary word which opens a
-    // longer writing, its article aside, names no town.
-    let mut heads = written
-        .split_whitespace()
-        .map(lexical_canonical)
-        .skip_while(|word| matches!(word.as_str(), "le" | "la" | "les"));
-    let ordinary_head = heads.next().is_none_or(|head| ordinary(&head));
-    (places::known(&key).is_some() || !ordinary_head).then_some(span)
+    // "Salle des Fêtes", "Grand Moulin": an ordinary word which opens a writing
+    // the list does not have leaves a doubt.
+    let head = heads(written).next()?;
+    let sure = places::known(&places::key(written)).is_some() || !ordinary(&head);
+    Some((span, sure))
+}
+
+/// What the context announces: the places to hide, and those to ask about.
+#[derive(Default)]
+pub(super) struct Announced {
+    pub(super) hidden: Vec<ByteSpan>,
+    pub(super) asked: Vec<ByteSpan>,
+}
+
+impl Announced {
+    /// `strict` is a context which holds nothing but a place: a doubt there is
+    /// asked, and elsewhere left alone.
+    fn add(&mut self, found: Option<(ByteSpan, bool)>, strict: bool) {
+        match found {
+            Some((span, true)) => self.hidden.push(span),
+            Some((span, false)) if strict => self.asked.push(span),
+            _ => {}
+        }
+    }
+}
+
+/// Whether a label or a cue leaves no room for anything but a place. "Lieu"
+/// alone also takes a room or a venue.
+fn strict(cue: &str) -> bool {
+    let cue = lexical_canonical(cue);
+    let cue = cue.trim_start();
+    !cue.starts_with("lieu") || cue.starts_with("lieu-dit") || cue.contains("naissance")
 }
 
 /// The places a context announces. `hidden` are the people and companies
 /// already replaced, after which ", à X" gives their town.
-pub(super) fn announced(text: &str, words: &[ByteSpan], hidden: &[ByteSpan]) -> Vec<ByteSpan> {
-    let mut found: Vec<ByteSpan> = CUE
-        .find_iter(text)
-        .chain(LABEL.find_iter(text))
-        .filter_map(|cue| name_at(text, words, cue.end()))
-        .collect();
+pub(super) fn announced(text: &str, words: &[ByteSpan], hidden: &[ByteSpan]) -> Announced {
+    let mut found = Announced::default();
+    for cue in CUE.find_iter(text) {
+        let dit = lexical_canonical(cue.as_str()).starts_with("lieu-dit");
+        found.add(name_at(text, words, cue.end()), dit);
+    }
+    for label in LABEL.find_iter(text) {
+        found.add(name_at(text, words, label.end()), strict(label.as_str()));
+    }
     for date in DATED.find_iter(text) {
         let line_of = |at: usize| text[..at].rfind('\n').map_or(0, |end| end + 1);
         let mut line = line_of(date.start());
@@ -141,30 +216,29 @@ pub(super) fn announced(text: &str, words: &[ByteSpan], hidden: &[ByteSpan]) -> 
             line = line_of(line - 1);
         }
         let head = date.start() - text[line..date.start()].trim_start().len();
-        if let Some(town) = name_at(text, words, head).filter(|town| town.end == date.start()) {
-            found.push(town);
-        }
+        let town = name_at(text, words, head).filter(|(town, _)| town.end == date.start());
+        found.add(town, false);
     }
     for &before in hidden {
         let Some(cue) = THEN_AT.find(&text[before.end..]) else {
             continue;
         };
-        let town = name_at(text, words, before.end + cue.end()).filter(|town| {
+        let town = name_at(text, words, before.end + cue.end()).filter(|(town, _)| {
             text[town.end..]
                 .trim_start_matches([' ', '\u{a0}', '\u{202f}'])
                 .chars()
                 .next()
                 .is_none_or(|c| matches!(c, ',' | '.' | ';' | ':' | ')' | '\r' | '\n'))
         });
-        found.extend(town);
+        found.add(town, false);
     }
-    found.extend(table_values(text, words));
+    table_values(text, words, &mut found);
     found
 }
 
 /// The values under a place heading of a table: the headings come one after the
 /// other, then the rows, cell by cell or separated by tabs.
-fn table_values(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
+fn table_values(text: &str, words: &[ByteSpan], found: &mut Announced) {
     static PLACE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
             r"(?i)^(?:ville|commune|lieu(?:[\p{Zs}]+de[\p{Zs}]+naissance)?|domicile|r[ée]sidence)$",
@@ -184,17 +258,16 @@ fn table_values(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
         lines.push(cells);
         at += line.len();
     }
-    let mut found = Vec::new();
-    let mut value = |(start, cell): (usize, &str)| {
+    let mut value = |(start, cell): (usize, &str), strict: bool| {
         // The whole cell, or the cell and what a hyphen carries to the next line.
-        let town = name_at(text, words, start).filter(|town| {
+        let town = name_at(text, words, start).filter(|(town, _)| {
             town.end >= start + cell.len()
                 && text[town.end..]
                     .chars()
                     .next()
                     .is_none_or(|c| matches!(c, '\t' | '\r' | '\n' | ' '))
         });
-        found.extend(town);
+        found.add(town, strict);
         town.is_some()
     };
     let mut first = 0;
@@ -216,11 +289,12 @@ fn table_values(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
             first += 1;
             continue;
         }
-        for (column, _) in row
+        for (column, heading) in row
             .iter()
             .enumerate()
             .filter(|(_, cell)| PLACE.is_match(cell.1))
         {
+            let strict = strict(heading.1);
             let mut line = next;
             loop {
                 let cell = if tabbed {
@@ -234,7 +308,7 @@ fn table_values(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
                         .filter(|cells| cells.len() == 1)
                         .map(|cells| cells[0])
                 };
-                if !cell.is_some_and(&mut value) {
+                if !cell.is_some_and(|cell| value(cell, strict)) {
                     break;
                 }
                 line += if tabbed { 1 } else { columns };
@@ -243,11 +317,10 @@ fn table_values(text: &str, words: &[ByteSpan]) -> Vec<ByteSpan> {
         next = next.max(first + 1);
         first = next;
     }
-    found
 }
 
-/// The composed place names, to be asked about where nothing announced them. A
-/// given name such as "Marie-de-Lourdes" has none of these words.
+/// The composed place names, to be asked about where nothing announced them.
+/// "Marie-de-Lourdes" has none of these words and stays a given name.
 pub(super) fn composed(text: &str) -> Vec<ByteSpan> {
     COMPOSED
         .find_iter(text)
@@ -255,19 +328,10 @@ pub(super) fn composed(text: &str) -> Vec<ByteSpan> {
             let glued = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-');
             !glued(text[..found.start()].chars().next_back())
                 && !glued(text[found.end()..].chars().next())
-                && !found
-                    .as_str()
-                    .split(|c: char| c == '-' || c.is_whitespace())
-                    .next()
-                    .is_some_and(|head| tokens::upper_initial(head) && given(head))
         })
         .map(|found| ByteSpan {
             start: found.start(),
             end: found.end(),
         })
         .collect()
-}
-
-fn given(word: &str) -> bool {
-    lexicon::female_share(&tokens::key(word)).is_some()
 }

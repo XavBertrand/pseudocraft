@@ -362,14 +362,14 @@ fn a_town_off_the_list_is_hidden_in_a_scan() {
     let case = store.create_case("synthetique").unwrap().id;
     let source = temp.path().join("scan.pdf");
     let pages = vec![OcrReviewedPage::Transcribed(
-        "Mme Zyrelle Vorzan, à Montfauve-en-Vallée ;\nVille : Rocbruyant\nFait à Montfauve-en-Vallée, le 3 mars 2026."
+        "Mme Zyrelle Vorzan, à Zorvaque-en-Bréhaigne ;\nVille : Rocbruyant\nFait à Zorvaque-en-Bréhaigne, le 3 mars 2026."
             .into(),
     )];
     let mut engine = Injected(&[("Zyrelle Vorzan", "person", "person")], None);
     let draft = scanned(&store, &case, &source, pages, &mut engine);
     let written = published_as_markdown_only(&mut store, draft, temp.path());
     assert!(
-        !written.contains("Montfauve") && !written.contains("Rocbruyant"),
+        !written.contains("Zorvaque") && !written.contains("Rocbruyant"),
         "{written}"
     );
 }

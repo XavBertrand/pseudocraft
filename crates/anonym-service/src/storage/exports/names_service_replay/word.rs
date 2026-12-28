@@ -502,7 +502,7 @@ fn a_town_off_the_list_is_hidden_in_a_word_table() {
         + &format!(
             "<w:tbl>{}{}</w:tbl>",
             row(["Nom", "Ville"]),
-            row([NAME, "Montfauve-en-Vallée"])
+            row([NAME, "Zorvaque-en-Bréhaigne"])
         )
         + &format!("<w:tbl>{}</w:tbl>", row(["Commune", "Rocbruyant"]));
     let path = temp.path().join("piece.docx");
@@ -513,7 +513,7 @@ fn a_town_off_the_list_is_hidden_in_a_word_table() {
     pdf::keep(&mut store, draft, &[], &target);
     let written = fs::read_to_string(&target).unwrap();
     assert!(
-        !written.contains("Montfauve") && !written.contains("Rocbruyant"),
+        !written.contains("Zorvaque") && !written.contains("Rocbruyant"),
         "{written}"
     );
     let restored = store.restore_pasted(&case, &written).unwrap().plain_text;

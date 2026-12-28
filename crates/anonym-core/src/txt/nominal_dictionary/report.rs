@@ -984,6 +984,7 @@ pub(super) fn compute(
     let words = super::tokens::words(text);
     held.extend(
         super::place_contexts::announced(text, &words, &[])
+            .hidden
             .into_iter()
             .filter(|place| {
                 super::tokens::words(&text[place.start..place.end])

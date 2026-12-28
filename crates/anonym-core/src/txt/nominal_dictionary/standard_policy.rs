@@ -1588,7 +1588,9 @@ fn place_values(
         words.get(at).filter(|w| w.start == offset).map(|_| at)
     };
     for found in BORN_OR_LIVING_AT.find_iter(text) {
-        if let Some(span) = word_at(found.end()).and_then(|at| places::written_at(text, words, at))
+        if let Some(span) = word_at(found.end())
+            .and_then(|at| places::written_at(text, words, at))
+            .filter(|span| !place_contexts::no_place(&text[span.start..span.end]))
         {
             admitted.insert(places::key(&text[span.start..span.end]));
         }
@@ -1867,14 +1869,17 @@ pub(super) fn apply(
         .map(|o| o.span)
         .chain(companies.found.iter().map(|&(span, _)| span))
         .collect();
+    let announced = place_contexts::announced(text, &words, &people);
     towns.extend(
-        place_contexts::announced(text, &words, &people)
-            .into_iter()
+        announced
+            .hidden
+            .iter()
             .map(|span| places::key(&text[span.start..span.end])),
     );
     let mut unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
     unsure_towns.extend(unsure_after_codes);
     unsure_towns.extend(place_contexts::composed(text));
+    unsure_towns.extend(announced.asked.into_iter().filter(|&span| slots.free(span)));
     let replaced: Vec<ByteSpan> = slots
         .taken
         .values()

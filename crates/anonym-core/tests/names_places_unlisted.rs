@@ -59,11 +59,11 @@ fn copy(line: &str) -> (usize, String) {
 }
 
 const TOWNS: [&str; 5] = [
-    "Montfauve",
-    "Montfauve-en-Vallée",
-    "MONTFAUVE-EN-VALLÉE",
-    "Montfauve-en-Vallee",
-    "Montfauve-en-\nVallée",
+    "Zorvaque",
+    "Zorvaque-en-Bréhaigne",
+    "ZORVAQUE-EN-BRÉHAIGNE",
+    "Zorvaque-en-Brehaigne",
+    "Zorvaque-en-\nBréhaigne",
 ];
 
 #[test]
@@ -90,7 +90,11 @@ fn a_town_a_context_announces_is_hidden_without_a_question() {
         for town in TOWNS {
             let (asked, output) = copy(&context.replace("{}", town));
             let upper = output.to_uppercase();
-            if asked != 0 || upper.contains("MONTFAUVE") || upper.contains("VALL") {
+            if asked != 0
+                || upper.contains("ZORVAQUE")
+                || upper.contains("BREHAIGNE")
+                || upper.contains("BRÉHAIGNE")
+            {
                 shown.push((context, town, asked, output));
             }
         }
@@ -101,18 +105,15 @@ fn a_town_a_context_announces_is_hidden_without_a_question() {
 #[test]
 fn a_composed_town_alone_is_asked_and_hidden_everywhere() {
     for town in [
-        "Montfauve-en-Vallée",
-        "Montfauve-sur-Orbe",
-        "Montfauve-lès-Orbe",
-        "Montfauve-sous-Orbe",
-        "Montfauve-la-Forêt",
-        "Montfauve-aux-Chênes",
+        "Zorvaque-en-Bréhaigne",
+        "Zorvaque-sur-Orbe",
+        "Zorvaque-lès-Orbe",
+        "Zorvaque-sous-Orbe",
+        "Zorvaque-la-Forêt",
+        "Zorvaque-aux-Chênes",
     ] {
         let (asked, output) = copy(&format!("Elle vient de {town}.\nPuis {town} a répondu."));
-        assert!(
-            asked > 0 && !output.contains("Montfauve"),
-            "{town} {output}"
-        );
+        assert!(asked > 0 && !output.contains("Zorvaque"), "{town} {output}");
     }
 }
 
@@ -132,12 +133,57 @@ fn what_is_no_town_takes_no_question() {
         "Ville :",
         "Résidence : non",
         "Marie-de-Lourdes a signé.",
+        "Vendredi, le 3 mars 2026",
+        "Convocation, le 03/03/2026",
+        "Licencié, le 03/03/2026",
+        "Lieu : Visioconférence",
+        "Lieu : Télétravail",
+        "Il est domicilié au Cabinet.",
+        "Ville : Idem",
+        "Lieu de naissance : Espagne",
+        "Ville : Tribunal Judiciaire",
     ] {
         let (asked, output) = copy(line);
         let kept = output.lines().last().unwrap().trim();
         let named = line.contains("Ducrocq") || line.contains("Marie");
         assert!(
             asked == 0 && (named || kept == line),
+            "{line:?} {asked} {output}"
+        );
+    }
+}
+
+#[test]
+fn a_company_form_and_a_numeric_date_still_announce_the_town() {
+    for line in [
+        "Société Vernex SARL, à Rocbruyant.",
+        "La société Vernex, à Rocbruyant.",
+        "Rocbruyant, le 03/03/2026",
+        "Rocbruyant, le 3.3.26",
+        "Elle vient de Martin-en-Bréhaigne.",
+    ] {
+        let (_, output) = copy(line);
+        assert!(
+            !output.contains("Rocbruyant") && !output.contains("Bréhaigne"),
+            "{line} {output}"
+        );
+    }
+}
+
+#[test]
+fn a_doubtful_value_under_a_town_label_is_asked_never_left() {
+    for line in [
+        "Ville : Grand Moulin",
+        "Commune : Le Pré Neuf",
+        "Lieu de naissance : Grand Moulin",
+        "Domicile : Grand Moulin",
+        "Résidence : Le Pré Neuf",
+        "Le lieu-dit Grand Moulin est concerné.",
+        "Nom\tVille\nDemba Ducrocq\tGrand Moulin",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked > 0 && !output.contains("Moulin") && !output.contains("Pré Neuf"),
             "{line:?} {asked} {output}"
         );
     }
