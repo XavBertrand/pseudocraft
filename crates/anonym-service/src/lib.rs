@@ -7,7 +7,7 @@ pub mod ocr_preview;
 pub mod pdf;
 mod word;
 pub use anonym_docx::DocxError;
-pub use anonym_docx::{Doubt, Untreated};
+pub use anonym_docx::{Doubt, Leftover, Untreated};
 pub use word::WordWarning;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod pdf_output;

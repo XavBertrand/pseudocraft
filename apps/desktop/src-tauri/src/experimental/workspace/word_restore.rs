@@ -3,7 +3,7 @@
 //! dossier or of an earlier document is refused.
 
 use super::{Error, Selection, Workspace};
-use anonym_service::{Untreated, WordRestoreDraft, WordRestoreReport};
+use anonym_service::{Leftover, Untreated, WordRestoreDraft, WordRestoreReport};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -37,6 +37,27 @@ pub struct Doubt {
     written: String,
     after: String,
     choices: Vec<String>,
+    /// A replacement and its real value.
+    links: Vec<(String, String)>,
+}
+
+/// A replacement still in the copy, in its sentence.
+#[derive(Serialize)]
+pub struct Remaining {
+    before: String,
+    written: String,
+    after: String,
+}
+
+fn remaining(found: &[Leftover]) -> Vec<Remaining> {
+    found
+        .iter()
+        .map(|l| Remaining {
+            before: l.before.clone(),
+            written: l.written.clone(),
+            after: l.after.clone(),
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -52,7 +73,7 @@ pub struct View {
     values: Vec<Value>,
     doubts: Vec<Doubt>,
     untreated: Vec<Left>,
-    remaining: u32,
+    remaining: Vec<Remaining>,
     conflicts: u32,
 }
 
@@ -65,7 +86,7 @@ pub struct Answer {
 
 #[derive(Serialize)]
 pub struct Saved {
-    remaining: u32,
+    remaining: Vec<Remaining>,
     conflicts: u32,
 }
 
@@ -93,6 +114,7 @@ fn view(token: u32, source: &Path, report: &WordRestoreReport) -> View {
                 written: d.written.clone(),
                 after: d.after.clone(),
                 choices: d.choices.clone(),
+                links: d.links.clone(),
             })
             .collect(),
         untreated: report
@@ -111,7 +133,7 @@ fn view(token: u32, source: &Path, report: &WordRestoreReport) -> View {
                 Some(Left { kind, count })
             })
             .collect(),
-        remaining: report.remaining,
+        remaining: remaining(&report.remaining),
         conflicts: report.conflicts,
     }
 }
@@ -237,7 +259,7 @@ impl Workspace {
         let report = store.write_word_restore(draft, &head, destination, &accepted, replace)?;
         *saved = Some(destination.to_owned());
         Ok(Saved {
-            remaining: report.remaining,
+            remaining: remaining(&report.remaining),
             conflicts: report.conflicts,
         })
     }

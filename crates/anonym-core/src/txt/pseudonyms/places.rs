@@ -32,6 +32,9 @@ pub struct RestorePlace {
     /// The value as the dictionary holds it, whatever its writing here.
     pub source: String,
     pub category: Category,
+    /// Of a writing the user decides on: what is known to stand for what, a
+    /// replacement and its real value.
+    pub links: Vec<(String, String)>,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -99,8 +102,20 @@ fn loose(c: char) -> char {
 
 /// Forms searched in a folded text. A form standing for two values, or written
 /// like a real one, is only ever doubtful.
+struct Form {
+    form: String,
+    category: Category,
+    value: String,
+    /// The mapping it comes from.
+    link: (String, String),
+    /// Written exactly so, it needs no question. Only read by `close`.
+    exact: bool,
+}
+
 struct Forms {
     found: Vec<(RestorePlace, bool)>,
+    /// The exact spellings which need no question, typography set aside.
+    exact: BTreeSet<String>,
     matcher: Option<AhoCorasick>,
     fold: fn(char) -> char,
 }
@@ -108,14 +123,24 @@ struct Forms {
 impl Forms {
     fn new(
         fold: fn(char) -> char,
-        written: impl IntoIterator<Item = (String, Category, String)>,
+        written: impl IntoIterator<Item = Form>,
         real: &BTreeSet<String>,
     ) -> Self {
         let folded = |value: &str| Folded::new(value, fold).text;
         let real: BTreeSet<String> = real.iter().map(|value| folded(value)).collect();
         let mut forms = BTreeMap::<String, (RestorePlace, bool)>::new();
-        for (form, category, original) in written {
-            let form = folded(&form);
+        let mut exact = BTreeSet::new();
+        for written in written {
+            let Form {
+                category,
+                value: original,
+                link,
+                ..
+            } = written;
+            if written.exact {
+                exact.insert(Folded::new(&written.form, typography).text);
+            }
+            let form = folded(&written.form);
             if form.trim().is_empty() {
                 continue;
             }
@@ -126,16 +151,23 @@ impl Forms {
                 original,
                 others: Vec::new(),
                 category,
+                links: vec![link],
             };
             forms
                 .entry(form)
-                .and_modify(|known| known.1 |= known.0.original != place.original)
+                .and_modify(|known| {
+                    known.1 |= known.0.original != place.original;
+                    if !known.0.links.contains(&place.links[0]) {
+                        known.0.links.push(place.links[0].clone());
+                    }
+                })
                 .or_insert((place, doubt));
         }
         let (names, found): (Vec<_>, Vec<_>) = forms.into_iter().unzip();
         let matcher = AhoCorasick::new(&names).ok();
         Self {
             found,
+            exact,
             matcher,
             fold,
         }
@@ -262,7 +294,9 @@ fn merge(result: &mut RestorePlaces, place: RestorePlace, doubt: bool) {
 
 /// The lines of a value which holds several, each alone and all joined by a
 /// mark an answer may put between them.
-fn parts(pseudonym: &str, original: &str) -> Vec<(String, String)> {
+/// The last member says the writing is the whole value, its lines answering one
+/// for one, and so needs no question.
+fn parts(pseudonym: &str, original: &str) -> Vec<(String, String, bool)> {
     let lines = |value: &str| -> Vec<String> {
         value
             .lines()
@@ -275,19 +309,20 @@ fn parts(pseudonym: &str, original: &str) -> Vec<(String, String)> {
     if fake.len() < 2 {
         return Vec::new();
     }
-    let mut found: Vec<(String, String)> = [", ", " - ", " \u{2013} ", "; ", " / "]
+    let paired = fake.len() == real.len();
+    let mut found: Vec<(String, String, bool)> = [", ", " - ", " \u{2013} ", "; ", " / "]
         .iter()
-        .map(|mark| (fake.join(mark), real.join(mark)))
+        .map(|mark| (fake.join(mark), real.join(mark), paired))
         .collect();
     for (at, line) in fake.iter().enumerate() {
         // A single short word is found everywhere.
         if line.contains(char::is_whitespace) || line.chars().any(|c| c.is_ascii_digit()) {
-            let value = if fake.len() == real.len() {
+            let value = if paired {
                 real[at].clone()
             } else {
                 real.join(", ")
             };
-            found.push((line.clone(), value));
+            found.push((line.clone(), value, false));
         }
     }
     found
@@ -333,26 +368,44 @@ impl<'a> RestoreSearch<'a> {
                     .map(|(form, joined)| (form, joined.category, joined.original)),
             )
             .collect();
+        let form = |form: String, category, value: String, exact, from: (&str, &str)| Form {
+            form,
+            category,
+            value,
+            link: (from.0.to_owned(), from.1.to_owned()),
+            exact,
+        };
         let close = written
             .iter()
             .filter(|(_, category, _)| names(*category))
             .flat_map(|(pseudonym, category, original)| {
                 altered(pseudonym, *category, original)
                     .into_iter()
-                    .map(move |(form, value)| (form, *category, value))
+                    .map(move |(written, value)| {
+                        form(written, *category, value, false, (pseudonym, original))
+                    })
             });
         let close = Forms::new(loose, close, &real);
         let capitals = written
             .iter()
             .filter(|(_, category, _)| names(*category))
             .map(|(pseudonym, category, original)| {
-                (pseudonym.clone(), *category, original.to_uppercase())
+                let value = original.to_uppercase();
+                form(
+                    pseudonym.clone(),
+                    *category,
+                    value,
+                    false,
+                    (pseudonym, original),
+                )
             });
         let capitals = Forms::new(loose, capitals, &real);
         let parts = written.iter().flat_map(|(pseudonym, category, original)| {
             parts(pseudonym, original)
                 .into_iter()
-                .map(move |(form, value)| (form, *category, value))
+                .map(move |(written, value, exact)| {
+                    form(written, *category, value, exact, (pseudonym, original))
+                })
         });
         let parts = Forms::new(typography, parts, &real);
         Self {
@@ -360,7 +413,14 @@ impl<'a> RestoreSearch<'a> {
             matcher,
             reflowed: Reflowed::new(dictionary),
             unescaped: markdown.then(|| Unescaped::new(dictionary)),
-            typography: Forms::new(typography, written, &real),
+            typography: Forms::new(
+                typography,
+                written.iter().map(|(pseudonym, category, original)| {
+                    let from = (pseudonym.as_str(), original.as_str());
+                    form(pseudonym.clone(), *category, original.clone(), false, from)
+                }),
+                &real,
+            ),
             capitals,
             values: Values::new(dictionary),
             parts,
@@ -368,50 +428,211 @@ impl<'a> RestoreSearch<'a> {
         }
     }
 
-    /// "G. Bastin", where "G." begins a given name of the dictionary: the
-    /// initial is the real one's.
-    fn initials(&self, input: &str, result: &RestorePlaces) -> Vec<RestorePlace> {
-        result
-            .places
+    /// Every writing which shows that a replacement was left: the whole of it,
+    /// and each word of a name, so that a name restored by half is told. A
+    /// word which a real value also holds says nothing. A date may be anyone's.
+    pub fn marks(&self) -> Vec<String> {
+        let words = |value: &str| -> Vec<String> {
+            value
+                .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'' && c != '’')
+                .filter(|word| !word.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let real: BTreeSet<String> = self
+            .dictionary
+            .reverse
+            .values()
+            .flat_map(|(_, original)| words(&fold_name(original)))
+            .collect();
+        let mut marks = BTreeSet::new();
+        for (pseudonym, (category, _)) in &self.dictionary.reverse {
+            if *category == Category::Date {
+                continue;
+            }
+            for line in pseudonym.lines().map(str::trim) {
+                if names(*category) || line.chars().count() >= 5 {
+                    marks.insert(line.to_owned());
+                }
+                if !names(*category) {
+                    continue;
+                }
+                marks.extend(words(line).into_iter().filter(|word| {
+                    let folded = fold_name(word);
+                    word.chars().count() > 2
+                        && word.starts_with(char::is_uppercase)
+                        && !TITLES.contains(&folded.as_str())
+                        && !real.contains(&folded)
+                }));
+            }
+        }
+        marks.into_iter().collect()
+    }
+
+    /// The replacements written side by side with `name`, on either side.
+    fn partners(&self, name: &str) -> BTreeSet<&str> {
+        let name = fold_name(name);
+        self.dictionary
+            .pairs
             .iter()
-            .chain(&result.doubtful)
-            .filter(|p| p.category == Category::Person)
-            .filter_map(|p| {
+            .flatten()
+            .filter_map(|(one, other)| {
+                if fold_name(one) == name {
+                    Some(other.as_str())
+                } else {
+                    (fold_name(other) == name).then_some(one.as_str())
+                }
+            })
+            .collect()
+    }
+
+    /// The real value of a replacement, as written or in capitals.
+    fn real(&self, pseudonym: &str) -> Option<&str> {
+        self.dictionary
+            .reverse
+            .get(pseudonym)
+            .map(|(_, original)| original.as_str())
+    }
+
+    /// `links` as the user can read them: a single name with those written
+    /// beside it, "Demba Ducrocq" for "Tibor Quellanec".
+    fn known(&self, links: &[(String, String)]) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for (fake, real) in links {
+            let beside: Vec<_> = self
+                .partners(fake)
+                .into_iter()
+                .filter_map(|other| Some((other, self.real(other)?)))
+                .collect();
+            if beside.is_empty() {
+                found.push((fake.clone(), real.clone()));
+            }
+            for (other, value) in beside {
+                let first = self
+                    .dictionary
+                    .pairs
+                    .iter()
+                    .flatten()
+                    .any(|(one, two)| one == other && fold_name(two) == fold_name(fake));
+                found.push(if first {
+                    (format!("{other} {fake}"), format!("{value} {real}"))
+                } else {
+                    (format!("{fake} {other}"), format!("{real} {value}"))
+                });
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// The given names which the initial `letter` may stand for beside
+    /// `surname`, and whether that is known rather than guessed.
+    fn given_beside(&self, letter: char, surname: &str) -> (Vec<(&str, &str)>, bool) {
+        let person = |fake: &str| {
+            self.dictionary
+                .reverse
+                .get(fake)
+                .filter(|(category, _)| *category == Category::Person)
+                .map(|(_, original)| original.as_str())
+        };
+        let mut known: Vec<(&str, &str)> = self
+            .partners(surname)
+            .into_iter()
+            .filter(|fake| fake.starts_with(letter) && given(fake))
+            .filter_map(|fake| Some((fake, person(fake)?)))
+            .collect();
+        // A whole name of two words says it too.
+        let surname = fold_name(surname);
+        for (fake, (category, original)) in &self.dictionary.reverse {
+            let words: Vec<&str> = fake.split_whitespace().collect();
+            let real: Vec<&str> = original.split_whitespace().collect();
+            if *category == Category::Person
+                && words.len() == 2
+                && real.len() == 2
+                && words[0].starts_with(letter)
+                && given(words[0])
+                && fold_name(words[1]) == surname
+            {
+                known.push((words[0], real[0]));
+            }
+        }
+        // Without every link since the dossier began, nothing is sure.
+        if self.dictionary.pairs.is_some() && !known.is_empty() {
+            return (known, true);
+        }
+        let guessed = self
+            .dictionary
+            .reverse
+            .iter()
+            .filter(|(fake, (category, _))| {
+                *category == Category::Person
+                    && !fake.contains(char::is_whitespace)
+                    && fake.starts_with(letter)
+                    && given(fake)
+            })
+            .map(|(fake, (_, original))| (fake.as_str(), original.as_str()))
+            .collect();
+        (guessed, false)
+    }
+
+    /// "G. Bastin", where "G." begins a given name of the dictionary: the
+    /// initial is the real one's. It needs no question when the surname stands
+    /// for one value and the given names beside it all give the same initial.
+    fn initials(&self, input: &str, result: &RestorePlaces) -> Vec<(RestorePlace, bool)> {
+        let sure = result.places.iter().map(|p| (p, true));
+        sure.chain(result.doubtful.iter().map(|p| (p, false)))
+            .filter(|(p, _)| p.category == Category::Person)
+            .filter_map(|(p, surname_sure)| {
                 let before = input[..p.range.start].trim_end_matches([' ', '\u{a0}', '\u{202f}']);
                 let before = before.strip_suffix('.')?;
-                let initial = before.chars().next_back().filter(|c| c.is_uppercase())?;
-                let start = before.len() - initial.len_utf8();
+                let letter = before.chars().next_back().filter(|c| c.is_uppercase())?;
+                let start = before.len() - letter.len_utf8();
                 if input[..start].ends_with(char::is_alphanumeric) {
                     return None;
                 }
+                let surname = &input[p.range.clone()];
+                let (names, linked) = self.given_beside(letter, surname);
                 // Every real initial one of these given names may stand for.
-                let reals: BTreeSet<char> = self
-                    .dictionary
-                    .reverse
+                let reals: BTreeSet<char> = names
                     .iter()
-                    .filter(|(fake, (category, _))| {
-                        *category == Category::Person
-                            && !fake.contains(char::is_whitespace)
-                            && fake.starts_with(initial)
-                            && given(fake)
-                    })
-                    .filter_map(|(_, (_, original))| original.chars().next())
+                    .filter_map(|(_, original)| original.chars().next())
                     .collect();
-                if reals.len() < 2 && reals.contains(&initial) {
+                if reals.len() < 2 && reals.contains(&letter) {
                     return None;
                 }
-                let gap = &input[start + initial.len_utf8()..p.range.start];
+                let gap = &input[start + letter.len_utf8()..p.range.start];
                 let mut values = reals
                     .into_iter()
                     .map(|real| format!("{real}{gap}{}", p.original));
                 let original = values.next()?;
-                Some(RestorePlace {
+                let others: Vec<String> = values.collect();
+                let doubt = !(linked && surname_sure && others.is_empty() && p.others.is_empty());
+                let links = names
+                    .iter()
+                    .flat_map(|&(fake, real)| {
+                        if linked {
+                            vec![(
+                                format!("{fake} {surname}"),
+                                format!("{real} {}", p.original),
+                            )]
+                        } else {
+                            vec![
+                                (fake.to_owned(), real.to_owned()),
+                                (surname.to_owned(), p.original.clone()),
+                            ]
+                        }
+                    })
+                    .collect();
+                let place = RestorePlace {
                     range: start..p.range.end,
                     source: original.clone(),
                     original,
-                    others: values.collect(),
+                    others,
                     category: Category::Person,
-                })
+                    links,
+                };
+                Some((place, doubt))
             })
             .collect()
     }
@@ -439,6 +660,7 @@ impl<'a> RestoreSearch<'a> {
                     original: f.original.into_owned(),
                     others: Vec::new(),
                     category: f.category,
+                    links: Vec::new(),
                 })
                 .collect(),
             // Of what our copy added, a document only loses the backticks.
@@ -470,9 +692,14 @@ impl<'a> RestoreSearch<'a> {
         for (place, doubt) in self.values.find(input) {
             merge(&mut result, place, doubt);
         }
-        for (place, _) in search(&self.parts) {
-            if input[place.range.clone()] != place.original {
-                merge(&mut result, place, true);
+        // A value whose lines are written apart or joined is sure; one line
+        // alone is asked.
+        for (place, doubt) in search(&self.parts) {
+            let written = &input[place.range.clone()];
+            if written != place.original {
+                let written = Folded::new(written, typography).text;
+                let doubt = doubt || !self.parts.exact.contains(&written);
+                merge(&mut result, place, doubt);
             }
         }
         // A close writing only proposes: what is restored inside it stays so
@@ -487,11 +714,17 @@ impl<'a> RestoreSearch<'a> {
                 merge(&mut result, place, true);
             }
         }
-        for place in self.initials(input, &result) {
-            merge(&mut result, place, true);
+        for (place, doubt) in self.initials(input, &result) {
+            merge(&mut result, place, doubt);
         }
         result.places.sort_by_key(|p| p.range.start);
         result.doubtful.sort_by_key(|p| p.range.start);
+        for place in &mut result.places {
+            place.links.clear();
+        }
+        for place in &mut result.doubtful {
+            place.links = self.known(&place.links);
+        }
         result
     }
 }

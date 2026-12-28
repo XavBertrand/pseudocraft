@@ -45,6 +45,8 @@ pub struct DictionarySnapshot {
     values: Vec<Assignment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     value_bases: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pairs: Option<Vec<(String, String)>>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -128,6 +130,10 @@ impl TxtSession {
             lexical_bases: dictionary.lexical_bases.clone(),
             values: Assignment::from_map(&dictionary.values),
             value_bases: dictionary.value_bases.clone(),
+            pairs: dictionary
+                .pairs
+                .as_ref()
+                .map(|pairs| pairs.iter().cloned().collect()),
             substitutions: Assignment::from_map(&dictionary.forward),
             name_bases: Assignment::from_map(&dictionary.names),
             alias_owners: dictionary
@@ -170,6 +176,7 @@ impl TxtSession {
             lexical_bases,
             values,
             value_bases,
+            pairs,
         } = snapshot;
         if !matches!(
             version,
@@ -443,6 +450,13 @@ impl TxtSession {
             return Err(TxtError::Integrity);
         }
         dictionary.value_bases = value_bases;
+        if pairs.iter().flatten().any(|(one, other)| {
+            !dictionary.reverse.contains_key(one) && !valid_surface(one)
+                || !dictionary.reverse.contains_key(other) && !valid_surface(other)
+        }) {
+            return Err(TxtError::Integrity);
+        }
+        dictionary.pairs = pairs.map(|pairs| pairs.into_iter().collect());
         let matcher = if dictionary.reverse.is_empty() {
             None
         } else {
@@ -501,6 +515,12 @@ impl TxtSession {
                 .names
                 .iter()
                 .all(|(key, value)| dictionary.names.get(key) == Some(value))
+            && prior_dictionary.pairs.as_ref().is_none_or(|prior| {
+                dictionary
+                    .pairs
+                    .as_ref()
+                    .is_some_and(|new| new.is_superset(prior))
+            })
     }
 }
 

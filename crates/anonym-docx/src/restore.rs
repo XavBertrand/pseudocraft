@@ -3,15 +3,14 @@
 //!
 //! The search is the caller's. Nothing is logged, written or kept here.
 
+mod leftover;
 mod scan;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::{collections::BTreeMap, ops::Range};
 
 use craft_zip::{Archive, Compression, Limits as ZipLimits, Writer};
 
+pub use self::leftover::Leftover;
 use self::scan::{Atom, Scan, Writing, percent_decoded, scan};
 use crate::{DocxError, MAX_ENTRIES, MAX_EXPANDED_BYTES, package};
 
@@ -22,6 +21,8 @@ pub struct Place {
     pub original: String,
     /// Other values it may stand for, for the user to choose from.
     pub others: Vec<String>,
+    /// Of a doubtful one: what is known to stand for what.
+    pub links: Vec<(String, String)>,
 }
 
 /// What the caller's search finds in one text.
@@ -46,6 +47,8 @@ pub struct Doubt {
     pub after: String,
     /// The values it may stand for, never empty; none is preferred.
     pub choices: Vec<String>,
+    /// A replacement and its real value, to understand the question by.
+    pub links: Vec<(String, String)>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord)]
@@ -71,7 +74,7 @@ pub struct Restoration {
     pub passages: u32,
     pub doubts: Vec<Doubt>,
     /// Replacements still written in the result, listed in no doubt.
-    pub remaining: u32,
+    pub remaining: Vec<Leftover>,
     /// Changes left out because two views of a tracked paragraph disagree.
     pub conflicts: u32,
     pub untreated: Vec<(Untreated, u32)>,
@@ -121,7 +124,6 @@ struct Pass<'a> {
     /// Where each doubt of the current part is written, so that the two views
     /// of a tracked paragraph ask it once.
     asked: BTreeMap<(usize, usize, String), Option<String>>,
-    remaining: u32,
     conflicts: u32,
 }
 
@@ -137,6 +139,8 @@ fn joined(part: &Scan, stream: usize) -> String {
 
 /// What stands around a writing, on each side.
 fn context(text: &str, range: &Range<usize>) -> (String, String) {
+    // What stands for a picture or a mark is no character to show.
+    let shown = |part: &str| part.replace('\u{fffc}', " ");
     let before = text.get(..range.start).unwrap_or_default();
     let from = before.char_indices().rev().nth(39).map_or(0, |(at, _)| at);
     let after = text.get(range.end..).unwrap_or_default();
@@ -145,8 +149,8 @@ fn context(text: &str, range: &Range<usize>) -> (String, String) {
         .nth(40)
         .map_or(after.len(), |(at, _)| at);
     (
-        before.get(from..).unwrap_or_default().to_owned(),
-        after.get(..to).unwrap_or_default().to_owned(),
+        shown(before.get(from..).unwrap_or_default()),
+        shown(after.get(..to).unwrap_or_default()),
     )
 }
 
@@ -175,6 +179,7 @@ impl Pass<'_> {
             written: text.get(place.range.clone()).unwrap_or_default().to_owned(),
             after,
             choices,
+            links: place.links.clone(),
         });
         chosen
     }
@@ -290,7 +295,10 @@ impl Pass<'_> {
             // A blank paragraph between two lines does not part them.
             let run: Vec<_> = run
                 .iter()
-                .filter(|&&(_, _, stream)| !joined(part, stream).trim().is_empty())
+                .filter(|&&(_, _, stream)| {
+                    let text = joined(part, stream).replace('\u{fffc}', "");
+                    !text.trim().is_empty()
+                })
                 .collect();
             if run.len() < 2 {
                 continue;
@@ -373,58 +381,6 @@ impl Pass<'_> {
         covered
     }
 
-    /// Searches the text as it will be written: a replacement still there,
-    /// outside what was put in and listed in no doubt, is counted.
-    fn left(&mut self, part: &Scan, changes: &BTreeMap<usize, Vec<Change>>) {
-        let listed: BTreeSet<&str> = self
-            .doubts
-            .iter()
-            .flat_map(|d| d.written.split('\n'))
-            .collect();
-        let mut counted = BTreeSet::new();
-        for stream in &part.streams {
-            let mut text = String::new();
-            let mut put = Vec::new();
-            let mut starts = Vec::new();
-            for &index in &stream.atoms {
-                let Some(atom) = part.atoms.get(index) else {
-                    continue;
-                };
-                starts.push((text.len(), index));
-                let Some(changes) = changes.get(&index) else {
-                    text.push_str(&atom.text);
-                    continue;
-                };
-                let mut ordered: Vec<&Change> = changes.iter().collect();
-                ordered.sort_by_key(|c| c.0.start);
-                let mut at = 0;
-                for (range, value) in ordered {
-                    text.push_str(atom.text.get(at..range.start).unwrap_or_default());
-                    put.push(text.len()..text.len() + value.len());
-                    text.push_str(value);
-                    at = range.end;
-                }
-                text.push_str(atom.text.get(at..).unwrap_or_default());
-            }
-            if text.is_empty() {
-                continue;
-            }
-            let search = (self.find)(&text);
-            for place in search.places.into_iter().chain(search.doubtful) {
-                let written = text.get(place.range.clone()).unwrap_or_default();
-                if put.iter().any(|p| overlap(p, &place.range)) || listed.contains(written) {
-                    continue;
-                }
-                // Once, whichever views of a tracked paragraph hold it.
-                let at = starts.iter().rev().find(|s| s.0 <= place.range.start);
-                if let Some(&(from, atom)) = at {
-                    counted.insert((atom, place.range.start - from));
-                }
-            }
-        }
-        self.remaining += u32::try_from(counted.len()).unwrap_or(u32::MAX);
-    }
-
     /// The changes each atom takes: the value goes where the first character
     /// replaced stood, and takes its formatting.
     fn changes(&mut self, part: &Scan, edits: &[Vec<Edit>]) -> BTreeMap<usize, Vec<Change>> {
@@ -447,7 +403,7 @@ impl Pass<'_> {
                     let range = edit.range.start.saturating_sub(from)
                         ..(edit.range.end - from).min(atom.text.len());
                     let value = match atom.writing {
-                        Writing::Element => String::new(),
+                        Writing::Element | Writing::Barrier => String::new(),
                         _ => value.take().unwrap_or_default().to_owned(),
                     };
                     wanted.push((index, (range, value)));
@@ -460,6 +416,15 @@ impl Pass<'_> {
                             .any(|k| k != change && overlap(&k.0, &change.0))
                     })
                 };
+                // Nothing is written over a picture or a note mark.
+                let barred = |(index, _): &(usize, Change)| {
+                    part.atoms
+                        .get(*index)
+                        .is_some_and(|a| a.writing == Writing::Barrier)
+                };
+                if wanted.iter().any(barred) {
+                    continue;
+                }
                 if wanted.iter().any(clashes) {
                     self.conflicts += u32::from(edit.restores.is_some());
                     continue;
@@ -672,9 +637,12 @@ fn untreated(package: &package::Package) -> BTreeMap<Untreated, u32> {
 }
 
 /// Restores a DOCX with the caller's search, taking the doubts `accepted`.
+/// `marks` are the names and values which stand for others: whatever of them is
+/// left in the result is listed, however the search read it.
 pub fn restore(
     bytes: &[u8],
     find: &dyn Fn(&str) -> Search,
+    marks: &[String],
     accepted: &BTreeMap<usize, usize>,
 ) -> Result<Restoration, RestoreError> {
     // The limits and refusals of the reader; unknown content is left alone.
@@ -692,7 +660,6 @@ pub fn restore(
         values: BTreeMap::new(),
         passages: 0,
         asked: BTreeMap::new(),
-        remaining: 0,
         conflicts: 0,
     };
     let mut untreated = untreated(&package);
@@ -725,7 +692,6 @@ pub fn restore(
                     let part = scan(xml, properties)?;
                     let edits = pass.edits(&part);
                     let changes = pass.changes(&part, &edits);
-                    pass.left(&part, &changes);
                     let mut bytes = Vec::new();
                     for (&atom, changes) in &changes {
                         if let Some(atom) = part.atoms.get(atom) {
@@ -765,19 +731,32 @@ pub fn restore(
             .add(&name, &data, compression)
             .map_err(|_| RestoreError::Check)?;
     }
-    let bytes = if changed {
+    let (bytes, written) = if changed {
         let written = writer.finish().map_err(|_| RestoreError::Check)?;
-        package::open(&written).map_err(|_| RestoreError::Check)?;
-        written
+        let read = package::open(&written).map_err(|_| RestoreError::Check)?;
+        (written, read)
     } else {
-        bytes.to_vec()
+        (bytes.to_vec(), package)
     };
+    let restored: Vec<&str> = pass.values.keys().map(String::as_str).collect();
+    // What is shown to the user and not taken is still there.
+    let asked: Vec<&str> = pass
+        .doubts
+        .iter()
+        .filter(|d| {
+            accepted
+                .get(&d.id)
+                .is_none_or(|&choice| choice >= d.choices.len())
+        })
+        .map(|d| d.written.as_str())
+        .collect();
+    let remaining = leftover::leftovers(&written.xml, marks, &restored, &asked);
     Ok(Restoration {
         bytes,
         values: pass.values.into_iter().collect(),
         passages: pass.passages,
         doubts: pass.doubts,
-        remaining: pass.remaining,
+        remaining,
         conflicts: pass.conflicts,
         untreated: untreated.into_iter().collect(),
     })

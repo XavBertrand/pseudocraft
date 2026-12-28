@@ -169,10 +169,10 @@ fn a_value_written_another_way_is_the_same_value() {
             "{input}"
         );
     }
-    let (text, asked) = restored(&search, "le 05/04/84");
+    // Without its century, one date only can be meant.
     assert_eq!(
-        (text.as_str(), asked.as_slice()),
-        ("le 05/04/84", &["12/05/84".to_owned()][..])
+        restored(&search, "le 05/04/84"),
+        ("le 12/05/84".to_owned(), vec![])
     );
     for other in [
         "15/04/1984",
@@ -249,11 +249,12 @@ fn lines_of_a_value_apart_or_joined_are_asked() {
         "17 rue des Tilleuls\n74210 Vornelles",
     )]);
     let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    // The whole value with its lines joined is itself.
+    assert_eq!(
+        restored(&search, "3 rue des Ormes, 74200 Valombre"),
+        ("17 rue des Tilleuls, 74210 Vornelles".to_owned(), vec![])
+    );
     for (input, value) in [
-        (
-            "3 rue des Ormes, 74200 Valombre",
-            "17 rue des Tilleuls, 74210 Vornelles",
-        ),
         ("au 3 rue des Ormes", "17 rue des Tilleuls"),
         ("74200 Valombre", "74210 Vornelles"),
     ] {
@@ -279,4 +280,70 @@ fn an_initial_of_several_given_names_offers_each_and_prefers_none() {
     let mut choices = vec![asked.original.clone()];
     choices.extend(asked.others.clone());
     assert_eq!(choices, ["S. Marcad\u{e9}c", "Y. Marcad\u{e9}c"]);
+}
+
+const FAMILY: [(Category, &str, &str); 5] = [
+    (Category::Person, "Ducrocq", "Quellanec"),
+    (Category::Person, "Demba", "Tibor"),
+    (Category::Person, "Dorine", "Ysolde"),
+    (Category::Person, "Gaspard", "Aubin"),
+    (Category::Person, "Vasseur", "Marec"),
+];
+
+/// `FAMILY` with the replacements written side by side since the start.
+fn linked(beside: &[(&str, &str)]) -> (Dictionary, AhoCorasick) {
+    let (mut dictionary, matcher) = dictionary(&FAMILY);
+    dictionary.pairs = Some(
+        beside
+            .iter()
+            .map(|(one, two)| ((*one).to_owned(), (*two).to_owned()))
+            .collect(),
+    );
+    (dictionary, matcher)
+}
+
+#[test]
+fn a_linked_initial_is_restored_without_a_question() {
+    let (dictionary, matcher) = linked(&[("Demba", "Ducrocq"), ("Dorine", "Vasseur")]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    for (input, expected) in [
+        ("D. Ducrocq", "T. Quellanec"),
+        ("Ducrocq puis D. Ducrocq", "Quellanec puis T. Quellanec"),
+        ("D.\u{a0}DUCROCQ", "T.\u{a0}QUELLANEC"),
+    ] {
+        assert_eq!(restored(&search, input), (expected.to_owned(), vec![]));
+    }
+}
+
+#[test]
+fn an_initial_which_is_not_certain_is_asked_with_what_is_known() {
+    let known = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    // Two persons of that surname whose given names begin with "D".
+    let (dictionary, matcher) = linked(&[("Demba", "Ducrocq"), ("Dorine", "Ducrocq")]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    let found = search.find("D. Ducrocq");
+    let asked = &found.doubtful[0];
+    assert_eq!(asked.original, "T. Quellanec", "{found:?}");
+    assert_eq!(asked.others, ["Y. Quellanec"]);
+    assert_eq!(
+        asked.links,
+        [
+            known("Demba Ducrocq", "Tibor Quellanec"),
+            known("Dorine Ducrocq", "Ysolde Quellanec")
+        ]
+    );
+    // No link to this surname, or a dictionary whose links are not all there.
+    for beside in [Some([("Demba", "Vasseur")]), None] {
+        let (mut dictionary, matcher) = linked(&[]);
+        dictionary.pairs = beside.map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|(a, b)| (a.to_owned(), b.to_owned()))
+                .collect()
+        });
+        let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+        let found = search.find("D. Ducrocq");
+        assert_eq!(found.doubtful.len(), 1, "{found:?}");
+        assert!(!found.doubtful[0].links.is_empty(), "{found:?}");
+    }
 }

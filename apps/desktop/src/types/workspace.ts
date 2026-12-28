@@ -488,19 +488,23 @@ export interface WordLeft {
   count: number;
 }
 
+/** A replacement still in the copy, in its sentence. */
+export interface WordRemaining { before: string; written: string; after: string }
+
 /** What restoring a Word document would do. Its path stays native. */
 export interface WordResult {
   token: number;
   name: string;
   values: { value: string; count: number }[];
-  doubts: { id: number; before: string; written: string; after: string; choices: string[] }[];
+  /** Each link is a replacement and the real value it stands for. */
+  doubts: { id: number; before: string; written: string; after: string; choices: string[]; links: [string, string][] }[];
   untreated: WordLeft[];
-  remaining: number;
+  remaining: WordRemaining[];
   conflicts: number;
 }
 
 export type WordAnswer = { id: number; choice: number };
-export type WordSaved = { remaining: number; conflicts: number };
+export type WordSaved = { remaining: WordRemaining[]; conflicts: number };
 
 export type ImportProgress = {
   selection: CaseSelection;

@@ -43,7 +43,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
 
 const demoActions: WordActions = {
   pick: () => Promise.resolve(wordDemo),
-  save: () => Promise.resolve({ remaining: 0, conflicts: 0 }),
+  save: () => Promise.resolve({ remaining: [], conflicts: 0 }),
   reveal: () => Promise.reject("folder_unavailable"),
 };
 

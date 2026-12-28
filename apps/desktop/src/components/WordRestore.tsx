@@ -21,10 +21,8 @@ const LEFT: Record<WordLeft["kind"], (count: number) => string> = {
   signature: () => "Ce document est signé : la signature ne sera plus valable.",
 };
 
-function leftovers({ remaining, conflicts }: WordSaved) {
+function leftovers({ conflicts }: WordSaved) {
   const notes: string[] = [];
-  if (remaining > 0) notes.push(remaining === 1 ? "Un nom de remplacement est encore dans le document."
-    : `${remaining} noms de remplacement sont encore dans le document.`);
   if (conflicts > 0) notes.push(conflicts === 1
     ? "Un passage dont les modifications suivies se contredisent n’a pas été changé."
     : `${conflicts} passages dont les modifications suivies se contredisent n’ont pas été changés.`);
@@ -67,7 +65,8 @@ function Result({ actions, result, disabled }: { actions: WordActions; result: W
   const [saved, setSaved] = useState<WordSaved | null>(null);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const { values, doubts, untreated } = result;
-  const empty = !values.length && !doubts.length && !result.remaining && !result.conflicts;
+  const { remaining } = saved ?? result;
+  const empty = !values.length && !doubts.length && !result.remaining.length && !result.conflicts;
   const unanswered = doubts.filter((doubt) => answers[doubt.id] === undefined).length;
   const restored = values.reduce((sum, { count }) => sum + count, 0);
   const notes = [...untreated.map(({ kind, count }) => LEFT[kind](count)), ...leftovers(saved ?? result)];
@@ -130,6 +129,9 @@ function Result({ actions, result, disabled }: { actions: WordActions; result: W
       <ol>{doubts.map((doubt) => <li key={doubt.id}>
         <fieldset disabled={disabled}>
           <legend>{doubt.before}<mark>{doubt.written}</mark>{doubt.after}</legend>
+          {doubt.links.map(([fake, real]) => <p className="word-link" key={`${fake}\n${real}`}>
+            Dans ce dossier, <strong>{fake}</strong> remplace <strong>{real}</strong>.
+          </p>)}
           {doubt.choices.length === 1 && <p>Valeur proposée : <strong>{doubt.choices[0]}</strong></p>}
           {doubt.choices.map((choice, index) => <label key={index}>
             <input type="radio" name={`doubt-${result.token}-${doubt.id}`} checked={answers[doubt.id] === index}
@@ -146,9 +148,14 @@ function Result({ actions, result, disabled }: { actions: WordActions; result: W
       {unanswered > 0 && <p role="status">{unanswered === 1 ? "1 passage sans réponse restera tel quel."
         : `${unanswered} passages sans réponse resteront tels quels.`}</p>}
     </div>}
-    {notes.length > 0 && <div className="word-left">
+    {(notes.length > 0 || remaining.length > 0) && <div className="word-left">
       <h4>Non traité</h4>
-      <ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul>
+      <ul>
+        {remaining.map(({ before, written, after }, index) => <li key={index}>
+          Nom de remplacement encore présent : « {before}<mark>{written}</mark>{after} »
+        </li>)}
+        {notes.map((note) => <li key={note}>{note}</li>)}
+      </ul>
     </div>}
     {(values.length > 0 || doubts.length > 0) && <div className="copy-row">
       {notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>{notice.text}</p>}

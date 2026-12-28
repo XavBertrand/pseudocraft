@@ -3,7 +3,7 @@
 //! the one of the atomic write, beside the destination.
 
 use super::*;
-use anonym_docx::{Doubt, Untreated};
+use anonym_docx::{Doubt, Leftover, Untreated};
 use std::{collections::BTreeMap, path::Path};
 
 /// What restoring a document does, or did.
@@ -15,7 +15,7 @@ pub struct WordRestoreReport {
     pub doubts: Vec<Doubt>,
     pub untreated: Vec<(Untreated, u32)>,
     /// Replacements still written, listed in no doubt.
-    pub remaining: u32,
+    pub remaining: Vec<Leftover>,
     /// Changes left out because two views of a tracked paragraph disagree.
     pub conflicts: u32,
 }
@@ -182,6 +182,7 @@ mod native {
                         range: p.range,
                         original: p.original,
                         others: p.others,
+                        links: p.links,
                     };
                     Search {
                         places: found.places.into_iter().map(place).collect(),
@@ -189,7 +190,12 @@ mod native {
                         doubtful: found.doubtful.into_iter().map(place).collect(),
                     }
                 };
-                Ok(anonym_docx::restore(&bytes, &find, &accepted))
+                Ok(anonym_docx::restore(
+                    &bytes,
+                    &find,
+                    &search.marks(),
+                    &accepted,
+                ))
             })
             .map_err(ExportError::Word)?
             .map_err(|error| match error {

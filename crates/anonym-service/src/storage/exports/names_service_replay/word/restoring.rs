@@ -83,13 +83,16 @@ fn an_answer_in_word_is_restored_with_the_dictionary_of_the_dossier() {
         .inspect_word_restore(&case, &revision, &answer)
         .unwrap();
     let report = &draft.report;
-    assert_eq!((report.remaining, report.conflicts), (0, 0), "{report:?}");
-    // The initial alone is asked.
-    assert_eq!(report.doubts.len(), 1, "{report:?}");
-    assert_eq!(report.doubts[0].choices, ["G. Bastin"]);
+    assert!(
+        report.remaining.is_empty() && report.conflicts == 0,
+        "{report:?}"
+    );
+    // The initial too: the dossier wrote this given name beside this surname.
+    assert!(report.doubts.is_empty(), "{report:?}");
+    assert!(report.values.iter().any(|(value, _)| value == "G. Bastin"));
 
     let target = temp.path().join("reponse (noms rétablis).docx");
-    let accepted = BTreeMap::from([(report.doubts[0].id, 0)]);
+    let accepted = BTreeMap::new();
     store
         .write_word_restore(&draft, &revision, &target, &accepted, false)
         .unwrap();

@@ -2740,7 +2740,7 @@ describe("names review", () => {
 describe("Document Word à rétablir", () => {
   const restored: ImportedDocument = { kind: "restore", restore: {
     token: 3, name: "réponse.docx", values: [{ value: "Camille Exemple", count: 1 }],
-    doubts: [], untreated: [], remaining: 0, conflicts: 0,
+    doubts: [], untreated: [], remaining: [], conflicts: 0,
   } };
 
   it("demande quoi faire d’un document importé qui porte des noms de remplacement", async () => {

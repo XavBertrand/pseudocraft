@@ -56,6 +56,10 @@ pub(super) struct Dictionary {
     reviewed: BTreeMap<Key, ReviewedKeys>,
     reserved_names: BTreeSet<String>,
     person_surnames: BTreeSet<String>,
+    /// Person replacements written side by side, as a given name beside its
+    /// surname. `None` when some were written before this was kept: a list
+    /// with holes would make a guess look certain.
+    pairs: Option<BTreeSet<(String, String)>>,
     /// Separate lexical namespace. No key is interpreted as a person.
     lexical_bases: BTreeMap<String, String>,
     /// Surfaces replaced by the names route's value dictionaries, and the
@@ -628,6 +632,13 @@ impl TxtSession {
                                 .map_err(|_| TxtError::Integrity)?,
                         )
                     };
+                    keep_pairs(
+                        &self.revision.dictionary,
+                        &mut staged,
+                        text,
+                        &report.entities,
+                        &replacements,
+                    );
                     let revision = Arc::new(Revision {
                         dictionary: staged,
                         matcher,
@@ -713,6 +724,38 @@ impl TxtSession {
             markdown,
         )
     }
+}
+
+/// Adds to `staged` the person replacements of this document written side by
+/// side, with nothing but spaces between.
+fn keep_pairs(
+    prior: &Dictionary,
+    staged: &mut Dictionary,
+    text: &str,
+    detections: &[Detection],
+    replacements: &[String],
+) {
+    let persons = |d: &Dictionary| {
+        d.reverse
+            .values()
+            .any(|(category, _)| *category == Category::Person)
+    };
+    if persons(prior) && prior.pairs.is_none() || !persons(staged) {
+        staged.pairs = None;
+        return;
+    }
+    let mut pairs = prior.pairs.clone().unwrap_or_default();
+    for (two, written) in detections.windows(2).zip(replacements.windows(2)) {
+        let between = text.get(two[0].span.end..two[1].span.start);
+        if two.iter().all(|d| d.category == Category::Person)
+            && between.is_some_and(|gap| {
+                !gap.is_empty() && gap.chars().all(|c| c == ' ' || c == '\u{a0}')
+            })
+        {
+            pairs.insert((written[0].trim().to_owned(), written[1].trim().to_owned()));
+        }
+    }
+    staged.pairs = Some(pairs);
 }
 
 // A historical key in a passage being replaced cannot be mistaken for an

@@ -260,11 +260,16 @@ fn grouping(c: char) -> bool {
 #[derive(Default)]
 struct Kind<K: Ord> {
     fakes: BTreeMap<K, (Category, String, BTreeSet<K>)>,
+    /// The replacement as the dictionary writes it.
+    written: BTreeMap<K, String>,
     real: BTreeSet<K>,
 }
 
 impl<K: Ord + Clone> Kind<K> {
-    fn add(&mut self, category: Category, fake: K, original: &str, real: K) {
+    fn add(&mut self, category: Category, written: &str, fake: K, original: &str, real: K) {
+        self.written
+            .entry(fake.clone())
+            .or_insert_with(|| written.to_owned());
         self.real.insert(real.clone());
         self.fakes
             .entry(fake)
@@ -297,7 +302,9 @@ impl Values {
                 Category::PhoneNumber => {
                     let (fake, real) = (phone(pseudonym), phone(original));
                     if fake.len() >= 8 {
-                        values.phones.add(*category, fake, original, real);
+                        values
+                            .phones
+                            .add(*category, pseudonym, fake, original, real);
                     }
                 }
                 Category::Iban
@@ -308,12 +315,14 @@ impl Values {
                 | Category::BankAccount => {
                     let fake = code(pseudonym);
                     if fake.len() >= 8 {
-                        values.codes.add(*category, fake, original, code(original));
+                        values
+                            .codes
+                            .add(*category, pseudonym, fake, original, code(original));
                     }
                 }
                 _ => {
                     if let (Some(fake), Some(real)) = (day_of(pseudonym), day_of(original)) {
-                        values.days.add(*category, fake, original, real);
+                        values.days.add(*category, pseudonym, fake, original, real);
                     }
                 }
             }
@@ -323,12 +332,15 @@ impl Values {
 
     pub(super) fn find(&self, input: &str) -> Vec<(RestorePlace, bool)> {
         let mut found = Vec::new();
-        let place = |range: Range<usize>, category, original: String, source: &str| RestorePlace {
-            range,
-            original,
-            others: Vec::new(),
-            source: source.to_owned(),
-            category,
+        let place = |range: Range<usize>, category, original: String, source: &str, fake: &str| {
+            RestorePlace {
+                range,
+                original,
+                others: Vec::new(),
+                source: source.to_owned(),
+                category,
+                links: vec![(fake.to_owned(), source.to_owned())],
+            }
         };
         for written in dates(input) {
             let matching = self.days.fakes.iter().filter(|(day, _)| {
@@ -346,8 +358,20 @@ impl Values {
                 let value = real
                     .and_then(|real| date_as(&input[written.range.clone()], real))
                     .unwrap_or_else(|| original.clone());
-                let doubt = written.short || matching.len() > 1 || self.days.doubtful(day, values);
-                found.push((place(written.range, *category, value, original), doubt));
+                // Without its century, a date is sure when only one can be
+                // meant and no real date is written so.
+                let real_so = written.short
+                    && self.days.real.iter().any(|real| {
+                        real.day == written.day.day
+                            && real.month == written.day.month
+                            && real.year % 100 == written.day.year
+                    });
+                let doubt = real_so || matching.len() > 1 || self.days.doubtful(day, values);
+                let fake = self.days.written.get(*day).map_or("", String::as_str);
+                found.push((
+                    place(written.range, *category, value, original, fake),
+                    doubt,
+                ));
             }
         }
         for matched in PHONE.find_iter(input) {
@@ -359,7 +383,11 @@ impl Values {
                 let value =
                     phone_as(matched.as_str(), original).unwrap_or_else(|| original.clone());
                 let doubt = self.phones.doubtful(&fake, values);
-                found.push((place(matched.range(), *category, value, original), doubt));
+                let written = self.phones.written.get(&fake).map_or("", String::as_str);
+                found.push((
+                    place(matched.range(), *category, value, original, written),
+                    doubt,
+                ));
             }
         }
         if self.codes.fakes.is_empty() {
@@ -390,7 +418,8 @@ impl Values {
                 })
                 .unwrap_or_else(|| original.clone());
                 let doubt = self.codes.doubtful(fake, values);
-                found.push((place(range, *category, value, original), doubt));
+                let written = self.codes.written.get(fake).map_or("", String::as_str);
+                found.push((place(range, *category, value, original, written), doubt));
             }
         }
         found

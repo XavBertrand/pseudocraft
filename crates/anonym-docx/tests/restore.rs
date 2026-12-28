@@ -19,6 +19,17 @@ const NAMES: [(&str, &str); 4] = [
     ("quenot@exemple.invalid", "p.vernet@cabinet.invalid"),
 ];
 
+/// What the final control looks for: each fake name and its words.
+fn marks() -> Vec<String> {
+    let words = ["Zarvil", "Quenot", "Brumelle", "Ormes", "Valombre"];
+    NAMES
+        .iter()
+        .flat_map(|(fake, _)| fake.lines())
+        .chain(words)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Longest first, at word boundaries; "ZARVIL QUENOT" is only proposed.
 fn find(text: &str) -> Search {
     let mut search = Search::default();
@@ -42,6 +53,7 @@ fn find(text: &str) -> Search {
                         range,
                         original: real.into(),
                         others: Vec::new(),
+                        links: Vec::new(),
                     };
                     if sure {
                         search.places.push(place);
@@ -169,7 +181,7 @@ fn part(bytes: &[u8], name: &str) -> String {
 }
 
 fn restored(bytes: &[u8]) -> Restoration {
-    restore(bytes, &find, &BTreeMap::new()).unwrap()
+    restore(bytes, &find, &marks(), &BTreeMap::new()).unwrap()
 }
 
 /// The document part, restored.
@@ -376,7 +388,13 @@ fn an_address_over_paragraphs_which_do_not_fit_is_asked() {
         assert_eq!(asked.bytes, bytes);
         assert_eq!(asked.doubts.len(), 1, "{:?}", asked.doubts);
         assert_eq!(asked.doubts[0].choices, [NAMES[2].1]);
-        let taken = restore(&bytes, &find, &BTreeMap::from([(asked.doubts[0].id, 0)])).unwrap();
+        let taken = restore(
+            &bytes,
+            &find,
+            &marks(),
+            &BTreeMap::from([(asked.doubts[0].id, 0)]),
+        )
+        .unwrap();
         let written = part(&taken.bytes, "word/document.xml");
         for line in REAL {
             assert!(written.contains(line), "{written}");
@@ -435,7 +453,7 @@ fn a_doubtful_writing_is_only_taken_on_request() {
         )
         .contains("et Zarvil")
     );
-    let taken = restore(&bytes, &find, &BTreeMap::from([(0, 0)])).unwrap();
+    let taken = restore(&bytes, &find, &marks(), &BTreeMap::from([(0, 0)])).unwrap();
     assert_eq!(taken.values, [("Paul Vernet".to_owned(), 2)]);
 }
 
@@ -482,7 +500,7 @@ fn what_cannot_be_opened_is_refused() {
         (b"PK\x03\x04abime".to_vec(), DocxError::Damaged),
     ] {
         assert_eq!(
-            restore(&bytes, &find, &BTreeMap::new()),
+            restore(&bytes, &find, &marks(), &BTreeMap::new()),
             Err(RestoreError::Document(error))
         );
     }
@@ -497,7 +515,7 @@ fn a_blank_paragraph_does_not_part_the_lines_of_a_value() {
         assert!(written.contains(line), "{written}");
     }
     assert!(
-        result.doubts.is_empty() && result.remaining == 0,
+        result.doubts.is_empty() && result.remaining.is_empty(),
         "{result:?}"
     );
 }
@@ -531,13 +549,14 @@ fn two_views_which_disagree_are_counted_and_the_leftover_too() {
                     range: start..start + written.len(),
                     original: value.into(),
                     others: Vec::new(),
+                    links: Vec::new(),
                 });
                 break;
             }
         }
         search
     };
-    let result = restore(&doc(source).build(), &whole, &BTreeMap::new()).unwrap();
+    let result = restore(&doc(source).build(), &whole, &marks(), &BTreeMap::new()).unwrap();
     assert_eq!(result.conflicts, 1, "{result:?}");
     // A search which only proposes on the result leaves its match counted.
     let silent = |text: &str| {
@@ -548,13 +567,17 @@ fn two_views_which_disagree_are_counted_and_the_leftover_too() {
                 range: start..start + 6,
                 original: "Zarvil".into(),
                 others: Vec::new(),
+                links: Vec::new(),
             });
         }
         search
     };
     let bytes = doc(p("Zarvil") + &p("Zarvil")).build();
-    let result = restore(&bytes, &silent, &BTreeMap::new()).unwrap();
-    assert_eq!(result.remaining, 0, "what was put in is not a leftover");
+    let result = restore(&bytes, &silent, &marks(), &BTreeMap::new()).unwrap();
+    assert!(
+        result.remaining.is_empty(),
+        "what was put in is not a leftover"
+    );
 }
 
 #[test]
@@ -572,12 +595,19 @@ fn a_replacement_found_only_once_written_is_counted() {
                 range: start..start + written.len(),
                 original: value.into(),
                 others: Vec::new(),
+                links: Vec::new(),
             });
         }
         search
     };
-    let result = restore(&doc(p("Zarvil Quenot")).build(), &late, &BTreeMap::new()).unwrap();
-    assert_eq!(result.remaining, 1, "{result:?}");
+    let result = restore(
+        &doc(p("Zarvil Quenot")).build(),
+        &late,
+        &marks(),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(result.remaining.len(), 1, "{result:?}");
 }
 
 #[test]
@@ -601,16 +631,132 @@ fn the_chosen_value_of_several_is_applied_and_none_by_default() {
                 range: start..start + 7,
                 original: "S. Vernet".into(),
                 others: vec!["Y. Vernet".into()],
+                links: Vec::new(),
             });
         }
         search
     };
     let bytes = doc(p("Signé G. Quex.")).build();
-    let asked = restore(&bytes, &find, &BTreeMap::new()).unwrap();
+    let asked = restore(&bytes, &find, &marks(), &BTreeMap::new()).unwrap();
     assert_eq!(asked.doubts[0].choices, ["S. Vernet", "Y. Vernet"]);
     assert_eq!(asked.bytes, bytes);
-    let taken = restore(&bytes, &find, &BTreeMap::from([(0, 1)])).unwrap();
+    let taken = restore(&bytes, &find, &marks(), &BTreeMap::from([(0, 1)])).unwrap();
     assert!(part(&taken.bytes, "word/document.xml").contains("Y. Vernet."));
-    let outside = restore(&bytes, &find, &BTreeMap::from([(0, 2)])).unwrap();
+    let outside = restore(&bytes, &find, &marks(), &BTreeMap::from([(0, 2)])).unwrap();
     assert_eq!(outside.bytes, bytes);
+}
+
+/// Every element a run or a paragraph may hold between two texts: the name
+/// before it and the name after it are each put back or told.
+const BETWEEN: [&str; 24] = [
+    "<w:tab/>",
+    r#"<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/>"#,
+    "<w:br/>",
+    r#"<w:br w:type="page"/>"#,
+    "<w:cr/>",
+    "<w:noBreakHyphen/>",
+    "<w:softHyphen/>",
+    r#"<w:sym w:font="Wingdings" w:char="F0E0"/>"#,
+    "<w:pgNum/>",
+    "<w:dayLong/>",
+    r#"<w:footnoteReference w:id="1"/>"#,
+    r#"<w:endnoteReference w:id="1"/>"#,
+    r#"<w:commentReference w:id="1"/>"#,
+    "<w:lastRenderedPageBreak/>",
+    r#"<w:drawing><wp:inline><wp:docPr id="1" name="i"/></wp:inline></w:drawing>"#,
+    "<w:pict><v:shape/></w:pict>",
+    "<w:object/>",
+    "<w:ruby/>",
+    "<w:unknownThing/>",
+    r#"</w:r><w:bookmarkStart w:id="1" w:name="b"/><w:bookmarkEnd w:id="1"/><w:r>"#,
+    r#"</w:r><w:proofErr w:type="spellStart"/><w:r>"#,
+    r#"</w:r><w:ins w:id="2" w:author="x"></w:ins><w:r>"#,
+    r#"</w:r><w:sdt><w:sdtContent><w:r><w:t xml:space="preserve"> </w:t></w:r></w:sdtContent></w:sdt><w:r>"#,
+    r#"</w:r><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath><w:r>"#,
+];
+
+#[test]
+fn a_name_beside_any_element_is_put_back_or_told() {
+    for element in BETWEEN {
+        for (before, after) in [
+            ("Zarvil Quenot", "Page 1"),
+            ("Voir", "Zarvil Quenot"),
+            ("Zarvil", "Quenot"),
+        ] {
+            let line =
+                format!(r#"<w:p><w:r><w:t>{before}</w:t>{element}<w:t>{after}</w:t></w:r></w:p>"#);
+            let part = |root: &str| format!("<w:{root} {}>{line}</w:{root}>", namespaces());
+            let mut source = doc(line.clone());
+            source.parts = vec![
+                ("word/header1.xml", "header", part("hdr")),
+                ("word/footer1.xml", "footer", part("ftr")),
+                (
+                    "word/footnotes.xml",
+                    "footnotes",
+                    format!(
+                        r#"<w:footnotes {}><w:footnote w:id="1">{line}</w:footnote></w:footnotes>"#,
+                        namespaces()
+                    ),
+                ),
+                (
+                    "word/comments.xml",
+                    "comments",
+                    format!(
+                        r#"<w:comments {}><w:comment w:id="1" w:author="a">{line}</w:comment></w:comments>"#,
+                        namespaces()
+                    ),
+                ),
+            ];
+            let result = restored(&source.build());
+            for name in [
+                "word/document.xml",
+                "word/header1.xml",
+                "word/footer1.xml",
+                "word/footnotes.xml",
+                "word/comments.xml",
+            ] {
+                // Left in a part, a fake name is among what is told.
+                let written = self::part(&result.bytes, name);
+                let left = written.contains("Zarvil") || written.contains("Quenot");
+                assert!(
+                    !left || !result.remaining.is_empty(),
+                    "{element} {before}|{after} {name}: {written}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_footer_tab_of_position_parts_the_name_from_the_page() {
+    let source = para(
+        r#"<w:r><w:t>Zarvil Quenot</w:t><w:ptab w:alignment="right" w:relativeTo="margin" w:leader="none"/><w:t>Page 1</w:t></w:r>"#,
+    );
+    let result = restored(&doc(source).build());
+    let written = part(&result.bytes, "word/document.xml");
+    assert!(
+        written.contains("Paul Vernet") && written.contains("<w:ptab "),
+        "{written}"
+    );
+    assert!(result.remaining.is_empty(), "{result:?}");
+}
+
+#[test]
+fn a_name_glued_to_a_word_is_told_in_its_sentence() {
+    for glued in [
+        "ZarvilQuenotPage",
+        "zarvil.quenot",
+        "Zarvil QUENOT",
+        "Zárvil",
+    ] {
+        let result = restored(&doc(p(&format!("Voir {glued} ici."))).build());
+        assert!(
+            result
+                .remaining
+                .iter()
+                .all(|l| l.before.starts_with("Voir ")),
+            "{result:?}"
+        );
+        assert!(!result.remaining.is_empty(), "{glued}: {result:?}");
+    }
 }

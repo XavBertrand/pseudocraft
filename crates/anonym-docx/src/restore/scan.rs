@@ -4,7 +4,15 @@ use std::ops::Range;
 
 use craft_xml::{Event, Options};
 
-use crate::{DocxError, package::CANONICAL};
+use crate::{
+    DocxError,
+    package::CANONICAL,
+    reader::{run_separator, unseen},
+};
+
+/// Stands for what is shown between two texts and is no text: it parts words,
+/// and no replacement holds it.
+const BARRIER: &str = "\u{fffc}";
 
 /// How a text is written back.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +30,8 @@ pub(super) enum Writing {
     Target,
     /// A tab or a break: removed or kept, never rewritten.
     Element,
+    /// A picture, a note mark, a symbol, an equation: never touched.
+    Barrier,
 }
 
 pub(super) struct Atom {
@@ -193,18 +203,13 @@ pub(super) fn scan(xml: &[u8], leaves: bool) -> Result<Scan, DocxError> {
                     }
                     None => (0, 0),
                 };
-                let structural = !matches!(
-                    name.as_str(),
-                    "w:t"
-                        | "w:delText"
-                        | "w:instrText"
-                        | "w:br"
-                        | "w:tab"
-                        | "a:t"
-                        | "a:br"
-                        | "a:r"
-                        | "a:rPr"
-                );
+                // A separator taken out with a replacement is checked by the
+                // text of its stream, not here.
+                let structural = run_separator(&name).is_none()
+                    && !matches!(
+                        name.as_str(),
+                        "w:t" | "w:delText" | "w:instrText" | "a:t" | "a:r" | "a:rPr"
+                    );
                 if name == "a:rPr" {
                     skipped += 1;
                 }
@@ -302,24 +307,22 @@ pub(super) fn scan(xml: &[u8], leaves: bool) -> Result<Scan, DocxError> {
                     return Err(DocxError::Malformed);
                 };
                 let name = frame.name.as_str();
-                let separator = match name {
-                    "w:br" | "w:cr" | "a:br" => Some("\n"),
-                    "w:tab" | "a:tab" => Some("\t"),
-                    "w:noBreakHyphen" => Some("-"),
-                    _ => None,
-                };
                 // A tab of the paragraph properties is a tab stop, not a tab.
-                let in_run = frames
-                    .last()
-                    .is_some_and(|f| matches!(f.name.as_str(), "w:r" | "a:p"));
+                let parent = frames.last().map(|f| f.name.as_str());
+                let in_run = matches!(parent, Some("w:r" | "a:p"));
+                let separator = run_separator(name).filter(|_| in_run);
+                let barrier = matches!(name, "m:oMath" | "m:oMathPara")
+                    || parent == Some("w:r") && !unseen(name) && separator.is_none();
+                let element = |text: &str, writing| Atom {
+                    text: text.to_owned(),
+                    writing,
+                    range: frame.tag.start..span.end,
+                    tag: frame.tag.clone(),
+                    properties: None,
+                };
                 let atom = match (separator, open.take()) {
-                    (Some(text), _) if in_run => Some(Atom {
-                        text: text.to_owned(),
-                        writing: Writing::Element,
-                        range: frame.tag.start..span.end,
-                        tag: frame.tag.clone(),
-                        properties: None,
-                    }),
+                    (Some(text), _) => Some(element(text, Writing::Element)),
+                    _ if barrier => Some(element(BARRIER, Writing::Barrier)),
                     // `<w:t/>` holds nothing and cannot be written into.
                     (_, Some(open)) if open.tag == frame.tag && span != frame.tag => Some(Atom {
                         text: open.text,
