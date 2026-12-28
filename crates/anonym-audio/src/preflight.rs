@@ -12,6 +12,8 @@ pub(crate) enum Kind {
     Wav,
     Mp4,
     Mp3,
+    /// Bare AAC frames, as some phone recorders write them.
+    Adts,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,10 +44,12 @@ pub(crate) fn inspect<R: Read + Seek>(source: &mut R, length: u64) -> Result<Pre
         || head.starts_with(&[0x30, 0x26, 0xb2, 0x75]) // ASF, WMA
         || head.starts_with(b"FORM") // AIFF
         || head.starts_with(b"caff")
-        || head.starts_with(b"RF64")
-        || matches!(head, [0xff, 0xf0 | 0xf1 | 0xf8 | 0xf9, ..]); // ADTS AAC
+        || head.starts_with(b"RF64");
     if other {
         return Err(Refusal::UnsupportedFormat);
+    }
+    if matches!(head, [0xff, second, ..] if second & 0xf6 == 0xf0) {
+        return adts(source, length);
     }
     if head.starts_with(b"ID3") || head.len() >= 4 && Frame::parse(head).is_some() {
         return mp3(source, length);
@@ -317,6 +321,65 @@ fn track(trak: &[u8]) -> Result<Option<f64>, Refusal> {
         b"enca" | b"drms" => Err(Refusal::Encrypted),
         _ => Err(Refusal::UnsupportedFormat),
     }
+}
+
+/// ADTS has no container: the recording is its frames and nothing else, each one
+/// stating its own length. No duration is announced, so a cut exactly between
+/// two frames cannot be seen.
+fn adts<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusal> {
+    const RATES: [u32; 13] = [
+        96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
+        8_000, 7_350,
+    ];
+    source.seek(SeekFrom::Start(0)).map_err(io)?;
+    let mut reader = BufReader::with_capacity(64 << 10, source);
+    let mut at = 0u64;
+    let mut frames = 0u64;
+    // Version and protection, profile and rate, channels: the same in every frame.
+    let mut shape = None;
+    let mut rate = 0;
+    while at < length {
+        let mut head = [0u8; 7];
+        let read = peek(&mut reader, at, &mut head)?;
+        // The reader would skip foreign bytes without a word.
+        if head[0] != 0xff || read > 1 && head[1] & 0xf6 != 0xf0 {
+            return Err(Refusal::Damaged);
+        }
+        if read < head.len() {
+            return Err(Refusal::Truncated);
+        }
+        let header = if head[1] & 1 == 0 { 9 } else { 7 };
+        let size = u64::from(head[3] & 3) << 11 | u64::from(head[4]) << 3 | u64::from(head[5] >> 5);
+        if size <= header {
+            return Err(Refusal::Damaged);
+        }
+        if size > length - at {
+            return Err(Refusal::Truncated);
+        }
+        // The private bit carries nothing.
+        let these = (head[1], head[2] & 0xfd, head[3] & 0xc0);
+        if *shape.get_or_insert(these) != these {
+            return Err(Refusal::Damaged);
+        }
+        rate = *RATES
+            .get(usize::from(head[2] >> 2 & 15))
+            .ok_or(Refusal::Damaged)?;
+        let low_complexity = head[2] >> 6 == 1;
+        let channels = (head[2] & 1) << 2 | head[3] >> 6;
+        // One block of 1024 samples per frame, as the reader expects.
+        if !low_complexity || !(1..=2).contains(&channels) || head[6] & 3 != 0 {
+            return Err(Refusal::UnsupportedFormat);
+        }
+        frames += 1;
+        at += size;
+    }
+    if frames == 0 {
+        return Err(Refusal::NoAudio);
+    }
+    Ok(Preflight {
+        kind: Kind::Adts,
+        declared_seconds: Some((frames * 1024) as f64 / f64::from(rate)),
+    })
 }
 
 /// Header of one MPEG layer III frame.

@@ -86,6 +86,7 @@ pub fn decode<S: MediaSource + 'static>(
         Kind::Wav => "wav",
         Kind::Mp4 => "m4a",
         Kind::Mp3 => "mp3",
+        Kind::Adts => "aac",
     });
     let stream = MediaSourceStream::new(Box::new(source), Default::default());
     let mut format = guard(|| {

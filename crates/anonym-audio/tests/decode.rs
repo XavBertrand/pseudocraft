@@ -10,6 +10,7 @@ const M4A: &[u8] = include_bytes!("fixtures/tone.m4a");
 const FASTSTART: &[u8] = include_bytes!("fixtures/faststart.m4a");
 const MP3: &[u8] = include_bytes!("fixtures/tone.mp3");
 const PLAIN_MP3: &[u8] = include_bytes!("fixtures/plain.mp3");
+const AAC: &[u8] = include_bytes!("fixtures/tone.aac");
 
 fn read(bytes: &[u8]) -> Result<(Decoded, Vec<f32>), Refusal> {
     read_within(bytes, Limits::default())
@@ -25,13 +26,14 @@ fn read_within(bytes: &[u8], limits: Limits) -> Result<(Decoded, Vec<f32>), Refu
 }
 
 #[test]
-fn reads_the_three_formats_as_sixteen_kilohertz() {
+fn reads_every_format_as_sixteen_kilohertz() {
     for (name, bytes) in [
         ("wav", WAV),
         ("m4a", M4A),
         ("faststart", FASTSTART),
         ("mp3", MP3),
         ("mp3 without Xing", PLAIN_MP3),
+        ("adts", AAC),
     ] {
         let (decoded, samples) = read(bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(decoded.samples, samples.len() as u64, "{name}");
@@ -74,6 +76,68 @@ fn a_plain_mp3_is_only_accepted_when_cut_between_two_frames() {
     assert!(!accepted.is_empty());
     for pair in accepted.windows(2) {
         assert!(pair[1] - pair[0] >= 100, "{pair:?}");
+    }
+}
+
+/// Where each ADTS frame of `bytes` starts, and where the last one ends.
+fn frame_bounds(bytes: &[u8]) -> Vec<usize> {
+    let mut bounds = vec![0];
+    let mut at = 0;
+    while at < bytes.len() {
+        at += usize::from(bytes[at + 3] & 3) << 11
+            | usize::from(bytes[at + 4]) << 3
+            | usize::from(bytes[at + 5] >> 5);
+        bounds.push(at);
+    }
+    bounds
+}
+
+/// Bare AAC announces no length either.
+#[test]
+fn adts_is_only_accepted_when_cut_between_two_frames() {
+    let bounds = frame_bounds(AAC);
+    assert_eq!(bounds.last(), Some(&AAC.len()));
+    for cut in 1..AAC.len() {
+        match read(&AAC[..cut]) {
+            Ok(_) => assert!(bounds.contains(&cut), "accepted at {cut}"),
+            Err(refusal) => {
+                // A lone frame, 21 ms, is too little for the reader to accept.
+                assert!(
+                    cut == bounds[1] || !bounds.contains(&cut),
+                    "{refusal:?} at {cut}"
+                );
+                if cut > 1 && cut != bounds[1] {
+                    assert_eq!(refusal, Refusal::Truncated, "at {cut}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adts_refuses_foreign_bytes_and_changing_or_other_profiles() {
+    let second = frame_bounds(AAC)[1];
+    for foreign in [&[0x55; 300][..], &[0; 300], b"TAG"] {
+        let after = [AAC, foreign].concat();
+        assert_eq!(read(&after).unwrap_err(), Refusal::Damaged);
+        let between = [&AAC[..second], foreign, &AAC[second..]].concat();
+        assert_eq!(read(&between).unwrap_err(), Refusal::Damaged);
+    }
+    // A later frame at another rate.
+    let mut changed = AAC.to_vec();
+    changed[second + 2] ^= 0b0000_0100;
+    assert_eq!(read(&changed).unwrap_err(), Refusal::Damaged);
+    // Main profile, several blocks per frame, channels described elsewhere.
+    for (byte, mask, value) in [(2, 0xc0, 0), (6, 0x03, 1), (3, 0xc0, 0)] {
+        let mut other = AAC.to_vec();
+        for at in frame_bounds(AAC).into_iter().filter(|at| *at < AAC.len()) {
+            other[at + byte] = other[at + byte] & !mask | value;
+        }
+        assert_eq!(
+            read(&other).unwrap_err(),
+            Refusal::UnsupportedFormat,
+            "byte {byte}"
+        );
     }
 }
 
@@ -132,7 +196,7 @@ fn limits_are_enforced() {
         max_seconds: 1,
         ..Limits::default()
     };
-    for bytes in [WAV, M4A, MP3] {
+    for bytes in [WAV, M4A, MP3, AAC] {
         assert_eq!(read_within(bytes, limits).unwrap_err(), Refusal::TooLong);
     }
     let limits = Limits {
@@ -167,7 +231,7 @@ fn damaged_bytes_never_panic() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(300);
-    for bytes in [WAV, M4A, FASTSTART, MP3, PLAIN_MP3] {
+    for bytes in [WAV, M4A, FASTSTART, MP3, PLAIN_MP3, AAC] {
         for _ in 0..rounds {
             let mut damaged = bytes.to_vec();
             for _ in 0..1 + next() % 8 {
