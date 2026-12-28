@@ -71,7 +71,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const portableS2 = contextual?.s2_portable === true;
   const nemoSelected = contextual?.detection_engine === "nemo";
   const c11Selected = portableS2 && contextual?.nemo_profile === "experimental_s2"
-    && (contextual.nemo_detector === "c11" || contextual.nemo_detector === "gliner25_c11_names");
+    && contextual.nemo_detector === "c11";
   const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
   const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
@@ -182,17 +182,13 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             <label>Modèle de détection
               <select value={contextual.nemo_detector ?? "n0"} onChange={(event) => {
                 const detector = event.currentTarget.value;
-                if (detector === "n0" || detector === "c11"
-                  || (detector === "gliner25_c11_names" && contextual.namesDictionaryAvailable === true))
-                  void changePreferences({ nemo_detector: detector });
+                if (detector === "n0" || detector === "c11") void changePreferences({ nemo_detector: detector });
               }}>
                 {contextual.nemo_detector === "unavailable" && <option value="unavailable" disabled>Détecteur enregistré indisponible</option>}
                 <option value="n0">GLiNER2 N0 (par défaut)</option>
-                <option value="c11">GLiNER2.5 C11 (expérimental)</option>
-                {contextual.namesDictionaryAvailable && <option value="gliner25_c11_names">GLiNER2.5 C11 + dictionnaire des noms (expérimental)</option>}
+                <option value="c11">GLiNER2.5 (expérimental)</option>
               </select>
             </label>
-            {contextual.nemo_detector === "gliner25_c11_names" && <p>Dictionnaire des noms expérimental : documents TXT uniquement. Les noms sont revus dans la « Carte des noms ».</p>}
             {c11Selected && <p>Modèle Base requis. Aucun repli automatique sur N0.</p>}
           </>}
           {!portableS2 && <label className="settings-checkbox"><input type="checkbox" checked={nemoLlmEnabled}
@@ -228,7 +224,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             </select>
           </label>}
           </>}
-          {!nemoLlmEnabled && <p>NeMo sans Qwen : détection {c11Selected ? "GLiNER2.5 C11" : "GLiNER2"} et règles locales. Les propositions non validées restent à examiner.</p>}
+          {!nemoLlmEnabled && <p>NeMo sans Qwen : détection {c11Selected ? "GLiNER2.5" : "GLiNER2"} et règles locales. Les propositions non validées restent à examiner.</p>}
           <p>Réglage appliqué aux prochaines analyses. L’analyse peut être annulée ; l’export est bloqué si elle est incomplète.</p>
         </>}
       </fieldset>}
