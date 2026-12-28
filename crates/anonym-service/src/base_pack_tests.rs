@@ -40,7 +40,7 @@ fn the_embedded_pack_holds_what_the_detector_opens() {
     }
     assert!(PIN.files.iter().all(|file| file.sha256.len() == 64));
     assert!(bytes() > 1_100_000_000);
-    assert!(PIN.revision.is_none() || addresses(&PIN, "").is_some());
+    assert_eq!(addresses(&PIN, "").unwrap().len(), PIN.files.len());
 }
 
 #[test]

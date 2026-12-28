@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "repository": null,
-  "revision": null,
+  "repository": "XB82/gliner2.5-multi-onnx-fp32",
+  "revision": "91d4c68798622f719ef028f72fc00313f182741d",
   "files": [
     {"name": "LICENSE", "bytes": 11358, "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"},
     {"name": "LICENSE.mDeBERTa", "bytes": 1141, "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"},
