@@ -446,11 +446,11 @@ const PASSAGES: &[&str] = &[
 
 const THREE: [Recategory; 3] = [Person, Place, Organization];
 
-#[test]
-fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier() {
+/// Split like the words below: each part takes one passage in eight.
+fn any_passage_takes_any_category(part: usize) {
     let run = dossier();
     let before = run.with(&[]).unwrap();
-    for written in PASSAGES {
+    for written in PASSAGES.iter().skip(part).step_by(PARTS) {
         let span = run.span(written);
         let say = |category| NameDecision::Recategorize { span, category };
         let single = THREE.map(|category| {
@@ -474,6 +474,46 @@ fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier() {
             }
         }
     }
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_0() {
+    any_passage_takes_any_category(0);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_1() {
+    any_passage_takes_any_category(1);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_2() {
+    any_passage_takes_any_category(2);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_3() {
+    any_passage_takes_any_category(3);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_4() {
+    any_passage_takes_any_category(4);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_5() {
+    any_passage_takes_any_category(5);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_6() {
+    any_passage_takes_any_category(6);
+}
+
+#[test]
+fn any_passage_takes_any_category_and_a_later_choice_replaces_the_earlier_7() {
+    any_passage_takes_any_category(7);
 }
 
 #[test]
@@ -689,14 +729,16 @@ fn every_word(text: &str) -> std::collections::BTreeSet<(usize, usize)> {
         .collect()
 }
 
+const PARTS: usize = 8;
+
 /// A choice on any word of a document exports and restores: no label and no
 /// fictitious sigle runs out.
-#[test]
-fn every_word_takes_every_category_and_can_be_hidden() {
+/// Split so that the parts run side by side: each takes one word in eight.
+fn every_word_takes_every_category(part: usize) {
     let mut refused = Vec::new();
     for (at, run) in [shapes(), pieces()].into_iter().enumerate() {
         let before = run.with(&[]).unwrap();
-        for (start, end) in every_word(run.text) {
+        for (start, end) in every_word(run.text).into_iter().skip(part).step_by(PARTS) {
             let span = ByteSpan { start, end };
             let word = &run.text[start..end];
             for category in Recategory::ALL {
@@ -736,6 +778,46 @@ fn every_word_takes_every_category_and_can_be_hidden() {
         refused.len(),
         &refused[..refused.len().min(40)]
     );
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_0() {
+    every_word_takes_every_category(0);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_1() {
+    every_word_takes_every_category(1);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_2() {
+    every_word_takes_every_category(2);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_3() {
+    every_word_takes_every_category(3);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_4() {
+    every_word_takes_every_category(4);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_5() {
+    every_word_takes_every_category(5);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_6() {
+    every_word_takes_every_category(6);
+}
+
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden_7() {
+    every_word_takes_every_category(7);
 }
 
 /// The other label is one more replacement: a reopened session reads it, plain
