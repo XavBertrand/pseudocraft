@@ -1609,6 +1609,16 @@ fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError>
     check_sealed(report)
 }
 
+fn names_a_key(decision: &NameDecision) -> bool {
+    matches!(
+        decision,
+        NameDecision::IsName { .. }
+            | NameDecision::NotAName { .. }
+            | NameDecision::Attach { .. }
+            | NameDecision::Detach { .. }
+    )
+}
+
 /// The plan without decisions of one sealed report. A host may keep it while
 /// the review is open, so that each choice is computed once: it holds document
 /// text and stays in memory. An export never takes a kept one.
@@ -1651,6 +1661,32 @@ impl NamesAnalysis {
         Ok(self.plan.get_or_init(|| plan))
     }
 
+    /// The keys a decision may name: those of the plan without decisions, then
+    /// those of the names which only show once a value is left in clear.
+    pub fn keys_under<'a>(
+        &'a self,
+        input: &'a [u8],
+        report: &'a DetectionReport,
+        decisions: &[Decision],
+    ) -> Result<Vec<PlanKey>, TxtError> {
+        let mut keys = self.base(input)?.keys.clone();
+        let leaves = |d: &Decision| matches!(d.name, NameDecision::LeaveSensitive { .. });
+        if decisions.iter().any(leaves) {
+            // Without the decisions about names, this does not come back here.
+            let keyless: Vec<Decision> = decisions
+                .iter()
+                .filter(|d| !names_a_key(&d.name))
+                .cloned()
+                .collect();
+            for found in self.under(input, report, &keyless)?.plan()?.keys {
+                if !keys.iter().any(|k| k.key == found.key) {
+                    keys.push(found);
+                }
+            }
+        }
+        Ok(keys)
+    }
+
     /// The review under `decisions`, refused when they belong to another plan,
     /// or when the report is no longer the one analyzed.
     pub fn under<'a>(
@@ -1669,7 +1705,11 @@ impl NamesAnalysis {
         let computed = if decisions.is_empty() {
             Cow::Borrowed(&self.computed)
         } else {
-            let keys = self.computed.keys();
+            let keys = if decisions.iter().any(|d| names_a_key(&d.name)) {
+                self.keys_under(input, report, decisions)?
+            } else {
+                Vec::new()
+            };
             let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
             let mut applied = resolve(decisions, self.revision, &names)?;
             for &span in &applied.added {
@@ -1689,19 +1729,25 @@ impl NamesAnalysis {
                     correction::apply(input, report, applied, alone.then_some(&self.computed))
                 }
             };
-            let mut computed = under(&applied)?;
-            if !applied.leave.is_empty() {
-                applied.left = super::leave::spans(text, &computed, &applied.leave)?;
+            let computed = if applied.leave.is_empty() {
+                under(&applied)?
+            } else {
+                // A confirmed name may cut the value it is written in, and may
+                // not exist before that value is left: it is said after.
+                let mut values = applied.clone();
+                values.accepted.clear();
+                applied.left = super::leave::spans(text, &under(&values)?, &applied.leave)?;
                 // An earlier correction of what is now left gives way. A later
                 // one has already set the confirmation aside.
                 let left = applied.left.clone();
                 let apart = |span: ByteSpan| !left.iter().any(|&shown| overlaps(shown, span));
                 applied.recategorized.retain(|c| apart(c.0));
                 applied.passages.retain(|&p| apart(p));
-                computed = under(&applied)?;
+                let mut computed = under(&applied)?;
                 super::leave::keep_hidden(text, &mut computed);
                 computed.newer = true;
-            }
+                computed
+            };
             Cow::Owned(computed)
         };
         Ok(NamesState {

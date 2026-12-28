@@ -3,8 +3,8 @@
 use super::*;
 use anonym_core::txt::Category;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, Recategory, ValueKind,
-    addable_occurrence, analyze_names, lexicon, name_key,
+    CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
+    Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
 };
 use std::collections::BTreeMap;
 
@@ -243,64 +243,86 @@ pub struct NamesReview {
     pub plan: ReviewPlan,
 }
 
-/// Bind key texts to the indices of the plan without decisions.
-fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, ExportError> {
+/// One action as the engine takes it; `id` gives the index of a name key.
+fn decision(
+    action: &NameAction,
+    id: impl Fn(&str) -> Result<KeyId, ExportError>,
+) -> Result<NameDecision, ExportError> {
+    Ok(match action {
+        NameAction::IsName { key } => NameDecision::IsName { key: id(key)? },
+        NameAction::NotAName { key } => NameDecision::NotAName { key: id(key)? },
+        &NameAction::AddName { start, end } => NameDecision::AddName {
+            span: ByteSpan { start, end },
+        },
+        NameAction::Attach { variant, base } => NameDecision::Attach {
+            variant: id(variant)?,
+            base: id(base)?,
+        },
+        NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
+        &NameAction::KeepValue { start, end } => NameDecision::KeepValue {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::ReplaceKept { start, end } => NameDecision::ReplaceKept {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::DeclarePlace { start, end } => NameDecision::DeclarePlace {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::DeclareOrganization { start, end } => NameDecision::DeclareOrganization {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::Recategorize {
+            start,
+            end,
+            category,
+        } => NameDecision::Recategorize {
+            span: ByteSpan { start, end },
+            category: category.into(),
+        },
+        &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
+            span: ByteSpan { start, end },
+        },
+        &NameAction::LeaveSensitive { start, end } => NameDecision::LeaveSensitive {
+            span: ByteSpan { start, end },
+        },
+    })
+}
+
+/// Bind key texts to the engine's indices, and say which keys these are: a
+/// name which only shows once a value is left in clear takes a decision too.
+fn decisions(
+    analysis: &NamesAnalysis,
+    draft: &TxtDraft,
+    actions: &[NameAction],
+) -> Result<(Vec<Decision>, Vec<PlanKey>), ExportError> {
+    let base = analysis.base(&draft.input)?;
+    let bound = |name| Decision {
+        revision: base.revision,
+        name,
+    };
+    use NameAction as A;
+    let keyless = actions
+        .iter()
+        .filter(|a| {
+            !matches!(
+                a,
+                A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. }
+            )
+        })
+        .map(|action| decision(action, |_| Err(TxtError::InvalidSpan.into())).map(bound))
+        .collect::<Result<Vec<_>, _>>()?;
+    let keys = analysis.keys_under(&draft.input, &draft.report, &keyless)?;
     let id = |key: &str| {
-        base.keys
-            .iter()
+        keys.iter()
             .position(|k| k.key == key)
             .map(KeyId)
             .ok_or(ExportError::from(TxtError::InvalidSpan))
     };
-    actions
+    let decisions = actions
         .iter()
-        .map(|action| {
-            let name = match action {
-                NameAction::IsName { key } => NameDecision::IsName { key: id(key)? },
-                NameAction::NotAName { key } => NameDecision::NotAName { key: id(key)? },
-                &NameAction::AddName { start, end } => NameDecision::AddName {
-                    span: ByteSpan { start, end },
-                },
-                NameAction::Attach { variant, base } => NameDecision::Attach {
-                    variant: id(variant)?,
-                    base: id(base)?,
-                },
-                NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
-                &NameAction::KeepValue { start, end } => NameDecision::KeepValue {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::ReplaceKept { start, end } => NameDecision::ReplaceKept {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::DeclarePlace { start, end } => NameDecision::DeclarePlace {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::DeclareOrganization { start, end } => {
-                    NameDecision::DeclareOrganization {
-                        span: ByteSpan { start, end },
-                    }
-                }
-                &NameAction::Recategorize {
-                    start,
-                    end,
-                    category,
-                } => NameDecision::Recategorize {
-                    span: ByteSpan { start, end },
-                    category: category.into(),
-                },
-                &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
-                    span: ByteSpan { start, end },
-                },
-                &NameAction::LeaveSensitive { start, end } => NameDecision::LeaveSensitive {
-                    span: ByteSpan { start, end },
-                },
-            };
-            Ok(Decision {
-                revision: base.revision,
-                name,
-            })
-        })
-        .collect()
+        .map(|action| decision(action, id).map(bound))
+        .collect::<Result<_, ExportError>>()?;
+    Ok((decisions, keys))
 }
 
 fn revision(base: &NamePlan, actions: &[NameAction]) -> Result<String, ExportError> {
@@ -441,7 +463,7 @@ fn kept_values(
 /// The rejected names, from the plan without decisions: their written form and
 /// the places which the current review leaves to nothing else.
 fn rejected_names(
-    base: &NamePlan,
+    keys: &[PlanKey],
     plan: &NamePlan,
     standard: &DetectionReport,
     actions: &[NameAction],
@@ -458,7 +480,7 @@ fn rejected_names(
     actions
         .iter()
         .filter_map(|action| match action {
-            NameAction::NotAName { key } => base.keys.iter().find(|k| k.key == *key),
+            NameAction::NotAName { key } => keys.iter().find(|k| k.key == *key),
             _ => None,
         })
         .map(|name| RejectedName {
@@ -497,13 +519,14 @@ fn question_groups(text: &str, standard: &DetectionReport) -> Result<Vec<Vec<usi
 fn map(
     text: &str,
     base: &NamePlan,
+    keys: &[PlanKey],
     plan: &NamePlan,
     pseudonyms: &BTreeMap<String, String>,
     revision: String,
 ) -> Result<NameMap, ExportError> {
     let key = |id: KeyId| plan.keys.get(id.0).map(|k| k.key.clone());
     // Decisions on a key are bound to the plan without decisions.
-    let known = |name: &str| base.keys.iter().any(|k| k.key == name);
+    let known = |name: &str| keys.iter().any(|k| k.key == name);
     let names = plan
         .keys
         .iter()
@@ -594,7 +617,7 @@ impl Store {
         within_passages(draft, actions)?;
         let analysis = draft.analysis()?;
         let base = analysis.base(&draft.input)?;
-        let decisions = decisions(base, actions)?;
+        let (decisions, keys) = decisions(analysis, draft, actions)?;
         let state = analysis.under(&draft.input, &draft.report, &decisions)?;
         let plan = state.plan()?;
         let pseudonyms = state.pseudonyms(&dictionary)?;
@@ -603,13 +626,14 @@ impl Store {
         let mut names = map(
             draft.text(),
             base,
+            &keys,
             &plan,
             &pseudonyms,
             revision(base, actions)?,
         )?;
         names.replaced = replaced_values(draft.text(), &plan, &previews)?;
         names.question_groups = question_groups(draft.text(), &standard)?;
-        names.rejected = rejected_names(base, &plan, &standard, actions);
+        names.rejected = rejected_names(&keys, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,
             standard,
@@ -634,8 +658,7 @@ impl Store {
             return Err(ExportError::AcrossPassages);
         }
         let analysis = draft.analysis()?;
-        let base = analysis.base(&draft.input)?;
-        let mut chosen = decisions(base, actions)?;
+        let (mut chosen, _) = decisions(analysis, draft, actions)?;
         let masked = |chosen: &[Decision]| -> Result<Vec<ByteSpan>, ExportError> {
             Ok(analysis
                 .under(&draft.input, &draft.report, chosen)?
@@ -643,7 +666,7 @@ impl Store {
                 .masked)
         };
         let before = masked(&chosen)?;
-        chosen.extend(decisions(base, &[NameAction::HidePassage { start, end }])?);
+        chosen.extend(decisions(analysis, draft, &[NameAction::HidePassage { start, end }])?.0);
         let mut after = masked(&chosen)?;
         after.retain(|span| !before.contains(span));
         // Another writing of the same words may run over a paragraph end.
@@ -663,7 +686,7 @@ impl Store {
         // never exported.
         within_passages(draft, actions)?;
         let analysis = analyze_names(&draft.input, &draft.report)?;
-        let decisions = decisions(analysis.base(&draft.input)?, actions)?;
+        let (decisions, _) = decisions(&analysis, draft, actions)?;
         if standard
             .iter()
             .any(|d| matches!(d, ReviewDecision::Automatic))
