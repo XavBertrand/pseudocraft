@@ -1004,6 +1004,25 @@ pub(super) fn compute(
         .filter(|&company| !rows().any(|d| overlaps(d.span, company)))
         .collect();
     held.extend(&companies);
+    // Where the words around it announce a place, a word which is only maybe a
+    // name, as one written under a name in a table, is that place.
+    let words = super::tokens::words(text);
+    held.extend(
+        super::place_contexts::announced(text, &words, &[])
+            .hidden
+            .into_iter()
+            .filter(|place| {
+                super::tokens::words(&text[place.start..place.end])
+                    .into_iter()
+                    .all(|word| {
+                        let written = &text[place.start + word.start..place.start + word.end];
+                        matches!(
+                            admission.keys.get(&super::tokens::key(written)),
+                            None | Some(Status::Ask)
+                        )
+                    })
+            }),
+    );
     let mut occurrences = find(text, &admission.keys, &held)?;
     admission.keys.retain(|key, _| {
         !companies.iter().any(|&company| {

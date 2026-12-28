@@ -92,26 +92,59 @@ pub(super) fn carried(text: &str, previous: ByteSpan, next: usize) -> bool {
     together(text, previous, next) || tokens::single_break(&text[previous.end..next])
 }
 
-/// The longest listed name starting at `words[from]`, which must be capitalized.
-pub(super) fn listed_at(text: &str, words: &[ByteSpan], from: usize) -> Option<(ByteSpan, usize)> {
-    let start = words.get(from)?.start;
-    if !tokens::upper_initial(&text[start..]) {
+/// Where the name `word` belongs to begins when an elided "L'" opens it:
+/// "L'Aigle", "L'ISLE-ADAM". The words read the article apart. With a small
+/// "l" before an ordinary word, "à l'Hôpital" stays the building.
+pub(super) fn opening(text: &str, word: ByteSpan) -> Option<usize> {
+    if !tokens::upper_initial(&text[word.start..]) {
         return None;
     }
-    let mut best = None;
-    for last in from..words.len().min(from + 9) {
-        if last > from && !carried(text, words[last - 1], words[last].start) {
-            break;
-        }
-        let span = ByteSpan {
-            start,
-            end: words[last].end,
-        };
-        if known(&key(&text[span.start..span.end])).is_some() {
-            best = Some((span, last + 1));
-        }
+    let mut back = text[..word.start].char_indices().rev();
+    if !matches!(back.next()?.1, '\'' | '’') {
+        return None;
     }
-    best
+    let (at, article) = back.next()?;
+    if !matches!(article, 'l' | 'L') || back.next().is_some_and(|(_, c)| c.is_alphanumeric()) {
+        return None;
+    }
+    let ordinary = lexicon::is_common_word(&lexical_canonical(&text[word.start..word.end]));
+    (article == 'L' || !ordinary).then_some(at)
+}
+
+/// The word a name written at `offset` begins with, its article aside.
+pub(super) fn word_at(text: &str, words: &[ByteSpan], offset: usize) -> Option<usize> {
+    let at = words.partition_point(|w| w.start < offset);
+    words
+        .get(at)
+        .filter(|&&w| w.start == offset || opening(text, w) == Some(offset))
+        .map(|_| at)
+}
+
+/// The longest listed name starting at `words[from]`, which must be capitalized.
+pub(super) fn listed_at(text: &str, words: &[ByteSpan], from: usize) -> Option<(ByteSpan, usize)> {
+    let word = *words.get(from)?;
+    if !tokens::upper_initial(&text[word.start..]) {
+        return None;
+    }
+    let listed_from = |start: usize| {
+        let mut best = None;
+        for last in from..words.len().min(from + 9) {
+            if last > from && !carried(text, words[last - 1], words[last].start) {
+                break;
+            }
+            let span = ByteSpan {
+                start,
+                end: words[last].end,
+            };
+            if known(&key(&text[span.start..span.end])).is_some() {
+                best = Some((span, last + 1));
+            }
+        }
+        best
+    };
+    opening(text, word)
+        .and_then(listed_from)
+        .or_else(|| listed_from(word.start))
 }
 
 /// A name the context announces, listed or not: capitalized words and the
@@ -132,8 +165,12 @@ pub(super) fn written_at(text: &str, words: &[ByteSpan], from: usize) -> Option<
             break;
         }
     }
+    // With its capital the article is part of an unlisted name too.
+    let article = opening(text, words[from]).filter(|&at| text[at..].starts_with('L'));
     let run = end.map(|end| ByteSpan {
-        start: words[from].start,
+        start: article
+            .or_else(|| listed.map(|span| span.start))
+            .unwrap_or(words[from].start),
         end,
     });
     match (listed, run) {

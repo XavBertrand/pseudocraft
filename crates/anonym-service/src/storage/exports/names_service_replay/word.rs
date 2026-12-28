@@ -483,3 +483,39 @@ fn a_proposal_across_two_passages_is_cut_at_their_edge() {
         assert!(restored.contains("14 rue\n\ndes Aulnes"), "{restored}");
     }
 }
+
+/// A town the official list does not have, in the cells of a table: under its
+/// label and under the heading of its column.
+#[test]
+fn a_town_off_the_list_is_hidden_in_a_word_table() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let row = |cells: [&str; 2]| {
+        let cells: String = cells
+            .iter()
+            .map(|text| format!("<w:tc>{}</w:tc>", paragraph(text)))
+            .collect();
+        format!("<w:tr>{cells}</w:tr>")
+    };
+    let body = paragraph(&format!("Mme {NAME} est entendue."))
+        + &format!(
+            "<w:tbl>{}{}</w:tbl>",
+            row(["Nom", "Ville"]),
+            row([NAME, "Zorvaque-en-Bréhaigne"])
+        )
+        + &format!("<w:tbl>{}</w:tbl>", row(["Commune", "Rocbruyant"]));
+    let path = temp.path().join("piece.docx");
+    fs::write(&path, docx(&body)).unwrap();
+    let draft = native(&store, &case, &path);
+    let projection = draft.text().to_owned();
+    let target = temp.path().join("piece.anon.md");
+    pdf::keep(&mut store, draft, &[], &target);
+    let written = fs::read_to_string(&target).unwrap();
+    assert!(
+        !written.contains("Zorvaque") && !written.contains("Rocbruyant"),
+        "{written}"
+    );
+    let restored = store.restore_pasted(&case, &written).unwrap().plain_text;
+    assert_eq!(restored, projection);
+}

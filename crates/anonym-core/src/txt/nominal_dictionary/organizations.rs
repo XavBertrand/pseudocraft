@@ -35,7 +35,7 @@ const TYPES: [&str; 26] = [
     "dispositif",
 ];
 /// Legal forms are types only when written in capitals: "sa" is a possessive.
-const FORMS: [&str; 13] = [
+pub(super) const FORMS: [&str; 13] = [
     "SELARL", "SCP", "SELAS", "SARL", "SAS", "SA", "SCI", "EURL", "EHPAD", "CMP", "CMPP", "CHU",
     "CH",
 ];

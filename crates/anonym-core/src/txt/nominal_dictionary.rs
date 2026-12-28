@@ -10,6 +10,7 @@ mod leave;
 pub mod lexicon;
 mod occurrences;
 mod organizations;
+mod place_contexts;
 mod places;
 mod report;
 mod roles;
