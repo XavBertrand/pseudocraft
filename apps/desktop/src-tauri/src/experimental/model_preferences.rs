@@ -353,7 +353,8 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "s2-portable")]
+    // The names version has one detector: see the test of its saved choices.
+    #[cfg(all(feature = "s2-portable", not(feature = "names-dictionary")))]
     #[test]
     fn an_unknown_saved_detector_stays_unavailable_instead_of_becoming_n0() {
         let dir = tempfile::tempdir().unwrap();
