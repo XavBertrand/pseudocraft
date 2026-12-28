@@ -94,7 +94,10 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
+export type InstallStep = "detection" | "reading" | "orientation" | "tables";
+/** Bytes of the one-click installation: all of them, those on disk, the space left. */
+export type ModelInstallation = { total: number; received: number; free: number | null; interrupted: boolean };
+export type ModelStatus = ModelState & { installation?: { step: InstallStep; received: number; total: number }; cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -609,6 +612,11 @@ export interface CaseBackend {
   modelStatus(): Promise<ModelStatus>;
   setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
+  /** The one-click installation of the names version. */
+  modelInstallation?(): Promise<ModelInstallation>;
+  installModels?(): Promise<void>;
+  cancelModelInstallation?(): Promise<void>;
+  importModelsFolder?(): Promise<boolean>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
   closeOcrPreview?(selection: CaseSelection, sessionId: number): Promise<void>;

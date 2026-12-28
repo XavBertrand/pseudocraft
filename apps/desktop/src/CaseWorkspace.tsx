@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle 
 import { NamesReview } from "./components/names/NamesReview";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
+import { ModelInstallation } from "./components/ModelInstallation";
 import { ThemeChoice } from "./components/ThemeChoice";
 import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
 import { CaseHistory, publishedDocuments, exportedFiles } from "./components/CaseHistory";
@@ -718,6 +719,26 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  const [installing, setInstalling] = useState(false);
+  const [installFailure, setInstallFailure] = useState<unknown>(null);
+  const modelSizes = useCallback(() => backend.modelInstallation!(), [backend]);
+
+  async function installModels(method: "download" | "folder") {
+    await run("model", async () => {
+      setInstallFailure(null);
+      setInstalling(method === "download");
+      try {
+        if (method === "download") await backend.installModels!();
+        else if (!(await backend.importModelsFolder!())) return;
+      } catch (error) {
+        setInstallFailure(error);
+      } finally {
+        setInstalling(false);
+        setModel(await backend.modelStatus());
+      }
+    });
+  }
+
   async function saveModelPreferences(preferences: ModelPreferences) {
     if (!backend.setModelPreferences) return;
     await run("model", async () => {
@@ -768,6 +789,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     && (required?.state === "failed" || required?.state === "downloading");
   const published = active ? publishedDocuments(active.documents) : [];
   const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
+  // The names version installs everything with one click.
+  const oneClick = backend.installModels && model.contextual?.s2_portable === true
+    && model.contextual.detection_engine === "nemo" && (namesMode || model.contextual.nemo_detector === "c11")
+    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked}
+        language={reviewLanguage} onInstall={() => void installModels("download")} onImport={() => void installModels("folder")}
+        onCancel={() => void backend.cancelModelInstallation!()} />
+    : null;
   const tools = { model, disabled: blocked, language: reviewLanguage,
     onDownload: (kind: ModelKind) => void provision(kind, "download"),
     onImport: (kind: ModelKind) => void provision(kind, "local") };
@@ -846,6 +874,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             </label>
             <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
             {storageReady && <ModelPreparation model={model} />}
+            {storageReady && oneClick}
             {storageReady && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}
             <div className="result-actions">
               <button className="button" disabled={caseNavigationBlocked}
@@ -856,7 +885,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           : firstStart ? <div className="settings-page first-start">
             <h1>{labels.welcome}</h1>
             <p>{labels.welcomeNote}</p>
-            <ModelTools {...tools} technical={false} />
+            {oneClick ?? <ModelTools {...tools} technical={false} />}
             <div className="result-actions">
               <button className="button" onClick={() => setWelcomeSkipped(true)}>{labels.later}</button>
             </div>

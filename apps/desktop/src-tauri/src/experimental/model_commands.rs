@@ -4,9 +4,12 @@ use super::{
     model_preferences::ModelPreferences,
     model_registry::{self, ModelKind},
 };
-use anonym_service::ocr_preview::cache;
+use anonym_service::{files, model_install, model_store, ocr_preview::cache};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 use tauri::{AppHandle, Manager, WebviewWindow, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
@@ -364,6 +367,132 @@ pub(super) async fn import_model_pack(
         Ok(true)
     })
     .await
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(super) struct InstallProgress {
+    step: model_install::Step,
+    received: u64,
+    total: u64,
+}
+
+/// What the screen says before and between two installations.
+#[derive(Serialize)]
+pub(super) struct Installation {
+    total: u64,
+    received: u64,
+    free: Option<u64>,
+    interrupted: bool,
+}
+
+fn install_folders() -> Result<(PathBuf, PathBuf), Error> {
+    Ok((model_cache::base_directory()?, ocr_cache()?))
+}
+
+#[tauri::command]
+pub(super) async fn get_model_installation() -> Result<Installation, Error> {
+    async_runtime::spawn_blocking(|| {
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        Ok(Installation {
+            total: model_install::total(),
+            received: model_install::received(&folders),
+            free: files::free_bytes(&detection),
+            interrupted: model_install::interrupted(&folders),
+        })
+    })
+    .await
+    .map_err(|_| Error::ModelCache)?
+}
+
+/// The one click: every pack the names version needs.
+#[tauri::command]
+pub(super) async fn install_models(app: AppHandle) -> Result<(), Error> {
+    exclusive(app, |state| {
+        state.installation_cancelled.store(false, Ordering::Release);
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        let cancelled = || state.installation_cancelled.load(Ordering::Acquire);
+        let result = model_install::install(
+            &folders,
+            || !cancelled(),
+            |step, received, total| {
+                if let Ok(mut progress) = state.installation.lock() {
+                    *progress = Some(InstallProgress {
+                        step,
+                        received,
+                        total,
+                    });
+                }
+            },
+        );
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = None;
+        }
+        state.verify_installed();
+        match result {
+            Err(model_store::Error::Missing) if cancelled() => Err(Error::ModelInstallCancelled),
+            other => other.map_err(model_cache::base_error),
+        }
+    })
+    .await
+}
+
+/// Not an exclusive operation: it stops the one which is running.
+#[tauri::command]
+pub(super) fn cancel_model_installation(state: tauri::State<'_, State>) {
+    state.installation_cancelled.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+pub(super) async fn import_models_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<bool, Error> {
+    exclusive(app, move |state| {
+        let Some(source) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir le dossier des modèles préparés")
+            .blocking_pick_folder()
+        else {
+            return Ok(false);
+        };
+        let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        let result = model_install::import(&folders, &source);
+        state.verify_installed();
+        result.map_err(model_cache::base_error)?;
+        Ok(true)
+    })
+    .await
+}
+
+impl State {
+    /// Reads again what is now on disk. Nothing is fetched here.
+    fn verify_installed(&self) {
+        for kind in [ModelKind::Ocr, ModelKind::Orientation, ModelKind::Slanet] {
+            let previous = self.package_status(kind);
+            if !matches!(previous, ModelStatus::Ready) {
+                let result = fetch_selected(self, kind, || false);
+                let _ = self.finish_package(kind, result, Some(previous));
+            }
+        }
+        if self.model_preferences().needs_nemo_model() {
+            let _ = refresh_nemo(self, self.model_generation(), false);
+        }
+    }
 }
 
 pub(super) struct ContextualModel {

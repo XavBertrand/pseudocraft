@@ -28,6 +28,7 @@ static PIN: LazyLock<Pin> = LazyLock::new(|| {
 });
 
 const LOCK: &str = ".download.lock";
+const HUB: &str = "https://huggingface.co";
 
 /// The address of each file, only for a whole commit of a named repository: a
 /// branch or a tag could change under the same address.
@@ -64,6 +65,12 @@ pub fn bytes() -> u64 {
     PIN.files.iter().map(|file| file.bytes).sum()
 }
 
+/// The bytes of the pack already in `dir`, sizes only.
+pub fn received(dir: &Path) -> u64 {
+    let urls = addresses(&PIN, HUB);
+    model_store::received(dir, &assets(&PIN, urls.as_deref()))
+}
+
 /// Makes the pack of `dir` complete and verified. Nothing is fetched unless
 /// `allowed`, which also cancels a running transfer.
 pub fn prepare(
@@ -71,13 +78,13 @@ pub fn prepare(
     allowed: impl Fn() -> bool,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
-    let at = (&*PIN, "https://huggingface.co", model_store::PUBLIC);
+    let at = (&*PIN, HUB, model_store::PUBLIC);
     install(at, dir, None, allowed, progress)
 }
 
 /// Copies the pack from a folder, each file checked as a downloaded one.
 pub fn import(dir: &Path, source: &Path, progress: impl FnMut(u64, u64)) -> Result<(), Error> {
-    let at = (&*PIN, "https://huggingface.co", model_store::PUBLIC);
+    let at = (&*PIN, HUB, model_store::PUBLIC);
     install(at, dir, Some(source), || false, progress).map_err(|error| match error {
         // A folder without every file is not this pack.
         Error::Missing => Error::Integrity,
@@ -93,17 +100,7 @@ fn install(
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     let urls = addresses(pin, server);
-    let assets: Vec<_> = pin
-        .files
-        .iter()
-        .enumerate()
-        .map(|(at, file)| Asset {
-            name: &file.name,
-            bytes: file.bytes,
-            sha256: &file.sha256,
-            url: urls.as_ref().map_or("", |urls| &urls[at]),
-        })
-        .collect();
+    let assets = assets(pin, urls.as_deref());
     let install = Install {
         dir,
         lock: LOCK,
@@ -118,6 +115,19 @@ fn install(
         Err(Error::Missing) if allowed() => Err(Error::Unpublished),
         other => other,
     }
+}
+
+fn assets<'a>(pin: &'a Pin, urls: Option<&'a [String]>) -> Vec<Asset<'a>> {
+    pin.files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| Asset {
+            name: &file.name,
+            bytes: file.bytes,
+            sha256: &file.sha256,
+            url: urls.map_or("", |urls| &urls[at]),
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -410,3 +410,24 @@ pub(crate) fn identity(file: &File) -> io::Result<Identity> {
     let metadata = file.metadata()?;
     Ok(Identity(metadata.dev(), metadata.ino()))
 }
+
+/// The space the current user may still fill where `path` is, when the system
+/// says it.
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        let none = std::ptr::null_mut();
+        // SAFETY: a terminated path and one valid output; the others are null.
+        let done = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, none, none) };
+        (done != 0).then_some(free)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}

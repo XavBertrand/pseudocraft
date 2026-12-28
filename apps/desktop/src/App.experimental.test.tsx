@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
+  ModelStatus,
   AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, MappingTarget, ModelPreferences, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
 
@@ -1342,6 +1343,35 @@ describe("persistent TXT desktop workspace", () => {
     renderBackend(service);
     await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
     expect(screen.getByRole("button", { name: "Télécharger le modèle Base" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
+  });
+
+  it("installs every model with one click, shows the bytes and can be cancelled", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    const status: ModelStatus = { state: "idle", ocr: { state: "failed", error: "ocr_model_missing" },
+      nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
+        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } };
+    let current = status;
+    vi.mocked(service.modelStatus).mockImplementation(async () => current);
+    let stop: (reason: string) => void = () => undefined;
+    service.modelInstallation = vi.fn().mockResolvedValue({ total: 1_170_500_000, received: 0, free: 50_000_000_000, interrupted: false });
+    service.installModels = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => {
+      current = { ...status, installation: { step: "detection", received: 640_000_000, total: 1_170_500_000 } };
+      stop = reject;
+    }));
+    service.cancelModelInstallation = vi.fn().mockImplementation(async () => { current = status; stop("model_download"); });
+    service.importModelsFolder = vi.fn().mockResolvedValue(false);
+    renderBackend(service);
+    const install = await screen.findByRole("button", { name: /Installer les modèles \(1,17\sGo\)/ });
+    expect(screen.getByText(/Rien n’est téléchargé sans ce clic/)).toBeTruthy();
+    expect(service.installModels).not.toHaveBeenCalled();
+    fireEvent.click(install);
+    await screen.findByText(/Modèle de détection/);
+    expect(await screen.findByText(/640\sMo \/ 1,17\sGo/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByText(/le modèle n’est pas en cause/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
   });
 

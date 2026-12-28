@@ -177,18 +177,20 @@ fn part(dir: &Path, asset: Asset<'_>) -> PathBuf {
     dir.join(format!("{}.{}.part", asset.name, &identity[..16]))
 }
 
-/// The bytes of this pack already received, to show before resuming.
+/// The bytes of this pack already on disk, to show before and during an
+/// installation. Sizes only: nothing is verified here.
 pub fn received(dir: &Path, assets: &[Asset<'_>]) -> u64 {
+    let length = |path: PathBuf| {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+    };
     assets
         .iter()
-        .map(|&asset| {
-            if valid(&dir.join(asset.name), asset) == Ok(true) {
-                return asset.bytes;
-            }
-            fs::symlink_metadata(part(dir, asset))
-                .ok()
-                .filter(|meta| meta.is_file())
-                .map_or(0, |meta| meta.len().min(asset.bytes))
+        .map(|&asset| match length(dir.join(asset.name)) {
+            Some(n) if n == asset.bytes => n,
+            _ => length(part(dir, asset)).map_or(0, |n| n.min(asset.bytes)),
         })
         .sum()
 }

@@ -658,14 +658,14 @@ pub(super) fn import_gliner25_base(
     Ok(dir)
 }
 
-fn base_directory() -> Result<PathBuf, Error> {
+pub(super) fn base_directory() -> Result<PathBuf, Error> {
     #[cfg(not(feature = "s2-portable"))]
     return Err(Error::OperationUnavailable);
     #[cfg(feature = "s2-portable")]
     directory("gliner25-base")
 }
 
-fn base_error(error: model_store::Error) -> Error {
+pub(super) fn base_error(error: model_store::Error) -> Error {
     match error {
         model_store::Error::Missing => Error::ModelMissing,
         model_store::Error::Unpublished => Error::ModelPackUnpublished,

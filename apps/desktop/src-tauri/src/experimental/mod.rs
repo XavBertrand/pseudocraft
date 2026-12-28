@@ -183,6 +183,8 @@ struct ModelsStatus {
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
     nemo: ModelStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installation: Option<model_commands::InstallProgress>,
 }
 
 #[derive(Default)]
@@ -190,6 +192,8 @@ struct State {
     model: OnceLock<Mutex<ProductionModel>>,
     gliner_cache: OnceLock<PathBuf>,
     model_status: Mutex<ModelStatus>,
+    installation: Mutex<Option<model_commands::InstallProgress>>,
+    installation_cancelled: std::sync::atomic::AtomicBool,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
@@ -409,6 +413,11 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         inference_devices: state.device_reports(),
         nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
         nemo: state.nemo_status(),
+        installation: state
+            .installation
+            .lock()
+            .ok()
+            .and_then(|progress| *progress),
     }
 }
 
@@ -1178,6 +1187,10 @@ pub fn run() {
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,
+            model_commands::get_model_installation,
+            model_commands::install_models,
+            model_commands::cancel_model_installation,
+            model_commands::import_models_folder,
             initialize_cases,
             create_case,
             open_case,
@@ -1264,6 +1277,7 @@ mod tests {
                 anonym_core::inference::device::DevicePreference::Cpu,
             ),
             nemo: ModelStatus::Idle,
+            installation: None,
         };
         #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
         let mut expected = serde_json::json!({

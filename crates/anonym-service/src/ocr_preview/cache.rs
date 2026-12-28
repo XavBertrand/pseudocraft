@@ -81,7 +81,15 @@ pub enum Pack {
 }
 
 impl Pack {
-    fn assets(self) -> &'static [Asset] {
+    pub(crate) fn lock(self) -> &'static str {
+        match self {
+            Self::Base => ".download.lock",
+            Self::Orientation => ".download-orientation.lock",
+            Self::Slanet => ".download-slanet.lock",
+        }
+    }
+
+    pub(crate) fn assets(self) -> &'static [Asset] {
         match self {
             Self::Base => &[DETECTOR, LATIN],
             Self::Orientation => &[ORIENTATION],
@@ -107,14 +115,9 @@ pub fn prepare_pack(
     allow_fetch: impl Fn() -> bool,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
-    let lock = match pack {
-        Pack::Base => ".download.lock",
-        Pack::Orientation => ".download-orientation.lock",
-        Pack::Slanet => ".download-slanet.lock",
-    };
     Install {
         dir,
-        lock,
+        lock: pack.lock(),
         previous,
         origin: model_store::PUBLIC,
     }
