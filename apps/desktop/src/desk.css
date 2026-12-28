@@ -493,3 +493,20 @@ dialog::backdrop { background: var(--voile); }
 .answer-card h2 { font-size: 21px; }
 .restore-panel .text-output mark[class^="of-"] { background: var(--fond); color: var(--fort); }
 .restore-panel ul.restored-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--doux); }
+
+.word-restore { margin-top: 24px; border-top: 1px solid var(--trait); padding-top: 18px; }
+.word-choose { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--doux); }
+.word-result h3 { margin: 18px 0 8px; overflow-wrap: anywhere; }
+.word-result h4 { margin: 18px 0 8px; }
+.word-result ul, .word-result ol { margin: 6px 0; padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.word-result summary { cursor: pointer; font-weight: 600; }
+.word-warning { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 7px; background: var(--danger-doux); }
+.word-warning svg { flex: none; }
+.word-doubts ol { list-style: none; padding: 0; }
+.word-doubts li { margin-top: 10px; }
+.word-doubts fieldset { border: 1px solid var(--trait); border-radius: 8px; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+.word-doubts legend { float: left; width: 100%; white-space: pre-wrap; margin-bottom: 4px; }
+.word-doubts fieldset p { width: 100%; margin: 0; }
+.word-doubts label { display: inline-flex; align-items: center; gap: 6px; }
+.word-held { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; padding: 16px 20px; border: 1px solid var(--accent); border-radius: 12px; background: var(--carte); }
+.word-held p { flex: 1; min-width: 16rem; margin: 0; }

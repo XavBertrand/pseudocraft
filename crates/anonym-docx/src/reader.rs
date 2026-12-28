@@ -38,6 +38,35 @@ fn private_use(c: char) -> bool {
     ('\u{e000}'..='\u{f8ff}').contains(&c)
 }
 
+/// What a run element is read as between two texts, for the reader and for a
+/// restoration alike.
+pub(crate) fn run_separator(name: &str) -> Option<&'static str> {
+    match name {
+        "w:tab" | "w:ptab" | "a:tab" => Some("\t"),
+        "w:br" | "w:cr" | "a:br" => Some("\n"),
+        "w:noBreakHyphen" => Some("-"),
+        _ => None,
+    }
+}
+
+/// Elements of a run which show nothing in the line: the words on both sides
+/// of one touch. Any other element of a run parts them.
+pub(crate) fn unseen(name: &str) -> bool {
+    matches!(
+        name,
+        "w:rPr"
+            | "w:t"
+            | "w:delText"
+            | "w:instrText"
+            | "w:delInstrText"
+            | "w:fldChar"
+            | "w:softHyphen"
+            | "w:lastRenderedPageBreak"
+            | "w:commentReference"
+            | "w:annotationRef"
+    )
+}
+
 /// Elements that only wrap the content Word displays.
 fn transparent(name: &str) -> bool {
     matches!(
@@ -464,9 +493,9 @@ impl<'a, 'l> Walk<'a, 'l> {
             }
             "w:delText" | "w:delInstrText" => self.ledger.exclude(el, W::DeletedText),
             "w:instrText" => self.ledger.exclude_instruction(el),
-            "w:tab" | "w:ptab" if shown => self.push(open, "\t"),
-            "w:br" | "w:cr" if shown => self.push(open, "\n"),
-            "w:noBreakHyphen" if shown => self.push(open, "-"),
+            name if shown && run_separator(name).is_some() => {
+                self.push(open, run_separator(name).unwrap_or_default())
+            }
             "w:sym" if shown => {
                 // Symbol fonts use a private range whose meaning depends on the font.
                 let symbol = el

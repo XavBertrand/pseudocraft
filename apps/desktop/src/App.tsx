@@ -6,9 +6,11 @@ import { ConfirmDelete } from "./components/ConfirmDelete";
 import { CaseWorkspace } from "./CaseWorkspace";
 import { Sidebar } from "./components/Sidebar";
 import { ThemeChoice } from "./components/ThemeChoice";
+import { WordRestore, type WordActions } from "./components/WordRestore";
+import { wordDemo } from "./lib/wordDemo";
 import { useRestoration } from "./hooks/useRestoration";
 import { connectBackend, messageFor } from "./lib/backend";
-import type { BackendConnection, NativeDropEvent, SessionSummary, WorkspaceBackend } from "./types/workspace";
+import type { BackendConnection, NativeDropEvent, SessionSummary, WordResult, WorkspaceBackend } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
 
@@ -39,12 +41,19 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
   return <DemoWorkspace connection={connection} />;
 }
 
+const demoActions: WordActions = {
+  pick: () => Promise.resolve(wordDemo),
+  save: () => Promise.resolve({ remaining: [], conflicts: 0 }),
+  reveal: () => Promise.reject("folder_unavailable"),
+};
+
 function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
   const [backend, setBackend] = useState<WorkspaceBackend | null>(null);
   const writingRef = useRef(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [input, setInput] = useState("");
+  const [word, setWord] = useState<WordResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [nativeJobs, setNativeJobs] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -308,7 +317,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
         </section>
 
         <section className="restore-panel" aria-labelledby="restore">
-          <h2 id="restore">2. Désanonymiser la réponse IA</h2>
+          <h2 id="restore">2. Retrouver les vrais noms</h2>
           <p className="active-dictionary">Dictionnaire actif <strong>{selected?.original_filename ?? "Aucun dossier sélectionné"}</strong></p>
           {dictionaryChanged && selected && <p className="dictionary-notice" role="status">Le dictionnaire actif a changé.</p>}
           <div className="text-grid">
@@ -345,6 +354,10 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
               Copier le résultat
             </button>
           </div>
+          {browserMode && <>
+            <p className="dictionary-notice">Démonstration : le document Word ci-dessous est un exemple inventé.</p>
+            <WordRestore actions={demoActions} result={word} onResult={setWord} disabled={!selected} />
+          </>}
         </section>
       </main>
       {pendingDelete && <ConfirmDelete name={pendingDelete.original_filename} busy={deleting} error={deleteError}

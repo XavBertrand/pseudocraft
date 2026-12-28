@@ -1066,7 +1066,7 @@ fn file_name(path: &Path) -> Result<String, ExportError> {
         .ok_or(files::Error::InvalidSelection.into())
 }
 
-fn export_lock(path: &Path) -> Result<File, ExportError> {
+fn export_lock(path: &Path) -> Result<platform::Lock, ExportError> {
     platform::acquire_lock(path).map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock
             || cfg!(windows) && error.raw_os_error() == Some(32)

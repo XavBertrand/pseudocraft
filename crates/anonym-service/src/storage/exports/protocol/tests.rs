@@ -2565,3 +2565,29 @@ fn an_interrupted_replacement_leaves_one_whole_file() {
         setup.assert_history(&store);
     }
 }
+
+/// A process being started by another thread holds a copy of every descriptor
+/// for a moment: a lock just released must be free all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_processes() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lock");
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let starter = std::thread::spawn(move || {
+        while !flag.load(Ordering::Relaxed) {
+            Command::new("true").status().unwrap();
+        }
+    });
+    let busy = (0..20_000)
+        .filter(|_| super::export_lock(&path).is_err())
+        .count();
+    stop.store(true, Ordering::Relaxed);
+    starter.join().unwrap();
+    assert_eq!(busy, 0);
+}

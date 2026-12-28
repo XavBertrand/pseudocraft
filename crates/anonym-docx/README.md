@@ -115,3 +115,25 @@ graphique, un en-tête non référencé et les replis VML ; il remet le texte su
 et masqué dans le texte avec un simple marquage, et accepte un paragraphe de
 200 Mio. Ses limites ne sont pas réglables. Le lecteur ne reprend donc que
 `craft-zip` et `craft-xml`, les couches basses du même dépôt.
+
+## Rétablir les noms
+
+`restore` remet les vraies valeurs dans un DOCX, sur place. La recherche est
+fournie par l'appelant ; seuls les textes concernés sont épissés, le reste de
+chaque partie garde ses octets. Le ZIP est réécrit (mêmes contenus
+décompressés, dates à 1980). Un contenu inconnu est laissé tel quel ; une
+image, un objet incorporé, un classeur, une signature ou une partie non
+réécrite qui contient un faux nom sont signalés.
+
+- La valeur prend la mise en forme du premier caractère remplacé.
+- Une valeur de plusieurs lignes écrite une ligne par paragraphe est rétablie
+  seule quand chaque ligne remplit un paragraphe, à la suite dans le même
+  conteneur, et que la vraie valeur a autant de lignes ; sinon elle est
+  demandée. Aucun paragraphe n'est créé ni supprimé.
+- Une écriture ambiguë ou seulement proche n'est appliquée que sur demande.
+- Après écriture, le texte est cherché de nouveau : `remaining` compte les
+  faux noms encore présents et non listés dans les doutes, `conflicts` les
+  remplacements abandonnés parce que les deux vues d'un paragraphe suivi ne
+  s'accordent pas. La vignette est signalée à part des images.
+- Le résultat est relu : textes attendus et structure inchangée, sinon rien
+  n'est rendu.

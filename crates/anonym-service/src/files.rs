@@ -184,7 +184,14 @@ pub fn publish<'a>(
         return Err(Error::Integrity);
     }
     let identity = identity(temporary.as_file()).map_err(|_| Error::ExportFailed)?;
-    if inspect_destination(&destination.path, sources)? != destination {
+    // The same kind of file as was validated.
+    let extension = destination
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .ok_or(Error::UnsupportedFile)?
+        .to_ascii_lowercase();
+    if inspect_destination_with_extension(&destination.path, sources, &extension)? != destination {
         return Err(Error::DestinationChanged);
     }
     // Replace the directory entry atomically after confirmation, without writing into its inode.

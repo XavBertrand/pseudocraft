@@ -3,6 +3,7 @@ use super::*;
 use crate::{document::Loaded, word::fixtures::*};
 
 mod readings;
+mod restoring;
 
 const NAME: &str = "Zyrelle Vorzan";
 

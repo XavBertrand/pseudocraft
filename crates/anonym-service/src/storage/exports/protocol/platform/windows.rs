@@ -26,7 +26,10 @@ use windows_sys::Win32::{
     },
 };
 
-pub(in crate::storage::exports::protocol) fn acquire_lock(path: &Path) -> io::Result<File> {
+/// Closing the unshared handle releases it: no other process inherits it.
+pub(in crate::storage::exports::protocol) type Lock = File;
+
+pub(in crate::storage::exports::protocol) fn acquire_lock(path: &Path) -> io::Result<Lock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)

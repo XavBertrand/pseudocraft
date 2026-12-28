@@ -25,7 +25,7 @@ export const textes = {
     dropNote: "PseudoCraft hides names and personal information. Your original file is never changed.",
     choose: "Choose a document",
     answerTitle: "Do you have the AI’s answer?", answerNote: "Paste it to bring back the real names.",
-    realNames: "Bring back the real names",
+    realNames: "Restore the real names",
     restoreNote: "Paste an answer which uses the replaced names of this case.",
     reading: "Reading the document", loading: "Loading the document…", cancellingLoad: "Cancelling…",
     percent: (value: number) => `${value}%`, local: "Everything happens on your computer.", cancel: "Cancel",

@@ -2736,3 +2736,44 @@ describe("names review", () => {
     expect(await screen.findByText("Revue annulée.")).toBeTruthy();
   });
 });
+
+describe("Document Word à rétablir", () => {
+  const restored: ImportedDocument = { kind: "restore", restore: {
+    token: 3, name: "réponse.docx", values: [{ value: "Camille Exemple", count: 1 }],
+    doubts: [], untreated: [], remaining: [], conflicts: 0,
+  } };
+
+  it("demande quoi faire d’un document importé qui porte des noms de remplacement", async () => {
+    const service = backend();
+    service.pickDocument = vi.fn().mockResolvedValue({ kind: "held", token: 3 });
+    service.openHeldWord = vi.fn().mockResolvedValue(restored);
+    service.pickWordRestore = vi.fn();
+    service.saveWordRestore = vi.fn();
+    service.revealWordRestore = vi.fn();
+    service.setWordDrop = vi.fn().mockResolvedValue(undefined);
+    await openFirst(service);
+    fireEvent.click(button(/Choisir un document/));
+    await screen.findByText("Ce document contient des noms de remplacement de ce dossier.");
+    expect(button("Anonymiser comme un nouveau document")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Document déjà pseudonymisé" }))
+      .getByRole("button", { name: "Retrouver les vrais noms" }));
+    await screen.findByRole("heading", { name: "réponse.docx" });
+    expect(service.openHeldWord).toHaveBeenCalledWith(selection, 3, true);
+    await waitFor(() => expect(service.setWordDrop).toHaveBeenLastCalledWith(selection, true));
+  });
+
+  it("montre le résultat d’un document déposé et l’oublie avec le dossier", async () => {
+    const service = backend();
+    service.pickWordRestore = vi.fn();
+    service.saveWordRestore = vi.fn();
+    service.revealWordRestore = vi.fn();
+    await openFirst(service);
+    act(() => drop({ status: "started", selection }));
+    act(() => drop({ status: "finished", selection, result: { Ok: restored } }));
+    await screen.findByRole("heading", { name: "réponse.docx" });
+    fireEvent.click(screen.getByRole("button", { name: second.name }));
+    await screen.findByRole("heading", { name: second.name });
+    goTo("restauration");
+    expect(screen.queryByRole("heading", { name: "réponse.docx" })).toBeNull();
+  });
+});

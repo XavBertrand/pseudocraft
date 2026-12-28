@@ -23,9 +23,14 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+#[cfg(test)]
+mod apostrophe_tests;
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
 mod markdown_forms;
+mod places;
+use places::{Folded, apostrophe};
+pub use places::{RestorePlace, RestorePlaces, RestoreSearch};
 mod reflow;
 mod review_alias;
 mod review_assignments;
@@ -54,6 +59,10 @@ pub(super) struct Dictionary {
     reviewed: BTreeMap<Key, ReviewedKeys>,
     reserved_names: BTreeSet<String>,
     person_surnames: BTreeSet<String>,
+    /// Person replacements written side by side, as a given name beside its
+    /// surname. `None` when some were written before this was kept: a list
+    /// with holes would make a guess look certain.
+    pairs: Option<BTreeSet<(String, String)>>,
     /// Separate lexical namespace. No key is interpreted as a person.
     lexical_bases: BTreeMap<String, String>,
     /// Surfaces replaced by the names route's value dictionaries, and the
@@ -635,11 +644,15 @@ impl TxtSession {
                     let matcher = if staged.reverse.is_empty() {
                         None
                     } else {
-                        Some(
-                            AhoCorasick::new(staged.reverse.keys())
-                                .map_err(|_| TxtError::Integrity)?,
-                        )
+                        Some(matcher(staged.reverse.keys()).map_err(|_| TxtError::Integrity)?)
                     };
+                    keep_pairs(
+                        &self.revision.dictionary,
+                        &mut staged,
+                        text,
+                        &report.entities,
+                        &replacements,
+                    );
                     let revision = Arc::new(Revision {
                         dictionary: staged,
                         matcher,
@@ -717,6 +730,48 @@ impl TxtSession {
             self.revision.matcher.as_ref(),
         )
     }
+
+    /// The search of `restore_pasted`, or of `restore_markdown`, which tells
+    /// where each replacement stands: a document is edited in place.
+    pub fn restore_search(&self, markdown: bool) -> RestoreSearch<'_> {
+        RestoreSearch::new(
+            &self.revision.dictionary,
+            self.revision.matcher.as_ref(),
+            markdown,
+        )
+    }
+}
+
+/// Adds to `staged` the person replacements of this document written side by
+/// side, with nothing but spaces between.
+fn keep_pairs(
+    prior: &Dictionary,
+    staged: &mut Dictionary,
+    text: &str,
+    detections: &[Detection],
+    replacements: &[String],
+) {
+    let persons = |d: &Dictionary| {
+        d.reverse
+            .values()
+            .any(|(category, _)| *category == Category::Person)
+    };
+    if persons(prior) && prior.pairs.is_none() || !persons(staged) {
+        staged.pairs = None;
+        return;
+    }
+    let mut pairs = prior.pairs.clone().unwrap_or_default();
+    for (two, written) in detections.windows(2).zip(replacements.windows(2)) {
+        let between = text.get(two[0].span.end..two[1].span.start);
+        if two.iter().all(|d| d.category == Category::Person)
+            && between.is_some_and(|gap| {
+                !gap.is_empty() && gap.chars().all(|c| c == ' ' || c == '\u{a0}')
+            })
+        {
+            pairs.insert((written[0].trim().to_owned(), written[1].trim().to_owned()));
+        }
+    }
+    staged.pairs = Some(pairs);
 }
 
 /// Whether an engine which only knows the first names review would refuse to
@@ -2344,6 +2399,59 @@ struct Found<'a> {
     original: Cow<'a, str>,
 }
 
+/// A matcher which `occurrences` searches: any apostrophe stands for another.
+fn matcher<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+) -> Result<AhoCorasick, aho_corasick::BuildError> {
+    AhoCorasick::new(
+        names
+            .into_iter()
+            .map(|name| Folded::new(name, apostrophe).text),
+    )
+}
+
+/// The whole-word matches in `input`, longest first at each place and apart
+/// from each other, each with the pattern it is. Of patterns which differ only
+/// by their apostrophes, the one written so is taken; written neither way, and
+/// standing for different values, nothing is.
+fn occurrences<'a>(
+    input: &str,
+    matcher: &AhoCorasick,
+    pattern: impl Fn(usize) -> (&'a str, &'a str),
+    skip: impl Fn(&std::ops::Range<usize>) -> bool,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let folded = Folded::new(input, apostrophe);
+    let mut matches: Vec<_> = matcher
+        .find_overlapping_iter(&folded.text)
+        .filter(|m| restoration_boundary(&folded.text, m.start(), m.end()))
+        .map(|m| (folded.source(m.start()..m.end()), m.pattern().as_usize()))
+        .filter(|(range, _)| !skip(range))
+        .collect();
+    matches.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
+    let mut cursor = 0;
+    let mut found = Vec::new();
+    for same in matches.chunk_by(|a, b| a.0 == b.0) {
+        let range = same[0].0.clone();
+        if range.start < cursor {
+            continue;
+        }
+        cursor = range.end;
+        let taken = same
+            .iter()
+            .find(|(_, at)| pattern(*at).0 == &input[range.clone()])
+            .or_else(|| {
+                let value = pattern(same[0].1).1;
+                same.iter()
+                    .all(|(_, at)| pattern(*at).1 == value)
+                    .then_some(&same[0])
+            });
+        if let Some(&(_, at)) = taken {
+            found.push((range, at));
+        }
+    }
+    found
+}
+
 /// The replacements written exactly, longest first at each place.
 fn exact<'a>(
     input: &str,
@@ -2354,27 +2462,18 @@ fn exact<'a>(
         return Vec::new();
     };
     let patterns: Vec<_> = dictionary.reverse.iter().collect();
-    let mut matches: Vec<_> = matcher
-        .find_overlapping_iter(input)
-        .filter(|found| restoration_boundary(input, found.start(), found.end()))
-        .collect();
-    matches.sort_unstable_by_key(|found| (found.start(), std::cmp::Reverse(found.end())));
-    let mut cursor = 0;
-    matches
+    let written = |at: usize| (patterns[at].0.as_str(), patterns[at].1.1.as_str());
+    occurrences(input, matcher, written, |_| false)
         .into_iter()
-        .filter_map(|found| {
-            if found.start() < cursor {
-                return None;
-            }
-            cursor = found.end();
-            let (pseudonym, (category, original)) = patterns[found.pattern().as_usize()];
-            Some(Found {
-                start: found.start(),
-                end: found.end(),
+        .map(|(range, at)| {
+            let (pseudonym, (category, original)) = patterns[at];
+            Found {
+                start: range.start,
+                end: range.end,
                 pseudonym: pseudonym.clone(),
                 category: *category,
                 original: original.as_str().into(),
-            })
+            }
         })
         .collect()
 }
@@ -2419,7 +2518,27 @@ fn restore_reflowed(
     dictionary: &Dictionary,
     matcher: Option<&AhoCorasick>,
 ) -> DeanonymizeResult {
-    assemble(input, found_reflowed(input, dictionary, matcher))
+    assemble(
+        input,
+        found_reflowed(input, dictionary, matcher, &Reflowed::new(dictionary)),
+    )
+}
+
+/// The one-line forms of a dictionary, compiled once for every text read.
+struct Reflowed {
+    forms: Vec<(String, reflow::Joined)>,
+    matcher: Option<AhoCorasick>,
+}
+
+impl Reflowed {
+    fn new(dictionary: &Dictionary) -> Self {
+        let forms: Vec<_> = reflow::forms(dictionary).into_iter().collect();
+        // A dictionary too large to search this way keeps the exact reading.
+        let matcher = (!forms.is_empty())
+            .then(|| matcher(forms.iter().map(|(form, _)| form)).ok())
+            .flatten();
+        Self { forms, matcher }
+    }
 }
 
 /// The replacements of pasted text, in text order.
@@ -2427,36 +2546,30 @@ fn found_reflowed<'a>(
     input: &str,
     dictionary: &'a Dictionary,
     matcher: Option<&AhoCorasick>,
+    reflowed: &Reflowed,
 ) -> Vec<Found<'a>> {
     let mut found = exact(input, dictionary, matcher);
-    let forms = reflow::forms(dictionary);
-    if !forms.is_empty() {
-        // A dictionary too large to search this way keeps the exact reading.
-        if let Ok(reflowed) = AhoCorasick::new(forms.keys()) {
-            let patterns: Vec<_> = forms.iter().collect();
-            let mut matches: Vec<_> = reflowed
-                .find_overlapping_iter(input)
-                .filter(|m| restoration_boundary(input, m.start(), m.end()))
-                .filter(|m| !found.iter().any(|f| f.start < m.end() && m.start() < f.end))
-                .collect();
-            matches.sort_unstable_by_key(|m| (m.start(), std::cmp::Reverse(m.end())));
-            let mut cursor = 0;
-            for m in matches {
-                if m.start() < cursor {
-                    continue;
-                }
-                cursor = m.end();
-                let (form, joined) = patterns[m.pattern().as_usize()];
-                found.push(Found {
-                    start: m.start(),
-                    end: m.end(),
-                    pseudonym: form.clone(),
-                    category: joined.category,
-                    original: joined.original.clone().into(),
-                });
-            }
-            found.sort_unstable_by_key(|f| f.start);
+    if let Some(searched) = &reflowed.matcher {
+        let written = |at: usize| {
+            let (form, joined) = &reflowed.forms[at];
+            (form.as_str(), joined.original.as_str())
+        };
+        let joined_forms = occurrences(input, searched, written, |range| {
+            found
+                .iter()
+                .any(|f| f.start < range.end && range.start < f.end)
+        });
+        for (range, at) in joined_forms {
+            let (form, joined) = &reflowed.forms[at];
+            found.push(Found {
+                start: range.start,
+                end: range.end,
+                pseudonym: form.clone(),
+                category: joined.category,
+                original: joined.original.clone().into(),
+            });
         }
+        found.sort_unstable_by_key(|f| f.start);
     }
     found
 }
