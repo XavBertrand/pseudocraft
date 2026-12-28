@@ -2,7 +2,9 @@
 //! proposed. Only the proper name is replaced; the type word stays.
 use super::{super::ByteSpan, clear, lexicon, places, tokens};
 use crate::txt::surface::lexical_canonical;
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 const TYPES: [&str; 26] = [
     "école",
@@ -54,6 +56,29 @@ const NATIONAL: [&str; 14] = [
     "cpam de",
 ];
 const PARTICLES: [&str; 9] = ["de", "des", "du", "d", "la", "le", "les", "et", "l"];
+
+/// Whether a line opens with the label of a field: it then continues no line,
+/// and what it says is no company and no town.
+pub(super) fn opens_a_field(line: &str) -> bool {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?i:(?:(?:n[°º]|num[eé]ro|code)[\p{Zs}]*(?:de[\p{Zs}]+)?)?",
+            r"(?:siret|siren|rcs|ape|naf|tva|iban|bic|nir|matricule|t[eé]l[eé]phone|t[eé]l\.?",
+            r"|portable|fax|t[eé]l[eé]copie|courriel|e-?mail|emploi|fonction|poste|qualification",
+            r"|coefficient|classification|cat[eé]gorie|[eé]chelon|niveau|statut|contrat",
+            r"|convention(?:[\p{Zs}]+collective)?|nom|pr[eé]noms?|adresse|nationalit[eé]",
+            r"|date(?:[\p{Zs}]+de[\p{Zs}]+naissance|[\p{Zs}]+d['’](?:embauche|entr[eé]e))?",
+            r"|lieu[\p{Zs}]+de[\p{Zs}]+naissance|si[eè]ge(?:[\p{Zs}]+social)?|g[eé]rante?",
+            r"|capital(?:[\p{Zs}]+social)?|salari[eé]e?|employ[eé]e?|employeur|objet|p[eé]riode",
+            r"|service|r[eé]f[eé]rence|r[eé]f\.?|dossier|salaire|anciennet[eé]|horaire|dur[eé]e",
+            r"|s[eé]curit[eé][\p{Zs}]+sociale|signature)",
+            r"(?:[\p{Zs}]+(?:rh|du[\p{Zs}]+salari[eé]|intracommunautaire|professionnel))?)",
+            r"[\p{Zs}]*(?:[:=]|n[°º]|[0-9]|\r?\n|$)",
+        ))
+        .expect("static field label")
+    });
+    FIELD.is_match(line.trim_start())
+}
 
 fn is_type(written: &str) -> bool {
     FORMS.contains(&written) || TYPES.contains(&lexical_canonical(written).as_str())
@@ -184,9 +209,11 @@ pub(super) fn find(
         if let Some(next) = words.get(at + 1)
             && reaches(&text[word.end..next.start])
             && let Some(span) = name_from(text, words, at + 1)
-            // A common word opening a line may simply open a sentence.
+            // A common word opening a line may simply open a sentence, and a
+            // field label is no name.
             && !(text[word.end..next.start].contains('\n')
-                && lexicon::is_common_word(&lexical_canonical(&text[next.start..next.end])))
+                && (lexicon::is_common_word(&lexical_canonical(&text[next.start..next.end]))
+                    || opens_a_field(&text[next.start..])))
         {
             add(span);
         } else if let Some(span) = capitals_after(text, words, at) {

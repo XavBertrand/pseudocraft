@@ -77,6 +77,15 @@ impl View {
             {
                 continue;
             }
+            // Nor is a field's label: a blank line, which nothing crosses, is
+            // written before it.
+            if join == Join::Words && super::organizations::opens_a_field(after) {
+                view.copy(source, copied, at + 1);
+                view.text.push('\n');
+                view.from.push(at);
+                copied = at + 1;
+                continue;
+            }
             let end = before.len();
             let start = source.len() - after.len();
             view.copy(source, copied, end);
