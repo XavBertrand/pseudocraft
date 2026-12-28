@@ -4,15 +4,15 @@ PseudoCraft ne contacte pas les dépôts de modèles au démarrage. Il contrôle
 
 ## Version des noms : un clic, ou un dossier
 
-La version des noms installe en une fois le modèle de détection, la lecture des PDF numérisés, l’orientation et les tableaux : environ 1,17 Go. **Installer les modèles** est le seul geste qui télécharge ; le démarrage et les réglages ne font que vérifier les fichiers présents. L’écran donne la taille et la place libre, permet d’annuler, et reprend là où une coupure s’est arrêtée.
+La version des noms installe en une fois le modèle de détection (GLiNER2.5), la lecture des documents numérisés, l’orientation et les tableaux : environ 1,17 Go. Le premier démarrage et **Réglages** montrent le même bloc **Modèles** : une ligne par fonction avec son état (installé, à installer, en cours, incomplet, abîmé), et un seul bouton, **Tout installer**, **Installer ce qui manque** ou **Reprendre**. Ce bouton est le seul geste qui télécharge ; le démarrage et les réglages ne font que vérifier les fichiers présents. La place libre est indiquée et l’installation s’annule. Il n’y a ni moteur ni profil à choisir.
+
+Les détails techniques, repliés, donnent le modèle, sa révision et le processeur. Les modèles d’une version précédente ne sont pas lus ni supprimés : leur place sur le disque y est indiquée.
 
 Hôtes à autoriser : `huggingface.co`, `*.huggingface.co`, `*.hf.co`, `github.com` et `*.githubusercontent.com`. Seules les variables d’environnement et les certificats de Windows sont lus : **le proxy système de Windows ne l’est pas**.
 
-L’ancien pack `gliner25-c11` n’est plus lu. Il n’est pas supprimé.
-
 ### Sur un poste sans réseau
 
-Préparez, sur un ordinateur autorisé, **un seul dossier, à plat**, avec les 19 fichiers ci-dessous sous ces noms exacts, puis choisissez **Importer depuis un dossier**. Chaque fichier est vérifié par sa taille et son empreinte. Un pack incomplet ou modifié n’est pas installé.
+Préparez, sur un ordinateur autorisé, **un seul dossier, à plat**, avec les 19 fichiers ci-dessous sous ces noms exacts, puis choisissez **Importer depuis un dossier**, sous le bouton d’installation. Chaque fichier est vérifié par sa taille et son empreinte. Un pack incomplet ou modifié n’est pas installé.
 
 Les 15 fichiers du modèle de détection viennent du dépôt [XB82/gliner2.5-multi-onnx-fp32](https://huggingface.co/XB82/gliner2.5-multi-onnx-fp32/tree/91d4c68798622f719ef028f72fc00313f182741d), à cette révision exacte :
 

@@ -272,6 +272,13 @@ fn nothing_is_asked_of_the_network_without_permission() {
     .unwrap();
     assert!(old.path().join("model.bin").exists());
     assert!(server.requests().is_empty());
+    // A file which is there and wrong is told apart from an absent one.
+    fs::write(dir.path().join("model.bin"), b"damaged").unwrap();
+    assert_eq!(
+        install(dir.path()).run(&[asset], || false, |_, _| {}),
+        Err(Error::Integrity)
+    );
+    assert!(server.requests().is_empty());
 }
 
 #[test]

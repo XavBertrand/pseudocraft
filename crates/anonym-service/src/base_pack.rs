@@ -30,6 +30,11 @@ static PIN: LazyLock<Pin> = LazyLock::new(|| {
 const LOCK: &str = ".download.lock";
 const HUB: &str = "https://huggingface.co";
 
+/// The repository and commit which are pinned, if any.
+pub fn identity() -> (Option<&'static str>, Option<&'static str>) {
+    (PIN.repository.as_deref(), PIN.revision.as_deref())
+}
+
 /// The address of each file, only for a whole commit of a named repository: a
 /// branch or a tag could change under the same address.
 fn addresses(pin: &Pin, server: &str) -> Option<Vec<String>> {

@@ -1,7 +1,7 @@
 //! Model provisioning isolated from document import and analysis.
 use super::{
     Error, ModelStatus, State, binary_assets, exclusive, model_cache,
-    model_preferences::ModelPreferences,
+    model_preferences::{ModelPreferences, NemoDetector},
     model_registry::{self, ModelKind},
 };
 use anonym_service::{files, model_install, model_store, ocr_preview::cache};
@@ -381,10 +381,51 @@ pub(super) struct InstallProgress {
 /// What the screen says before and between two installations.
 #[derive(Serialize)]
 pub(super) struct Installation {
+    /// The detection model and its commit, shown as technical details.
+    repository: Option<&'static str>,
+    revision: Option<&'static str>,
     total: u64,
-    received: u64,
     free: Option<u64>,
-    interrupted: bool,
+    steps: Vec<model_install::StepState>,
+    /// What earlier versions downloaded and this one does not read. Nothing
+    /// of it is removed.
+    old: u64,
+}
+
+/// The files under `directory`, links not followed.
+fn size_of(directory: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?, entry.path())))
+        .map(|(meta, path)| match () {
+            () if meta.is_dir() => size_of(&path),
+            () if meta.is_file() => meta.len(),
+            () => 0,
+        })
+        .sum()
+}
+
+/// The model folders beside the two in use and the settings.
+fn old_models(detection: &std::path::Path, ocr: &std::path::Path) -> u64 {
+    let Some(entries) = detection
+        .parent()
+        .and_then(|models| std::fs::read_dir(models).ok())
+    else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry.path() != detection
+                && entry.path() != ocr
+                && !entry.file_name().to_string_lossy().starts_with("settings")
+        })
+        .map(|entry| size_of(&entry.path()))
+        .sum()
 }
 
 fn install_folders() -> Result<(PathBuf, PathBuf), Error> {
@@ -399,11 +440,14 @@ pub(super) async fn get_model_installation() -> Result<Installation, Error> {
             detection: &detection,
             ocr: &ocr,
         };
+        let (repository, revision) = anonym_service::base_pack::identity();
         Ok(Installation {
+            repository,
+            revision,
             total: model_install::total(),
-            received: model_install::received(&folders),
             free: files::free_bytes(&detection),
-            interrupted: model_install::interrupted(&folders),
+            steps: model_install::steps(&folders),
+            old: old_models(&detection, &ocr),
         })
     })
     .await
@@ -548,6 +592,10 @@ pub(super) struct ContextualStatus {
     detector_unavailable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
+    /// The settings file leaves the default detector out; the screen is always
+    /// told which one is used.
+    #[serde(rename = "nemo_detector", skip_serializing_if = "Option::is_none")]
+    default_detector: Option<NemoDetector>,
     runtime_available: bool,
     cache: ModelStatus,
     qwen3_cache: ModelStatus,
@@ -634,6 +682,8 @@ impl State {
             detector_unavailable: model.preferences.nemo_detector
                 == super::model_preferences::NemoDetector::Unavailable,
             preferences: model.preferences,
+            default_detector: Some(model.preferences.nemo_detector)
+                .filter(super::model_preferences::is_default_detector),
             runtime_available: contextual_runtime_available(),
             cache: model.status,
             qwen3_cache: model.qwen3_status,
@@ -962,7 +1012,7 @@ mod tests {
 
     /// A detector this build does not know is readable, refuses the import, and
     /// stops refusing once the user selects another one in Options.
-    #[cfg(feature = "s2-portable")]
+    #[cfg(all(feature = "s2-portable", not(feature = "names-dictionary")))]
     #[test]
     fn an_unknown_saved_detector_is_readable_blocks_import_and_is_replaceable() {
         use super::super::model_preferences::NemoDetector;
@@ -1004,5 +1054,34 @@ mod tests {
             state.nemo_models().unwrap().1,
             PathBuf::from("verified-c11")
         );
+    }
+
+    /// The screen tests start from this file: it is what a first start of the
+    /// names version really sends.
+    #[cfg(feature = "names-dictionary")]
+    #[test]
+    fn a_first_start_sends_the_status_the_screen_is_tested_with() {
+        let state = State::default();
+        reset_generation(&mut state.contextual_model.lock().unwrap());
+        let sent = serde_json::to_value(state.contextual_status()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../src/test-names-status.json")).unwrap();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn old_models_are_counted_and_nothing_else() {
+        let models = tempfile::tempdir().unwrap();
+        let folder = |name: &str, bytes: usize| {
+            let path = models.path().join(name).join("pack");
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("file"), vec![0; bytes]).unwrap();
+            models.path().join(name)
+        };
+        let (detection, ocr) = (folder("gliner25-base", 3), folder("ocr", 5));
+        folder("settings-s2", 7);
+        folder("gliner2", 11);
+        folder("gliner25-c11", 13);
+        assert_eq!(old_models(&detection, &ocr), 24);
     }
 }

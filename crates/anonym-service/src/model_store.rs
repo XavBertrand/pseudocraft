@@ -293,7 +293,15 @@ impl Install<'_> {
                 previous.is_none_or(|old| valid(&old.join(asset.name), asset) != Ok(true))
             })
         {
-            return Err(Error::Missing);
+            // A file which is there and wrong is not one which is absent.
+            let damaged = self.absent(assets)?.iter().any(|asset| {
+                fs::symlink_metadata(self.dir.join(asset.name)).is_ok_and(|meta| meta.is_file())
+            });
+            return Err(if damaged {
+                Error::Integrity
+            } else {
+                Error::Missing
+            });
         }
         let _lock = lock(self.dir, self.lock)?;
         // Another installation may have just finished.

@@ -3,9 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
+  CaseSummary,
   ModelStatus,
   AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, MappingTarget, ModelPreferences, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
+
+import namesContextual from "./test-names-status.json";
 
 const info: BackendInfo = {
   mode: "native_experimental", local_only: true, real_document_processing: true,
@@ -1334,16 +1337,93 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByRole("textbox", { name: "Nom du dossier" })).toBeTruthy();
   });
 
-  it("offers a first start the Base model, to download or to import", async () => {
+  const missingPieces = { ocr: { state: "failed", error: "ocr_model_missing" }, orientation: { state: "failed", error: "ocr_model_missing" },
+    slanet: { state: "failed", error: "ocr_model_missing" }, nemo: { state: "failed", error: "nemo_model_missing" } } as const;
+  /** A first start of the names version, from the file the native test checks.
+   * The old GLiNER is absent there too: nothing may speak of it. */
+  const namesStatus = (): ModelStatus => ({ state: "failed", error: "model_missing", ...missingPieces,
+    contextual: namesContextual as NonNullable<ModelStatus["contextual"]> });
+  const stepSizes = [["detection", 1_155_000_000], ["reading", 0], ["orientation", 7_000_000], ["tables", 8_000_000]] as const;
+  /** Sizes of an installation, `held` steps being already on disk. */
+  const installation = (held: string[] = [], interrupted?: string) => ({
+    repository: "exemple/modele", revision: "0123456789012345678901234567890123456789",
+    total: 1_170_000_000, free: 50_000_000_000, old: 1_200_000_000,
+    steps: stepSizes.map(([step, bytes]) => ({ step, bytes, received: held.includes(step) ? bytes : 0, interrupted: step === interrupted })),
+  });
+  function namesBackend(cases: CaseSummary[] = [], status = namesStatus()) {
     const service = backend();
-    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
-      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
-        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } });
-    renderBackend(service);
-    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
-    expect(screen.getByRole("button", { name: "Télécharger le modèle Base" })).toBeTruthy();
+    vi.mocked(service.initialize).mockResolvedValue({ cases, issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue(status);
+    service.modelInstallation = vi.fn().mockResolvedValue(installation());
+    service.installModels = vi.fn();
+    service.importModelsFolder = vi.fn().mockResolvedValue(false);
+    return service;
+  }
+  const cells = () => screen.getAllByRole("cell").map((cell) => cell.textContent!.replace(/\s/g, " "));
+  function onlyTheModelsBlock() {
+    expect(screen.getByRole("button", { name: /Tout installer \(1,17\sGo\)/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
+    expect(cells()).toEqual(["À installer (1,16 Go)", "À installer (0 Mo)", "À installer (7 Mo)", "À installer (8 Mo)"].map((text, at) => at === 1 ? cells()[1] : text));
+    expect(screen.getByRole("rowheader", { name: "Détection des noms et données (GLiNER2.5)" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/GLiNER(?!2\.5)|C11|N0|NeMo|Qwen|[Ff]acultati/);
+    expect(screen.queryByRole("button", { name: /Télécharger/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /Moteur|Périphérique|Assistance/ })).toBeNull();
+  }
+
+  it("shows a first start of the names version the models block only", async () => {
+    renderBackend(namesBackend());
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    await screen.findByRole("button", { name: /Tout installer/ });
+    onlyTheModelsBlock();
+  });
+
+  it("shows the options of the names version the same block, with nothing to choose", async () => {
+    renderBackend(namesBackend([first]));
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    await screen.findByRole("button", { name: /Tout installer/ });
+    onlyTheModelsBlock();
+    expect(screen.getByText("Afficher les détails techniques")).toBeTruthy();
+    expect(screen.getByText("exemple/modele")).toBeTruthy();
+    expect(screen.getByText(/version précédente restent .*1,20\sGo.*Aucun n’est supprimé/)).toBeTruthy();
+    // The language alone: no engine, profile or detector.
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+  });
+
+  it("offers only what is missing or damaged, and to resume what was cut", async () => {
+    const status = { ...namesStatus(), nemo: { state: "ready" }, ocr: { state: "ready" }, slanet: { state: "failed", error: "ocr_model_invalid" } } as ModelStatus;
+    const service = namesBackend([], status);
+    vi.mocked(service.modelInstallation!).mockResolvedValue(installation(["detection", "reading", "tables"]));
+    renderBackend(service);
+    await screen.findByRole("button", { name: /Installer ce qui manque \(15\sMo\)/ });
+    expect(cells()).toEqual(["Installé", "Installé", "À installer (7 Mo)", "Abîmé : à réinstaller"]);
+    cleanup();
+    const cut = namesBackend([], status);
+    vi.mocked(cut.modelInstallation!).mockResolvedValue(installation(["detection", "reading", "tables"], "orientation"));
+    renderBackend(cut);
+    await screen.findByRole("button", { name: "Reprendre" });
+    expect(cells()[2]).toBe("Incomplet : à reprendre");
+  });
+
+  it("says everything is ready, without a button", async () => {
+    const pieces = { state: "ready" } as const;
+    const service = namesBackend([first], { ...namesStatus(), nemo: pieces, ocr: pieces, orientation: pieces, slanet: pieces });
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    expect(await screen.findByText("Tout est prêt. Fonctionne hors ligne.")).toBeTruthy();
+    expect(cells()).toEqual(["Installé", "Installé", "Installé", "Installé"]);
+    expect(screen.queryByRole("button", { name: /installer|Importer/i })).toBeNull();
+  });
+
+  it("says a model is missing when a document is imported, and opens the installation", async () => {
+    const service = namesBackend([first]);
+    vi.mocked(service.pickDocument).mockRejectedValue("nemo_model_missing");
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: first.name }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choisir un document" }));
+    expect(await screen.findByText(/Un modèle manque sur cet ordinateur/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/GLiNER/);
+    fireEvent.click(button("Ouvrir l’installation"));
+    expect(await screen.findByRole("button", { name: /Tout installer/ })).toBeTruthy();
   });
 
   it("installs every model with one click, shows the bytes and can be cancelled", async () => {
@@ -1351,12 +1431,11 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
     const status: ModelStatus = { state: "idle", ocr: { state: "failed", error: "ocr_model_missing" },
       nemo: { state: "failed", error: "nemo_model_missing" },
-      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
-        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } };
+      contextual: namesContextual as NonNullable<ModelStatus["contextual"]> };
     let current = status;
     vi.mocked(service.modelStatus).mockImplementation(async () => current);
     let stop: (reason: string) => void = () => undefined;
-    service.modelInstallation = vi.fn().mockResolvedValue({ total: 1_170_500_000, received: 0, free: 50_000_000_000, interrupted: false });
+    service.modelInstallation = vi.fn().mockResolvedValue(installation());
     service.installModels = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => {
       current = { ...status, installation: { step: "detection", received: 640_000_000, total: 1_170_500_000 } };
       stop = reject;
@@ -1364,11 +1443,11 @@ describe("persistent TXT desktop workspace", () => {
     service.cancelModelInstallation = vi.fn().mockImplementation(async () => { current = status; stop("model_download"); });
     service.importModelsFolder = vi.fn().mockResolvedValue(false);
     renderBackend(service);
-    const install = await screen.findByRole("button", { name: /Installer les modèles \(1,17\sGo\)/ });
-    expect(screen.getByText(/Rien n’est téléchargé sans ce clic/)).toBeTruthy();
+    const install = await screen.findByRole("button", { name: /Tout installer \(1,17\sGo\)/ });
+    expect(cells()).toHaveLength(4);
     expect(service.installModels).not.toHaveBeenCalled();
     fireEvent.click(install);
-    await screen.findByText(/Modèle de détection/);
+    await screen.findByText("En cours…");
     expect(await screen.findByText(/640\sMo \/ 1,17\sGo/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     expect(await screen.findByText(/le modèle n’est pas en cause/)).toBeTruthy();
@@ -1379,11 +1458,10 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
     const status: ModelStatus = { state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
-      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
-        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } };
+      contextual: namesContextual as NonNullable<ModelStatus["contextual"]> };
     let current = status;
     vi.mocked(service.modelStatus).mockImplementation(async () => current);
-    service.modelInstallation = vi.fn().mockResolvedValue({ total: 1_170_500_000, received: 0, free: null, interrupted: false });
+    service.modelInstallation = vi.fn().mockResolvedValue({ ...installation(), free: null });
     service.installModels = vi.fn();
     service.importModelsFolder = vi.fn().mockImplementation(() => new Promise<boolean>(() => {
       current = { ...status, installation: { received: 0, total: 0 } };

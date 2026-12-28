@@ -58,20 +58,31 @@ fn step_received(folders: &Folders, step: Step) -> u64 {
     }
 }
 
-/// The bytes already on disk, sizes only.
-pub fn received(folders: &Folders) -> u64 {
-    STEPS
-        .into_iter()
-        .map(|step| step_received(folders, step))
-        .sum()
+/// Where one step stands on disk. Sizes only: whether a pack is sound is
+/// told by its verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StepState {
+    pub step: Step,
+    pub bytes: u64,
+    pub received: u64,
+    /// A file it expects is partly there.
+    pub interrupted: bool,
 }
 
-/// Whether an installation was left half way: a file it expects is partly there.
-pub fn interrupted(folders: &Folders) -> bool {
-    STEPS.into_iter().any(|step| match ocr_pack(step) {
-        Some(pack) => model_store::interrupted(folders.ocr, pack.assets()),
-        None => base_pack::interrupted(folders.detection),
-    })
+/// Every step of the one click, in the order they are installed.
+pub fn steps(folders: &Folders) -> Vec<StepState> {
+    STEPS
+        .into_iter()
+        .map(|step| StepState {
+            step,
+            bytes: size(step),
+            received: step_received(folders, step),
+            interrupted: match ocr_pack(step) {
+                Some(pack) => model_store::interrupted(folders.ocr, pack.assets()),
+                None => base_pack::interrupted(folders.detection),
+            },
+        })
+        .collect()
 }
 
 fn ocr(
@@ -162,12 +173,17 @@ mod tests {
             detection: detection.path(),
             ocr: ocr.path(),
         };
-        assert_eq!(received(&folders), 0);
+        let received = || steps(&folders).iter().map(|s| s.received).sum::<u64>();
+        assert_eq!(
+            steps(&folders).iter().map(|s| s.bytes).sum::<u64>(),
+            total()
+        );
+        assert_eq!(received(), 0);
         fs::write(detection.path().join("NOTICE"), [0; 1407]).unwrap();
-        assert_eq!(received(&folders), 1407);
+        assert_eq!(received(), 1407);
         // A partial file nothing expects does not count.
         fs::write(ocr.path().join("latin.0123.part"), b"cut").unwrap();
-        assert!(!interrupted(&folders));
+        assert!(steps(&folders).iter().all(|s| !s.interrupted));
     }
 
     #[test]
@@ -184,6 +200,6 @@ mod tests {
         let source = tempfile::tempdir().unwrap();
         fs::write(source.path().join("NOTICE"), b"other").unwrap();
         assert_eq!(import(&folders, source.path()), Err(Error::Integrity));
-        assert_eq!(received(&folders), 0);
+        assert!(steps(&folders).iter().all(|s| s.received == 0));
     }
 }
