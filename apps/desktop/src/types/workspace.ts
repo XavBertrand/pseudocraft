@@ -50,7 +50,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "model_install_busy" | "model_install_cancelled" | "model_disk_full"
+  | "model_install_busy" | "model_install_cancelled" | "model_disk_full" | "model_pack_unpublished"
   | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"

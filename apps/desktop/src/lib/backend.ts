@@ -46,6 +46,7 @@ const messages: Record<ServiceError, string> = {
   model_install_busy: "Une installation est en cours ailleurs, peut-être dans une autre fenêtre de PseudoCraft. Attendez qu’elle se termine, puis réessayez.",
   model_install_cancelled: "Installation interrompue. Ce qui a été reçu est conservé : relancez pour reprendre.",
   model_disk_full: "Le disque est plein. Libérez de la place, puis relancez : le téléchargement reprendra.",
+  model_pack_unpublished: "Cette version ne propose pas encore le téléchargement du modèle Base. Importez un dossier préparé : ses fichiers sont vérifiés.",
   model_download: "Impossible de télécharger le modèle GLiNER. Vérifiez votre connexion et la disponibilité du paquet, puis réessayez.",
   model_cache: "Impossible d’accéder au cache du modèle GLiNER. Vérifiez les droits d’accès et l’espace disque, puis réessayez.",
   inference_failed: "La détection locale a échoué. Aucun résultat exportable n’a été créé.",
@@ -103,6 +104,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   model_install_busy: "An installation is already running, perhaps in another PseudoCraft window. Wait for it to finish, then try again.",
   model_install_cancelled: "Installation interrupted. What was received is kept: start again to resume.",
   model_disk_full: "The disk is full. Free some space and start again: the download will resume.",
+  model_pack_unpublished: "This version does not offer the Base model for download yet. Import a prepared folder: its files are checked.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
 

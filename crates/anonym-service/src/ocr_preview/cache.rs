@@ -67,7 +67,8 @@ impl From<model_store::Error> for Error {
             model_store::Error::Network => Self::Download,
             model_store::Error::Integrity => Self::Integrity,
             model_store::Error::DiskFull => Self::DiskFull,
-            model_store::Error::Local => Self::Local,
+            // The OCR files have fixed addresses.
+            model_store::Error::Unpublished | model_store::Error::Local => Self::Local,
         }
     }
 }

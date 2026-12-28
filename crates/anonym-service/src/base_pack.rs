@@ -1,0 +1,125 @@
+//! The Base detection pack: the files `base_pack.json` pins, at one commit of
+//! one repository. Until a release names that commit, the pack can only be
+//! imported from a folder, with the same checks.
+use crate::model_store::{self, Asset, Error, Install, Origin};
+use serde::Deserialize;
+use std::{path::Path, sync::LazyLock};
+
+#[derive(Deserialize)]
+struct Pin {
+    schema: u8,
+    repository: Option<String>,
+    revision: Option<String>,
+    files: Vec<File>,
+}
+
+#[derive(Deserialize)]
+struct File {
+    name: String,
+    bytes: u64,
+    sha256: String,
+}
+
+static PIN: LazyLock<Pin> = LazyLock::new(|| {
+    let pin: Pin =
+        serde_json::from_str(include_str!("base_pack.json")).expect("embedded Base pack manifest");
+    assert_eq!(pin.schema, 1, "unsupported Base pack manifest");
+    pin
+});
+
+const LOCK: &str = ".download.lock";
+
+/// The address of each file, only for a whole commit of a named repository: a
+/// branch or a tag could change under the same address.
+fn addresses(pin: &Pin, server: &str) -> Option<Vec<String>> {
+    let repository = pin.repository.as_deref().filter(|name| {
+        let mut parts = name.split('/');
+        let safe = |part: Option<&str>| {
+            part.is_some_and(|part| {
+                !part.is_empty()
+                    && !part.starts_with('.')
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            })
+        };
+        safe(parts.next()) && safe(parts.next()) && parts.next().is_none()
+    })?;
+    let revision = pin.revision.as_deref().filter(|revision| {
+        revision.len() == 40
+            && revision
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })?;
+    Some(
+        pin.files
+            .iter()
+            .map(|file| format!("{server}/{repository}/resolve/{revision}/{}", file.name))
+            .collect(),
+    )
+}
+
+/// The size of the whole pack.
+pub fn bytes() -> u64 {
+    PIN.files.iter().map(|file| file.bytes).sum()
+}
+
+/// Makes the pack of `dir` complete and verified. Nothing is fetched unless
+/// `allowed`, which also cancels a running transfer.
+pub fn prepare(
+    dir: &Path,
+    allowed: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    let at = (&*PIN, "https://huggingface.co", model_store::PUBLIC);
+    install(at, dir, None, allowed, progress)
+}
+
+/// Copies the pack from a folder, each file checked as a downloaded one.
+pub fn import(dir: &Path, source: &Path, progress: impl FnMut(u64, u64)) -> Result<(), Error> {
+    let at = (&*PIN, "https://huggingface.co", model_store::PUBLIC);
+    install(at, dir, Some(source), || false, progress).map_err(|error| match error {
+        // A folder without every file is not this pack.
+        Error::Missing => Error::Integrity,
+        other => other,
+    })
+}
+
+fn install(
+    (pin, server, origin): (&Pin, &str, Origin),
+    dir: &Path,
+    previous: Option<&Path>,
+    allowed: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    let urls = addresses(pin, server);
+    let assets: Vec<_> = pin
+        .files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| Asset {
+            name: &file.name,
+            bytes: file.bytes,
+            sha256: &file.sha256,
+            url: urls.as_ref().map_or("", |urls| &urls[at]),
+        })
+        .collect();
+    let install = Install {
+        dir,
+        lock: LOCK,
+        previous,
+        origin,
+    };
+    if urls.is_some() {
+        return install.run(&assets, allowed, progress);
+    }
+    // Nothing to fetch: what is here or in the folder is all there is.
+    match install.run(&assets, || false, progress) {
+        Err(Error::Missing) if allowed() => Err(Error::Unpublished),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+#[path = "base_pack_tests.rs"]
+mod tests;

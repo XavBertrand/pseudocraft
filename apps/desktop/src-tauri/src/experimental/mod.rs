@@ -94,6 +94,7 @@ enum Error {
     ModelInstallBusy,
     ModelInstallCancelled,
     ModelDiskFull,
+    ModelPackUnpublished,
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,

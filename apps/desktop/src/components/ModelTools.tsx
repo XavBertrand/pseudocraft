@@ -127,16 +127,17 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         {source && <p><a href={source} target="_blank" rel="noopener noreferrer">Source officielle</a></p>}
       </div>;
     })}
-    {model.nemo && <div aria-label={c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}>
-      <h3>{c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}</h3>
+    {model.nemo && <div aria-label={c11Selected ? "Modèle Base (GLiNER2.5)" : "GLiNER2 pour NeMo"}>
+      <h3>{c11Selected ? "Modèle Base (GLiNER2.5)" : "GLiNER2 pour NeMo"}</h3>
       {nemoSelected && usedDevice(model.nemo_inference_device)}
       <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
-      {!technical && c11Selected && model.nemo.state === "failed" && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>.</p>}
-      {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
-      {!portableS2 && model.nemo.state !== "ready" && <button type="button" className="button" aria-label="Télécharger GLiNER2" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+      {c11Selected && model.nemo.state === "failed" && !["model_missing", "nemo_model_missing"].includes(model.nemo.error) &&
+        <p className="feedback error" role="alert">{messageFor(model.nemo.error, "Impossible de préparer ce modèle.", true)}</p>}
+      {model.nemo.state === "downloading" && <progress aria-label={c11Selected ? "Téléchargement du modèle Base" : "Téléchargement de GLiNER2"} max={model.nemo.total} value={model.nemo.received} />}
+      {(!portableS2 || c11Selected) && model.nemo.state !== "ready" && <button type="button" className="button" aria-label={c11Selected ? "Télécharger le modèle Base" : "Télécharger GLiNER2"} disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
         onClick={() => onDownload("gliner2")}>Télécharger</button>}
-      {!c11Selected && <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
-        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>}
+      <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onImport("gliner2")}>{c11Selected ? "Importer depuis un dossier" : "Importer le pack local GLiNER2"}</button>
     </div>}
     {technical && <details className="technical" open={contextual?.nemo_detector === "unavailable" || undefined}>
       <summary>{labels.technical}</summary>
@@ -192,7 +193,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
               </select>
             </label>
             {contextual.nemo_detector === "gliner25_c11_names" && <p>Dictionnaire des noms expérimental : documents TXT uniquement. Les noms sont revus dans la « Carte des noms ».</p>}
-            {c11Selected && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>. Aucun repli automatique sur N0.</p>}
+            {c11Selected && <p>Modèle Base requis. Aucun repli automatique sur N0.</p>}
           </>}
           {!portableS2 && <label className="settings-checkbox"><input type="checkbox" checked={nemoLlmEnabled}
             onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />

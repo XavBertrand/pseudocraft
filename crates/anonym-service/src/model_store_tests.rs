@@ -10,7 +10,7 @@ use std::{
 
 /// What the server does with one request.
 #[derive(Clone)]
-enum Answer {
+pub(crate) enum Answer {
     /// The file, or the range asked for.
     Serve(Vec<u8>),
     /// The whole file whatever is asked.
@@ -23,14 +23,14 @@ enum Answer {
     Refused,
 }
 
-struct Server {
-    url: String,
+pub(crate) struct Server {
+    pub(crate) url: String,
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
     /// Answers each request with the next answer, then with the last one.
-    fn new(answers: Vec<Answer>) -> Self {
+    pub(crate) fn new(answers: Vec<Answer>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -99,12 +99,12 @@ impl Server {
         Self { url, requests }
     }
 
-    fn requests(&self) -> Vec<String> {
+    pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }
 }
 
-const LOCAL: Origin = Origin {
+pub(crate) const LOCAL: Origin = Origin {
     https_only: false,
     host: |host| host == "127.0.0.1",
 };

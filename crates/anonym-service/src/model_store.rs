@@ -25,6 +25,8 @@ pub struct Asset<'a> {
 pub enum Error {
     /// A file is absent and no download was asked for.
     Missing,
+    /// This version does not say where to fetch the pack from.
+    Unpublished,
     /// Another installation is writing in this folder.
     Busy,
     Cancelled,
@@ -395,4 +397,4 @@ impl Install<'_> {
 
 #[cfg(test)]
 #[path = "model_store_tests.rs"]
-mod tests;
+pub(crate) mod tests;

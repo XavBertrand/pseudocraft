@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "repository": null,
+  "revision": null,
+  "files": [
+    {"name": "LICENSE", "bytes": 11358, "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"},
+    {"name": "LICENSE.mDeBERTa", "bytes": 1141, "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"},
+    {"name": "NOTICE", "bytes": 1407, "sha256": "8abb09a5f2d628f292d84f5a0ba7ade1b90d1a874679d59199ce38ed29c639dc"},
+    {"name": "README.md", "bytes": 1734, "sha256": "b5dc51c8d4615b8a0fda49d9e67069d383ab63dcdf4e76c9f6fa5a7d36221555"},
+    {"name": "boundary_head_L128_fp32.onnx", "bytes": 64861, "sha256": "7b308a0cc1b8cae37d91ecd7cfbc162de0cd7b87d1c4f366b30589898ccc26aa"},
+    {"name": "boundary_head_L128_fp32.onnx.data", "bytes": 5739290, "sha256": "ee5e988ab875ae9ad827aa06a5c7348ddac3f98e3ce1321bf56709d5a4377b22"},
+    {"name": "boundary_head_L256_fp32.onnx", "bytes": 64907, "sha256": "abfe1832c5ff2ee5db85f9414ab67f36d837136dbdddb49a2c2c0cb37f8beb69"},
+    {"name": "boundary_head_L256_fp32.onnx.data", "bytes": 7418138, "sha256": "252d6be6d4ce8e7f74c3a7848b7f24a472bf42142911ead998f8bc503bb2550c"},
+    {"name": "boundary_head_L64_fp32.onnx", "bytes": 63955, "sha256": "796ec2c0d8a451afedac623bad6e5864f567a0093d57e9e56dbecb591b5efa11"},
+    {"name": "boundary_head_L64_fp32.onnx.data", "bytes": 5061900, "sha256": "a4007ba257c99ad3067f13ddb05a95d9f3738fc95760a3d186fc8d0efc26a239"},
+    {"name": "boundary_manifest.json", "bytes": 746, "sha256": "77c2c10e52ad7fcd146320409271452a6aae35b537a16bcf1c25b43cdc34523a"},
+    {"name": "encoder_fp32.onnx", "bytes": 1111055955, "sha256": "660df81d871783e1256a74a4efbd8e6e157f164494d2d0f40297f5617e456aee"},
+    {"name": "pseudocraft-base.json", "bytes": 2094, "sha256": "9d502313c11c1174624ff78db0a04dc4eb786644fe5188adea7fce4874a29fe2"},
+    {"name": "routed_gather_fp32.onnx", "bytes": 2735, "sha256": "bf28bd6cfce26840c2978557603ef289159f9091d1a4edd7d5b9084b363eb5ad"},
+    {"name": "tokenizer.json", "bytes": 16035853, "sha256": "c62446df87ae18ec98b133f8f84fc449a07cc89bbf8ef192a4cb5f9c53777a7a"}
+  ]
+}

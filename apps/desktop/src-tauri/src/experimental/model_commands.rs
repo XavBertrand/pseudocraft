@@ -289,6 +289,9 @@ pub(super) async fn import_model_pack(
         }
         let dialog = window.dialog().file().set_parent(&window);
         let source = match kind {
+            ModelKind::Gliner2 if state.model_preferences().uses_c11() => dialog
+                .set_title("Choisir le dossier du modèle Base")
+                .blocking_pick_folder(),
             ModelKind::Gliner2 => dialog
                 .set_title("Choisir le dossier du pack GLiNER2 vérifié")
                 .blocking_pick_folder(),
@@ -321,12 +324,16 @@ pub(super) async fn import_model_pack(
         };
         let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
         if kind == ModelKind::Gliner2 {
-            let path = model_cache::import_gliner2(&source)?;
+            let path = if state.model_preferences().uses_c11() {
+                model_cache::import_gliner25_base(&source, |_, _| {})?
+            } else {
+                model_cache::import_gliner2(&source)?
+            };
             let mut model = state
                 .contextual_model
                 .lock()
                 .expect("contextual model mutex");
-            if model.preferences.needs_nemo_model() && !model.preferences.uses_c11() {
+            if model.preferences.needs_nemo_model() {
                 model.nemo_cache = Some(path);
                 model.nemo_status = ModelStatus::Ready;
             }
@@ -676,21 +683,20 @@ fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(
         }
         model.preferences.uses_c11()
     };
+    let allowed = || allow_network && state.model_generation() == generation;
+    let progress = |received, total| {
+        let mut model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation == generation {
+            model.nemo_status = ModelStatus::Downloading { received, total };
+        }
+    };
     let result = if use_c11 {
-        model_cache::gliner25_c11()
+        model_cache::gliner25_base(allowed, progress)
     } else {
-        model_cache::gliner2(
-            || allow_network && state.model_generation() == generation,
-            |received, total| {
-                let mut model = state
-                    .contextual_model
-                    .lock()
-                    .expect("contextual model mutex");
-                if model.generation == generation {
-                    model.nemo_status = ModelStatus::Downloading { received, total };
-                }
-            },
-        )
+        model_cache::gliner2(allowed, progress)
     };
     let mut model = state
         .contextual_model

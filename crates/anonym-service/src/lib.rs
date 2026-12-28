@@ -1,4 +1,6 @@
 //! Headless persistence and durable export for pseudonymization cases.
+#[cfg(feature = "ocr-preview")]
+pub mod base_pack;
 pub mod document;
 pub mod document_geometry;
 pub mod files;
