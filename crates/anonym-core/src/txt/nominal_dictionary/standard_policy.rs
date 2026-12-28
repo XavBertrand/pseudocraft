@@ -1343,6 +1343,17 @@ static LISTED_WITH: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"^(?:\s*(?:[,/–—]|\s-\s)\s*(?:(?:et|ou|puis)\s+)?|\s+(?:et|ou|puis)\s+)$")
 });
 
+/// Where a name may begin at this word, the longest first, each with the first
+/// word of its key: a name may open on the "L'" before the word.
+fn starts(text: &str, word: ByteSpan) -> impl Iterator<Item = (usize, String)> {
+    let key = places::key(&text[word.start..word.end]);
+    let head = key.split(' ').next().unwrap_or_default().to_owned();
+    places::opening(text, word)
+        .map(|at| (at, "l".to_owned()))
+        .into_iter()
+        .chain([(word.start, head)])
+}
+
 /// Every capitalized writing of one of these values, on whole words only, with
 /// the value it repeats.
 fn written_again<'a>(
@@ -1366,18 +1377,16 @@ fn written_again<'a>(
     while at < words.len() {
         let mut next = at + 1;
         let word = &text[words[at].start..words[at].end];
-        if tokens::upper_initial(word)
-            && places::key(word)
-                .split(' ')
-                .next()
-                .is_some_and(|head| heads.contains(head))
-        {
+        for (start, head) in starts(text, words[at]) {
+            if !tokens::upper_initial(word) || !heads.contains(head.as_str()) {
+                continue;
+            }
             for last in at..words.len().min(at + longest + 1) {
                 if last > at && !places::carried(text, words[last - 1], words[last].start) {
                     break;
                 }
                 let span = ByteSpan {
-                    start: words[at].start,
+                    start,
                     end: words[last].end,
                 };
                 if let Some(&value) = keys.get(&places::key(&text[span.start..span.end])) {
@@ -1385,6 +1394,9 @@ fn written_again<'a>(
                     found.push((span, value));
                     next = last + 1;
                 }
+            }
+            if next > at + 1 {
+                break;
             }
         }
         at = next;
@@ -1583,13 +1595,11 @@ fn place_values(
     mut admitted: BTreeSet<String>,
 ) -> Vec<ByteSpan> {
     let text = slots.text;
-    let word_at = |offset: usize| {
-        let at = words.partition_point(|w| w.start < offset);
-        words.get(at).filter(|w| w.start == offset).map(|_| at)
-    };
+    let word_at = |offset: usize| places::word_at(text, words, offset);
     for found in BORN_OR_LIVING_AT.find_iter(text) {
         if let Some(span) = word_at(found.end())
             .and_then(|at| places::written_at(text, words, at))
+            .filter(|&span| span.start == found.end())
             .filter(|&span| {
                 !place_contexts::no_place(text, span)
                     || place_contexts::commune(&text[span.start..span.end])
@@ -1648,16 +1658,17 @@ fn place_values(
     while at < words.len() {
         let mut next = at + 1;
         let word = &text[words[at].start..words[at].end];
-        let head = places::key(word);
-        if tokens::upper_initial(word) && head.split(' ').next().is_some_and(|h| heads.contains(h))
-        {
-            let mut best = None;
+        let mut best = None;
+        for (start, head) in starts(text, words[at]) {
+            if !tokens::upper_initial(word) || !heads.contains(head.as_str()) {
+                continue;
+            }
             for last in at..words.len().min(at + longest + 1) {
                 if last > at && !places::carried(text, words[last - 1], words[last].start) {
                     break;
                 }
                 let span = ByteSpan {
-                    start: words[at].start,
+                    start,
                     end: words[last].end,
                 };
                 let key = places::key(&text[span.start..span.end]);
@@ -1665,6 +1676,11 @@ fn place_values(
                     best = Some((span, key, last + 1));
                 }
             }
+            if best.is_some() {
+                break;
+            }
+        }
+        {
             // Where it opens a sentence or a longer name, such a town may be
             // the word itself.
             if let Some((span, _, after)) = best.take_if(|(span, key, _)| {

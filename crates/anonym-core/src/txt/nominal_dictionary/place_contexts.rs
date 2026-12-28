@@ -181,9 +181,8 @@ fn ordinary(folded: &str) -> bool {
 /// The name written at `at`, or nothing when it names no place, and whether it
 /// is surely one.
 fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<(ByteSpan, bool)> {
-    let from = words.partition_point(|w| w.start < at);
-    words.get(from).filter(|w| w.start == at)?;
-    let mut span = places::written_at(text, words, from)?;
+    let from = places::word_at(text, words, at)?;
+    let mut span = places::written_at(text, words, from).filter(|span| span.start == at)?;
     // In a line of capitals every word looks like a name: a function word ends
     // this one.
     for word in words[from + 1..].iter().take_while(|w| w.end <= span.end) {
@@ -201,8 +200,8 @@ fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<(ByteSpan, bool)
     // "Salle des Fêtes", "Grand Moulin": an ordinary word which opens a writing
     // the list does not have leaves a doubt.
     let head = heads(written).next()?;
-    let sure =
-        places::known(&places::key(written)).is_some() || (!chez(written) && !ordinary(&head));
+    let sure = places::known(&places::key(written)).is_some()
+        || (!chez(written) && !ordinary(head.trim_start_matches("l'").trim_start_matches("l’")));
     Some((span, sure))
 }
 

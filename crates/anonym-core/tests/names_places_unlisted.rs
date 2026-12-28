@@ -267,8 +267,7 @@ fn what_follows_born_or_living_stays_hidden() {
     .to_vec();
     let listed = communes_with_such_a_word();
     assert!(listed.len() > 20, "{listed:?}");
-    // A name opening on "L'" is not read after these words, on develop either.
-    towns.extend(listed.into_iter().filter(|town| !town.starts_with("L'")));
+    towns.extend(listed);
     let mut shown = Vec::new();
     for town in &towns {
         for context in LIVING {
@@ -328,6 +327,100 @@ fn chez_somebody_is_a_hamlet_after_a_cue_and_a_question_under_a_label() {
         let (asked, output) = copy(line);
         assert!(
             asked == 0 && output.contains("chez "),
+            "{line} {asked} {output}"
+        );
+    }
+}
+
+/// Every commune of the official list which opens on "L'", one document for each
+/// way of announcing it.
+#[test]
+fn a_commune_opening_on_an_elided_article_is_hidden_article_and_all() {
+    let towns: Vec<String> = include_str!("../data/places/communes.txt")
+        .lines()
+        .filter(|name| name.starts_with("l'"))
+        .map(official)
+        .collect();
+    assert!(towns.len() > 70, "{}", towns.len());
+    let contexts: Vec<&str> = LIVING
+        .into_iter()
+        .chain([
+            "Ville : {}",
+            "Fait à {}, le 3 mars 2026.",
+            "La mairie de {} a répondu.",
+        ])
+        .collect();
+    let mut shown = Vec::new();
+    for context in contexts {
+        for (curly, capitals) in [(false, false), (true, false), (false, true)] {
+            let written: Vec<String> = towns
+                .iter()
+                .map(|town| {
+                    let town = if curly {
+                        town.replace('\'', "’")
+                    } else {
+                        town.clone()
+                    };
+                    if capitals { town.to_uppercase() } else { town }
+                })
+                .collect();
+            let lines: Vec<String> = written
+                .iter()
+                .map(|town| context.replace("{}", town))
+                .collect();
+            let (asked, output) = copy(&lines.join("\r\n"));
+            // Article and name go together: no "L'" is left before a pseudonym.
+            let left: Vec<_> = written
+                .iter()
+                .filter(|town| output.contains(town.as_str()))
+                .collect();
+            if asked != 0 || !left.is_empty() || output.contains(" L'") || output.contains(" L’")
+            {
+                shown.push((context, curly, capitals, asked, left.len(), output));
+            }
+        }
+    }
+    assert!(shown.is_empty(), "{} {shown:#?}", shown.len());
+}
+
+#[test]
+fn an_unlisted_town_on_an_elided_article_follows_the_other_towns() {
+    for line in [
+        "Demba Ducrocq, à L'Orbière ;",
+        "Ville : L’Orbière",
+        "Il est né à L'Orbière.",
+        "Fait à L'ORBIERE, le 3 mars 2026.",
+        "La mairie de L'Orbiere a répondu.",
+    ] {
+        let (asked, output) = copy(line);
+        let upper = output.to_uppercase();
+        assert!(
+            asked == 0 && !upper.contains("ORBI"),
+            "{line} {asked} {output}"
+        );
+    }
+}
+
+#[test]
+fn a_small_article_before_an_ordinary_word_is_left_as_it_was() {
+    // The town after the hospital is hidden, the word before it stays.
+    let (asked, output) = copy("Il habite à l'Hôpital Saint-Vaury.");
+    assert!(
+        asked == 0 && output.contains("à l'Hôpital ") && !output.contains("Vaury"),
+        "{asked} {output}"
+    );
+    for line in [
+        "Il écrit à l'Assemblée.",
+        "Il est né à l'hôpital.",
+        "Il est né à l'Hôpital.",
+        "Le matériel est situé à l'étage.",
+        "Fait à l'amiable.",
+        "Il est entendu à l'audience.",
+        "La mairie de l'arrondissement a répondu.",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked == 0 && output.contains(line),
             "{line} {asked} {output}"
         );
     }
