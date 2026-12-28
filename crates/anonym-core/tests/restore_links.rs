@@ -71,3 +71,18 @@ fn an_initial_already_there_gets_its_own_replacement_and_a_linked_one_is_sure() 
         assert!(found.doubtful.is_empty(), "{found:?}");
     }
 }
+
+#[test]
+fn a_comma_or_a_table_cell_links_no_given_name_to_a_surname() {
+    let mut session = TxtSession::with_seed([7; 32]);
+    let copy = anonymized(
+        &mut session,
+        "M. Quellanec signe.\nM. Tibor a signé.\nQUELLANEC, Tibor\nNom | Prénom\nQuellanec\tTibor\n",
+    );
+    assert!(
+        !copy.contains("Tibor") && !copy.contains("Quellanec"),
+        "{copy}"
+    );
+    let saved = serde_json::to_value(session.snapshot()).unwrap();
+    assert_eq!(saved["pairs"], serde_json::json!([]), "{copy}");
+}

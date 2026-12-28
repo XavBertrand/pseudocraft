@@ -347,3 +347,38 @@ fn an_initial_which_is_not_certain_is_asked_with_what_is_known() {
         assert!(!found.doubtful[0].links.is_empty(), "{found:?}");
     }
 }
+
+#[test]
+fn a_given_name_seen_beside_no_name_keeps_the_initial_in_doubt() {
+    // "Dorine" stands for a first name in "P", written alone, "Nom, Prénom" or
+    // in another cell of a table: none of these links it to a surname.
+    let mut family = FAMILY.to_vec();
+    family[2] = (Category::Person, "Dorine", "Pascal");
+    let search_with = |beside: &[(&str, &str)]| {
+        let (mut dictionary, matcher) = dictionary(&family);
+        dictionary.pairs = Some(
+            beside
+                .iter()
+                .map(|(one, two)| ((*one).to_owned(), (*two).to_owned()))
+                .collect(),
+        );
+        let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+        search.find("D. Ducrocq")
+    };
+    let found = search_with(&[("Demba", "Ducrocq")]);
+    let asked = &found.doubtful[0];
+    let mut choices = vec![asked.original.clone()];
+    choices.extend(asked.others.clone());
+    assert_eq!(choices, ["P. Quellanec", "T. Quellanec"], "{found:?}");
+    assert_eq!(
+        asked.links,
+        [
+            ("Demba Ducrocq".to_owned(), "Tibor Quellanec".to_owned()),
+            ("Dorine".to_owned(), "Pascal".to_owned())
+        ]
+    );
+    // Placed beside another name, "Dorine" is no longer in the way.
+    let found = search_with(&[("Demba", "Ducrocq"), ("Dorine", "Vasseur")]);
+    assert!(found.doubtful.is_empty(), "{found:?}");
+    assert_eq!(found.places[0].original, "T. Quellanec");
+}

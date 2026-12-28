@@ -527,53 +527,71 @@ impl<'a> RestoreSearch<'a> {
     }
 
     /// The given names which the initial `letter` may stand for beside
-    /// `surname`, and whether that is known rather than guessed.
-    fn given_beside(&self, letter: char, surname: &str) -> (Vec<(&str, &str)>, bool) {
-        let person = |fake: &str| {
+    /// `surname`, each with whether the dossier wrote the two together, and
+    /// whether every link since the dossier began is known.
+    fn given_beside(&self, letter: char, surname: &str) -> (Vec<(&str, &str, bool)>, bool) {
+        let givens = || {
             self.dictionary
                 .reverse
-                .get(fake)
-                .filter(|(category, _)| *category == Category::Person)
-                .map(|(_, original)| original.as_str())
+                .iter()
+                .filter(move |(fake, (category, _))| {
+                    *category == Category::Person
+                        && !fake.contains(char::is_whitespace)
+                        && fake.starts_with(letter)
+                        && given(fake)
+                })
+                .map(|(fake, (_, original))| (fake.as_str(), original.as_str()))
         };
-        let mut known: Vec<(&str, &str)> = self
-            .partners(surname)
-            .into_iter()
-            .filter(|fake| fake.starts_with(letter) && given(fake))
-            .filter_map(|fake| Some((fake, person(fake)?)))
+        let partners = self.partners(surname);
+        let mut known: Vec<(&str, &str, bool)> = givens()
+            .filter(|(fake, _)| partners.iter().any(|p| p == fake))
+            .map(|(fake, original)| (fake, original, true))
             .collect();
         // A whole name of two words says it too.
         let surname = fold_name(surname);
-        for (fake, (category, original)) in &self.dictionary.reverse {
-            let words: Vec<&str> = fake.split_whitespace().collect();
-            let real: Vec<&str> = original.split_whitespace().collect();
-            if *category == Category::Person
-                && words.len() == 2
-                && real.len() == 2
-                && words[0].starts_with(letter)
-                && given(words[0])
-                && fold_name(words[1]) == surname
-            {
-                known.push((words[0], real[0]));
-            }
-        }
-        // Without every link since the dossier began, nothing is sure.
-        if self.dictionary.pairs.is_some() && !known.is_empty() {
-            return (known, true);
-        }
-        let guessed = self
+        let whole: Vec<(&str, &str, bool)> = self
             .dictionary
             .reverse
             .iter()
-            .filter(|(fake, (category, _))| {
-                *category == Category::Person
-                    && !fake.contains(char::is_whitespace)
-                    && fake.starts_with(letter)
-                    && given(fake)
+            .filter_map(|(fake, (category, original))| {
+                let words: Vec<&str> = fake.split_whitespace().collect();
+                let real: Vec<&str> = original.split_whitespace().collect();
+                (*category == Category::Person
+                    && words.len() == 2
+                    && real.len() == 2
+                    && words[0].starts_with(letter)
+                    && given(words[0])
+                    && fold_name(words[1]) == surname)
+                    .then(|| (words[0], real[0], true))
             })
-            .map(|(fake, (_, original))| (fake.as_str(), original.as_str()))
             .collect();
-        (guessed, false)
+        known.extend(whole);
+        // Without every link since the dossier began, nothing is sure.
+        let complete = self.dictionary.pairs.is_some();
+        if !complete || known.is_empty() {
+            return (givens().map(|(f, o)| (f, o, false)).collect(), complete);
+        }
+        // A given name the dossier never wrote beside any name may be this
+        // person's too: written alone, "Nom, Prénom" or in another cell.
+        let initials: BTreeSet<Option<char>> = known
+            .iter()
+            .map(|(_, original, _)| original.chars().next())
+            .collect();
+        let elsewhere = |fake: &str| {
+            !self.partners(fake).is_empty()
+                || self.dictionary.reverse.keys().any(|whole| {
+                    let mut words = whole.split_whitespace();
+                    words.next() == Some(fake) && words.next().is_some()
+                })
+        };
+        let unplaced: Vec<_> = givens()
+            .filter(|(fake, original)| {
+                !initials.contains(&original.chars().next()) && !elsewhere(fake)
+            })
+            .map(|(fake, original)| (fake, original, false))
+            .collect();
+        known.extend(unplaced);
+        (known, complete)
     }
 
     /// "G. Bastin", where "G." begins a given name of the dictionary: the
@@ -592,11 +610,11 @@ impl<'a> RestoreSearch<'a> {
                     return None;
                 }
                 let surname = &input[p.range.clone()];
-                let (names, linked) = self.given_beside(letter, surname);
+                let (names, complete) = self.given_beside(letter, surname);
                 // Every real initial one of these given names may stand for.
                 let reals: BTreeSet<char> = names
                     .iter()
-                    .filter_map(|(_, original)| original.chars().next())
+                    .filter_map(|(_, original, _)| original.chars().next())
                     .collect();
                 if reals.len() < 2 && reals.contains(&letter) {
                     return None;
@@ -607,11 +625,16 @@ impl<'a> RestoreSearch<'a> {
                     .map(|real| format!("{real}{gap}{}", p.original));
                 let original = values.next()?;
                 let others: Vec<String> = values.collect();
-                let doubt = !(linked && surname_sure && others.is_empty() && p.others.is_empty());
+                let linked = names.iter().all(|&(.., together)| together);
+                let doubt = !(complete
+                    && linked
+                    && surname_sure
+                    && others.is_empty()
+                    && p.others.is_empty());
                 let links = names
                     .iter()
-                    .flat_map(|&(fake, real)| {
-                        if linked {
+                    .flat_map(|&(fake, real, together)| {
+                        if together {
                             vec![(
                                 format!("{fake} {surname}"),
                                 format!("{real} {}", p.original),
