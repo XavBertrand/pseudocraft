@@ -21,7 +21,7 @@ it("imports SLANet+ offline without requesting a download or changing the base O
   const ocr = within(screen.getByLabelText("Lecture des PDF numérisés"));
   expect(ocr.getByRole("status").textContent).toBe("Installé");
   expect(slanet.getByRole("status").textContent).toBe("Non installé ou à vérifier");
-  expect(slanet.queryByRole("button", { name: /Télécharger/ })).toBeNull();
+  expect(slanet.getByRole("button", { name: /Télécharger/ })).toBeTruthy();
   fireEvent.click(slanet.getByRole("button", { name: "Importer SLANet+" }));
   expect(onImport).toHaveBeenCalledExactlyOnceWith("slanet");
   expect(onDownload).not.toHaveBeenCalled();
@@ -66,12 +66,9 @@ it("keeps local GLiNER available when optional assistance has no cached model", 
   fireEvent.click(contextual.getByRole("button", { name: "Importer le modèle contextuel" }));
   expect(onImport).toHaveBeenCalledExactlyOnceWith("contextual");
   expect(onDownload).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
-  expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
-    contextual_enabled: true,
-    augmentation_enabled: false,
-    automatic_downloads: false,
-  });
+  expect(onPreferences).not.toHaveBeenCalled();
+  fireEvent.click(contextual.getByRole("button", { name: "Télécharger le modèle contextuel" }));
+  expect(onDownload).toHaveBeenCalledExactlyOnceWith("contextual");
 });
 
 it("summarizes background preparation without calling unavailable models ready", () => {
@@ -172,38 +169,26 @@ it("shows only CPU in a CPU-only build without rewriting an older CUDA request",
   expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
 });
 
-it("keeps each wrapped download label associated with its own checkbox", async () => {
-  const onPreferences = vi.fn().mockResolvedValue(undefined);
+it("offers no automatic download and fetches a model only on its button", () => {
+  const onDownload = vi.fn();
+  const onPreferences = vi.fn();
   render(<ModelTools
     model={{
       state: "ready",
       ocr: { state: "ready" },
-      contextual: {
-        cache: { state: "idle" },
-        contextual_enabled: false,
-        automatic_downloads: false,
-        provision_orientation: false,
-        provision_tables: false,
-      },
+      slanet: { state: "failed", error: "model_missing" },
+      contextual: { cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false },
     }}
     disabled={false}
-    onDownload={vi.fn()}
+    onDownload={onDownload}
     onImport={vi.fn()}
     onPreferences={onPreferences}
   />);
-  const downloads = within(screen.getByRole("group", { name: "Téléchargements de modèles" }));
-  const label = "Préparer automatiquement l’aide à la lecture des tableaux";
-  const checkbox = downloads.getByRole<HTMLInputElement>("checkbox", { name: label });
-  const caption = downloads.getByText(label);
-  expect(checkbox.labels?.[0]?.contains(caption)).toBe(true);
-  fireEvent.click(caption);
-  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
-    contextual_enabled: false,
-    augmentation_enabled: false,
-    automatic_downloads: false,
-    provision_orientation: false,
-    provision_tables: true,
-  }));
+  expect(screen.queryByRole("checkbox", { name: /automatique/i })).toBeNull();
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Télécharger SLANet+" }));
+  expect(onDownload).toHaveBeenCalledExactlyOnceWith("slanet");
+  expect(onPreferences).not.toHaveBeenCalled();
 });
 
 it("offers C11 only on experimental S2 and keeps N0 the default", async () => {

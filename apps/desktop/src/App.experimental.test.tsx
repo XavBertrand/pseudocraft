@@ -2221,11 +2221,11 @@ describe("NeMo desktop entry", () => {
     expect(generation.value).toBe("reference");
     fireEvent.change(generation, { target: { value: "qwen_compact" } });
     await waitFor(() => expect(generation.value).toBe("qwen_compact"));
-    fireEvent.click(screen.getByLabelText("Autoriser les téléchargements automatiques de modèles"));
     await waitFor(() => expect(service.setModelPreferences).toHaveBeenLastCalledWith(expect.objectContaining({
-      automatic_downloads: true, detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm: "qwen_2_5_1_5b",
+      automatic_downloads: false, detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm: "qwen_2_5_1_5b",
       nemo_prompt_profile: "qwen_compact",
     })));
+    expect(service.downloadModels).not.toHaveBeenCalled();
     fireEvent.change(generation, { target: { value: "reference" } });
     await waitFor(() => expect(generation.value).toBe("reference"));
   });

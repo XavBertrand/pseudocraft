@@ -29,8 +29,8 @@ struct Qwen {
 }
 
 impl Runtime {
-    // Must run before model provisioning or any ORT session. Never downloads:
-    // first-time packs are provisioned in the background for the next launch.
+    // Must run before any ORT session. Never downloads: the packs come with a
+    // click on a download button and are used from the next launch.
     #[cfg(feature = "cuda")]
     pub(super) fn select(probe: cuda_driver::ProbeStatus, settings: ModelPreferences) -> Self {
         let adapter = match probe {
@@ -126,7 +126,6 @@ impl Runtime {
         let allowed = || {
             let settings = state.model_preferences();
             settings.inference_device != DevicePreference::Cpu
-                && settings.automatic_downloads
                 && (role != model_cache::AcceleratorPack::CudaQwen
                     || settings.needs_contextual_model()
                     || settings.needs_nemo_llm())

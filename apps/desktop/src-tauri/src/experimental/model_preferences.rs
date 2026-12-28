@@ -85,6 +85,8 @@ pub(super) struct ModelPreferences {
     pub contextual_enabled: bool,
     #[serde(default)]
     pub augmentation_enabled: bool,
+    /// Read and written for saved settings only: nothing downloads without a
+    /// click, whatever it says.
     pub automatic_downloads: bool,
     #[serde(default)]
     pub provision_orientation: bool,
@@ -127,7 +129,7 @@ impl Default for ModelPreferences {
         Self {
             contextual_enabled: false,
             augmentation_enabled: false,
-            automatic_downloads: !cfg!(feature = "s2-portable"),
+            automatic_downloads: false,
             provision_orientation: false,
             provision_tables: false,
             inference_device: DevicePreference::Auto,
@@ -272,10 +274,7 @@ mod tests {
         let preferences = ModelPreferences::read_at(dir.path()).unwrap();
         assert!(!preferences.contextual_enabled);
         assert!(!preferences.augmentation_enabled);
-        assert_eq!(
-            preferences.automatic_downloads,
-            !cfg!(feature = "s2-portable")
-        );
+        assert!(!preferences.automatic_downloads);
     }
 
     #[test]

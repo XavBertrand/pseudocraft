@@ -110,7 +110,7 @@ fn cache_error(error: cache::Error) -> Error {
     }
 }
 
-/// Read preferences once, then verify or provision each model independently.
+/// Read preferences once, then verify each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
     let generation = {
         let state = app.state::<State>();
@@ -121,8 +121,6 @@ pub(super) fn initialize_models(app: AppHandle) {
         match ModelPreferences::read() {
             Ok(preferences) => model.preferences = preferences,
             Err(error) => {
-                // A broken local policy must never become permission to fetch.
-                model.preferences.automatic_downloads = false;
                 model.preferences.inference_device =
                     anonym_core::inference::device::DevicePreference::Cpu;
                 model.status = ModelStatus::Failed { error };
@@ -151,33 +149,23 @@ pub(super) fn initialize_models(app: AppHandle) {
             None,
         );
     }
-    start_provisioning(&app, generation);
+    check_caches(&app, generation);
 }
 
-fn start_provisioning(app: &AppHandle, generation: u64) {
-    #[cfg(feature = "cuda")]
-    if let Some(&probe) = app.state::<State>().accelerator_probe.get() {
-        for role in [
-            model_cache::AcceleratorPack::CudaOnnx,
-            model_cache::AcceleratorPack::CudaQwen,
-        ] {
-            let handle = app.clone();
-            let _task = async_runtime::spawn_blocking(move || {
-                super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
-            });
-        }
-    }
+/// Checks what is already on this computer. Start-up and preference changes
+/// come here: neither may open a connection, so nothing is ever allowed to fetch.
+fn check_caches(app: &AppHandle, generation: u64) {
     for entry in model_registry::entries() {
         let handle = app.clone();
         let kind = entry.kind;
         let _task = async_runtime::spawn_blocking(move || {
             let state = handle.state::<State>();
             if kind == ModelKind::Contextual {
-                refresh_contextual(&state, generation, true);
+                refresh_contextual(&state, generation, false);
             } else if kind == ModelKind::Qwen3 {
-                refresh_qwen3(&state, generation);
+                refresh_qwen3(&state, generation, false);
             } else if kind == ModelKind::Gliner2 {
-                let _ = refresh_nemo(&state, generation, true);
+                let _ = refresh_nemo(&state, generation, false);
             } else {
                 let previous = state.package_status(kind);
                 if matches!(previous, ModelStatus::Ready)
@@ -186,15 +174,26 @@ fn start_provisioning(app: &AppHandle, generation: u64) {
                     return;
                 }
                 state.set_package_status(kind, ModelStatus::Loading);
-                let result = fetch_selected(&state, kind, || {
-                    let settings = state
-                        .contextual_model
-                        .lock()
-                        .expect("contextual model mutex");
-                    model_registry::automatic(kind, settings.preferences)
-                });
+                let result = fetch_selected(&state, kind, || false);
                 let _ = state.finish_package(kind, result, Some(previous));
             }
+        });
+    }
+}
+
+/// The accelerator packs are used from the next start on.
+#[cfg(feature = "cuda")]
+fn provision_accelerators(app: &AppHandle) {
+    let Some(&probe) = app.state::<State>().accelerator_probe.get() else {
+        return;
+    };
+    for role in [
+        model_cache::AcceleratorPack::CudaOnnx,
+        model_cache::AcceleratorPack::CudaQwen,
+    ] {
+        let handle = app.clone();
+        let _task = async_runtime::spawn_blocking(move || {
+            super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
         });
     }
 }
@@ -256,12 +255,14 @@ fn fetch_selected(
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
-    if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
-        return Err(Error::OperationUnavailable);
-    }
+    #[cfg(feature = "cuda")]
+    provision_accelerators(&app);
     exclusive(app, move |state| {
         if kind == ModelKind::Gliner2 {
             return refresh_nemo(state, state.model_generation(), true);
+        }
+        if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
+            return state.download_language_model(kind);
         }
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
@@ -591,7 +592,33 @@ fn reset_generation(model: &mut ContextualModel) -> u64 {
     model.generation
 }
 
-fn refresh_qwen3(state: &State, generation: u64) {
+impl State {
+    fn download_language_model(&self, kind: ModelKind) -> Result<(), Error> {
+        if !contextual_runtime_available() {
+            return Err(Error::OperationUnavailable);
+        }
+        let generation = self.begin_contextual(None)?;
+        if kind == ModelKind::Qwen3 {
+            refresh_qwen3(self, generation, true);
+        } else {
+            refresh_contextual(self, generation, true);
+        }
+        let model = self
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        match if kind == ModelKind::Qwen3 {
+            model.qwen3_status
+        } else {
+            model.status
+        } {
+            ModelStatus::Failed { error } => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn refresh_qwen3(state: &State, generation: u64, allow_network: bool) {
     if !contextual_runtime_available() {
         return;
     }
@@ -607,14 +634,7 @@ fn refresh_qwen3(state: &State, generation: u64) {
             return;
         }
     }
-    let allowed = || {
-        let model = state
-            .contextual_model
-            .lock()
-            .expect("contextual model mutex");
-        model.generation == generation
-            && model_registry::automatic(ModelKind::Qwen3, model.preferences)
-    };
+    let allowed = || allow_network && state.model_generation() == generation;
     let result = model_cache::qwen3(allowed(), allowed, |received, total| {
         let mut model = state
             .contextual_model
@@ -657,15 +677,7 @@ fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(
         model_cache::gliner25_c11()
     } else {
         model_cache::gliner2(
-            || {
-                let model = state
-                    .contextual_model
-                    .lock()
-                    .expect("contextual model mutex");
-                allow_network
-                    && model.generation == generation
-                    && model_registry::automatic(ModelKind::Gliner2, model.preferences)
-            },
+            || allow_network && state.model_generation() == generation,
             |received, total| {
                 let mut model = state
                     .contextual_model
@@ -704,7 +716,7 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
     if !contextual_runtime_available() {
         return;
     }
-    let automatic = {
+    {
         let model = state
             .contextual_model
             .lock()
@@ -715,18 +727,10 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
         {
             return;
         }
-        allow_network && model_registry::automatic(ModelKind::Contextual, model.preferences)
-    };
+    }
     let result = model_cache::contextual(
-        automatic,
-        || {
-            let model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            model.generation == generation
-                && model_registry::automatic(ModelKind::Contextual, model.preferences)
-        },
+        allow_network,
+        || allow_network && state.model_generation() == generation,
         |received, total| {
             let mut model = state
                 .contextual_model
@@ -765,7 +769,7 @@ pub(super) async fn set_model_preferences(
     })
     .await
     .map_err(|_| Error::ModelCache)??;
-    start_provisioning(&app, generation);
+    check_caches(&app, generation);
     Ok(())
 }
 
