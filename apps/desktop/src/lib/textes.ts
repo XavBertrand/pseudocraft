@@ -8,7 +8,7 @@ export const textes = {
     dropNote: "PseudoCraft cache les noms et les informations personnelles. Votre fichier d’origine n’est jamais modifié.",
     choose: "Choisir un document",
     answerTitle: "Vous avez la réponse de l’IA ?", answerNote: "Collez-la pour retrouver les vrais noms.",
-    realNames: "Rétablir les vrais noms",
+    realNames: "Retrouver les vrais noms",
     restoreNote: "Collez une réponse qui reprend les noms remplacés de ce dossier.",
     reading: "Lecture du document", loading: "Chargement du document…", cancellingLoad: "Annulation en cours…",
     percent: (value: number) => `${value}\u00a0%`, local: "Tout se passe sur votre ordinateur.", cancel: "Annuler",

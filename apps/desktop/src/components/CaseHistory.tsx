@@ -74,7 +74,7 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
     <button type="button" className="button primary" disabled={disabled || importDisabled} onClick={onImport}>Nouveau document</button>
     {hidden.length > 0 && <details>
       <summary>Afficher les exports retirés ({hidden.length})</summary>
-      <p>Les fichiers restent sur le disque et leurs correspondances restent disponibles dans « Rétablir les vrais noms ».</p>
+      <p>Les fichiers restent sur le disque et leurs correspondances restent disponibles dans « Retrouver les vrais noms ».</p>
       <ul className="case-history">
         {hidden.map((entry) => <li key={entry.id} className="result-card">
           <strong>{entry.sourceName}</strong>

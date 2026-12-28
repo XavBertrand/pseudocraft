@@ -69,7 +69,7 @@ function button(name: string | RegExp) {
 
 // The case page holds the new document and the history; restoring is one step away.
 function goTo(page: "dossier" | "restauration") {
-  const target = screen.queryByRole("button", { name: page === "dossier" ? "Retour au dossier" : "Rétablir les vrais noms" });
+  const target = screen.queryByRole("button", { name: page === "dossier" ? "Retour au dossier" : "Retrouver les vrais noms" });
   if (target) fireEvent.click(target);
 }
 
@@ -345,13 +345,13 @@ describe("persistent TXT desktop workspace", () => {
     await openFirst(service);
 
     goTo("restauration");
-    const restore = screen.getByRole("region", { name: "Rétablir les vrais noms" });
+    const restore = screen.getByRole("region", { name: "Retrouver les vrais noms" });
     fireEvent.change(within(restore).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Brouillon M6" } });
     goTo("dossier");
     fireEvent.click(button(/Choisir un document/));
     await screen.findByRole("region", { name: "Vérifier le texte du document" });
     // Neither the history, the restoration nor the settings can be reached meanwhile.
-    expect(screen.queryByRole("button", { name: "Rétablir les vrais noms" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retrouver les vrais noms" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Documents prêts" })).toBeNull();
     expect(button("Réglages").disabled).toBe(true);
     expect(service.exportFile).not.toHaveBeenCalled();
@@ -1517,7 +1517,7 @@ describe("persistent TXT desktop workspace", () => {
     ] });
     await openFirst(service);
     goTo("restauration");
-    const workspace = screen.getByRole("region", { name: "Rétablir les vrais noms" });
+    const workspace = screen.getByRole("region", { name: "Retrouver les vrais noms" });
     expect(within(workspace).queryByRole("combobox")).toBeNull();
     expect(screen.queryByText(/Correspondances à utiliser|aaaaaaaa|cccccccc/)).toBeNull();
     fireEvent.change(within(workspace).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo, à Ville A." } });
@@ -1536,7 +1536,7 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     await openFirst(service);
     expect(screen.getByRole("heading", { name: "Anonymiser un document" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Rétablir les vrais noms" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Retrouver les vrais noms" })).toBeTruthy();
     expect(screen.queryByText("Vous avez la réponse de l’IA ?")).toBeNull();
   });
 
@@ -2756,7 +2756,7 @@ describe("Document Word à rétablir", () => {
     await screen.findByText("Ce document contient des noms de remplacement de ce dossier.");
     expect(button("Anonymiser comme un nouveau document")).toBeTruthy();
     fireEvent.click(within(screen.getByRole("region", { name: "Document déjà pseudonymisé" }))
-      .getByRole("button", { name: "Rétablir les vrais noms" }));
+      .getByRole("button", { name: "Retrouver les vrais noms" }));
     await screen.findByRole("heading", { name: "réponse.docx" });
     expect(service.openHeldWord).toHaveBeenCalledWith(selection, 3, true);
     await waitFor(() => expect(service.setWordDrop).toHaveBeenLastCalledWith(selection, true));

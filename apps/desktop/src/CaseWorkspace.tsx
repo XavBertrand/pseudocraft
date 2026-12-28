@@ -905,7 +905,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           {held !== null && page === "case" && <section className="word-held" aria-label="Document déjà pseudonymisé">
             <p role="status">Ce document contient des noms de remplacement de ce dossier.</p>
             <button type="button" className="button primary" disabled={blocked} onClick={() => void openHeld(true)}>
-              Rétablir les vrais noms
+              Retrouver les vrais noms
             </button>
             <button type="button" className="button" disabled={blocked} onClick={() => void openHeld(false)}>
               Anonymiser comme un nouveau document
@@ -1007,7 +1007,7 @@ function CaseRestoration({ active, backend, language, canCopy, disabled, childre
   }
 
   return <section className="restore-panel" aria-labelledby="restore">
-    <h2 id="restore">Rétablir les vrais noms</h2>
+    <h2 id="restore">Retrouver les vrais noms</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
     <div className="text-grid">

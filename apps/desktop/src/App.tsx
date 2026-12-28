@@ -317,7 +317,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
         </section>
 
         <section className="restore-panel" aria-labelledby="restore">
-          <h2 id="restore">2. Rétablir les vrais noms</h2>
+          <h2 id="restore">2. Retrouver les vrais noms</h2>
           <p className="active-dictionary">Dictionnaire actif <strong>{selected?.original_filename ?? "Aucun dossier sélectionné"}</strong></p>
           {dictionaryChanged && selected && <p className="dictionary-notice" role="status">Le dictionnaire actif a changé.</p>}
           <div className="text-grid">
