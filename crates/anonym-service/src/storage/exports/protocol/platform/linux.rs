@@ -11,7 +11,19 @@ use std::{
     path::Path,
 };
 
-pub(in crate::storage::exports::protocol) fn acquire_lock(path: &Path) -> io::Result<File> {
+/// Released when dropped, not when the last descriptor closes: a process which
+/// another thread is starting holds a copy of it until it runs its program,
+/// and the next writer would be told the store is busy.
+pub(in crate::storage::exports::protocol) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A failure leaves the release to the close which follows.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+pub(in crate::storage::exports::protocol) fn acquire_lock(path: &Path) -> io::Result<Lock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -23,7 +35,7 @@ pub(in crate::storage::exports::protocol) fn acquire_lock(path: &Path) -> io::Re
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(file)
+    Ok(Lock(file))
 }
 
 pub(in crate::storage::exports::protocol) struct Directory(File);
