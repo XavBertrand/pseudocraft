@@ -462,15 +462,23 @@ impl TxtSession {
         // Direct rewrite (including an old report) must not bypass the new
         // ambiguity guard or omit a checksum-proven independent IBAN.
         let iban = super::rules::iban_amount_boundaries(text)?;
+        #[cfg(feature = "nominal-dictionary")]
+        let confirmed: &[ByteSpan] = match &report.lexical_staging {
+            Some(super::staging::ExportStaging::Nominal { plan, .. }) => &plan.confirmed,
+            _ => &[],
+        };
+        #[cfg(not(feature = "nominal-dictionary"))]
+        let confirmed: &[ByteSpan] = &[];
         for (span, category) in iban.splits.into_iter().map(|s| (s, Category::Iban)).chain(
             iban.malformed
                 .into_iter()
                 .map(|s| (s, Category::SensitiveData)),
         ) {
-            if !report
-                .entities
-                .iter()
-                .any(|d| d.category() == category && d.span() == span)
+            if !super::export_guard::confirmed_clear(confirmed, span)
+                && !report
+                    .entities
+                    .iter()
+                    .any(|d| d.category() == category && d.span() == span)
             {
                 return Err(TxtError::UnmaskedCritical);
             }

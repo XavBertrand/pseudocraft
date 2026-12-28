@@ -431,6 +431,7 @@ mod accent_tests {
             end: surface.len(),
         };
         let plan = NominalStaging {
+            confirmed: Vec::new(),
             slots: Vec::new(),
             roles: BTreeMap::new(),
             attached: BTreeMap::new(),

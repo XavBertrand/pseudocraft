@@ -55,6 +55,11 @@ pub enum NameDecision {
     HidePassage {
         span: ByteSpan,
     },
+    /// Leaves in clear every writing of the sensitive value at `span`, which
+    /// the user has confirmed. A name it holds keeps its own decision.
+    LeaveSensitive {
+        span: ByteSpan,
+    },
 }
 
 /// What a word can be said to be.
@@ -106,6 +111,10 @@ pub(super) struct Applied {
     pub values: Choices,
     pub recategorized: Vec<(ByteSpan, Recategory)>,
     pub passages: Vec<ByteSpan>,
+    /// The values confirmed as left in clear, as chosen.
+    pub leave: Vec<ByteSpan>,
+    /// Every writing of those, once located in the review.
+    pub left: Vec<ByteSpan>,
     /// Ranges no name may take: set while a correction is applied.
     pub held: Vec<ByteSpan>,
 }
@@ -123,6 +132,10 @@ fn once(list: &mut Vec<ByteSpan>, span: ByteSpan) -> bool {
     let fresh = !list.contains(&span);
     list.push(span);
     fresh
+}
+
+fn meets(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
 }
 
 /// A stale revision is `StaleReport`; an unknown key, a second decision on the
@@ -171,10 +184,15 @@ pub(super) fn resolve(
             }
             // A later choice about one same thing replaces the earlier one.
             NameDecision::Recategorize { span, category } => {
+                applied.leave.retain(|&left| !meets(left, span));
                 applied.recategorized.push((span, category));
                 true
             }
-            NameDecision::HidePassage { span } => once(&mut applied.passages, span),
+            NameDecision::HidePassage { span } => {
+                applied.leave.retain(|&left| !meets(left, span));
+                once(&mut applied.passages, span)
+            }
+            NameDecision::LeaveSensitive { span } => once(&mut applied.leave, span),
         };
         if !fresh {
             return Err(TxtError::InvalidSpan);
