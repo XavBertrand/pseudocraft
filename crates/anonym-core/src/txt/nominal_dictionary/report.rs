@@ -477,6 +477,10 @@ fn list_dates_left_in_clear(
             start: row.raw.start,
             end: row.raw.end,
         };
+        // A proposal which cuts a number says nothing of it.
+        if text.get(span.start..span.end).is_none() || whole_groups(text, span) != span {
+            continue;
+        }
         let born = row.raw.label == "date_of_birth";
         if born
             && let Some(listed) = policy
@@ -563,7 +567,9 @@ fn numbers_taken_for_dates(text: &str, report: &DetectionReport) -> Vec<Detectio
                 start: row.raw.start,
                 end: row.raw.end,
             };
-            let written = text.get(span.start..span.end)?;
+            text.get(span.start..span.end)?;
+            let span = whole_groups(text, span);
+            let written = &text[span.start..span.end];
             (!super::clear::dated_numbers(written)).then_some(Detection {
                 span,
                 category: Category::SensitiveData,
@@ -658,6 +664,46 @@ fn replace_kept(
         }
     }
     standard.entities.sort_by_key(Detection::span);
+}
+
+/// `span`, taken on to the ends of the groups of digits it cuts.
+fn whole_groups(text: &str, span: ByteSpan) -> ByteSpan {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let written = &text[span.start..span.end];
+    let (head, tail) = (&text[..span.start], &text[span.end..]);
+    let mut whole = span;
+    if digit(written.chars().next()) && digit(head.chars().next_back()) {
+        whole.start = head.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    }
+    if digit(written.chars().next_back()) && digit(tail.chars().next()) {
+        whole.end = text.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    }
+    whole
+}
+
+/// A company is written with letters, and nothing stops in the middle of a
+/// group of digits. Such a proposal of the model is set aside, so that the
+/// number is read as without it: by its label and the rules. Returns where they
+/// stood, whole groups, to ask about those nothing else reads.
+fn set_broken_proposals_aside(text: &str, report: &mut DetectionReport) -> Vec<ByteSpan> {
+    let mut found = Vec::new();
+    for rows in [&mut report.entities, &mut report.identifier_reviews] {
+        rows.retain(|row| {
+            if row.source != DetectionSource::Nemo {
+                return true;
+            }
+            let written = &text[row.span.start..row.span.end];
+            let number =
+                row.category == Category::Organization && !written.contains(char::is_alphabetic);
+            let whole = whole_groups(text, row.span);
+            let broken = number || whole != row.span;
+            if broken {
+                found.push(whole);
+            }
+            !broken
+        });
+    }
+    found
 }
 
 fn review_row(span: ByteSpan) -> Detection {
@@ -894,7 +940,8 @@ pub(super) fn compute(
     // Everything below reads the report as this route does; the guard then
     // requires what is left of it.
     let independent = independent_spans(text, &standard_unprepared(report))?;
-    let (known, ill_formed) = super::amounts::read(text, report, &independent);
+    let (mut known, ill_formed) = super::amounts::read(text, report, &independent);
+    let set_aside = set_broken_proposals_aside(text, &mut known);
     let report = &known;
     let evidence = report.c11_functional_nominal();
     if !evidence.is_available() {
@@ -1125,7 +1172,12 @@ pub(super) fn compute(
     }
     // A number the model calls a date and which has not the shape of one, where
     // nothing else decided of it.
-    for row in numbers_taken_for_dates(text, report) {
+    // So is what a broken proposal of the model stood on.
+    let broken = set_aside.into_iter().map(review_row);
+    for row in numbers_taken_for_dates(text, report)
+        .into_iter()
+        .chain(broken)
+    {
         let decided = standard
             .entities
             .iter()
