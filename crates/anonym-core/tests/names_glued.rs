@@ -99,7 +99,7 @@ fn copy_of(
     let (standard, _) =
         inspect_standard_review(&session, text.as_bytes(), &report, &decisions).unwrap();
     let asked = standard.identifier_reviews().len();
-    let answers = vec![answer.clone(); asked];
+    let answers = vec![*answer; asked];
     let ready = prepare_export(&session, text.as_bytes(), &report, &decisions, &answers)
         .unwrap_or_else(|error| panic!("{text}: {}", error.code()));
     let mut session = TxtSession::with_seed([42; 32]);
