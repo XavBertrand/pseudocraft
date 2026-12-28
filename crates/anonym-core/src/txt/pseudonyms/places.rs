@@ -49,14 +49,14 @@ pub struct RestorePlaces {
 }
 
 /// One character for another, and where each byte of the result comes from.
-struct Folded {
-    text: String,
+pub(super) struct Folded {
+    pub(super) text: String,
     from: Vec<usize>,
     to: Vec<usize>,
 }
 
 impl Folded {
-    fn new(text: &str, fold: fn(char) -> char) -> Self {
+    pub(super) fn new(text: &str, fold: fn(char) -> char) -> Self {
         let mut folded = Folded {
             text: String::with_capacity(text.len()),
             from: Vec::with_capacity(text.len()),
@@ -70,8 +70,17 @@ impl Folded {
         folded
     }
 
-    fn source(&self, found: Range<usize>) -> Range<usize> {
+    pub(super) fn source(&self, found: Range<usize>) -> Range<usize> {
         self.from[found.start]..self.to[found.end - 1]
+    }
+}
+
+/// Word and writing assistants change one apostrophe for another: they all
+/// stand for the plain one.
+pub(super) fn apostrophe(c: char) -> char {
+    match c {
+        '\u{2019}' | '\u{2018}' | '\u{2bc}' => '\'',
+        c => c,
     }
 }
 
@@ -79,9 +88,8 @@ impl Folded {
 fn typography(c: char) -> char {
     match c {
         '\u{a0}' | '\u{202f}' | '\u{2007}' => ' ',
-        '\u{2019}' => '\'',
         '\u{2011}' => '-',
-        c => c,
+        c => apostrophe(c),
     }
 }
 
@@ -434,7 +442,7 @@ impl<'a> RestoreSearch<'a> {
     pub fn marks(&self) -> Vec<String> {
         let words = |value: &str| -> Vec<String> {
             value
-                .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'' && c != '’')
+                .split(|c: char| !c.is_alphanumeric() && c != '-' && apostrophe(c) != '\'')
                 .filter(|word| !word.is_empty())
                 .map(str::to_owned)
                 .collect()

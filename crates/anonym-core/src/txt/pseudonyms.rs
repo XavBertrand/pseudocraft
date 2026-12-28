@@ -23,10 +23,13 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+#[cfg(test)]
+mod apostrophe_tests;
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
 mod markdown_forms;
 mod places;
+use places::{Folded, apostrophe};
 pub use places::{RestorePlace, RestorePlaces, RestoreSearch};
 mod reflow;
 mod review_alias;
@@ -627,10 +630,7 @@ impl TxtSession {
                     let matcher = if staged.reverse.is_empty() {
                         None
                     } else {
-                        Some(
-                            AhoCorasick::new(staged.reverse.keys())
-                                .map_err(|_| TxtError::Integrity)?,
-                        )
+                        Some(matcher(staged.reverse.keys()).map_err(|_| TxtError::Integrity)?)
                     };
                     keep_pairs(
                         &self.revision.dictionary,
@@ -2345,6 +2345,59 @@ struct Found<'a> {
     original: Cow<'a, str>,
 }
 
+/// A matcher which `occurrences` searches: any apostrophe stands for another.
+fn matcher<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+) -> Result<AhoCorasick, aho_corasick::BuildError> {
+    AhoCorasick::new(
+        names
+            .into_iter()
+            .map(|name| Folded::new(name, apostrophe).text),
+    )
+}
+
+/// The whole-word matches in `input`, longest first at each place and apart
+/// from each other, each with the pattern it is. Of patterns which differ only
+/// by their apostrophes, the one written so is taken; written neither way, and
+/// standing for different values, nothing is.
+fn occurrences<'a>(
+    input: &str,
+    matcher: &AhoCorasick,
+    pattern: impl Fn(usize) -> (&'a str, &'a str),
+    skip: impl Fn(&std::ops::Range<usize>) -> bool,
+) -> Vec<(std::ops::Range<usize>, usize)> {
+    let folded = Folded::new(input, apostrophe);
+    let mut matches: Vec<_> = matcher
+        .find_overlapping_iter(&folded.text)
+        .filter(|m| restoration_boundary(&folded.text, m.start(), m.end()))
+        .map(|m| (folded.source(m.start()..m.end()), m.pattern().as_usize()))
+        .filter(|(range, _)| !skip(range))
+        .collect();
+    matches.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
+    let mut cursor = 0;
+    let mut found = Vec::new();
+    for same in matches.chunk_by(|a, b| a.0 == b.0) {
+        let range = same[0].0.clone();
+        if range.start < cursor {
+            continue;
+        }
+        cursor = range.end;
+        let taken = same
+            .iter()
+            .find(|(_, at)| pattern(*at).0 == &input[range.clone()])
+            .or_else(|| {
+                let value = pattern(same[0].1).1;
+                same.iter()
+                    .all(|(_, at)| pattern(*at).1 == value)
+                    .then_some(&same[0])
+            });
+        if let Some(&(_, at)) = taken {
+            found.push((range, at));
+        }
+    }
+    found
+}
+
 /// The replacements written exactly, longest first at each place.
 fn exact<'a>(
     input: &str,
@@ -2355,27 +2408,18 @@ fn exact<'a>(
         return Vec::new();
     };
     let patterns: Vec<_> = dictionary.reverse.iter().collect();
-    let mut matches: Vec<_> = matcher
-        .find_overlapping_iter(input)
-        .filter(|found| restoration_boundary(input, found.start(), found.end()))
-        .collect();
-    matches.sort_unstable_by_key(|found| (found.start(), std::cmp::Reverse(found.end())));
-    let mut cursor = 0;
-    matches
+    let written = |at: usize| (patterns[at].0.as_str(), patterns[at].1.1.as_str());
+    occurrences(input, matcher, written, |_| false)
         .into_iter()
-        .filter_map(|found| {
-            if found.start() < cursor {
-                return None;
-            }
-            cursor = found.end();
-            let (pseudonym, (category, original)) = patterns[found.pattern().as_usize()];
-            Some(Found {
-                start: found.start(),
-                end: found.end(),
+        .map(|(range, at)| {
+            let (pseudonym, (category, original)) = patterns[at];
+            Found {
+                start: range.start,
+                end: range.end,
                 pseudonym: pseudonym.clone(),
                 category: *category,
                 original: original.as_str().into(),
-            })
+            }
         })
         .collect()
 }
@@ -2437,7 +2481,7 @@ impl Reflowed {
         let forms: Vec<_> = reflow::forms(dictionary).into_iter().collect();
         // A dictionary too large to search this way keeps the exact reading.
         let matcher = (!forms.is_empty())
-            .then(|| AhoCorasick::new(forms.iter().map(|(form, _)| form)).ok())
+            .then(|| matcher(forms.iter().map(|(form, _)| form)).ok())
             .flatten();
         Self { forms, matcher }
     }
@@ -2452,22 +2496,20 @@ fn found_reflowed<'a>(
 ) -> Vec<Found<'a>> {
     let mut found = exact(input, dictionary, matcher);
     if let Some(searched) = &reflowed.matcher {
-        let mut matches: Vec<_> = searched
-            .find_overlapping_iter(input)
-            .filter(|m| restoration_boundary(input, m.start(), m.end()))
-            .filter(|m| !found.iter().any(|f| f.start < m.end() && m.start() < f.end))
-            .collect();
-        matches.sort_unstable_by_key(|m| (m.start(), std::cmp::Reverse(m.end())));
-        let mut cursor = 0;
-        for m in matches {
-            if m.start() < cursor {
-                continue;
-            }
-            cursor = m.end();
-            let (form, joined) = &reflowed.forms[m.pattern().as_usize()];
+        let written = |at: usize| {
+            let (form, joined) = &reflowed.forms[at];
+            (form.as_str(), joined.original.as_str())
+        };
+        let joined_forms = occurrences(input, searched, written, |range| {
+            found
+                .iter()
+                .any(|f| f.start < range.end && range.start < f.end)
+        });
+        for (range, at) in joined_forms {
+            let (form, joined) = &reflowed.forms[at];
             found.push(Found {
-                start: m.start(),
-                end: m.end(),
+                start: range.start,
+                end: range.end,
                 pseudonym: form.clone(),
                 category: joined.category,
                 original: joined.original.clone().into(),

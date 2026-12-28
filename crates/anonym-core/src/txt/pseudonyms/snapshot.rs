@@ -6,7 +6,6 @@ use crate::txt::{
     detection::Form,
     review::{identity_category, mapping_category, masked_owner_id, separate_owner},
 };
-use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -460,7 +459,7 @@ impl TxtSession {
         let matcher = if dictionary.reverse.is_empty() {
             None
         } else {
-            Some(AhoCorasick::new(dictionary.reverse.keys()).map_err(|_| TxtError::Integrity)?)
+            Some(super::matcher(dictionary.reverse.keys()).map_err(|_| TxtError::Integrity)?)
         };
         Ok(Self {
             seed,

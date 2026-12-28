@@ -9,7 +9,7 @@ mod tests;
 
 use super::{
     AhoCorasick, DeanonymizeResult, DeanonymizeSegment, Dictionary, Found, Reflowed,
-    found_reflowed, push_literal, reflow, restoration_boundary,
+    found_reflowed, push_literal, reflow,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -263,7 +263,7 @@ impl Unescaped {
         let (names, forms): (Vec<String>, Vec<Found<'static>>) =
             forms(dictionary).into_iter().unzip();
         // A dictionary too large to search this way keeps the other readings.
-        let matcher = AhoCorasick::new(&names).ok();
+        let matcher = super::matcher(&names).ok();
         Self { forms, matcher }
     }
 }
@@ -281,12 +281,19 @@ pub(super) fn found_markdown<'a>(
     let mut found = found_reflowed(input, dictionary, matcher, reflowed);
     if let Some(searched) = &unescaped.matcher {
         let view = View::new(input);
-        for m in searched.find_overlapping_iter(&view.text) {
-            if !restoration_boundary(&view.text, m.start(), m.end()) {
-                continue;
-            }
-            let place = view.source(m.start()..m.end());
-            let form = &unescaped.forms[m.pattern().as_usize()];
+        let written = |at: usize| {
+            let form = &unescaped.forms[at];
+            (form.pseudonym.as_str(), &*form.original)
+        };
+        // What starts inside a replacement already read is not looked at.
+        let taken: Vec<_> = found.iter().map(|f| f.start..f.end).collect();
+        let inside = |range: &Range<usize>| {
+            let start = view.source(range.clone()).start;
+            taken.iter().any(|t| t.start < start && start < t.end)
+        };
+        for (range, at) in super::occurrences(&view.text, searched, written, inside) {
+            let place = view.source(range);
+            let form = &unescaped.forms[at];
             found.push(Found {
                 start: place.start,
                 end: place.end,
