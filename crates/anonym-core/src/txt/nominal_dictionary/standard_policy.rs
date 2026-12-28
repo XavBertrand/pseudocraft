@@ -1590,7 +1590,10 @@ fn place_values(
     for found in BORN_OR_LIVING_AT.find_iter(text) {
         if let Some(span) = word_at(found.end())
             .and_then(|at| places::written_at(text, words, at))
-            .filter(|span| !place_contexts::no_place(&text[span.start..span.end]))
+            .filter(|&span| {
+                !place_contexts::no_place(text, span)
+                    || place_contexts::commune(&text[span.start..span.end])
+            })
         {
             admitted.insert(places::key(&text[span.start..span.end]));
         }

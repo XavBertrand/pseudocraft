@@ -65,7 +65,8 @@ static COMPOSED: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// Capitalized where a town would be, and no place, wherever it is written.
+/// Capitalized where a town would be, and no place when it is the whole name:
+/// "Chez-Nadaud" and "Saint-Noël" are places.
 const NOT_PLACES: [&str; 29] = [
     "neant",
     "non",
@@ -98,8 +99,8 @@ const NOT_PLACES: [&str; 29] = [
     "chez",
 ];
 
-/// What opens the name of an office or of a court, never that of a town.
-const NOT_HEADS: [&str; 9] = [
+/// An office or a court, when written alone: "La Cour" is a hamlet.
+const OFFICES: [&str; 9] = [
     "cabinet",
     "etude",
     "greffe",
@@ -111,6 +112,22 @@ const NOT_HEADS: [&str; 9] = [
     "prefecture",
 ];
 
+/// What follows such a word and shows that it is one: "Cour-Cheverny" and
+/// "Cour-et-Buis", written with hyphens, are towns.
+static OFFICE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"^(?:(?i:le|la)[\p{Zs}]+|(?i:l)['’])?(?:",
+        r"(?i:tribunal[\p{Zs}]+(?:judiciaire|administratif|correctionnel|paritaire|pour|des|d['’]instance",
+        r"|de[\p{Zs}]+(?:commerce|grande|police|proximité))",
+        r"|cour[\p{Zs}]+(?:d['’](?:appel|assises)|de[\p{Zs}]+cassation|administrative|criminelle|des[\p{Zs}]+comptes)",
+        r"|conseil[\p{Zs}]+(?:(?:de|des)[\p{Zs}]+prud|d['’]état|départemental|régional|municipal|constitutionnel|de[\p{Zs}]+l['’]ordre)",
+        r"|(?:greffe|siège|bureau)[\p{Zs}]+(?:du|des|de)\b|siège[\p{Zs}]+social",
+        r"|préfecture[\p{Zs}]+(?:de|du|des)\b|étude[\p{Zs}]+(?:de[\p{Zs}]+)?(?:maître|me\b|notariale)",
+        r"|cabinet[\p{Zs}]+(?:de|d['’]|médical|juridique))",
+        r"|(?i:cabinet)[\p{Zs}]+\p{Lu})",
+    ))
+});
+
 /// The words of a writing, its opening article aside.
 fn heads(written: &str) -> impl Iterator<Item = String> + '_ {
     written
@@ -119,16 +136,33 @@ fn heads(written: &str) -> impl Iterator<Item = String> + '_ {
         .skip_while(|word| matches!(word.as_str(), "le" | "la" | "les"))
 }
 
-/// Whether `written` is no town, whatever announces it.
-pub(super) fn no_place(written: &str) -> bool {
+/// A commune of the official list, which its cue may make a place even where
+/// its name is one of these words: "né à Aucun".
+pub(super) fn commune(written: &str) -> bool {
+    places::known(&places::key(written)).is_some_and(|known| known.commune)
+}
+
+/// Whether what is written at `span` is no town, whatever announces it.
+pub(super) fn no_place(text: &str, span: ByteSpan) -> bool {
+    let written = &text[span.start..span.end];
     let key = places::key(written);
+    let words: Vec<&str> = key.split(' ').collect();
+    let bare = match words.as_slice() {
+        ["le" | "la" | "les", rest @ ..] => rest,
+        all => all,
+    };
     key.is_empty()
         || places::is_country(&key)
-        || key.split(' ').any(|part| NOT_PLACES.contains(&part))
-        || heads(&key)
-            .next()
-            .is_some_and(|head| NOT_HEADS.contains(&head.as_str()))
+        || matches!(bare, [word] if NOT_PLACES.contains(word))
+        || matches!(words.as_slice(), [word] if OFFICES.contains(word))
+        || OFFICE.is_match(&text[span.start..])
         || FIELD.is_match(written)
+}
+
+/// Whether this is a hamlet named after whoever lived there: "Chez Nadaud".
+fn chez(written: &str) -> bool {
+    let key = places::key(written);
+    key.strip_prefix("chez ").is_some()
 }
 
 const PARTICLES: [&str; 12] = [
@@ -160,13 +194,15 @@ fn name_at(text: &str, words: &[ByteSpan], at: usize) -> Option<(ByteSpan, bool)
         }
     }
     let written = &text[span.start..span.end];
-    if no_place(written) {
-        return None;
+    if no_place(text, span) {
+        // A listed commune is at most a doubt.
+        return commune(written).then_some((span, false));
     }
     // "Salle des Fêtes", "Grand Moulin": an ordinary word which opens a writing
     // the list does not have leaves a doubt.
     let head = heads(written).next()?;
-    let sure = places::known(&places::key(written)).is_some() || !ordinary(&head);
+    let sure =
+        places::known(&places::key(written)).is_some() || (!chez(written) && !ordinary(&head));
     Some((span, sure))
 }
 
@@ -203,7 +239,10 @@ pub(super) fn announced(text: &str, words: &[ByteSpan], hidden: &[ByteSpan]) -> 
     let mut found = Announced::default();
     for cue in CUE.find_iter(text) {
         let dit = lexical_canonical(cue.as_str()).starts_with("lieu-dit");
-        found.add(name_at(text, words, cue.end()), dit);
+        // After a cue, "Chez X" is where somebody lives.
+        let town = name_at(text, words, cue.end())
+            .map(|(town, sure)| (town, sure || chez(&text[town.start..town.end])));
+        found.add(town, dit);
     }
     for label in LABEL.find_iter(text) {
         found.add(name_at(text, words, label.end()), strict(label.as_str()));

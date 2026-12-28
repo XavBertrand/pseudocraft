@@ -142,6 +142,9 @@ fn what_is_no_town_takes_no_question() {
         "Ville : Idem",
         "Lieu de naissance : Espagne",
         "Ville : Tribunal Judiciaire",
+        "Lieu : Cour d'appel",
+        "Lieu : Conseil de prud'hommes",
+        "Il est né à Dimanche.",
     ] {
         let (asked, output) = copy(line);
         let kept = output.lines().last().unwrap().trim();
@@ -185,6 +188,147 @@ fn a_doubtful_value_under_a_town_label_is_asked_never_left() {
         assert!(
             asked > 0 && !output.contains("Moulin") && !output.contains("Pré Neuf"),
             "{line:?} {asked} {output}"
+        );
+    }
+}
+
+/// What may follow these words is where somebody was born or lives.
+const LIVING: [&str; 4] = [
+    "Il est né à {}.",
+    "Demba Ducrocq habite à {}.",
+    "Demba Ducrocq, demeurant à {}.",
+    "Il est domicilié à {}.",
+];
+
+/// The communes of the official list whose name holds one of the words which
+/// elsewhere are no town.
+fn communes_with_such_a_word() -> Vec<String> {
+    const WORDS: &str = "neant non aucun aucune sans inconnu inconnue idem voir noel paques \
+        toussaint pentecote domicile lui elle partir lundi mardi mercredi jeudi vendredi samedi \
+        dimanche visioconference visio teletravail distance chez cabinet etude greffe siege \
+        bureau tribunal cour conseil prefecture";
+    let words: Vec<&str> = WORDS.split_whitespace().collect();
+    include_str!("../data/places/communes.txt")
+        .lines()
+        .filter(|name| {
+            name.split(|c: char| !c.is_alphabetic()).any(|part| {
+                let folded = part.replace(['é', 'è', 'ë'], "e");
+                words.contains(&folded.as_str())
+            })
+        })
+        .map(official)
+        .collect()
+}
+
+/// The list is in small letters: a name as a document writes it.
+fn official(name: &str) -> String {
+    let mut written = String::new();
+    let mut start = 0;
+    for (at, c) in name.char_indices().chain([(name.len(), ' ')]) {
+        if !matches!(c, ' ' | '-' | '\'') {
+            continue;
+        }
+        let part = &name[start..at];
+        let particle = start > 0
+            && [
+                "sur", "sous", "les", "la", "le", "de", "des", "du", "en", "aux", "d", "l", "et",
+            ]
+            .contains(&part);
+        let mut letters = part.chars();
+        match letters.next() {
+            Some(first) if !particle => written.extend(first.to_uppercase()),
+            Some(first) => written.push(first),
+            None => {}
+        }
+        written.push_str(letters.as_str());
+        if at < name.len() {
+            written.push(c);
+        }
+        start = at + c.len_utf8();
+    }
+    written
+}
+
+/// Nothing which was hidden after these words becomes readable. Only "Cabinet",
+/// "Dimanche" and "Elle" alone, and a court or an office named in full, stay.
+#[test]
+fn what_follows_born_or_living_stays_hidden() {
+    let mut towns: Vec<String> = [
+        "Chez-Nadaud",
+        "Chez Nadaud",
+        "Saint-Noël",
+        "La Cour",
+        "Cour-Cheverny",
+        "Cour-et-Buis",
+        "Le Bureau",
+        "Zorvaque-le-Dimanche",
+    ]
+    .map(String::from)
+    .to_vec();
+    let listed = communes_with_such_a_word();
+    assert!(listed.len() > 20, "{listed:?}");
+    // A name opening on "L'" is not read after these words, on develop either.
+    towns.extend(listed.into_iter().filter(|town| !town.starts_with("L'")));
+    let mut shown = Vec::new();
+    for town in &towns {
+        for context in LIVING {
+            let (asked, output) = copy(&context.replace("{}", town));
+            if asked != 0 || output.contains(town.as_str()) {
+                shown.push((context, town.clone(), asked, output));
+            }
+        }
+        let (asked, output) = copy(&format!("Ville : {town}"));
+        if output.contains(town.as_str()) {
+            shown.push(("Ville : {}", town.clone(), asked, output));
+        }
+    }
+    assert!(shown.is_empty(), "{} {shown:#?}", shown.len());
+    for line in [
+        "Il est domicilié au Cabinet.",
+        "Il est né à Dimanche.",
+        "Il habite à Elle.",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked == 0 && output.contains(line),
+            "{line} {asked} {output}"
+        );
+    }
+}
+
+#[test]
+fn chez_somebody_is_a_hamlet_after_a_cue_and_a_question_under_a_label() {
+    for line in [
+        "Le lieu-dit Chez Nadaud est concerné.",
+        "Lieu-dit Chez Nadaud",
+        "Demba Ducrocq habite à Chez Nadaud.",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked == 0 && !output.contains("Nadaud"),
+            "{line} {asked} {output}"
+        );
+    }
+    for line in [
+        "Domicile : Chez Nadaud",
+        "Ville : Chez-Nadaud",
+        "Commune : Chez Nadaud",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked > 0 && !output.contains("Nadaud"),
+            "{line} {asked} {output}"
+        );
+    }
+    for line in [
+        "Il loge chez M. Ducrocq.",
+        "Il loge chez sa mère.",
+        "Domicile : chez sa mère",
+    ] {
+        let (asked, output) = copy(line);
+        assert!(
+            asked == 0 && output.contains("chez "),
+            "{line} {asked} {output}"
         );
     }
 }
