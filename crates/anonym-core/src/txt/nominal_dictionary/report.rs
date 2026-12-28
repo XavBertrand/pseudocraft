@@ -1423,7 +1423,7 @@ pub(super) fn compute(
             }
         }
     }
-    Ok(Computed {
+    let mut computed = Computed {
         originals,
         attached,
         automatic_attachments,
@@ -1446,7 +1446,9 @@ pub(super) fn compute(
             .map(|(span, reason)| Candidate { span, reason })
             .collect(),
         filtered: admission.filtered.len(),
-    })
+    };
+    super::correction::hide_cut_words(text, &mut computed);
+    Ok(computed)
 }
 
 impl Computed {

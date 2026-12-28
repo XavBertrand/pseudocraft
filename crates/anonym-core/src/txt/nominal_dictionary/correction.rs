@@ -9,7 +9,7 @@ use super::{
         ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
         decode,
         identity::name_component,
-        surface::{name_hyphen, word},
+        surface::{name_hyphen, restoration_boundary, word},
     },
     admission::title_key,
     decisions::{Applied, Recategory},
@@ -307,6 +307,56 @@ fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<()
         }
     }
     Ok(())
+}
+
+/// A range which cuts a word could not be restored: what replaces it would be
+/// glued to the rest. The whole word is hidden instead, or asked about if that
+/// range was a question.
+pub(super) fn hide_cut_words(text: &str, computed: &mut Computed) {
+    loop {
+        let taken = taken(computed);
+        let Some(cut) = taken
+            .iter()
+            .find(|s| !restoration_boundary(text, s.start, s.end))
+            .copied()
+        else {
+            return;
+        };
+        let mut whole = grown(text, cut, &taken);
+        // An underscore or a digit joins a word too.
+        while !restoration_boundary(text, whole.start, whole.end) {
+            let joined = |c: char| word(c) || name_hyphen(c);
+            let wider = ByteSpan {
+                start: text[..whole.start].trim_end_matches(joined).len(),
+                end: text.len() - text[whole.end..].trim_start_matches(joined).len(),
+            };
+            if wider == whole {
+                return;
+            }
+            whole = grown(text, wider, &taken);
+        }
+        widen(computed, &taken, cut, whole);
+    }
+}
+
+fn widen(computed: &mut Computed, taken: &[ByteSpan], cut: ByteSpan, whole: ByteSpan) {
+    let alone = taken.iter().filter(|&&t| overlaps(t, whole)).count() == 1;
+    let standard = &mut computed.standard;
+    let question = standard
+        .identifier_reviews
+        .iter_mut()
+        .find(|d| d.span == cut);
+    match question {
+        Some(row) if alone => {
+            row.span = whole;
+            row.category = Category::SensitiveData;
+            if standard.keepable_remainders.remove(&cut) {
+                standard.keepable_remainders.insert(whole);
+            }
+            standard.identity_claims.remove(&cut);
+        }
+        _ => mask(computed, whole),
+    }
 }
 
 fn mask(computed: &mut Computed, span: ByteSpan) {
