@@ -465,6 +465,7 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
 /// Lists the dates the model saw which stay in clear: those a temporal
 /// certificate covers, and the incomplete ones the profile preserves.
 fn list_dates_left_in_clear(
+    text: &str,
     report: &DetectionReport,
     standard: &DetectionReport,
     policy: &mut standard_policy::Policy,
@@ -510,7 +511,10 @@ fn list_dates_left_in_clear(
                 .iter()
                 .chain(&standard.identifier_reviews)
                 .any(|d| overlaps(d.span, span));
-        if left && !listed {
+        let dated_shape = text
+            .get(span.start..span.end)
+            .is_some_and(super::clear::dated_numbers);
+        if left && !listed && dated_shape {
             let reason = if born {
                 ClearReason::ModelBirthLabel
             } else {
@@ -519,6 +523,43 @@ fn list_dates_left_in_clear(
             policy.kept.push((span, reason));
         }
     }
+}
+
+/// The numbers a temporal label covers without the shape of a date, a time or a
+/// duration, each to be asked about.
+fn numbers_taken_for_dates(text: &str, report: &DetectionReport) -> Vec<Detection> {
+    use crate::txt::NemoDisposition::PreservedByProfile;
+    report
+        .nemo_product_observations()
+        .iter()
+        .filter(|row| {
+            row.disposition == PreservedByProfile
+                && matches!(
+                    row.raw.label.as_str(),
+                    "sensitive_date"
+                        | "document_date"
+                        | "expiration_date"
+                        | "transaction_date"
+                        | "date"
+                        | "date_time"
+                        | "time"
+                )
+        })
+        .filter_map(|row| {
+            let span = ByteSpan {
+                start: row.raw.start,
+                end: row.raw.end,
+            };
+            let written = text.get(span.start..span.end)?;
+            (!super::clear::dated_numbers(written)).then_some(Detection {
+                span,
+                category: Category::SensitiveData,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Nemo,
+                identity: None,
+            })
+        })
+        .collect()
 }
 
 /// Replaces every writing of what the user no longer wants in clear: a date
@@ -808,7 +849,7 @@ impl Values<'_> {
             .extend(ill_formed.iter().copied());
         if !rules_only {
             // What a temporal certificate leaves in clear is listed too.
-            list_dates_left_in_clear(report, standard, &mut policy);
+            list_dates_left_in_clear(text, report, standard, &mut policy);
         } else {
             use super::clear::ClearReason::{NotABirthDate, UserKept};
             policy
@@ -1039,6 +1080,23 @@ pub(super) fn compute(
             source: DetectionSource::Nemo,
             identity: None,
         });
+    }
+    // A number the model calls a date and which has not the shape of one, where
+    // nothing else decided of it.
+    for row in numbers_taken_for_dates(text, report) {
+        let decided = standard
+            .entities
+            .iter()
+            .chain(&standard.identifier_reviews)
+            .map(|d| d.span)
+            .chain(policy.slots.iter().map(|v| v.span))
+            .chain(policy.kept.iter().map(|k| k.0))
+            .chain(occurrences.iter().map(|o| o.span))
+            .any(|other| overlaps(other, row.span));
+        if !decided {
+            standard.keepable_remainders.insert(row.span);
+            standard.identifier_reviews.push(row);
+        }
     }
     // What the model alone asks about is the user's to decide: no rule, no
     // checked key and no account reading proves an identifier there. Where
