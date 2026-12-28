@@ -6,15 +6,15 @@
     "refused": 2
   },
   "medium": {
-    "accepted": 30,
+    "accepted": 31,
     "bytes": 1711,
-    "digest": "91469a6a1884974c343940bd992bdf36bef6178032c37ac833e46b14eef3198b",
-    "refused": 7
+    "digest": "1673f7390a77608875eb6cafb0a23856bdf4fc3eaa808b006ae672e0254b660a",
+    "refused": 6
   },
   "short": {
-    "accepted": 31,
+    "accepted": 33,
     "bytes": 867,
-    "digest": "02a78632778b4ccf63cec6ef3e3d132a220da5fcf7224fb63fdcb86c7eb4989a",
-    "refused": 28
+    "digest": "18ec3b773b21cdb924766329cc9c131e1e718b236a425ab2ed35f2b1ab3bafb3",
+    "refused": 27
   }
 }
