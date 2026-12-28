@@ -525,6 +525,19 @@ fn list_dates_left_in_clear(
     }
 }
 
+/// Each line which holds something.
+fn written_lines(text: &str) -> Vec<ByteSpan> {
+    let mut start = 0;
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let at = start;
+            start += line.len();
+            let end = at + line.trim_end().len();
+            (end > at).then_some(ByteSpan { start: at, end })
+        })
+        .collect()
+}
+
 /// The numbers a temporal label covers without the shape of a date, a time or a
 /// duration, each to be asked about.
 fn numbers_taken_for_dates(text: &str, report: &DetectionReport) -> Vec<Detection> {
@@ -1052,6 +1065,35 @@ pub(super) fn compute(
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
     standard.entities.extend(wrapped.whole);
     standard.entities.sort_by_key(Detection::span);
+    // Without passages, the written lines stand for them: an employee number
+    // alone under its label is asked, as in a Word text.
+    if report.passages.is_empty() {
+        for span in second_reading::numbers_under_a_label(text, &written_lines(text)) {
+            let decided = standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .map(|d| d.span)
+                .chain(policy.slots.iter().map(|v| v.span))
+                .chain(occurrences.iter().map(|o| o.span))
+                .chain(policy.user_kept.iter().map(|k| k.0))
+                .any(|other| overlaps(other, span));
+            if decided {
+                continue;
+            }
+            // The label holds, whatever the model takes the number for.
+            policy.kept.retain(|k| !overlaps(k.0, span));
+            policy.uncertified.push(span);
+            standard.keepable_remainders.insert(span);
+            standard.identifier_reviews.push(Detection {
+                span,
+                category: Category::EmployeeId,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
     // What only has the shape of an identifier is the user's to decide, where
     // neither a rule nor the model reads anything already.
     let taken: Vec<Detection> = standard

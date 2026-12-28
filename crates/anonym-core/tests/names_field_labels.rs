@@ -74,3 +74,25 @@ fn a_town_or_a_company_below_a_company_stays_hidden() {
     let copy = copy_of("Contrat avec la SARL\nValdorme Services\n", &[]);
     assert!(!copy.contains("Valdorme"), "{copy:?}");
 }
+
+#[test]
+fn an_employee_number_under_its_label_is_replaced() {
+    for label in ["Matricule", "N° matricule", "Matricule salarié"] {
+        for between in ["\n", "\n\n", "\r\n"] {
+            for (value, proposed) in [
+                ("004817", None),
+                ("004817", Some("date")),
+                ("2019", Some("date")),
+                ("EMP-0042", None),
+            ] {
+                let text = format!("Fiche\n{label}{between}{value}\nSuite du texte.\n");
+                let rows: Vec<_> = proposed.map(|p| (value, p)).into_iter().collect();
+                let copy = copy_of(&text, &rows);
+                assert!(!copy.contains(value), "{label:?} {value}: {copy:?}");
+            }
+        }
+    }
+    // A word under the label is no number.
+    let text = "Matricule\nAbsent\n";
+    assert_eq!(copy_of(text, &[]), text);
+}
