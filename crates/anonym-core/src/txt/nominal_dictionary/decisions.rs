@@ -110,6 +110,8 @@ pub(super) struct Applied {
     pub detached: BTreeSet<String>,
     pub values: Choices,
     pub recategorized: Vec<(ByteSpan, Recategory)>,
+    /// A passage was given a category twice, which an earlier engine refuses.
+    pub repeated: bool,
     pub passages: Vec<ByteSpan>,
     /// The values confirmed as left in clear, as chosen.
     pub leave: Vec<ByteSpan>,
@@ -185,6 +187,7 @@ pub(super) fn resolve(
             // A later choice about one same thing replaces the earlier one.
             NameDecision::Recategorize { span, category } => {
                 applied.leave.retain(|&left| !meets(left, span));
+                applied.repeated |= applied.recategorized.iter().any(|c| c.0 == span);
                 applied.recategorized.push((span, category));
                 true
             }

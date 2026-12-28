@@ -58,6 +58,12 @@ pub enum NameAction {
         start: usize,
         end: usize,
     },
+    /// Every writing of the sensitive value at this range stays in clear: the
+    /// user has confirmed it.
+    LeaveSensitive {
+        start: usize,
+        end: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,6 +72,13 @@ pub enum WordKind {
     Person,
     Place,
     Organization,
+    Address,
+    Date,
+    Phone,
+    Email,
+    Reference,
+    OfficialNumber,
+    Other,
 }
 
 impl From<WordKind> for Recategory {
@@ -74,6 +87,30 @@ impl From<WordKind> for Recategory {
             WordKind::Person => Self::Person,
             WordKind::Place => Self::Place,
             WordKind::Organization => Self::Organization,
+            WordKind::Address => Self::Address,
+            WordKind::Date => Self::Date,
+            WordKind::Phone => Self::Phone,
+            WordKind::Email => Self::Email,
+            WordKind::Reference => Self::Reference,
+            WordKind::OfficialNumber => Self::OfficialNumber,
+            WordKind::Other => Self::Other,
+        }
+    }
+}
+
+impl From<Recategory> for WordKind {
+    fn from(category: Recategory) -> Self {
+        match category {
+            Recategory::Person => Self::Person,
+            Recategory::Place => Self::Place,
+            Recategory::Organization => Self::Organization,
+            Recategory::Address => Self::Address,
+            Recategory::Date => Self::Date,
+            Recategory::Phone => Self::Phone,
+            Recategory::Email => Self::Email,
+            Recategory::Reference => Self::Reference,
+            Recategory::OfficialNumber => Self::OfficialNumber,
+            Recategory::Other => Self::Other,
         }
     }
 }
@@ -81,13 +118,14 @@ impl From<WordKind> for Recategory {
 fn word_kinds(offers: &[Recategory]) -> Vec<WordKind> {
     offers
         .iter()
-        // The screen does not list the other categories yet.
-        .filter_map(|offer| match offer {
-            Recategory::Person => Some(WordKind::Person),
-            Recategory::Place => Some(WordKind::Place),
-            Recategory::Organization => Some(WordKind::Organization),
-            _ => None,
+        // The screen only offers these yet; any category is accepted.
+        .filter(|offer| {
+            matches!(
+                offer,
+                Recategory::Person | Recategory::Place | Recategory::Organization
+            )
         })
+        .map(|&offer| offer.into())
         .collect()
 }
 
@@ -105,8 +143,20 @@ pub struct NameMap {
     pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
+    /// The category the user chose where the replacement does not say it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<ChosenCategory>,
+    /// Sensitive values confirmed as visible, to be flagged as such.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub confirmed: Vec<ByteSpan>,
     /// Changes with every accepted set of decisions.
     pub revision: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ChosenCategory {
+    pub span: ByteSpan,
+    pub category: WordKind,
 }
 
 #[derive(Clone, Serialize)]
@@ -239,6 +289,9 @@ fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, E
                     category: category.into(),
                 },
                 &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
+                    span: ByteSpan { start, end },
+                },
+                &NameAction::LeaveSensitive { start, end } => NameDecision::LeaveSensitive {
                     span: ByteSpan { start, end },
                 },
             };
@@ -516,6 +569,15 @@ fn map(
         kept: kept_values(text, base, plan)?,
         rejected: Vec::new(),
         question_groups: Vec::new(),
+        chosen: plan
+            .chosen
+            .iter()
+            .map(|&(span, category)| ChosenCategory {
+                span,
+                category: category.into(),
+            })
+            .collect(),
+        confirmed: plan.confirmed.clone(),
         revision,
     })
 }
@@ -625,6 +687,7 @@ fn within_passages(draft: &TxtDraft, actions: &[NameAction]) -> Result<(), Expor
         | A::DeclarePlace { start, end }
         | A::DeclareOrganization { start, end }
         | A::HidePassage { start, end }
+        | A::LeaveSensitive { start, end }
         | A::Recategorize { start, end, .. } => Some(ByteSpan { start, end }),
         A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
     });

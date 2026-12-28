@@ -674,6 +674,7 @@ mod original_word_tests {
         let key = lexical_canonical(name);
         let plan = NominalStaging {
             confirmed: Vec::new(),
+            newer: false,
             slots: vec![(span, vec![(span, key.clone())])],
             roles: BTreeMap::from([(key.clone(), role)]),
             attached: BTreeMap::new(),
@@ -720,6 +721,7 @@ mod original_word_tests {
         ];
         let plan = NominalStaging {
             confirmed: Vec::new(),
+            newer: false,
             slots: vec![(at("Saint-Clair"), parts)],
             roles: BTreeMap::from([
                 ("saint".to_owned(), Role::Surname),
@@ -850,6 +852,7 @@ mod original_word_tests {
         let span = ByteSpan { start: 0, end: 4 };
         let plan = NominalStaging {
             confirmed: Vec::new(),
+            newer: false,
             slots: vec![(span, vec![(span, "marc".to_owned())])],
             roles: BTreeMap::new(),
             attached: BTreeMap::new(),
@@ -895,6 +898,7 @@ mod original_word_tests {
             for role in roles {
                 let plan = NominalStaging {
                     confirmed: Vec::new(),
+                    newer: false,
                     slots: vec![(span, vec![(span, key.clone())])],
                     roles: BTreeMap::from([(key.clone(), role)]),
                     attached: BTreeMap::new(),
@@ -939,6 +943,7 @@ mod tests {
         };
         let plan = NominalStaging {
             confirmed: Vec::new(),
+            newer: false,
             slots: vec![
                 (span("Hugo", 0), vec![(span("Hugo", 0), "hugo".into())]),
                 (

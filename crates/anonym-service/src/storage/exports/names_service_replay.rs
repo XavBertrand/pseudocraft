@@ -28,6 +28,7 @@ use std::{fs, path::Path};
 #[allow(dead_code)]
 mod metric;
 
+mod categories;
 mod pdf;
 mod screen;
 mod word;

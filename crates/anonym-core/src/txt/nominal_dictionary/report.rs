@@ -50,6 +50,9 @@ pub(in crate::txt) struct NominalStaging {
     /// Sensitive values the user confirmed as left in clear.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub confirmed: Vec<ByteSpan>,
+    /// The decisions are ones an earlier engine refuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newer: bool,
 }
 
 pub(in crate::txt) fn staging_seal(
@@ -148,6 +151,8 @@ pub(super) struct Computed {
     pub(super) chosen: Vec<(ByteSpan, Recategory)>,
     /// Sensitive values left in clear at the user's confirmation.
     pub(super) confirmed: Vec<ByteSpan>,
+    /// The decisions are ones an earlier engine refuses.
+    pub(super) newer: bool,
     pub(super) candidates: Vec<Candidate>,
     filtered: usize,
 }
@@ -1435,6 +1440,7 @@ pub(super) fn compute(
         corrected: Vec::new(),
         chosen: Vec::new(),
         confirmed: applied.left.clone(),
+        newer: false,
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
@@ -1545,6 +1551,7 @@ impl Computed {
                 .chain(self.policy.unwritten.iter().copied())
                 .collect(),
             confirmed: self.confirmed.clone(),
+            newer: self.newer,
         }
     }
 
@@ -1691,6 +1698,7 @@ impl NamesAnalysis {
                 applied.passages.retain(|&p| apart(p));
                 computed = under(&applied)?;
                 super::leave::keep_hidden(text, &mut computed);
+                computed.newer = true;
             }
             Cow::Owned(computed)
         };

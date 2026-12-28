@@ -6,6 +6,9 @@ const VERSION: u8 = 1;
 /// A names review: its basis is the sealed inspection, its edits carry the
 /// name decisions. A build which only knows the classic review refuses it.
 const NAMES_VERSION: u8 = 2;
+/// A names review with a choice version 2 refuses: a build which only knows
+/// that one says it cannot read it.
+const EXTENDED_NAMES_VERSION: u8 = 3;
 const MAX_PAYLOAD: usize = 63 * 1024 * 1024;
 const MAX_SEALED: usize = 64 * 1024 * 1024;
 const MAX_EDITS: usize = 2 * 1024 * 1024;
@@ -64,6 +67,11 @@ impl Drop for Payload {
     }
 }
 
+#[cfg(feature = "nominal-dictionary")]
+fn is_names(version: u8) -> bool {
+    matches!(version, NAMES_VERSION | EXTENDED_NAMES_VERSION)
+}
+
 impl TxtDraft {
     /// Capture the Rust-approved edit metadata with the original detection
     /// basis. This does not bypass the preview or publish integrity guards.
@@ -103,6 +111,7 @@ pub(super) struct ExportBinding<'a> {
     pub approved_digest: [u8; 32],
     pub approved_len: usize,
     pub substitutions: &'a [ReplacementSpan],
+    pub needs_newer_review: bool,
 }
 
 pub(super) fn save(
@@ -122,10 +131,10 @@ pub(super) fn save(
         return insert(None);
     }
     let payload = PayloadRef {
-        version: if snapshot.names {
-            NAMES_VERSION
-        } else {
-            VERSION
+        version: match (snapshot.names, binding.needs_newer_review) {
+            (false, _) => VERSION,
+            (true, false) => NAMES_VERSION,
+            (true, true) => EXTENDED_NAMES_VERSION,
         },
         engine_version: DICTIONARY_ENGINE_VERSION,
         inspection_revision: &snapshot.inspection_revision,
@@ -268,7 +277,10 @@ impl Store {
         if envelope.version != ENVELOPE_VERSION
             || !(envelope.payload.version == VERSION
                 || cfg!(feature = "nominal-dictionary")
-                    && envelope.payload.version == NAMES_VERSION)
+                    && matches!(
+                        envelope.payload.version,
+                        NAMES_VERSION | EXTENDED_NAMES_VERSION
+                    ))
             || envelope.payload.engine_version != DICTIONARY_ENGINE_VERSION
         {
             return Err(StoreError::UnsupportedPayload.into());
@@ -402,7 +414,7 @@ impl Store {
             &payload.inspection_revision,
         )?;
         #[cfg(feature = "nominal-dictionary")]
-        let names = payload.version == NAMES_VERSION;
+        let names = is_names(payload.version);
         #[cfg(feature = "nominal-dictionary")]
         let restore = if names {
             ReviewBasis::restore_names

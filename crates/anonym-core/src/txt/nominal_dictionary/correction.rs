@@ -373,9 +373,28 @@ pub(super) fn apply(
 ) -> Result<Computed, TxtError> {
     match offered(input, report, applied, known) {
         Err(TxtError::InvalidSpan) if !applied.recategorized.is_empty() => {
-            any_passage::apply(input, report, applied, known)
+            let mut computed = any_passage::apply(input, report, applied, known)?;
+            computed.newer = true;
+            Ok(computed)
         }
-        result => result,
+        result => {
+            let mut computed = result?;
+            computed.newer |= applied.repeated;
+            said_person(&mut computed, applied);
+            Ok(computed)
+        }
+    }
+}
+
+/// A town written after a postcode does not become a name when it is said to
+/// be a person: it stays hidden or asked, and the screen still shows what was
+/// said.
+fn said_person(computed: &mut Computed, applied: &Applied) {
+    for &(span, category) in &applied.recategorized {
+        let named = computed.occurrences.iter().any(|o| overlaps(o.span, span));
+        if category == Recategory::Person && !named {
+            computed.chosen.push((span, category));
+        }
     }
 }
 

@@ -219,6 +219,12 @@ impl Dictionary {
 }
 
 impl ProcessingResult {
+    /// The names review behind this copy holds what a first version of that
+    /// review would refuse.
+    pub fn needs_newer_review(&self) -> bool {
+        self.needs_newer_review
+    }
+
     /// Exact substituted ranges, in source and output order.
     ///
     /// Offsets are relative to the UTF-8 body, after any BOM. The gaps
@@ -670,7 +676,9 @@ impl TxtSession {
                     bytes.extend_from_slice(output.as_bytes());
                     let substitution_count = replacements.len();
                     self.revision = Arc::clone(&revision);
+                    let needs_newer_review = newer_review(&report, &replacements);
                     return Ok(ProcessingResult {
+                        needs_newer_review,
                         bytes,
                         detections: report,
                         substitution_count,
@@ -709,6 +717,31 @@ impl TxtSession {
             self.revision.matcher.as_ref(),
         )
     }
+}
+
+/// Whether an engine which only knows the first names review would refuse to
+/// make this copy again from the saved choices.
+fn newer_review(report: &DetectionReport, replacements: &[String]) -> bool {
+    #[cfg(feature = "nominal-dictionary")]
+    if let Some(super::staging::ExportStaging::Nominal { plan, .. }) = &report.lexical_staging {
+        // A label where none was written before: the word is part of the
+        // usual one, or no writing of its shape was free.
+        return plan.newer
+            || report
+                .entities
+                .iter()
+                .zip(replacements)
+                .any(|(entity, written)| {
+                    written.starts_with("SECRET-")
+                        || written.starts_with(NEUTRAL)
+                            && plan.values.iter().any(|value| {
+                                value.span == entity.span
+                                    && value.kind.category() != Category::SensitiveData
+                            })
+                });
+    }
+    let _ = (report, replacements);
+    false
 }
 
 // A historical key in a passage being replaced cannot be mistaken for an
