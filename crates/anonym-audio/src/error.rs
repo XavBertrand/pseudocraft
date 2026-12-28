@@ -18,6 +18,21 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    pub const ALL: [Self; 12] = [
+        Self::Empty,
+        Self::TooLarge,
+        Self::TooLong,
+        Self::UnsupportedFormat,
+        Self::NotARecording,
+        Self::Video,
+        Self::Encrypted,
+        Self::Damaged,
+        Self::Truncated,
+        Self::NoAudio,
+        Self::Unreadable,
+        Self::Cancelled,
+    ];
+
     pub fn code(self) -> &'static str {
         match self {
             Self::Empty => "audio_empty",

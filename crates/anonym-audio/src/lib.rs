@@ -6,13 +6,17 @@
 
 mod decode;
 mod error;
+pub mod models;
 mod preflight;
+pub mod protocol;
+mod receive;
 mod render;
 mod resample;
 mod transcript;
 
 pub use decode::{Decoded, Limits, SAMPLE_RATE, decode};
 pub use error::Refusal;
+pub use receive::{Output, Progress, receive};
 pub use render::{Format, Rendered, render};
 pub use transcript::{
     AssembledWord, Assembly, Content, Paragraph, Speaker, Transcript, VoiceSpan, Word, assemble,
