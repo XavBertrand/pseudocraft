@@ -2,7 +2,7 @@
 
 Ce portable est destiné aux essais locaux. Au démarrage, S2 n°2 est sélectionné et utilise GLiNER2 sur le processeur. Le réglage **S0 historique (repli)** est disponible dans les modèles locaux pour les prochains imports. Qwen est désactivé. Aucun modèle n’est téléchargé sans un clic sur son bouton ; le démarrage et les réglages ne font que vérifier les fichiers présents.
 
-Extrayez le ZIP complet et lancez **PseudoCraft.exe**. Le cache GLiNER2 vérifié de l'utilisateur est réutilisé. Si nécessaire, autorisez le téléchargement dans Options ou importez le pack GLiNER2 épinglé. Une fois les modèles installés, ils sont réutilisés hors ligne. Les dossiers d'essai et les réglages sont isolés de la version habituelle. Le stockage des dossiers reste protégé par DPAPI.
+Extrayez le ZIP complet et lancez **PseudoCraft.exe**. La version des noms propose **Installer les modèles** : un clic installe tout, ou **Importer depuis un dossier** sur un poste sans réseau ([liste des fichiers](models-hors-ligne.md)). Le profil S0 ou GLiNER2 N0 garde son propre pack, téléchargé ou importé depuis les Options. Une fois les modèles installés, ils sont réutilisés hors ligne. Les dossiers d’essai et les réglages sont isolés de la version habituelle. Le stockage des dossiers reste protégé par DPAPI.
 
 ## Limite de confidentialité connue
 
