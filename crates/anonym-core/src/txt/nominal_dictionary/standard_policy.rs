@@ -8,7 +8,7 @@ use super::{
     decisions::Choices,
     lexicon,
     occurrences::Occurrence,
-    organizations, places, tokens,
+    organizations, place_contexts, places, tokens,
 };
 use crate::txt::{
     case_memory::CaseMemory, date::ParsedDate, pseudonyms::generator_accepts,
@@ -1855,8 +1855,26 @@ pub(super) fn apply(
             slots.blocked.sort_unstable();
         }
     }
+    // What the words around it announce as a place, listed or not.
+    let companies = organizations::find(
+        text,
+        &words,
+        &organizations_proposed,
+        &choices.organizations,
+    );
+    let people: Vec<ByteSpan> = names
+        .iter()
+        .map(|o| o.span)
+        .chain(companies.found.iter().map(|&(span, _)| span))
+        .collect();
+    towns.extend(
+        place_contexts::announced(text, &words, &people)
+            .into_iter()
+            .map(|span| places::key(&text[span.start..span.end])),
+    );
     let mut unsure_towns = place_values(&mut slots, &words, &places_proposed, towns);
     unsure_towns.extend(unsure_after_codes);
+    unsure_towns.extend(place_contexts::composed(text));
     let replaced: Vec<ByteSpan> = slots
         .taken
         .values()

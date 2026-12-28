@@ -351,3 +351,25 @@ fn a_saved_copy_of_a_scan_is_corrected_after_a_restart() {
             .unwrap()
     });
 }
+
+/// A town the official list does not have, announced by a label or a signature
+/// line in an invented scan, is replaced and restored.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_town_off_the_list_is_hidden_in_a_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("scan.pdf");
+    let pages = vec![OcrReviewedPage::Transcribed(
+        "Mme Zyrelle Vorzan, à Montfauve-en-Vallée ;\nVille : Rocbruyant\nFait à Montfauve-en-Vallée, le 3 mars 2026."
+            .into(),
+    )];
+    let mut engine = Injected(&[("Zyrelle Vorzan", "person", "person")], None);
+    let draft = scanned(&store, &case, &source, pages, &mut engine);
+    let written = published_as_markdown_only(&mut store, draft, temp.path());
+    assert!(
+        !written.contains("Montfauve") && !written.contains("Rocbruyant"),
+        "{written}"
+    );
+}
