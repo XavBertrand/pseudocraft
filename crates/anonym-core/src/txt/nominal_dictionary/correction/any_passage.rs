@@ -33,15 +33,16 @@ fn meets(spans: &[ByteSpan], others: &[ByteSpan]) -> bool {
 /// with a capital, case and accents aside.
 fn writings(text: &str, seed: ByteSpan) -> Vec<ByteSpan> {
     let words = residual_words(text);
-    let written = &text[seed.start..seed.end];
-    let wanted: Vec<&str> = words
+    let within: Vec<&(usize, usize, String)> = words
         .iter()
         .filter(|w| seed.start <= w.0 && w.1 <= seed.end)
-        .map(|w| w.2.as_str())
         .collect();
-    if wanted.is_empty() {
+    let (Some(first), Some(last)) = (within.first(), within.last()) else {
         return Vec::new();
-    }
+    };
+    // Without the punctuation taken with the passage.
+    let written = &text[first.0..last.1];
+    let wanted: Vec<&str> = within.iter().map(|w| w.2.as_str()).collect();
     words
         .windows(wanted.len())
         .filter(|window| {
@@ -244,8 +245,9 @@ fn writing(surface: &str, thing: &Thing, category: Recategory) -> Writing {
             let parts: Vec<String> = residual_words(surface).into_iter().map(|w| w.2).collect();
             Writing::Value(ValueKind::CaseId, parts.join("/"))
         }),
+        // A way word alone would stay readable in any fictitious street.
         Recategory::Address => standard_policy::way_end(surface)
-            .is_some()
+            .is_some_and(|end| surface[end..].contains(char::is_alphanumeric))
             .then_some(Writing::Row(Category::Address)),
         Recategory::Phone => ((6..=15).contains(&digits)
             && surface

@@ -660,3 +660,112 @@ fn a_later_category_replaces_the_earlier_among_the_ten() {
         }
     }
 }
+
+/// Words which are pieces of the neutral label, and a sigle of one letter.
+fn pieces() -> Run {
+    Run::new(
+        "M. Hugo Zarvil, né le 4 mai 2020, et Mme Odile Quorlan, née Tessandier, signent.\n\
+Donn Kerjan tège le mur, près du proté secret de la rue Valmorin.\n\
+M Armand Valreval atteste en gée pour M. Zarvil.\n",
+        &[
+            ("person", "Hugo Zarvil"),
+            ("person", "Odile Quorlan"),
+            ("person", "Donn Kerjan"),
+            ("date_of_birth", "4 mai 2020"),
+        ],
+    )
+}
+
+/// The words as they are cut at spaces, then without their punctuation.
+fn every_word(text: &str) -> std::collections::BTreeSet<(usize, usize)> {
+    let at = |word: &str| {
+        let start = word.as_ptr() as usize - text.as_ptr() as usize;
+        (start, start + word.len())
+    };
+    text.split_whitespace()
+        .flat_map(|word| [word, word.trim_matches(|c: char| !c.is_alphanumeric())])
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(at)
+        .collect()
+}
+
+/// A choice on any word of a document exports and restores: no label and no
+/// fictitious sigle runs out.
+#[test]
+fn every_word_takes_every_category_and_can_be_hidden() {
+    let mut refused = Vec::new();
+    for (at, run) in [shapes(), pieces()].into_iter().enumerate() {
+        let before = run.with(&[]).unwrap();
+        for (start, end) in every_word(run.text) {
+            let span = ByteSpan { start, end };
+            let word = &run.text[start..end];
+            for category in Recategory::ALL {
+                let name = NameDecision::Recategorize { span, category };
+                match run.apply(&[name]).map(|after| after.output) {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => refused.push(format!("{at} {word:?} {category:?}: {error}")),
+                    Err(error) => {
+                        refused.push(format!("{at} {word:?} {category:?}: {}", error.code()))
+                    }
+                }
+            }
+            // Only a word which is still read can be hidden.
+            let met = |other: ByteSpan| other.start < end && start < other.end;
+            let read = !before.plan.values.iter().any(|v| met(v.span))
+                && !before
+                    .plan
+                    .keys
+                    .iter()
+                    .flat_map(|k| &k.parts)
+                    .any(|&p| met(p))
+                && !before.standard.entities.iter().any(|d| met(d.span()));
+            match run
+                .apply(&[NameDecision::HidePassage { span }])
+                .map(|after| after.output)
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => refused.push(format!("{at} {word:?} hidden: {error}")),
+                Err(TxtError::InvalidSpan) if !read => {}
+                Err(error) => refused.push(format!("{at} {word:?} hidden: {}", error.code())),
+            }
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "{}: {:#?}",
+        refused.len(),
+        &refused[..refused.len().min(40)]
+    );
+}
+
+/// The other label is one more replacement: a reopened session reads it, plain
+/// or escaped by a Markdown answer.
+#[test]
+fn a_word_of_the_label_takes_another_which_is_read_back() {
+    let run = pieces();
+    let decisions = [Decision {
+        revision: run.base.revision,
+        name: NameDecision::Recategorize {
+            span: run.span("né"),
+            category: Recategory::Other,
+        },
+    }];
+    let input = run.text.as_bytes();
+    let (standard, _) =
+        inspect_standard_review(&run.session, input, &run.report, &decisions).unwrap();
+    let answers = vec![ReviewDecision::Substitute; standard.identifier_reviews().len()];
+    let mut session = TxtSession::with_seed([42; 32]);
+    let result = prepare_export(&run.session, input, &run.report, &decisions, &answers)
+        .and_then(|ready| session.rewrite(input, ready))
+        .unwrap();
+    let output = String::from_utf8(result.bytes.clone()).unwrap();
+    assert!(output.contains("SECRET-"), "{output}");
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(reopened.restore(&output).plain_text, run.text);
+    assert_eq!(
+        reopened
+            .restore_markdown(&output.replace('-', r"\-"))
+            .plain_text,
+        run.text
+    );
+}

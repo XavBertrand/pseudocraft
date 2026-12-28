@@ -1486,6 +1486,19 @@ pub(super) fn fold_name(name: &str) -> String {
         .collect()
 }
 
+const NEUTRAL: &str = "DONNEE-PROTEGEE-";
+
+/// The label of what has no fictitious writing. A word which is read inside its
+/// usual one ("né", "Donn") takes another, with no piece in common.
+pub(super) fn neutral_label(real: &str, number: u64) -> String {
+    let stem = if holds(NEUTRAL, real) {
+        "SECRET-"
+    } else {
+        NEUTRAL
+    };
+    format!("{stem}{number:016X}")
+}
+
 /// Whether the real writing can still be read inside its replacement. A single
 /// letter, as in an initial, is read inside almost any word.
 pub(super) fn holds(replacement: &str, real: &str) -> bool {
@@ -2089,7 +2102,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 std::str::from_utf8(&digits).expect("ASCII digits"),
             )
         }
-        SensitiveData => format!("DONNEE-PROTEGEE-{:016X}", number),
+        SensitiveData => neutral_label(original, number),
         Nir => format!("NIR FICTIF-{:016X}", number),
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
         StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),
