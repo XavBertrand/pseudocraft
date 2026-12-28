@@ -4,6 +4,7 @@
 //! No file system, network, database or interface, and no dependency on the
 //! transcription engine.
 
+mod cpu;
 mod decode;
 mod error;
 pub mod models;
@@ -14,6 +15,7 @@ mod render;
 mod resample;
 mod transcript;
 
+pub use cpu::cpu_supported;
 pub use decode::{Decoded, Limits, SAMPLE_RATE, decode};
 pub use error::Refusal;
 pub use receive::{Output, Progress, receive};
