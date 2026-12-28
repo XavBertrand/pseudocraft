@@ -372,3 +372,48 @@ fn a_link_in_the_place_of_a_file_is_refused() {
     assert_eq!(fs::read(&target).unwrap(), b"keep");
     assert!(server.requests().is_empty());
 }
+
+#[test]
+fn the_parts_of_another_revision_go_and_nothing_else() {
+    let all = content();
+    let sha256 = hash(&all);
+    let dir = tempfile::tempdir().unwrap();
+    let asset = Asset {
+        name: "model.bin",
+        bytes: all.len() as u64,
+        sha256: &sha256,
+        url: "https://huggingface.co/new",
+    };
+    let old = part(
+        dir.path(),
+        Asset {
+            url: "https://huggingface.co/old",
+            ..asset
+        },
+    );
+    let kept = [
+        part(dir.path(), asset),
+        dir.path().join("other.bin.0123456789abcdef.part"),
+        dir.path().join("model.bin.notes.part"),
+    ];
+    for path in kept.iter().chain([&old]) {
+        fs::write(path, b"cut").unwrap();
+    }
+    assert!(interrupted(dir.path(), &[asset]));
+    // Another installation holds the pack: nothing is touched.
+    let held = lock(dir.path(), ".lock").unwrap();
+    assert_eq!(
+        install(dir.path()).run(&[asset], || false, |_, _| {}),
+        Err(Error::Missing)
+    );
+    assert!(old.exists());
+    drop(held);
+    assert_eq!(
+        install(dir.path()).run(&[asset], || false, |_, _| {}),
+        Err(Error::Missing)
+    );
+    assert!(!old.exists());
+    assert!(kept.iter().all(|path| path.exists()));
+    fs::remove_file(&kept[0]).unwrap();
+    assert!(!interrupted(dir.path(), &[asset]));
+}

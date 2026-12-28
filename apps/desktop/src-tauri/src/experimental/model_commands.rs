@@ -371,7 +371,9 @@ pub(super) async fn import_model_pack(
 
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct InstallProgress {
-    step: model_install::Step,
+    /// None while a prepared folder is being checked and copied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<model_install::Step>,
     received: u64,
     total: u64,
 }
@@ -425,7 +427,7 @@ pub(super) async fn install_models(app: AppHandle) -> Result<(), Error> {
             |step, received, total| {
                 if let Ok(mut progress) = state.installation.lock() {
                     *progress = Some(InstallProgress {
-                        step,
+                        step: Some(step),
                         received,
                         total,
                     });
@@ -471,7 +473,17 @@ pub(super) async fn import_models_folder(
             detection: &detection,
             ocr: &ocr,
         };
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = Some(InstallProgress {
+                step: None,
+                received: 0,
+                total: 0,
+            });
+        }
         let result = model_install::import(&folders, &source);
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = None;
+        }
         state.verify_installed();
         result.map_err(model_cache::base_error)?;
         Ok(true)

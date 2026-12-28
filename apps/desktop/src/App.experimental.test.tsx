@@ -1375,6 +1375,26 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
   });
 
+  it("says that a prepared folder is being copied, with nothing to cancel", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    const status: ModelStatus = { state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
+        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } };
+    let current = status;
+    vi.mocked(service.modelStatus).mockImplementation(async () => current);
+    service.modelInstallation = vi.fn().mockResolvedValue({ total: 1_170_500_000, received: 0, free: null, interrupted: false });
+    service.installModels = vi.fn();
+    service.importModelsFolder = vi.fn().mockImplementation(() => new Promise<boolean>(() => {
+      current = { ...status, installation: { received: 0, total: 0 } };
+    }));
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: "Importer depuis un dossier" }));
+    expect(await screen.findByText("Vérification et copie en cours")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+    expect(service.installModels).not.toHaveBeenCalled();
+  });
+
   it("does not replace existing cases or a pending recovery with the welcome screen", async () => {
     for (const startup of [{ cases: [first], issues: [] }, { cases: [], issues: [{ operationId: "x", error: "intervention_required" as const }] }]) {
       const service = backend();

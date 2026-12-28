@@ -36,11 +36,16 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   const done = model.installation;
   const missing = info ? info.total - info.received : 0;
   const full = info !== null && info.free !== null && info.free < missing;
+  // A folder being checked and copied reports no bytes and cannot be stopped.
+  const copying = done !== undefined && done.step === undefined;
 
   return <section className="model-installation" aria-label={labels.title}>
     <h2>{labels.title}</h2>
-    {running ? <>
-      <p role="status">{labels.running}{done ? ` · ${labels.steps[done.step]}` : ""}</p>
+    {copying ? <>
+      <p role="status">{labels.copying}</p>
+      <progress aria-label={labels.copying} />
+    </> : running ? <>
+      <p role="status">{labels.running}{done?.step ? ` · ${labels.steps[done.step]}` : ""}</p>
       <progress aria-label={labels.running} max={done?.total} value={done?.received} />
       {done && <p>{written(done.received)} / {written(done.total)}</p>}
       <button type="button" className="button" disabled={cancelling}

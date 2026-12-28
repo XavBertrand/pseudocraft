@@ -195,6 +195,39 @@ pub fn received(dir: &Path, assets: &[Asset<'_>]) -> u64 {
         .sum()
 }
 
+/// Whether a transfer of one of these files was left half way.
+pub fn interrupted(dir: &Path, assets: &[Asset<'_>]) -> bool {
+    assets
+        .iter()
+        .any(|&asset| fs::symlink_metadata(part(dir, asset)).is_ok_and(|meta| meta.is_file()))
+}
+
+/// The partial files of another content or address under these names: an older
+/// revision left them and nothing will ever finish them.
+fn stale(dir: &Path, assets: &[Asset<'_>]) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return false;
+            };
+            assets.iter().any(|&asset| {
+                name.strip_prefix(asset.name)
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    .and_then(|rest| rest.strip_suffix(".part"))
+                    .is_some_and(|identity| {
+                        identity.len() == 16 && identity.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                    && *path != part(dir, asset)
+            })
+        })
+        .collect()
+}
+
 /// The lock of an installation. It is freed when the process ends, however it
 /// ends.
 fn lock(dir: &Path, name: &str) -> Result<File, Error> {
@@ -247,6 +280,7 @@ impl Install<'_> {
         mut progress: impl FnMut(u64, u64),
     ) -> Result<(), Error> {
         files::validate_local(self.dir, false).map_err(|_| Error::Local)?;
+        self.discard_stale(assets);
         if self.absent(assets)?.is_empty() {
             return Ok(());
         }
@@ -293,6 +327,19 @@ impl Install<'_> {
             fs::rename(part(self.dir, asset), path).map_err(|error| written(&error))?;
         }
         Ok(())
+    }
+
+    /// Only under the lock of the pack: a running installation keeps its own.
+    fn discard_stale(&self, assets: &[Asset<'_>]) {
+        let old = stale(self.dir, assets);
+        if !old.is_empty()
+            && let Ok(_lock) = lock(self.dir, self.lock)
+        {
+            for path in old {
+                // Left for the next time if it cannot go now.
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
     fn absent<'a>(&self, assets: &[Asset<'a>]) -> Result<Vec<Asset<'a>>, Error> {

@@ -66,14 +66,11 @@ pub fn received(folders: &Folders) -> u64 {
         .sum()
 }
 
-/// Whether an installation was left half way: a partial file is still there.
+/// Whether an installation was left half way: a file it expects is partly there.
 pub fn interrupted(folders: &Folders) -> bool {
-    [folders.detection, folders.ocr].into_iter().any(|dir| {
-        std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.path().extension().is_some_and(|end| end == "part"))
-        })
+    STEPS.into_iter().any(|step| match ocr_pack(step) {
+        Some(pack) => model_store::interrupted(folders.ocr, pack.assets()),
+        None => base_pack::interrupted(folders.detection),
     })
 }
 
@@ -168,9 +165,9 @@ mod tests {
         assert_eq!(received(&folders), 0);
         fs::write(detection.path().join("NOTICE"), [0; 1407]).unwrap();
         assert_eq!(received(&folders), 1407);
-        assert!(!interrupted(&folders));
+        // A partial file nothing expects does not count.
         fs::write(ocr.path().join("latin.0123.part"), b"cut").unwrap();
-        assert!(interrupted(&folders));
+        assert!(!interrupted(&folders));
     }
 
     #[test]

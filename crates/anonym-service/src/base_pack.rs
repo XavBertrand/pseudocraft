@@ -1,6 +1,6 @@
 //! The Base detection pack: the files `base_pack.json` pins, at one commit of
-//! one repository. Until a release names that commit, the pack can only be
-//! imported from a folder, with the same checks.
+//! one repository, or copied from a folder with the same checks. A manifest
+//! which names no commit can only be imported.
 use crate::model_store::{self, Asset, Error, Install, Origin};
 use serde::Deserialize;
 use std::{path::Path, sync::LazyLock};
@@ -69,6 +69,12 @@ pub fn bytes() -> u64 {
 pub fn received(dir: &Path) -> u64 {
     let urls = addresses(&PIN, HUB);
     model_store::received(dir, &assets(&PIN, urls.as_deref()))
+}
+
+/// Whether a download of this pack was left half way in `dir`.
+pub fn interrupted(dir: &Path) -> bool {
+    let urls = addresses(&PIN, HUB);
+    model_store::interrupted(dir, &assets(&PIN, urls.as_deref()))
 }
 
 /// Makes the pack of `dir` complete and verified. Nothing is fetched unless
