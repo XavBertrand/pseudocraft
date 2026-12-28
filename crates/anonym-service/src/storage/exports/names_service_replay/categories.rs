@@ -170,14 +170,25 @@ fn every_category_is_accepted_and_sent_back_with_what_was_chosen() {
 fn what_leaving_a_value_would_show_is_said_before_it_is_left() {
     let (case, draft) = new_case();
     let (start, end) = at("06 12 34 56 78");
-    let shown = case.store.names_left_value(&draft, &[], start, end).unwrap();
+    let shown = case
+        .store
+        .names_left_value(&draft, &[], start, end)
+        .unwrap();
     assert_eq!(shown.left, [ByteSpan { start, end }]);
     assert!(shown.hidden.is_empty());
     // Once left, nothing more would be shown, and a name is no value to leave.
     let left = [NameAction::LeaveSensitive { start, end }];
-    assert!(case.store.names_left_value(&draft, &left, start, end).is_err());
+    assert!(
+        case.store
+            .names_left_value(&draft, &left, start, end)
+            .is_err()
+    );
     let (start, end) = at("Kestrol");
-    assert!(case.store.names_left_value(&draft, &[], start, end).is_err());
+    assert!(
+        case.store
+            .names_left_value(&draft, &[], start, end)
+            .is_err()
+    );
 }
 
 #[test]

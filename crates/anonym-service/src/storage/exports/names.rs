@@ -700,8 +700,10 @@ impl Store {
         let after = self.names_review(draft, &chosen)?;
         let mut left = after.map.confirmed.clone();
         left.retain(|span| !before.contains(span));
-        let inside =
-            |span: &ByteSpan| left.iter().any(|l| l.start <= span.start && span.end <= l.end);
+        let inside = |span: &ByteSpan| {
+            left.iter()
+                .any(|l| l.start <= span.start && span.end <= l.end)
+        };
         let mut hidden: Vec<ByteSpan> = after
             .map
             .names

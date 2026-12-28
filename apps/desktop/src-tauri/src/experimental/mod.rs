@@ -815,14 +815,9 @@ async fn preview_left_value(
     end: usize,
 ) -> Result<workspace::names::Left, Error> {
     exclusive(app, move |state| {
-        state.workspace()?.left_value(
-            &selection,
-            &token,
-            &revision,
-            &name_decisions,
-            start,
-            end,
-        )
+        state
+            .workspace()?
+            .left_value(&selection, &token, &revision, &name_decisions, start, end)
     })
     .await
 }

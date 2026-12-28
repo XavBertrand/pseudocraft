@@ -87,9 +87,9 @@ impl Workspace {
         {
             return Err(Error::InvalidReview);
         }
-        let shown =
-            self.store()?
-                .names_left_value(&operation.draft, name_decisions, start, end)?;
+        let shown = self
+            .store()?
+            .names_left_value(&operation.draft, name_decisions, start, end)?;
         let passages = |spans: Vec<anonym_core::txt::ByteSpan>| {
             spans
                 .into_iter()
