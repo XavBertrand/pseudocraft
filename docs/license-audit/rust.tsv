@@ -9,6 +9,7 @@ alloc-stdlib	0.2.4	BSD-3-Clause	https://crates.io/crates/alloc-stdlib/0.2.4	desk
 alloc-stdlib	0.3.0	BSD-3-Clause	https://crates.io/crates/alloc-stdlib/0.3.0	m5d-ocr-bench	—	hors graphe publié
 android_system_properties	0.1.6	MIT OR Apache-2.0	https://crates.io/crates/android_system_properties/0.1.6	desktop,m5b-native-pdf	—	hors graphe publié
 android_system_properties	0.1.7	MIT OR Apache-2.0	https://crates.io/crates/android_system_properties/0.1.7	m5d-ocr-bench	—	hors graphe publié
+anonym-audio	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	—	hors graphe publié
 anonym-core	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonym-service:normal,anonymapp:normal,gliner-bench:normal	normal
 anonym-docx	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonym-service:normal	normal
 anonym-service	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonymapp:dev,anonymapp:normal	normal
@@ -163,6 +164,7 @@ euclid	0.22.14	MIT OR Apache-2.0	https://crates.io/crates/euclid/0.22.14	desktop
 event-listener	5.4.2	Apache-2.0 OR MIT	https://crates.io/crates/event-listener/5.4.2	desktop	—	hors graphe publié
 event-listener-strategy	0.5.4	Apache-2.0 OR MIT	https://crates.io/crates/event-listener-strategy/0.5.4	desktop	—	hors graphe publié
 exr	1.74.3	BSD-3-Clause	https://crates.io/crates/exr/1.74.3	m5d-ocr-bench	—	hors graphe publié
+extended	0.1.0	MIT	https://crates.io/crates/extended/0.1.0	desktop	—	hors graphe publié
 fallible-iterator	0.3.0	MIT/Apache-2.0	https://crates.io/crates/fallible-iterator/0.3.0	desktop	—	normal
 fallible-streaming-iterator	0.1.9	MIT/Apache-2.0	https://crates.io/crates/fallible-streaming-iterator/0.1.9	desktop	—	normal
 fastrand	2.5.0	Apache-2.0 OR MIT	https://crates.io/crates/fastrand/2.5.0	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
@@ -289,6 +291,7 @@ json-patch	3.0.1	MIT/Apache-2.0	https://crates.io/crates/json-patch/3.0.1	deskto
 jsonptr	0.6.3	MIT OR Apache-2.0	https://crates.io/crates/jsonptr/0.6.3	desktop	—	normal
 keyboard-types	0.7.0	MIT OR Apache-2.0	https://crates.io/crates/keyboard-types/0.7.0	desktop	—	normal
 kurbo	0.13.1	Apache-2.0 OR MIT	https://crates.io/crates/kurbo/0.13.1	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
+lazy_static	1.5.1	MIT OR Apache-2.0	https://crates.io/crates/lazy_static/1.5.1	desktop	—	hors graphe publié
 lebe	0.5.3	BSD-3-Clause	https://crates.io/crates/lebe/0.5.3	m5d-ocr-bench	—	hors graphe publié
 libappindicator	0.9.0	Apache-2.0 OR MIT	https://crates.io/crates/libappindicator/0.9.0	desktop	—	hors graphe publié
 libappindicator-sys	0.9.0	Apache-2.0 OR MIT	https://crates.io/crates/libappindicator-sys/0.9.0	desktop	—	hors graphe publié
@@ -439,6 +442,7 @@ ref-cast	1.0.27	MIT OR Apache-2.0	https://crates.io/crates/ref-cast/1.0.27	deskt
 ref-cast-impl	1.0.27	MIT OR Apache-2.0	https://crates.io/crates/ref-cast-impl/1.0.27	desktop	—	hors graphe publié
 regex	1.13.2	MIT OR Apache-2.0	https://crates.io/crates/regex/1.13.2	desktop	anonym-core:normal,gliner-bench:normal	normal
 regex-automata	0.4.19	MIT OR Apache-2.0	https://crates.io/crates/regex-automata/0.4.19	desktop	—	normal
+regex-lite	0.1.9	MIT OR Apache-2.0	https://crates.io/crates/regex-lite/0.1.9	desktop	—	hors graphe publié
 regex-syntax	0.8.12	MIT OR Apache-2.0	https://crates.io/crates/regex-syntax/0.8.12	desktop	—	normal
 reqwest	0.13.5	MIT OR Apache-2.0	https://crates.io/crates/reqwest/0.13.5	desktop	—	hors graphe publié
 rfd	0.16.1	MIT	https://crates.io/crates/rfd/0.16.1	desktop	—	normal
@@ -519,6 +523,15 @@ stringprep	0.1.5	MIT/Apache-2.0	https://crates.io/crates/stringprep/0.1.5	deskto
 strsim	0.11.1	MIT	https://crates.io/crates/strsim/0.11.1	desktop	—	build / proc-macro
 subtle	2.6.1	BSD-3-Clause	https://crates.io/crates/subtle/2.6.1	desktop	—	normal
 swift-rs	1.0.9	MIT OR Apache-2.0	https://crates.io/crates/swift-rs/1.0.9	desktop	—	hors graphe publié
+symphonia	0.6.1	MPL-2.0	https://crates.io/crates/symphonia/0.6.1	desktop	anonym-audio:normal	hors graphe publié
+symphonia-bundle-mp3	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-bundle-mp3/0.6.1	desktop	—	hors graphe publié
+symphonia-codec-aac	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-codec-aac/0.6.1	desktop	—	hors graphe publié
+symphonia-codec-pcm	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-codec-pcm/0.6.1	desktop	—	hors graphe publié
+symphonia-common	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-common/0.6.1	desktop	—	hors graphe publié
+symphonia-core	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-core/0.6.1	desktop	—	hors graphe publié
+symphonia-format-isomp4	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-format-isomp4/0.6.1	desktop	—	hors graphe publié
+symphonia-format-riff	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-format-riff/0.6.1	desktop	—	hors graphe publié
+symphonia-metadata	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-metadata/0.6.1	desktop	—	hors graphe publié
 syn	1.0.109	MIT OR Apache-2.0	https://crates.io/crates/syn/1.0.109	desktop	—	hors graphe publié
 syn	2.0.119	MIT OR Apache-2.0	https://crates.io/crates/syn/2.0.119	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
 syn	3.0.10	MIT OR Apache-2.0	https://crates.io/crates/syn/3.0.10	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro

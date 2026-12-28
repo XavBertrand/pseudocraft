@@ -31,6 +31,17 @@ distribution. `zip` 9.10.1 n’active que DEFLATE ; il coexiste avec le `zip`
 4.6.1 de l’application, `craft-zip` imposant la version 9. `nix` et
 `cfg_aliases` sont verrouillés sans entrer dans le graphe Windows.
 
+## Ajout du 28 décembre 2026 : décodage audio
+
+La crate `anonym-audio` ajoute au verrou `symphonia` 0.6.1 et ses huit
+sous-crates (**MPL-2.0**), `extended` (MIT), `lazy_static` et `regex-lite`
+(MIT ou Apache-2.0) ; les autres dépendances étaient déjà inventoriées (lignes
+ajoutées à [l’inventaire Rust](license-audit/rust.tsv), sans refaire les comptes
+ci-dessous). `symphonia` est utilisée sans modification, avec les seuls lecteurs
+AAC, MP4, MP3, WAV et PCM. Elle n’est encore liée à aucun exécutable. Dès
+qu’elle le sera, la distribution devra joindre le texte de la MPL-2.0 et
+indiquer où obtenir ses sources.
+
 ## 1. Inventaire verrouillé et méthode
 
 | Inventaire | Résultat et périmètre |
