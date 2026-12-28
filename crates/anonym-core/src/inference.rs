@@ -106,6 +106,16 @@ pub enum NemoProductFailure {
     IndependentRuleUnsafeBoundary,
 }
 
+/// Which model read a document, kept with its analysis and its export. An
+/// analysis without one predates this record.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detector {
+    pub model: String,
+    pub variant: String,
+    pub revision: String,
+}
+
 pub trait InferenceEngine {
     /// The default path is M8, unchanged. An alternative runtime may only
     /// return a result after checking full coverage; failure is not M8 fallback.
@@ -117,6 +127,12 @@ pub trait InferenceEngine {
     /// final_nemo_entities call. Does not confer detection or identity authority.
     fn take_c11_functional_nominal(&mut self) -> nominal_evidence::NominalEvidence {
         nominal_evidence::NominalEvidence::default()
+    }
+
+    /// The model behind the preceding final_nemo_entities call, when it is
+    /// one the application records.
+    fn detector(&self) -> Option<Detector> {
+        None
     }
 
     /// Optional local diagnosis only; never alters product admission.

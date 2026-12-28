@@ -1212,6 +1212,10 @@ pub struct DocumentDetails {
     pub processed_at: i64,
     pub adapter_version: u32,
     pub engine_version: u32,
+    /// The model which read the text; none for an analysis made before it
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detector: Option<anonym_core::inference::Detector>,
     pub statistics: std::collections::BTreeMap<String, u64>,
 }
 

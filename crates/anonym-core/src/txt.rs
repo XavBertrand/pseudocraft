@@ -228,6 +228,8 @@ pub struct DetectionReport {
     recovery_budget: RecoveryBudget,
     #[serde(skip)]
     nemo_profile: Option<crate::inference::NemoProfile>,
+    #[serde(skip)]
+    detector: Option<crate::inference::Detector>,
     nemo_llm_enabled: Option<bool>,
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
@@ -282,6 +284,10 @@ pub struct DetectionReport {
 impl DetectionReport {
     pub fn nemo_llm_enabled(&self) -> Option<bool> {
         self.nemo_llm_enabled
+    }
+
+    pub fn detector(&self) -> Option<&crate::inference::Detector> {
+        self.detector.as_ref()
     }
 
     pub fn nemo_profile(&self) -> Option<crate::inference::NemoProfile> {

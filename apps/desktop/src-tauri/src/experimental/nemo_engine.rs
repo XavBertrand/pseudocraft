@@ -297,6 +297,19 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for C11Engine<'_, F> {
         finish_native_analysis(self.engine.profile, result)
     }
 
+    fn detector(&self) -> Option<anonym_core::inference::Detector> {
+        if self.engine.profile != NemoProfile::ExperimentalS2 {
+            return None;
+        }
+        let (repository, revision) = anonym_service::base_pack::identity();
+        Some(anonym_core::inference::Detector {
+            model: repository?.into(),
+            // Each window is read with all labels, then with eight of them.
+            variant: "fp32-two-label-sets".into(),
+            revision: revision?.into(),
+        })
+    }
+
     fn take_c11_functional_nominal(
         &mut self,
     ) -> anonym_core::inference::nominal_evidence::NominalEvidence {

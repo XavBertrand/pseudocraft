@@ -304,6 +304,7 @@ pub(super) fn detect_with_policy(
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
+        report.detector = model.detector();
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
             if checked_c11_source {
                 report.c11_functional_nominal = functional_nominal.into();
@@ -635,6 +636,7 @@ pub(super) fn detect_with_policy(
     let homonym_reviews = incompatible_full_names(text, &identifier_reviews);
     Ok(DetectionReport {
         nemo_profile: None,
+        detector: None,
         nemo_llm_enabled: None,
         nemo_product_observations: Default::default(),
         c11_functional_nominal: Default::default(),

@@ -129,6 +129,8 @@ pub struct ReviewBasis {
     nemo_profile: Option<crate::inference::NemoProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nemo_llm_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detector: Option<crate::inference::Detector>,
     #[serde(default, skip_serializing_if = "NemoEvidence::is_unavailable")]
     nemo_native_evidence: NemoEvidence,
     /// Functional input for group proposals plus the original automatic proof edges.
@@ -191,6 +193,7 @@ impl ReviewBasis {
             source_digest: report.source_digest,
             nemo_profile: report.nemo_profile,
             nemo_llm_enabled: report.nemo_llm_enabled,
+            detector: report.detector.clone(),
             nemo_native_evidence: report.nemo_native_evidence().clone(),
             functional_review_evidence: if report.nemo_profile().is_none() {
                 SavedEvidence::Unavailable
@@ -320,6 +323,8 @@ impl ReviewBasis {
             }
         }
         let mut current = Self::capture(report)?;
+        // The model which read the text, never the one now installed.
+        current.detector = previous.detector.clone();
         current.functional_review_evidence = previous.checked_functional(body);
         current.functional_nominal_evidence = previous.checked_nominal(body);
         current.c11_diagnostic_omitted = previous.c11_diagnostic_omitted;
@@ -482,6 +487,7 @@ impl ReviewBasis {
         Ok(DetectionReport {
             nemo_profile: self.nemo_profile,
             nemo_llm_enabled: self.nemo_llm_enabled,
+            detector: self.detector.clone(),
             nemo_product_observations,
             family_attribution_proofs,
             #[cfg(feature = "nominal-dictionary")]

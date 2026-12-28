@@ -2036,6 +2036,7 @@ pub(super) fn integrate(
         observations: observations.into_observations(),
         recovery_budget: Default::default(),
         nemo_profile: Some(output.profile),
+        detector: None,
         nemo_llm_enabled: Some(output.llm_enabled),
         nemo_product_observations: product_observations.into(),
         c11_functional_nominal: Default::default(),
