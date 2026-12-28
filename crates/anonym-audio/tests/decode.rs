@@ -111,6 +111,22 @@ fn refusals_are_distinct_and_named() {
 }
 
 #[test]
+fn a_streamed_wav_of_unknown_length_is_not_called_cut() {
+    let data = WAV.windows(4).position(|w| w == b"data").unwrap() + 4;
+    for size in [[0; 4], [0xff; 4]] {
+        for at in [4, data] {
+            let mut streamed = WAV.to_vec();
+            streamed[at..at + 4].copy_from_slice(&size);
+            assert_eq!(
+                read(&streamed).unwrap_err(),
+                Refusal::UnsupportedFormat,
+                "{at}"
+            );
+        }
+    }
+}
+
+#[test]
 fn limits_are_enforced() {
     let limits = Limits {
         max_seconds: 1,

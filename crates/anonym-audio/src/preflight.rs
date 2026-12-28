@@ -94,6 +94,11 @@ fn be64(bytes: &[u8], at: usize) -> Option<u64> {
 fn wav<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusal> {
     let mut riff = [0u8; 8];
     read_up_to(source, 0, &mut riff)?;
+    // A recorder writing a stream leaves 0 or all ones where sizes belong: the
+    // length is unknown, which is not the same as a cut.
+    if matches!(le32(&riff, 4), 0 | u32::MAX) {
+        return Err(Refusal::UnsupportedFormat);
+    }
     let end = u64::from(le32(&riff, 4)) + 8;
     if end > length {
         return Err(Refusal::Truncated);
@@ -108,6 +113,11 @@ fn wav<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusal
         let mut chunk = [0u8; 8];
         read_up_to(source, at, &mut chunk)?;
         let size = u64::from(le32(&chunk, 4));
+        let unsized_data =
+            &chunk[..4] == b"data" && (size == u64::from(u32::MAX) || size == 0 && at + 8 < end);
+        if unsized_data {
+            return Err(Refusal::UnsupportedFormat);
+        }
         if at + 8 + size > end {
             return Err(Refusal::Truncated);
         }
