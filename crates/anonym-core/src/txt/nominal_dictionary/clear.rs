@@ -162,6 +162,46 @@ static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Whether every number written in `surface` is one of a date, a time or a
+/// duration. Words are not looked at: an identifier is told by its digits.
+pub(super) fn dated_numbers(surface: &str) -> bool {
+    static SPACED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:0?[1-9]|[12][0-9]|3[01])(?:\p{Zs}*[/.\-]\p{Zs}*|\p{Zs}+)",
+            r"(?:0?[1-9]|1[0-2])(?:\p{Zs}*[/.\-]\p{Zs}*|\p{Zs}+)(?:19|20)[0-9]{2}\b",
+        ))
+        .expect("static spaced date")
+    });
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:[0-9]{1,3}(?:er|ᵉʳ|e|ème|h|j|min)?",
+            r"|(?:19|20)[0-9]{2}(?:[/\-](?:19|20)?[0-9]{2})?",
+            r"|[0-9]{1,2}[/.\-][0-9]{1,2}(?:[/.\-](?:[0-9]{2}|[0-9]{4}))?",
+            r"|(?:0?[1-9]|1[0-2])[/.\-](?:19|20)[0-9]{2}",
+            r"|[0-9]{1,2}[h:](?:[0-9]{2}(?:min)?)?(?::[0-9]{2})?",
+            r"(?:[\-–][0-9]{1,2}[h:](?:[0-9]{2})?)?",
+            r"|(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}(?:[T][0-9:.+Z]*)?)$",
+        ))
+        .expect("static dated number")
+    });
+    let rest = SPACED.replace_all(surface, " date ");
+    let mut after_short = false;
+    for token in rest.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’')) {
+        let token = token.trim_matches(|c: char| !c.is_alphanumeric());
+        if !token.contains(|c: char| c.is_ascii_digit()) {
+            after_short = false;
+            continue;
+        }
+        // Two short groups in a row are a longer number written in pieces.
+        let digits = token.bytes().all(|b| b.is_ascii_digit());
+        if !NUMBER.is_match(token) || digits && after_short {
+            return false;
+        }
+        after_short = digits && token.len() <= 3;
+    }
+    true
+}
+
 /// A recognised time expression: every token is a marker, a linking word or a
 /// bounded number, and at least one of them says it is about time.
 fn temporal(surface: &str) -> bool {
@@ -285,6 +325,41 @@ mod tests {
     fn of(text: &str, part: &str) -> Option<ClearReason> {
         let start = text.find(part).unwrap();
         reason(text, start, start + part.len())
+    }
+
+    #[test]
+    fn a_number_is_dated_only_by_its_shape() {
+        for dated in [
+            "12/03/2024",
+            "12 03 2024",
+            "3 juin",
+            "1er mars 2019",
+            "mars 2019",
+            "12/2024",
+            "2023-2024",
+            "14h30",
+            "8h-12h",
+            "10:15:00",
+            "120 jours",
+            "du 3 au 5 mai",
+            "exercice 2023",
+            "l'été 2022",
+            "2024-03-12T10:00",
+            "trois ans",
+        ] {
+            assert!(dated_numbers(dated), "{dated}");
+        }
+        for other in [
+            "999 004 179 00027",
+            "999 004 179",
+            "24/01234",
+            "004817",
+            "88412",
+            "2 84 05 29 178 042 18",
+            "01 99 00 41 27",
+        ] {
+            assert!(!dated_numbers(other), "{other}");
+        }
     }
 
     #[test]

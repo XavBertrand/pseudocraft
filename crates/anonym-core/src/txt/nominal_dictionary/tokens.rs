@@ -10,8 +10,8 @@ use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_
 use unicode_segmentation::UnicodeSegmentation;
 
 /// An apostrophe after one of these ends an elision, not a name.
-const ELISIONS: [&str; 8] = [
-    "d", "l", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu",
+const ELISIONS: [&str; 10] = [
+    "c", "d", "j", "l", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu",
 ];
 
 pub(super) fn key(surface: &str) -> String {

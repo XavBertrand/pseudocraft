@@ -34,7 +34,7 @@ fn heading(written: &str) -> bool {
 
 /// An employee number alone in the passage under its label, with no colon to
 /// say so.
-fn numbers_under_a_label(text: &str, passages: &[ByteSpan]) -> Vec<ByteSpan> {
+pub(super) fn numbers_under_a_label(text: &str, passages: &[ByteSpan]) -> Vec<ByteSpan> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?i:(?:n[°º][\p{Zs}]*(?:de[\p{Zs}]+)?)?matricule",

@@ -10,7 +10,7 @@
 use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
-        ByteSpan, NemoDisposition, TxtError, TxtSession,
+        ByteSpan, NemoDisposition, ReviewDecision, TxtError, TxtSession,
         nominal_dictionary::{inspect, inspect_names, prepare_export},
     },
 };
@@ -188,8 +188,14 @@ fn hybrid_keeps_v5_documentary_authorizations_without_waiving_independent_iban()
     assert!(condition(0, NemoDisposition::PreservedDocumentaryField));
     assert!(condition(1, NemoDisposition::PreservedByProfile));
     let review = inspect(&session, input, &hybrid).unwrap().standard;
-    assert!(review.identifier_reviews().is_empty());
-    let ready = prepare_export(&session, input, &hybrid, &[], &[]).unwrap();
+    // Eight digits have not the shape of a date: the label leaves nothing in
+    // clear by itself, the user says.
+    let [asked] = review.identifier_reviews() else {
+        panic!("the code is asked");
+    };
+    assert_eq!(asked.span(), at(S, values[1].0));
+    let kept = [ReviewDecision::Keep];
+    let ready = prepare_export(&session, input, &hybrid, &[], &kept).unwrap();
     let out = session.rewrite(input, ready).unwrap();
     let [edit] = out.replacement_spans() else {
         panic!("IBAN only");
@@ -298,6 +304,36 @@ fn procedural_certificate_cannot_waive_a_persons_birth_date_in_prose() {
                     .as_bytes(),
                 input
             );
+        }
+    }
+}
+
+#[test]
+fn a_date_label_never_shows_what_a_label_above_hides() {
+    for (label, value) in [
+        ("SIRET", "999 004 179 00027"),
+        ("SIREN", "999 004 179"),
+        ("RG n°", "24/01234"),
+        ("N° RG", "24/01234"),
+    ] {
+        for proposed in ["date", "date_time", "time", "document_date"] {
+            let source = format!("Fiche fictive\n{label}\n{value}\nSuite du texte.\n");
+            let cap = capture_labeled(&source, &[(value, proposed)]);
+            let session = TxtSession::with_seed([42; 32]);
+            let input = source.as_bytes();
+            let Ok(report) = replay_c11_hybrid_before_s2(input, &cap, &session, &[]) else {
+                // The replay does not carry this label.
+                assert_ne!(proposed, "date", "{label}");
+                continue;
+            };
+            let review = inspect(&session, input, &report).unwrap().standard;
+            // Hidden or asked, never left in clear.
+            let mut rows = review.entities.iter().chain(review.identifier_reviews());
+            assert!(
+                rows.any(|d| d.span() == at(&source, value)),
+                "{label} {proposed}"
+            );
+            assert!(!listed(input, &report).contains(&at(&source, value)));
         }
     }
 }

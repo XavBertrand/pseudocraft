@@ -465,6 +465,7 @@ fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
 /// Lists the dates the model saw which stay in clear: those a temporal
 /// certificate covers, and the incomplete ones the profile preserves.
 fn list_dates_left_in_clear(
+    text: &str,
     report: &DetectionReport,
     standard: &DetectionReport,
     policy: &mut standard_policy::Policy,
@@ -476,6 +477,10 @@ fn list_dates_left_in_clear(
             start: row.raw.start,
             end: row.raw.end,
         };
+        // A proposal which cuts a number says nothing of it.
+        if text.get(span.start..span.end).is_none() || whole_groups(text, span) != span {
+            continue;
+        }
         let born = row.raw.label == "date_of_birth";
         if born
             && let Some(listed) = policy
@@ -510,7 +515,10 @@ fn list_dates_left_in_clear(
                 .iter()
                 .chain(&standard.identifier_reviews)
                 .any(|d| overlaps(d.span, span));
-        if left && !listed {
+        let dated_shape = text
+            .get(span.start..span.end)
+            .is_some_and(super::clear::dated_numbers);
+        if left && !listed && dated_shape {
             let reason = if born {
                 ClearReason::ModelBirthLabel
             } else {
@@ -519,6 +527,58 @@ fn list_dates_left_in_clear(
             policy.kept.push((span, reason));
         }
     }
+}
+
+/// Each line which holds something.
+fn written_lines(text: &str) -> Vec<ByteSpan> {
+    let mut start = 0;
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let at = start;
+            start += line.len();
+            let end = at + line.trim_end().len();
+            (end > at).then_some(ByteSpan { start: at, end })
+        })
+        .collect()
+}
+
+/// The numbers a temporal label covers without the shape of a date, a time or a
+/// duration, each to be asked about.
+fn numbers_taken_for_dates(text: &str, report: &DetectionReport) -> Vec<Detection> {
+    use crate::txt::NemoDisposition::PreservedByProfile;
+    report
+        .nemo_product_observations()
+        .iter()
+        .filter(|row| {
+            row.disposition == PreservedByProfile
+                && matches!(
+                    row.raw.label.as_str(),
+                    "sensitive_date"
+                        | "document_date"
+                        | "expiration_date"
+                        | "transaction_date"
+                        | "date"
+                        | "date_time"
+                        | "time"
+                )
+        })
+        .filter_map(|row| {
+            let span = ByteSpan {
+                start: row.raw.start,
+                end: row.raw.end,
+            };
+            text.get(span.start..span.end)?;
+            let span = whole_groups(text, span);
+            let written = &text[span.start..span.end];
+            (!super::clear::dated_numbers(written)).then_some(Detection {
+                span,
+                category: Category::SensitiveData,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Nemo,
+                identity: None,
+            })
+        })
+        .collect()
 }
 
 /// Replaces every writing of what the user no longer wants in clear: a date
@@ -604,6 +664,46 @@ fn replace_kept(
         }
     }
     standard.entities.sort_by_key(Detection::span);
+}
+
+/// `span`, taken on to the ends of the groups of digits it cuts.
+fn whole_groups(text: &str, span: ByteSpan) -> ByteSpan {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let written = &text[span.start..span.end];
+    let (head, tail) = (&text[..span.start], &text[span.end..]);
+    let mut whole = span;
+    if digit(written.chars().next()) && digit(head.chars().next_back()) {
+        whole.start = head.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    }
+    if digit(written.chars().next_back()) && digit(tail.chars().next()) {
+        whole.end = text.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    }
+    whole
+}
+
+/// A company is written with letters, and nothing stops in the middle of a
+/// group of digits. Such a proposal of the model is set aside, so that the
+/// number is read as without it: by its label and the rules. Returns where they
+/// stood, whole groups, to ask about those nothing else reads.
+fn set_broken_proposals_aside(text: &str, report: &mut DetectionReport) -> Vec<ByteSpan> {
+    let mut found = Vec::new();
+    for rows in [&mut report.entities, &mut report.identifier_reviews] {
+        rows.retain(|row| {
+            if row.source != DetectionSource::Nemo {
+                return true;
+            }
+            let written = &text[row.span.start..row.span.end];
+            let number =
+                row.category == Category::Organization && !written.contains(char::is_alphabetic);
+            let whole = whole_groups(text, row.span);
+            let broken = number || whole != row.span;
+            if broken {
+                found.push(whole);
+            }
+            !broken
+        });
+    }
+    found
 }
 
 fn review_row(span: ByteSpan) -> Detection {
@@ -808,7 +908,7 @@ impl Values<'_> {
             .extend(ill_formed.iter().copied());
         if !rules_only {
             // What a temporal certificate leaves in clear is listed too.
-            list_dates_left_in_clear(report, standard, &mut policy);
+            list_dates_left_in_clear(text, report, standard, &mut policy);
         } else {
             use super::clear::ClearReason::{NotABirthDate, UserKept};
             policy
@@ -840,7 +940,8 @@ pub(super) fn compute(
     // Everything below reads the report as this route does; the guard then
     // requires what is left of it.
     let independent = independent_spans(text, &standard_unprepared(report))?;
-    let (known, ill_formed) = super::amounts::read(text, report, &independent);
+    let (mut known, ill_formed) = super::amounts::read(text, report, &independent);
+    let set_aside = set_broken_proposals_aside(text, &mut known);
     let report = &known;
     let evidence = report.c11_functional_nominal();
     if !evidence.is_available() {
@@ -1011,6 +1112,35 @@ pub(super) fn compute(
     let replaced_whole: Vec<ByteSpan> = wrapped.whole.iter().map(|d| d.span).collect();
     standard.entities.extend(wrapped.whole);
     standard.entities.sort_by_key(Detection::span);
+    // Without passages, the written lines stand for them: an employee number
+    // alone under its label is asked, as in a Word text.
+    if report.passages.is_empty() {
+        for span in second_reading::numbers_under_a_label(text, &written_lines(text)) {
+            let decided = standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .map(|d| d.span)
+                .chain(policy.slots.iter().map(|v| v.span))
+                .chain(occurrences.iter().map(|o| o.span))
+                .chain(policy.user_kept.iter().map(|k| k.0))
+                .any(|other| overlaps(other, span));
+            if decided {
+                continue;
+            }
+            // The label holds, whatever the model takes the number for.
+            policy.kept.retain(|k| !overlaps(k.0, span));
+            policy.uncertified.push(span);
+            standard.keepable_remainders.insert(span);
+            standard.identifier_reviews.push(Detection {
+                span,
+                category: Category::EmployeeId,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
     // What only has the shape of an identifier is the user's to decide, where
     // neither a rule nor the model reads anything already.
     let taken: Vec<Detection> = standard
@@ -1039,6 +1169,28 @@ pub(super) fn compute(
             source: DetectionSource::Nemo,
             identity: None,
         });
+    }
+    // A number the model calls a date and which has not the shape of one, where
+    // nothing else decided of it.
+    // So is what a broken proposal of the model stood on.
+    let broken = set_aside.into_iter().map(review_row);
+    for row in numbers_taken_for_dates(text, report)
+        .into_iter()
+        .chain(broken)
+    {
+        let decided = standard
+            .entities
+            .iter()
+            .chain(&standard.identifier_reviews)
+            .map(|d| d.span)
+            .chain(policy.slots.iter().map(|v| v.span))
+            .chain(policy.kept.iter().map(|k| k.0))
+            .chain(occurrences.iter().map(|o| o.span))
+            .any(|other| overlaps(other, row.span));
+        if !decided {
+            standard.keepable_remainders.insert(row.span);
+            standard.identifier_reviews.push(row);
+        }
     }
     // What the model alone asks about is the user's to decide: no rule, no
     // checked key and no account reading proves an identifier there. Where

@@ -1,5 +1,6 @@
 //! Seeds: written names that propose dictionary keys. Civil titles and
 //! particles are structure, never part of a seed.
+use super::organizations;
 use super::{
     super::ByteSpan,
     admission, lexicon,
@@ -186,6 +187,19 @@ pub(super) fn added(text: &str, words: &[ByteSpan], span: ByteSpan) -> Result<Se
     })
 }
 
+/// Whether `word` opens a line as the label of a field, which names nobody.
+fn label_word(text: &str, word: ByteSpan) -> bool {
+    let before = &text[..word.start];
+    let line_start = before.trim_end_matches(horizontal);
+    if !(line_start.is_empty() || line_start.ends_with('\n')) {
+        return false;
+    }
+    let rest = &text[word.start..];
+    organizations::opens_a_field(rest.lines().next().unwrap_or_default())
+        || matches!(key(&text[word.start..word.end]).as_str(), "né" | "née")
+            && rest[word.end - word.start..].split_whitespace().next() == Some("le")
+}
+
 /// One seed per written line fragment of each sufficiently scored observation.
 pub(super) fn model(
     text: &str,
@@ -204,6 +218,10 @@ pub(super) fn model(
         let mut current: Vec<ByteSpan> = Vec::new();
         let mut previous = None;
         for &word in words[from..].iter().take_while(|w| w.start < row.end) {
+            // The model may take the label in with the value under it.
+            if label_word(text, word) {
+                continue;
+            }
             if previous.is_some_and(|end| !tokens::name_gap(&text[end..word.start]))
                 && !current.is_empty()
             {

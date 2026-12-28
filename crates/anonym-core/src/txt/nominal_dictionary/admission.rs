@@ -81,6 +81,19 @@ pub(super) fn refused(key: &str) -> bool {
         || !name_component(key)
 }
 
+/// A pronoun elided before an ordinary word, as in "n'est". A name may begin
+/// the same way, as "N'Diaye": only a lowercase word after the apostrophe
+/// shows a pronoun.
+fn elided_pronoun(written: &str) -> bool {
+    let Some((pronoun, next)) = written.split_once(tokens::apostrophe) else {
+        return false;
+    };
+    matches!(tokens::key(pronoun).as_str(), "m" | "n" | "s" | "t")
+        && next.starts_with(char::is_lowercase)
+        && (lexicon::is_function_word(&tokens::key(next))
+            || lexicon::is_common_word(&tokens::key(next)))
+}
+
 /// "Saint" is a name of its own only after a title, with no other capitalized
 /// word following: "M. Saint". Elsewhere it is part of a composed name, of a
 /// town or of an address.
@@ -114,6 +127,10 @@ fn classify(
     for seed in seeds {
         for &word in &seed.words {
             for entry in entries(text, word) {
+                if seed.source != SeedSource::Added && elided_pronoun(&text[entry.start..entry.end])
+                {
+                    continue;
+                }
                 let (proven, modelled, added) = proposed.entry(word_key(text, entry)).or_default();
                 *added |= seed.source == SeedSource::Added;
                 *proven |= seed.deterministic();
