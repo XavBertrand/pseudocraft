@@ -15,9 +15,9 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use anonym_audio::protocol::{
-    BATCH, Failure, MAX_FRAME, Message, Request, Stage, read_frame, write_frame,
+    BATCH, Clip, Failure, MAX_FRAME, Message, Request, SOUND_BATCH, Stage, read_frame, write_frame,
 };
-use anonym_audio::{Limits, SAMPLE_RATE, VoiceSpan, Word, cpu_supported, decode};
+use anonym_audio::{Limits, MediaSource, SAMPLE_RATE, VoiceSpan, Word, cpu_supported, decode};
 
 /// How the work is shared; fixed outside measurement builds.
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -88,6 +88,10 @@ fn run() -> Result<(), Failure> {
         return Err(Failure::Protocol);
     }
 
+    if let Some(clip) = request.clip {
+        return play(recording(request.audio_handle)?, clip);
+    }
+
     // The whole recording is decoded before any model hears it: a defect found
     // at the end costs nothing that would have to be thrown away.
     let mut samples: Vec<i16> = Vec::new();
@@ -95,11 +99,7 @@ fn run() -> Result<(), Failure> {
         recording(request.audio_handle)?,
         Limits::default(),
         |chunk| {
-            samples.extend(
-                chunk
-                    .iter()
-                    .map(|&s| (s * 32_768.0).clamp(-32_768.0, 32_767.0) as i16),
-            );
+            samples.extend(chunk.iter().map(|&s| pcm(s)));
             ControlFlow::Continue(())
         },
     )
@@ -126,6 +126,38 @@ fn run() -> Result<(), Failure> {
         &report,
     )?;
     answer(total_ms, &spans, &words)
+}
+
+fn pcm(sample: f32) -> i16 {
+    (sample * 32_768.0).clamp(-32_768.0, 32_767.0) as i16
+}
+
+/// Hands back one stretch of the recording; no model is loaded.
+fn play(recording: impl MediaSource + 'static, clip: Clip) -> Result<(), Failure> {
+    let at = |ms: u64| ms * u64::from(SAMPLE_RATE) / 1000;
+    let (from, to) = (at(clip.start_ms), at(clip.end_ms));
+    let mut sound = Vec::new();
+    let mut seen = 0u64;
+    let decoded = decode(recording, Limits::default(), |chunk| {
+        for &sample in chunk {
+            if (from..to).contains(&seen) {
+                sound.push(pcm(sample));
+            }
+            seen += 1;
+        }
+        ControlFlow::Continue(())
+    })
+    .map_err(Failure::Recording)?;
+    for batch in sound.chunks(SOUND_BATCH) {
+        send(&Message::Sound {
+            samples: batch.to_vec(),
+        })?;
+    }
+    send(&Message::Done {
+        duration_ms: decoded.duration_ms(),
+        words: 0,
+        spans: 0,
+    })
 }
 
 fn answer(duration_ms: u64, spans: &[VoiceSpan], words: &[Word]) -> Result<(), Failure> {

@@ -27,6 +27,45 @@ pub struct Output {
     pub spans: Vec<VoiceSpan>,
 }
 
+/// Reads the sound asked for by a clip, at most `longest` samples.
+pub fn receive_clip(
+    output: impl Read,
+    exited_well: impl FnOnce() -> bool,
+    cancelled: &AtomicBool,
+    longest: usize,
+) -> Result<Vec<i16>, Failure> {
+    let mut input = output.take(MAX_OUTPUT);
+    let result = (|| {
+        let mut sound = Vec::new();
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(Failure::Cancelled);
+            }
+            let frame = read_frame(&mut input)?.ok_or(Failure::Interrupted)?;
+            match serde_json::from_slice(&frame).map_err(|_| Failure::Protocol)? {
+                Message::Sound { samples } if sound.len() + samples.len() <= longest => {
+                    sound.extend(samples);
+                }
+                Message::Done {
+                    words: 0, spans: 0, ..
+                } if matches!(read_frame(&mut input), Ok(None)) => return Ok(sound),
+                Message::Refused { code } => {
+                    return Err(Failure::from_code(&code).unwrap_or(Failure::Protocol));
+                }
+                _ => return Err(Failure::Protocol),
+            }
+        }
+    })();
+    let ended_well = result.is_ok() && exited_well();
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Failure::Cancelled);
+    }
+    match result {
+        Ok(_) if !ended_well => Err(Failure::Interrupted),
+        other => other,
+    }
+}
+
 /// Reads one run to its end.
 ///
 /// `exited_well` is asked once the output is over and must say whether the process
@@ -136,6 +175,8 @@ fn read(
                     spans,
                 });
             }
+            // Sound is only sent when a clip was asked for.
+            Message::Sound { .. } => return Err(Failure::Protocol),
             Message::Refused { code } => {
                 return Err(match Failure::from_code(&code) {
                     Some(Failure::Recording(Refusal::Cancelled)) | None => Failure::Protocol,

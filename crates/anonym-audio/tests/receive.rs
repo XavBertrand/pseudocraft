@@ -2,8 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anonym_audio::protocol::{Failure, MAX_FRAME, Message, Request, SCHEMA, Stage, write_frame};
-use anonym_audio::{Output, Refusal, VoiceSpan, Word, receive};
+use anonym_audio::protocol::{
+    Clip, Failure, MAX_CLIP_MS, MAX_FRAME, Message, Request, SCHEMA, Stage, write_frame,
+};
+use anonym_audio::{Output, Refusal, VoiceSpan, Word, receive, receive_clip};
 
 fn word(text: &str, start_ms: u64, end_ms: u64) -> Word {
     Word {
@@ -165,6 +167,7 @@ fn requests_are_bounded() {
         audio_handle: 4,
         threads: 6,
         vocabulary,
+        clip: None,
     };
     assert!(request(vec!["Le Goff".into()]).is_valid());
     assert!(!request(vec![String::new()]).is_valid());
@@ -183,4 +186,50 @@ fn every_failure_survives_its_code() {
     ] {
         assert_eq!(Failure::from_code(failure.code()), Some(failure));
     }
+}
+
+#[test]
+fn a_clip_is_bounded_and_only_sound() {
+    let request = |start_ms, end_ms| Request {
+        schema: SCHEMA,
+        audio_handle: 4,
+        threads: 6,
+        vocabulary: Vec::new(),
+        clip: Some(Clip { start_ms, end_ms }),
+    };
+    assert!(request(0, MAX_CLIP_MS).is_valid());
+    for (start, end) in [(5, 5), (6, 5), (0, MAX_CLIP_MS + 1)] {
+        assert!(!request(start, end).is_valid(), "{start} {end}");
+    }
+
+    let frames = |messages: &[Message]| {
+        let mut bytes = Vec::new();
+        for message in messages {
+            write_frame(&mut bytes, message).unwrap();
+        }
+        bytes
+    };
+    let sound = Message::Sound {
+        samples: vec![1, -2, 3],
+    };
+    let done = Message::Done {
+        duration_ms: 10,
+        words: 0,
+        spans: 0,
+    };
+    let read =
+        |bytes: &[u8], longest| receive_clip(bytes, || true, &AtomicBool::new(false), longest);
+    let whole = frames(&[sound.clone(), done.clone()]);
+    assert_eq!(read(&whole, 3), Ok(vec![1, -2, 3]));
+    assert_eq!(read(&whole, 2), Err(Failure::Protocol));
+    for cut in 0..whole.len() {
+        assert!(read(&whole[..cut], 3).is_err(), "{cut}");
+    }
+    let words = Message::Words { words: Vec::new() };
+    assert_eq!(
+        read(&frames(&[words, done.clone()]), 3),
+        Err(Failure::Protocol)
+    );
+    let after = frames(&[done, sound]);
+    assert_eq!(read(&after, 3), Err(Failure::Protocol));
 }

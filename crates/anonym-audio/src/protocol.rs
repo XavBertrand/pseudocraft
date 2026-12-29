@@ -21,6 +21,18 @@ pub const MAX_VOCABULARY_BYTES: usize = 80;
 pub const MAX_VOICES: u32 = 16;
 /// Items per `words` or `voices` frame.
 pub const BATCH: usize = 1_000;
+/// Longest stretch of sound handed back to be listened to.
+pub const MAX_CLIP_MS: u64 = 120_000;
+/// Samples per `sound` frame.
+pub const SOUND_BATCH: usize = 8_000;
+
+/// A stretch of the recording to hand back instead of transcribing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
 
 /// Sent once on the standard input. Context words travel here and nowhere else:
 /// never on a command line, in the environment or in a log.
@@ -32,11 +44,16 @@ pub struct Request {
     pub audio_handle: u64,
     pub threads: u8,
     pub vocabulary: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<Clip>,
 }
 
 impl Request {
     pub fn is_valid(&self) -> bool {
         self.schema == SCHEMA
+            && self.clip.is_none_or(|clip| {
+                clip.start_ms < clip.end_ms && clip.end_ms - clip.start_ms <= MAX_CLIP_MS
+            })
             && (1..=64).contains(&self.threads)
             && self.vocabulary.len() <= MAX_VOCABULARY
             && self.vocabulary.iter().all(|word| {
@@ -69,6 +86,10 @@ pub enum Message {
     Voices {
         spans: Vec<VoiceSpan>,
     },
+    /// Sound asked for by a `clip`, mono at 16 kHz.
+    Sound {
+        samples: Vec<i16>,
+    },
     /// Last frame of a success: what was sent is now complete.
     Done {
         duration_ms: u64,
@@ -87,6 +108,8 @@ pub enum Failure {
     Recording(Refusal),
     CpuUnsupported,
     Unconfined,
+    /// The process to run is not the one the application was built with.
+    WorkerUnverified,
     ModelUnavailable,
     Engine,
     /// The process stopped before the end: crash, kill, memory limit.
@@ -97,9 +120,10 @@ pub enum Failure {
 }
 
 impl Failure {
-    const OWN: [Self; 7] = [
+    const OWN: [Self; 8] = [
         Self::CpuUnsupported,
         Self::Unconfined,
+        Self::WorkerUnverified,
         Self::ModelUnavailable,
         Self::Engine,
         Self::Interrupted,
@@ -112,6 +136,7 @@ impl Failure {
             Self::Recording(refusal) => refusal.code(),
             Self::CpuUnsupported => "cpu_unsupported",
             Self::Unconfined => "unconfined",
+            Self::WorkerUnverified => "worker_unverified",
             Self::ModelUnavailable => "model_unavailable",
             Self::Engine => "engine",
             Self::Interrupted => "interrupted",
@@ -137,6 +162,7 @@ impl Failure {
             Self::Unconfined => {
                 "La transcription ne peut pas être isolée sur cet ordinateur : elle n'est pas lancée."
             }
+            Self::WorkerUnverified => "Le composant de transcription est absent ou modifié.",
             Self::ModelUnavailable => "Les modèles de transcription sont absents ou modifiés.",
             Self::Engine | Self::Interrupted | Self::Protocol => {
                 "La transcription a échoué. Aucun résultat n'est conservé."

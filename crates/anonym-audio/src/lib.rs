@@ -18,8 +18,10 @@ mod transcript;
 pub use cpu::cpu_supported;
 pub use decode::{Decoded, Limits, SAMPLE_RATE, decode};
 pub use error::Refusal;
-pub use receive::{Output, Progress, receive};
+pub use receive::{Output, Progress, receive, receive_clip};
 pub use render::{Format, Rendered, render};
+/// What `decode` reads from.
+pub use symphonia::core::io::MediaSource;
 pub use transcript::{
     AssembledWord, Assembly, Content, Paragraph, Speaker, Transcript, VoiceSpan, Word, assemble,
 };
