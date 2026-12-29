@@ -8,8 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use anonym_audio::protocol::{Failure, Stage};
-use anonym_audio::{Assembly, Limits, Output, assemble};
-pub use anonym_audio::{Progress, Transcript};
+
+/// The worker this build was made with, as PDFium's: fixed at compile time.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WORKER_SHA256: Option<&str> = option_env!("PSEUDOCRAFT_AUDIO_WORKER_SHA256");
+pub use anonym_audio::Progress;
+use anonym_audio::protocol::{Clip, MAX_CLIP_MS, MAX_VOCABULARY, MAX_VOCABULARY_BYTES};
+use anonym_audio::{Assembly, Content, Limits, Output, Speaker, Transcript, assemble};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::files::{self, Source};
@@ -52,6 +58,54 @@ impl AudioInput {
     }
 }
 
+/// One turn of speech as it is shown. No `text`: speech nobody wrote down.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Paragraph {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// `None`: nobody in particular.
+    pub voice: Option<u8>,
+    pub text: Option<String>,
+    /// Some of its words may belong to another voice.
+    pub uncertain: bool,
+}
+
+/// The expected names, cut down to what the process accepts.
+pub fn vocabulary(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !name.is_empty()
+            && name.len() <= MAX_VOCABULARY_BYTES
+            && !name.chars().any(char::is_control)
+            && !kept.contains(&name)
+            && kept.len() < MAX_VOCABULARY
+        {
+            kept.push(name);
+        }
+    }
+    kept
+}
+
+/// Copies the worker into `destination` and returns the copy, held open against
+/// any change, only if its digest is `pin`. Verifying the copy and not the
+/// source leaves nothing to swap between the check and the launch.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn verified_copy(source: &Path, destination: &Path, pin: Option<&str>) -> Result<File, Failure> {
+    let pin = pin.ok_or(Failure::WorkerUnverified)?;
+    let refuse = |_| Failure::WorkerUnverified;
+    std::fs::copy(source, destination).map_err(refuse)?;
+    let mut copy = files::open_read(destination).map_err(refuse)?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut copy, &mut hash).map_err(refuse)?;
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if !digest.eq_ignore_ascii_case(pin) {
+        return Err(Failure::WorkerUnverified);
+    }
+    Ok(copy)
+}
+
 /// Where the worker and the verified models are, and how to run them.
 pub struct Settings {
     pub worker: PathBuf,
@@ -84,8 +138,64 @@ impl AudioSession {
         self.duration_ms
     }
 
-    pub fn transcript(&self) -> &Transcript {
-        &self.transcript
+    /// The paragraphs to read, correct and listen to.
+    pub fn paragraphs(&self) -> Vec<Paragraph> {
+        let paragraphs = &self.transcript.paragraphs;
+        paragraphs
+            .iter()
+            .enumerate()
+            .map(|(index, paragraph)| {
+                let voice = match paragraph.speaker {
+                    Speaker::Voice(voice) => Some(voice),
+                    Speaker::Unknown => None,
+                };
+                let next = paragraphs.get(index + 1).map(|next| next.start_ms);
+                let (end_ms, text, uncertain) = match &paragraph.content {
+                    Content::Words(words) => (
+                        words.iter().map(|w| w.word.end_ms).max(),
+                        Some(
+                            words
+                                .iter()
+                                .map(|w| w.word.text.trim())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
+                        words.iter().any(|w| w.uncertain),
+                    ),
+                    Content::NotTranscribed { end_ms } => (Some(*end_ms), None, false),
+                };
+                Paragraph {
+                    start_ms: paragraph.start_ms,
+                    end_ms: end_ms.or(next).unwrap_or(self.duration_ms),
+                    voice,
+                    text,
+                    uncertain,
+                }
+            })
+            .collect()
+    }
+
+    /// The sound between two instants, at most [`MAX_CLIP_MS`] of it, decoded by
+    /// the confined process. The recording must still be the one transcribed.
+    pub fn play(
+        &self,
+        start_ms: u64,
+        end_ms: u64,
+        settings: &Settings,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<i16>, Failure> {
+        let gone = Failure::Recording(anonym_audio::Refusal::Unreadable);
+        let mut input = AudioInput::open(&self.source.path).map_err(|_| gone)?;
+        if input.digest != self.digest {
+            return Err(gone);
+        }
+        input.file.seek(SeekFrom::Start(0)).map_err(|_| gone)?;
+        let end_ms = end_ms.min(self.duration_ms).max(start_ms + 1);
+        let clip = Clip {
+            start_ms,
+            end_ms: end_ms.min(start_ms.saturating_add(MAX_CLIP_MS)),
+        };
+        confined::play(&input.file, clip, settings, cancelled)
     }
 
     /// The recording it was made from, as it was then.
@@ -120,13 +230,15 @@ mod confined {
     use super::*;
     use anonym_audio::models::{MODELS, stage};
     use anonym_audio::protocol::{Request, SCHEMA, write_frame};
-    use anonym_audio::{cpu_supported, receive};
-    use pseudocraft_windows_sandbox_probe::{AudioSandbox, WORKER_EXE};
+    use anonym_audio::{SAMPLE_RATE, cpu_supported, receive, receive_clip};
+    use pseudocraft_windows_sandbox_probe::{AudioSandbox, AudioWorker, Killer, WORKER_EXE};
     use std::sync::atomic::AtomicU32;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     /// Three hours of sound on a slow machine, with room to spare.
     const DEADLINE: Duration = Duration::from_secs(4 * 3600);
+    /// Decoding a whole recording, to play a part of it.
+    const CLIP_DEADLINE: Duration = Duration::from_secs(120);
 
     /// The private directory the process may read, removed with this value.
     struct Staging {
@@ -158,89 +270,153 @@ mod confined {
         }
     }
 
+    /// Ends the watcher even when what it watches panics.
+    struct Over<'a>(&'a AtomicBool);
+
+    impl Drop for Over<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    /// One confined run. The fields are dropped in this order: the process and
+    /// its sandbox first, the open files next, the directory last.
+    struct Run {
+        worker: Option<AudioWorker>,
+        _sandbox: AudioSandbox,
+        _held: Vec<File>,
+        _staging: Staging,
+    }
+
+    impl Run {
+        fn start(
+            recording: &File,
+            settings: &Settings,
+            clip: Option<Clip>,
+            cancelled: &AtomicBool,
+        ) -> Result<Self, Failure> {
+            if !cpu_supported() {
+                return Err(Failure::CpuUnsupported);
+            }
+            let staging = Staging::create()?;
+            let mut sandbox =
+                AudioSandbox::new(&staging.name, &staging.path).map_err(|_| Failure::Unconfined)?;
+            let worker = staging.path.join(WORKER_EXE);
+            let mut held = vec![verified_copy(&settings.worker, &worker, WORKER_SHA256)?];
+            // Playing a part of the recording loads no model.
+            if clip.is_none() {
+                for model in MODELS {
+                    held.push(stage(model, &settings.models, &staging.path, cancelled)?);
+                }
+            }
+            let request = Request {
+                schema: SCHEMA,
+                audio_handle: 0,
+                threads: settings.threads,
+                vocabulary: match clip {
+                    None => settings.vocabulary.clone(),
+                    Some(_) => Vec::new(),
+                },
+                clip,
+            };
+            if !request.is_valid() {
+                return Err(Failure::Protocol);
+            }
+            let worker = sandbox
+                .spawn(
+                    &staging.path,
+                    recording,
+                    |audio_handle| {
+                        let mut frame = Vec::new();
+                        // Writing to memory: the only failure is an oversized
+                        // frame, which the check above excludes.
+                        let _ = write_frame(
+                            &mut frame,
+                            &Request {
+                                audio_handle,
+                                ..request
+                            },
+                        );
+                        frame
+                    },
+                    if clip.is_some() {
+                        CLIP_DEADLINE
+                    } else {
+                        DEADLINE
+                    },
+                )
+                .map_err(|_| Failure::Unconfined)?;
+            Ok(Self {
+                worker: Some(worker),
+                _sandbox: sandbox,
+                _held: held,
+                _staging: staging,
+            })
+        }
+
+        /// Hands the output to `read`, killing the process as soon as
+        /// `cancelled` is set or the answer is refused.
+        fn read<T>(
+            mut self,
+            cancelled: &AtomicBool,
+            read: impl FnOnce(File, &mut dyn FnMut() -> bool) -> Result<T, Failure>,
+        ) -> Result<T, Failure> {
+            let mut worker = self.worker.take().ok_or(Failure::Interrupted)?;
+            let output = worker.output().ok_or(Failure::Interrupted)?;
+            let killer: Killer = worker.killer();
+            let over = AtomicBool::new(false);
+            let mut worker = Some(worker);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !over.load(Ordering::Acquire) {
+                        if cancelled.load(Ordering::Acquire) {
+                            killer.kill();
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                });
+                let _over = Over(&over);
+                let result = read(output, &mut || {
+                    worker
+                        .take()
+                        .and_then(|worker| worker.wait(Duration::from_secs(30)).ok())
+                        .is_some_and(|exit| exit.success)
+                });
+                // After a refused frame the process may still run.
+                if result.is_err() {
+                    killer.kill();
+                }
+                if let Some(worker) = worker.take() {
+                    let _ = worker.wait(Duration::from_secs(10));
+                }
+                result
+            })
+        }
+    }
+
     pub(super) fn run(
         recording: &File,
         settings: &Settings,
         cancelled: &AtomicBool,
         progress: impl FnMut(Progress),
     ) -> Result<Output, Failure> {
-        if !cpu_supported() {
-            return Err(Failure::CpuUnsupported);
-        }
-        // Declared first, removed last: after the process and the open models.
-        let staging = Staging::create()?;
-        let mut sandbox =
-            AudioSandbox::new(&staging.name, &staging.path).map_err(|_| Failure::Unconfined)?;
-        std::fs::copy(&settings.worker, staging.path.join(WORKER_EXE))
-            .map_err(|_| Failure::Unconfined)?;
-        let mut held = Vec::new();
-        for model in MODELS {
-            held.push(stage(model, &settings.models, &staging.path, cancelled)?);
-        }
-        let request = Request {
-            schema: SCHEMA,
-            audio_handle: 0,
-            threads: settings.threads,
-            vocabulary: settings.vocabulary.clone(),
-        };
-        if !request.is_valid() {
-            return Err(Failure::Protocol);
-        }
-        let mut worker = sandbox
-            .spawn(
-                &staging.path,
-                recording,
-                |audio_handle| {
-                    let mut frame = Vec::new();
-                    // Writing to memory: the only failure is an oversized frame,
-                    // which the check above excludes and the process refuses.
-                    let _ = write_frame(
-                        &mut frame,
-                        &Request {
-                            audio_handle,
-                            ..request
-                        },
-                    );
-                    frame
-                },
-                DEADLINE,
-            )
-            .map_err(|_| Failure::Unconfined)?;
-        let output = worker.output().ok_or(Failure::Interrupted)?;
-        let killer = worker.killer();
-        let over = AtomicBool::new(false);
-        let mut worker = Some(worker);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !over.load(Ordering::Acquire) {
-                    if cancelled.load(Ordering::Acquire) {
-                        killer.kill();
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            });
-            let result = receive(
-                output,
-                || {
-                    worker
-                        .take()
-                        .and_then(|worker| worker.wait(Duration::from_secs(30)).ok())
-                        .is_some_and(|exit| exit.success)
-                },
-                cancelled,
-                progress,
-            );
-            over.store(true, Ordering::Release);
-            // After a refused frame the process may still run.
-            if result.is_err() {
-                killer.kill();
-            }
-            if let Some(worker) = worker.take() {
-                let _ = worker.wait(Duration::from_secs(10));
-            }
-            result
+        Run::start(recording, settings, None, cancelled)?.read(cancelled, |output, exited_well| {
+            receive(output, exited_well, cancelled, progress)
         })
+    }
+
+    pub(super) fn play(
+        recording: &File,
+        clip: Clip,
+        settings: &Settings,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<i16>, Failure> {
+        let longest = (clip.end_ms - clip.start_ms) as usize * SAMPLE_RATE as usize / 1000;
+        Run::start(recording, settings, Some(clip), cancelled)?
+            .read(cancelled, |output, exited_well| {
+                receive_clip(output, exited_well, cancelled, longest)
+            })
     }
 }
 
@@ -255,6 +431,15 @@ mod confined {
         _: &AtomicBool,
         _: impl FnMut(Progress),
     ) -> Result<Output, Failure> {
+        Err(Failure::Unconfined)
+    }
+
+    pub(super) fn play(
+        _: &File,
+        _: Clip,
+        _: &Settings,
+        _: &AtomicBool,
+    ) -> Result<Vec<i16>, Failure> {
         Err(Failure::Unconfined)
     }
 }

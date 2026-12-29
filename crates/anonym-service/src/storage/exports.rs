@@ -411,6 +411,27 @@ pub struct TxtInspection {
 }
 
 impl TxtInspection {
+    /// The names of people and organizations this dossier already replaces, to
+    /// be expected in a recording before it is transcribed.
+    #[cfg(feature = "audio")]
+    pub fn known_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .revision
+            .dictionary
+            .mappings()
+            .filter(|mapping| {
+                matches!(
+                    mapping.category,
+                    anonym_core::txt::Category::Person | anonym_core::txt::Category::Organization
+                )
+            })
+            .map(|mapping| mapping.original)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub fn revision_id(&self) -> &str {
         &self.revision.id
     }

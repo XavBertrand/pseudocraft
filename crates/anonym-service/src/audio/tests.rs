@@ -75,8 +75,40 @@ fn a_session_holds_the_assembled_words_of_one_recording() {
     };
     let session = AudioSession::new(source.source, source.digest, &output);
     assert_eq!(session.duration_ms(), 2_000);
-    assert_eq!(session.transcript().paragraphs.len(), 1);
+    let paragraphs = session.paragraphs();
+    assert_eq!(paragraphs.len(), 1);
+    assert_eq!(paragraphs[0].text.as_deref(), Some("bonjour maître"));
+    assert_eq!((paragraphs[0].start_ms, paragraphs[0].end_ms), (100, 800));
+    assert_eq!(paragraphs[0].voice, Some(1));
     assert_eq!(session.source().1, source.digest);
+}
+
+#[test]
+fn only_the_pinned_worker_is_accepted() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("worker");
+    std::fs::write(&source, b"abc").unwrap();
+    let pin = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+    let copy = |name: &str, pin| verified_copy(&source, &directory.path().join(name), pin);
+    assert!(copy("pinned", Some(pin)).is_ok());
+    for (name, wrong) in [("none", None), ("other", Some("00")), ("empty", Some(""))] {
+        assert_eq!(
+            copy(name, wrong).err(),
+            Some(Failure::WorkerUnverified),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn expected_names_are_cut_down_to_what_the_process_accepts() {
+    let names = [" Le  Goff ", "Le Goff", "", "a\u{1}b", "Marcadec"].map(String::from);
+    assert_eq!(vocabulary(names), ["Le Goff", "Marcadec"]);
+    assert_eq!(vocabulary(["x".repeat(200)]), Vec::<String>::new());
+    assert_eq!(
+        vocabulary((0..500).map(|n| n.to_string())).len(),
+        MAX_VOCABULARY
+    );
 }
 
 /// The whole confined route, on Windows, with the real worker and models:
@@ -116,6 +148,23 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
     assert_eq!(last, Some(Stage::Words));
     assert!(!session.transcript().paragraphs.is_empty());
     println!("duration_ms={}", session.duration_ms());
+    let sound = session
+        .play(1_000, 3_000, &settings, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(sound.len(), 32_000);
+    assert!(sound.iter().any(|sample| sample.unsigned_abs() > 500));
+    let other = Settings {
+        worker: recording.clone(),
+        models: settings.models.clone(),
+        vocabulary: Vec::new(),
+        threads: 6,
+    };
+    assert_eq!(
+        session
+            .play(0, 1_000, &other, &AtomicBool::new(false))
+            .err(),
+        Some(Failure::WorkerUnverified)
+    );
 
     let cancelled = AtomicBool::new(false);
     let asked = std::cell::Cell::new(None);
