@@ -1,10 +1,10 @@
-/** `?screen=setup|progress|elsewhere|ready|review|missing|refused&theme=clair|nuit&lang=fr|en` */
+/** `?screen=setup|progress|elsewhere|ready|review|long|refused&theme=clair|nuit&lang=fr|en` */
 import { createRoot } from "react-dom/client";
 import AudioLayer from "../src/audio/AudioLayer";
 import type { AudioStatus } from "../src/audio/types";
 import "../src/style.css";
 import "../src/desk.css";
-import { demoAudio, idle } from "./audioDemo";
+import { demoAudio, idle, longTranscript } from "./audioDemo";
 
 const query = new URLSearchParams(location.search);
 const screen = query.get("screen") ?? "review";
@@ -20,6 +20,7 @@ const states: Record<string, AudioStatus> = {
   elsewhere: { ...idle, running, readyElsewhere: ["Succession fictive"] },
   ready: { ...idle, here: { kind: "ready", id: 1 } },
   review: { ...idle, here: { kind: "ready", id: 1 } },
+  long: { ...idle, here: { kind: "ready", id: 2 } },
   refused: { ...idle, here: { kind: "refused", code: "audio_truncated",
     message: "Cet enregistrement est incomplet : la fin manque. Aucune transcription n'est produite." } },
 };
@@ -29,6 +30,6 @@ createRoot(document.getElementById("root")!).render(<>
     <h1>Bail de l’atelier</h1>
     <p>Aperçu avec des données inventées.</p>
   </main>
-  <AudioLayer backend={demoAudio(() => states[screen] ?? states.review)} every={500}
+  <AudioLayer backend={demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : undefined)} every={1000}
     initialLanguage={query.get("lang") === "en" ? "en" : "fr"} />
 </>);

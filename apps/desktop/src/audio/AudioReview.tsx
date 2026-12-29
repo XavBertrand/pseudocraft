@@ -1,71 +1,55 @@
-import { Play, Square } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Dialog } from "./Dialog";
+import { canMerge, type Change, type Draft } from "./draft";
+import { ParagraphRow, type VoiceOption } from "./ParagraphRow";
 import type { AudioText } from "./texts";
-import { clock } from "./time";
-import type { Edits, Paragraph, Transcript } from "./types";
 
-export function AudioReview({ t, transcript, edits, playing, error, onEdit, onListen, onLater, onDiscard, onAccept }: {
+export function AudioReview({ t, draft, change, listening, error, onListen, onLater, onDiscard, onAccept }: {
   t: AudioText;
-  transcript: Transcript;
-  edits: Edits;
-  /** Index of the paragraph being played. */
-  playing: number | null;
+  draft: Draft;
+  change: (action: Change) => void;
+  listening: { key: number; waiting: boolean } | null;
   error: string | null;
-  onEdit: (edits: Edits) => void;
-  onListen: (index: number | null) => void;
+  onListen: (key: number | null) => void;
   onLater: () => void;
   onDiscard: () => void;
   /** Absent while the names review of a transcript does not exist. */
-  onAccept?: (edits: Edits) => void;
+  onAccept?: (draft: Draft) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const voices = [...new Set(transcript.paragraphs.flatMap(({ voice }) => voice === null ? [] : [voice]))].sort();
-  const name = (paragraph: Paragraph) => paragraph.voice === null ? t.unknown
-    : edits.voices[paragraph.voice]?.trim() || t.speaker(paragraph.voice);
+  const options = useMemo((): VoiceOption[] => [
+    ...draft.voices.map((voice) => ({ value: String(voice), label: draft.names[voice]?.trim() || t.speaker(voice) })),
+    { value: "", label: t.unknown },
+    { value: "new", label: t.newVoice },
+  ], [draft.voices, draft.names, t]);
 
   return <Dialog title={t.title} className="audio-review" onClose={onLater}>
     <p className="audio-hint">{t.intro}</p>
-    {voices.length > 0 && <fieldset className="audio-voices">
+    {draft.voices.length > 0 && <fieldset className="audio-voices">
       <legend>{t.voices}</legend>
-      {voices.map((voice) => <label key={voice}>{t.speaker(voice)}
-        <input type="text" value={edits.voices[voice] ?? ""} autoComplete="off" spellCheck={false}
+      {draft.voices.map((voice) => <label key={voice}>{t.speaker(voice)}
+        <input type="text" value={draft.names[voice] ?? ""} autoComplete="off" spellCheck={false}
           aria-label={t.voiceName(voice)} placeholder={t.speaker(voice)}
-          onChange={(event) => onEdit({ ...edits, voices: { ...edits.voices, [voice]: event.target.value } })} />
+          onChange={(event) => change({ type: "name", voice, name: event.target.value, at: Date.now() })} />
       </label>)}
     </fieldset>}
     <ol className="audio-paragraphs">
-      {transcript.paragraphs.map((paragraph, index) => {
-        const time = clock(paragraph.startMs);
-        const text = edits.texts[index] ?? paragraph.text;
-        return <li key={index} className={paragraph.text === null ? "audio-missing" : undefined}>
-          <div className="audio-turn">
-            <button type="button" className="button audio-listen" aria-pressed={playing === index}
-              aria-label={playing === index ? t.stop : t.listen(time)}
-              onClick={() => onListen(playing === index ? null : index)}>
-              {playing === index ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-            </button>
-            <time>{time}</time>
-            <strong>{name(paragraph)}</strong>
-            {paragraph.uncertain && <span className="audio-uncertain">{t.uncertain}</span>}
-          </div>
-          {text === null
-            ? <p><mark>{t.missing}</mark> {t.missingNote}</p>
-            : <textarea value={text} rows={Math.max(1, Math.ceil(text.length / 80))} aria-label={t.text(time)}
-              spellCheck lang="fr"
-              onChange={(event) => onEdit({ ...edits, texts: { ...edits.texts, [index]: event.target.value } })} />}
-        </li>;
-      })}
+      {draft.blocks.map((block, index) => <ParagraphRow key={block.key} t={t} block={block} voices={options}
+        joinable={canMerge(draft.blocks[index - 1], block)}
+        listening={listening?.key === block.key ? listening.waiting ? "waiting" : "playing" : null}
+        change={change} onListen={onListen} />)}
     </ol>
     <div className="audio-footer">
       {error && <p className="feedback error" role="alert">{error}</p>}
       {!onAccept && <p className="audio-hint" id="audio-accept-note">{t.acceptLater}</p>}
       <div className="audio-actions">
+        <button type="button" className="button audio-undo" disabled={!draft.past.length}
+          onClick={() => change({ type: "undo" })}>{t.undo}</button>
         <button type="button" className="button" onClick={() => setConfirming(true)}>{t.discard}</button>
         <button type="button" className="button" onClick={onLater}>{t.later}</button>
         <button type="button" className="button primary" disabled={!onAccept}
           aria-describedby={onAccept ? undefined : "audio-accept-note"}
-          onClick={() => onAccept?.(edits)}>{t.accept}</button>
+          onClick={() => onAccept?.(draft)}>{t.accept}</button>
       </div>
     </div>
     {confirming && <ConfirmDiscard t={t} onKeep={() => setConfirming(false)} onDiscard={onDiscard} />}

@@ -13,7 +13,7 @@
 .audio-card progress::-webkit-progress-value { background: var(--accent); }
 .audio-language { display: flex; gap: 8px; align-items: center; justify-content: end; color: var(--doux); }
 .audio-setup label { display: block; font-weight: 650; margin-block: 10px 5px; }
-dialog :is(.audio-voices input, .audio-paragraphs textarea, #audio-names) {
+dialog :is(.audio-voices input, .audio-turn select, .audio-paragraphs textarea, #audio-names) {
   font: inherit; color: var(--encre); background: var(--champ);
   border: 1px solid var(--bord); border-radius: 8px; padding: 7px 9px;
 }
@@ -32,6 +32,12 @@ dialog.audio-review { max-width: min(820px, calc(100vw - 34px)); width: 100%; ma
 .audio-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 .audio-turn time { color: var(--doux); font-variant-numeric: tabular-nums; }
 .audio-listen { min-height: 30px; min-width: 34px; }
+.audio-turn select { padding: 3px 6px; font-weight: 650; max-width: 16rem; }
+.audio-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.audio-tools .button { min-height: 28px; font-size: 12px; }
+.audio-undo { margin-inline-end: auto; }
+/* Off-screen paragraphs are not laid out: an hour has hundreds of them. */
+.audio-paragraphs li { content-visibility: auto; contain-intrinsic-size: auto 80px; }
 .audio-uncertain, .audio-missing mark { background: var(--ambre); color: var(--ambre-encre); border-radius: 5px; padding: 1px 6px; }
 .audio-missing { border-inline-start: 4px solid var(--ambre-encre); padding-inline-start: 10px; }
 .audio-footer { position: sticky; bottom: -20px; background: var(--carte); border-top: 1px solid var(--trait); margin-top: 14px; padding-block: 10px 20px; }
