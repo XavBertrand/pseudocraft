@@ -2,6 +2,7 @@
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
 use anonym_core::txt::Category;
+use anonym_core::txt::Origin;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
     Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
@@ -553,7 +554,10 @@ fn map(
             Ok(NameEntry {
                 key: k.key.clone(),
                 original: k.original.clone(),
-                pseudonym: pseudonyms.get(&k.key).cloned().ok_or(TxtError::Integrity)?,
+                pseudonym: pseudonyms
+                    .get(&k.key)
+                    .cloned()
+                    .ok_or(TxtError::IntegrityAt(Origin::DisplayedPseudonym))?,
                 role: k.role,
                 status: if k.question { "ask" } else { "auto" },
                 occurrences: k.occurrences.clone(),
@@ -632,6 +636,14 @@ fn map(
     })
 }
 
+/// Says which step of the review failed an integrity check.
+fn at<T, E: Into<ExportError>>(origin: Origin, result: Result<T, E>) -> Result<T, ExportError> {
+    result.map_err(|error| match error.into() {
+        ExportError::Txt(error) => error.or_at(origin).into(),
+        other => other,
+    })
+}
+
 impl Store {
     /// Recompute the name map and the standard review under `actions`, with
     /// the same checks as an export. Nothing is written or approved.
@@ -640,26 +652,29 @@ impl Store {
         draft: &TxtDraft,
         actions: &[NameAction],
     ) -> Result<NamesReview, ExportError> {
-        let dictionary = self.names_dictionary(draft)?;
+        let dictionary = at(Origin::DictionaryStep, self.names_dictionary(draft))?;
         within_passages(draft, actions)?;
-        let analysis = draft.analysis()?;
-        let base = analysis.base(&draft.input)?;
-        let (decisions, keys) = decisions(analysis, draft, actions)?;
-        let state = analysis.under(&draft.input, &draft.report, &decisions)?;
-        let plan = state.plan()?;
-        let pseudonyms = state.pseudonyms(&dictionary)?;
-        let (standard, review) = state.standard_review(&dictionary)?;
-        let previews = state.values(&dictionary)?;
-        let mut names = map(
-            draft.text(),
-            base,
-            &keys,
-            &plan,
-            &pseudonyms,
-            revision(base, actions)?,
+        let analysis = at(Origin::AnalysisStep, draft.analysis())?;
+        let base = at(Origin::AnalysisStep, analysis.base(&draft.input))?;
+        let (decisions, keys) = at(Origin::DecisionsStep, decisions(analysis, draft, actions))?;
+        let state = at(
+            Origin::PlanStep,
+            analysis.under(&draft.input, &draft.report, &decisions),
         )?;
-        names.replaced = replaced_values(draft.text(), &plan, &previews)?;
-        names.question_groups = question_groups(draft.text(), &standard)?;
+        let plan = at(Origin::PlanStep, state.plan())?;
+        let pseudonyms = at(Origin::PseudonymsStep, state.pseudonyms(&dictionary))?;
+        let (standard, review) = at(Origin::StandardStep, state.standard_review(&dictionary))?;
+        let previews = at(Origin::ValuesStep, state.values(&dictionary))?;
+        let mut names = at(
+            Origin::MapStep,
+            revision(base, actions)
+                .and_then(|revision| map(draft.text(), base, &keys, &plan, &pseudonyms, revision)),
+        )?;
+        names.replaced = at(
+            Origin::MapStep,
+            replaced_values(draft.text(), &plan, &previews),
+        )?;
+        names.question_groups = at(Origin::MapStep, question_groups(draft.text(), &standard))?;
         names.rejected = rejected_names(&keys, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,

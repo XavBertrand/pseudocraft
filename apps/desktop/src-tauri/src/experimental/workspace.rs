@@ -860,7 +860,8 @@ impl Workspace {
         let is_nemo = draft.report().nemo_profile().is_some();
         let failed = |stage, error: ExportError| {
             let cause = export_cause(&error);
-            review_step_error(is_nemo, stage, cause, error.into())
+            let origin = export_origin(&error);
+            review_step_error(is_nemo, stage, cause, origin, error.into())
         };
         // A names draft carries its own sealed report. The legacy snapshot
         // rejects it and is only needed for historical reopen.
@@ -911,7 +912,7 @@ impl Workspace {
             } else {
                 "processing_failed"
             };
-            review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
+            review_step_error(is_nemo, ReviewStage::ReviewView, cause, None, error)
         })?;
         #[cfg(feature = "names-dictionary")]
         let names_revision = name_map.as_ref().map(|map| map.revision.clone());
@@ -1611,9 +1612,10 @@ impl Workspace {
                 Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)) => {
                     Some(ReviewIssue::Identity)
                 }
-                Err(ExportError::Txt(anonym_core::txt::TxtError::Integrity)) => {
-                    Some(ReviewIssue::Reversal)
-                }
+                Err(ExportError::Txt(
+                    anonym_core::txt::TxtError::Integrity
+                    | anonym_core::txt::TxtError::IntegrityAt(_),
+                )) => Some(ReviewIssue::Reversal),
                 Err(ExportError::Txt(
                     anonym_core::txt::TxtError::InvalidPseudonymSurface
                     | anonym_core::txt::TxtError::PseudonymExhausted
@@ -2104,6 +2106,13 @@ fn export_cause(error: &ExportError) -> &'static str {
         ExportError::File(_) => "file",
         ExportError::SourceChanged => "source_changed",
         _ => "service",
+    }
+}
+
+fn export_origin(error: &ExportError) -> Option<&'static str> {
+    match error {
+        ExportError::Txt(error) => error.origin(),
+        _ => None,
     }
 }
 

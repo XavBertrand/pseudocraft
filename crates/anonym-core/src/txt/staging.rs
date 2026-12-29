@@ -1,5 +1,6 @@
 //! What a detection still owes before export, sealed with the report it is for.
 use super::{Category, DetectionReport, TxtError};
+use crate::txt::Origin;
 
 #[derive(Clone)]
 pub(in crate::txt) enum ExportStaging {
@@ -31,23 +32,27 @@ pub(in crate::txt) fn seal(report: &DetectionReport) -> Result<[u8; 32], TxtErro
             report.nemo_product_observations(),
         ),
     )
-    .map_err(|_| TxtError::Integrity)?;
+    .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     for item in report.entities.iter().chain(&report.identifier_reviews) {
-        serde_json::to_writer(&mut sha, &item.identity).map_err(|_| TxtError::Integrity)?;
+        serde_json::to_writer(&mut sha, &item.identity)
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
     if !report.keepable_remainders.is_empty() {
         serde_json::to_writer(&mut sha, &report.keepable_remainders)
-            .map_err(|_| TxtError::Integrity)?;
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
     if !report.case_memory.is_empty() {
-        serde_json::to_writer(&mut sha, &*report.case_memory).map_err(|_| TxtError::Integrity)?;
+        serde_json::to_writer(&mut sha, &*report.case_memory)
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
     if !report.passages.is_empty() {
-        serde_json::to_writer(&mut sha, &report.passages).map_err(|_| TxtError::Integrity)?;
+        serde_json::to_writer(&mut sha, &report.passages)
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
     for (span, choice) in &report.review_choices {
         let (owner, form) = choice.owner_and_form();
-        serde_json::to_writer(&mut sha, &(span, owner, form)).map_err(|_| TxtError::Integrity)?;
+        serde_json::to_writer(&mut sha, &(span, owner, form))
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
     Ok(sha.finalize().into())
 }

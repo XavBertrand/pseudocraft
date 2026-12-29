@@ -15,6 +15,7 @@ use super::{
     standard_policy::{self, Policy, ValueKind, ValueSlot},
     tokens, variants, wrapped, wraps,
 };
+use crate::txt::Origin;
 mod second_reading;
 
 use crate::txt::case_memory::CaseMemory;
@@ -61,7 +62,7 @@ pub(in crate::txt) fn staging_seal(
 ) -> Result<[u8; 32], TxtError> {
     let mut sha = Sha256::new();
     sha.update(export_state_seal(report)?);
-    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::Integrity)?;
+    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     Ok(sha.finalize().into())
 }
 

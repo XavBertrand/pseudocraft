@@ -65,13 +65,14 @@ export function nemoFailureMessage(error: unknown, language: "fr" | "en"): strin
   const detail = error.nemo_failure as Record<string, unknown> | null;
   const i = language === "fr" ? 0 : 1;
   const label = language === "fr"
-    ? "L’analyse NeMo n’a pas pu être terminée. Aucun export n’est possible pour cette analyse."
-    : "The NeMo analysis could not be completed. This analysis cannot be exported.";
+    ? "L’analyse n’a pas pu être terminée. Aucun export n’est possible pour cette analyse."
+    : "The analysis could not be completed. This analysis cannot be exported.";
   if (!detail || !known(phases, detail.phase) || !known(reasons, detail.reason)) return label;
   let result = label + " " + phases[detail.phase][i] + " : " + reasons[detail.reason][i] + " [" + detail.reason + "].";
   // Both codes are closed identifiers; anything else is not echoed.
   if (known(stages, detail.stage) && typeof detail.cause === "string" && /^[a-z_]{1,40}$/.test(detail.cause)) {
-    result += (language === "fr" ? " Étape : " : " Step: ") + stages[detail.stage][i] + " [" + detail.stage + " / " + detail.cause + "].";
+    const origin = typeof detail.origin === "string" && /^[a-z_]{1,20}\.[a-z_]{1,30}$/.test(detail.origin) ? " / " + detail.origin : "";
+    result += (language === "fr" ? " Étape : " : " Step: ") + stages[detail.stage][i] + " [" + detail.stage + " / " + detail.cause + origin + "].";
   }
   const progress = detail.progress as Record<string, unknown> | null;
   if (progress && known(phases, progress.phase) && count(progress.completed)

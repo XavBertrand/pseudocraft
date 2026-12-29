@@ -144,7 +144,9 @@ impl From<TxtError> for Error {
             TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
                 Self::ReplacementUnavailable
             }
-            TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
+            TxtError::StaleReport | TxtError::Integrity | TxtError::IntegrityAt(_) => {
+                Self::Integrity
+            }
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
             TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
