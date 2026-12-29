@@ -261,6 +261,71 @@ fn every_word(surface: &str, accepted: impl Fn(usize, &str, &str) -> bool) -> bo
         })
 }
 
+/// Words of the trade and sites which are no one's name, however written.
+const GENERIC: [&str; 17] = [
+    "affaires",
+    "service",
+    "services",
+    "éducatif",
+    "éducatifs",
+    "officiel",
+    "officielle",
+    "échange",
+    "échanges",
+    "facebook",
+    "instagram",
+    "whatsapp",
+    "messenger",
+    "snapchat",
+    "twitter",
+    "internet",
+    "youtube",
+];
+
+/// A proposal of a name made only of functions, titles, legal forms, months,
+/// general institutions, sites and lowercase ordinary words, with nothing
+/// beside it which says a name: no civil title before it, no given name in it
+/// or beside it. Any other capitalised word may be a name.
+pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
+    let words = tokens::words(&text[start..end]);
+    let all = every_word(&text[start..end], |_, written, folded| {
+        let key = tokens::key(written);
+        super::lexicon::is_function_word(&key)
+            || super::lexicon::is_particle(&key)
+            || super::admission::title_key(&key)
+            || super::lexicon::is_legal_stopword(&key)
+            || super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
+            || GENERAL.contains(folded)
+            || GENERIC.contains(&folded)
+            || correspondence(folded)
+            || !tokens::upper_initial(written) && listed(folded)
+    });
+    if !all {
+        return false;
+    }
+    let all_words = tokens::words(text);
+    let first = all_words.partition_point(|w| w.end <= start);
+    let beside = |w: &crate::txt::ByteSpan| super::seeds::given_name(text, *w);
+    let before = first.checked_sub(1).map(|i| all_words[i]);
+    let titled = before.is_some_and(|w| {
+        tokens::title_end(text, w)
+            .is_some_and(|after| after <= start && tokens::only_horizontal(&text[after..start]))
+    });
+    let next = all_words.get(first + words.len()).filter(|w| {
+        tokens::name_gap(&text[end..w.start]) && tokens::upper_initial(&text[w.start..w.end])
+    });
+    !titled
+        && !before.is_some_and(|w| {
+            tokens::upper_initial(&text[w.start..w.end])
+                && tokens::name_gap(&text[w.end..start])
+                && beside(&w)
+        })
+        && !next.is_some_and(beside)
+        && !all_words[first..first + words.len()]
+            .iter()
+            .any(|w| tokens::upper_initial(&text[w.start..w.end]) && beside(w))
+}
+
 /// An ordinary word where it stands.
 fn plain(text: &str, at: usize, written: &str, folded: &str) -> bool {
     GENERAL.contains(folded)

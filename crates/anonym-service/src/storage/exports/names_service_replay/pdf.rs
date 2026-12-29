@@ -755,3 +755,40 @@ fn a_name_proposed_with_its_date_is_parted_from_it() {
         );
     }
 }
+
+/// A proposal made only of functions, legal forms, months or institutions asks
+/// nothing and stays readable; a title or a given name beside it keeps the
+/// question.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_proposal_which_names_nobody_asks_nothing() {
+    let asked = |text: &str, rows: &'static [(&'static str, &'static str, &'static str)]| {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("s.pdf"),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Injected(rows, None),
+        );
+        let names = affirm(&draft.names_plan().unwrap());
+        let (standard, _) = store.inspect_names_standard_review(&draft, &names).unwrap();
+        standard.identifier_reviews().len()
+    };
+    let text = "La SELARL saisit le Procureur de la République. Echanges sur facebook en Mars.";
+    for rows in [
+        &[("SELARL", "organization_name", "")][..],
+        &[("SELARL", "person", "person")],
+        &[("Procureur de la République", "person", "person")],
+        &[("facebook", "person", "person")],
+        &[("Mars", "person", "person")],
+    ] {
+        assert_eq!(asked(text, rows), 0, "{rows:?}");
+    }
+    assert_eq!(
+        asked("Il voit M. Mars ce soir.", &[("Mars", "person", "person")]),
+        1
+    );
+}

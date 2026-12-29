@@ -484,6 +484,57 @@ fn part_names_from_dates(text: &str, standard: &mut DetectionReport) {
     }
 }
 
+/// A proposal of a name or a company which names nobody is neither asked nor
+/// replaced: it is listed with what stays in clear, where the user may hide it.
+/// A proposal under any other label, as a health or a religion, is unchanged.
+fn set_non_names_aside(
+    text: &str,
+    report: &DetectionReport,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+) {
+    const NAMES: [&str; 8] = [
+        "person",
+        "first_name",
+        "last_name",
+        "full_name",
+        "name",
+        "organization_name",
+        "organization",
+        "company_name",
+    ];
+    let named = |span: ByteSpan| {
+        let mut labels = report
+            .nemo_product_observations()
+            .iter()
+            .filter(|row| row.raw.start < span.end && span.start < row.raw.end)
+            .map(|row| row.raw.label.as_str())
+            .peekable();
+        labels.peek().is_some() && labels.all(|label| NAMES.contains(&label))
+    };
+    let mut aside = Vec::new();
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|row| {
+            let out = row.source == DetectionSource::Nemo
+                && named(row.span)
+                && super::clear::never_a_name(text, row.span.start, row.span.end);
+            if out {
+                aside.push(row.span);
+            }
+            !out
+        });
+    }
+    for span in aside {
+        standard.keepable_remainders.remove(&span);
+        standard.identity_claims.remove(&span);
+        policy
+            .kept
+            .push((span, super::clear::ClearReason::OrdinaryWords));
+    }
+    policy.kept.sort_unstable_by_key(|k| k.0);
+    policy.kept.dedup_by_key(|k| k.0);
+}
+
 /// What is left of a split row around the names, as neutral rows. A mask is
 /// never glued to a name: punctuation beside one stays as written, and so do
 /// the particles written against one.
@@ -1015,6 +1066,7 @@ impl Values<'_> {
                 .kept
                 .retain(|k| matches!(k.1, UserKept | NotABirthDate));
         }
+        set_non_names_aside(text, report, standard, &mut policy);
         replace_kept(text, standard, &mut policy, &applied.values.replace);
         hide_cut_names(standard, &mut policy, &cut.masked);
         let rest = finish_cut_words(text, standard, &mut policy, occurrences, &cut.cuts);
