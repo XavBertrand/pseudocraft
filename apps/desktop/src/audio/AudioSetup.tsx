@@ -3,13 +3,17 @@ import { Dialog } from "./Dialog";
 import type { AudioText } from "./texts";
 
 /** Asked before transcribing: the names help the transcription only if known by then. */
-export function AudioSetup({ t, known, onStart, onCancel }: {
+export function AudioSetup({ t, known, error, onStart, onCancel }: {
   t: AudioText;
-  known: string[];
+  /** `null` while the names of the dossier are being read. */
+  known: string[] | null;
+  error: string | null;
   onStart: (names: string[]) => void;
   onCancel: () => void;
 }) {
-  const [names, setNames] = useState(known.join("\n"));
+  // What the user typed wins over the names arriving afterwards.
+  const [typed, setTyped] = useState<string | null>(null);
+  const names = typed ?? known?.join("\n") ?? "";
   return <Dialog title={t.recording} className="audio-setup" onClose={onCancel}>
     <form onSubmit={(event) => {
       event.preventDefault();
@@ -17,11 +21,13 @@ export function AudioSetup({ t, known, onStart, onCancel }: {
     }}>
       <label htmlFor="audio-names">{t.namesLabel}</label>
       <textarea id="audio-names" rows={6} value={names} autoComplete="off" spellCheck={false}
-        aria-describedby="audio-names-hint" onChange={(event) => setNames(event.target.value)} />
+        aria-describedby="audio-names-hint" onChange={(event) => setTyped(event.target.value)} />
       <p id="audio-names-hint" className="audio-hint">{t.namesHint}</p>
+      {!known && <p className="audio-hint" role="status">{t.namesLoading}</p>}
+      {error && <p className="feedback error" role="alert">{error}</p>}
       <div className="audio-actions">
         <button type="button" className="button" onClick={onCancel}>{t.cancel}</button>
-        <button type="submit" className="button primary">{t.transcribe}</button>
+        <button type="submit" className="button primary" disabled={!known}>{t.transcribe}</button>
       </div>
     </form>
   </Dialog>;

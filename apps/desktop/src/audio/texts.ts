@@ -32,6 +32,9 @@ export const audioTexts = {
     acceptLater: "La revue des noms d’une transcription n’est pas encore disponible dans cette version.",
     playFailed: "Impossible d’écouter ce passage. L’enregistrement a peut-être été déplacé ou modifié.",
     failed: "L’action n’a pas abouti.",
+    unavailable: "Les enregistrements ne répondent pas. Redémarrez PseudoCraft. Si cela continue, cette version est mal construite.",
+    namesFailed: "Les noms du dossier n’ont pas pu être lus. Vous pouvez en saisir ici.",
+    namesLoading: "Lecture des noms du dossier…",
   },
   en: {
     language: "Language", recording: "Recording",
@@ -65,6 +68,9 @@ export const audioTexts = {
     acceptLater: "Reviewing the names of a transcript is not available in this version yet.",
     playFailed: "This passage cannot be played. The recording may have been moved or changed.",
     failed: "The action did not succeed.",
+    unavailable: "Recordings are not answering. Restart PseudoCraft. If it goes on, this version is wrongly built.",
+    namesFailed: "The names of this case could not be read. You can type some here.",
+    namesLoading: "Reading the names of this case…",
   },
 };
 

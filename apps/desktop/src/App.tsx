@@ -9,6 +9,7 @@ import { ThemeChoice } from "./components/ThemeChoice";
 import { WordRestore, type WordActions } from "./components/WordRestore";
 import { wordDemo } from "./lib/wordDemo";
 import { useRestoration } from "./hooks/useRestoration";
+import { isTauri } from "@tauri-apps/api/core";
 import { connectBackend, messageFor } from "./lib/backend";
 import type { BackendConnection, NativeDropEvent, SessionSummary, WordResult, WorkspaceBackend } from "./types/workspace";
 
@@ -42,7 +43,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
   </main>;
   if ("cases" in connection) return <>
     <CaseWorkspace backend={connection.cases} info={connection.info} />
-    {AudioLayer && <Suspense fallback={null}><AudioLayer /></Suspense>}
+    {AudioLayer && isTauri() && <Suspense fallback={null}><AudioLayer /></Suspense>}
   </>;
   return <DemoWorkspace connection={connection} />;
 }

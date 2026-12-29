@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoAudio, demoTranscript, idle } from "../../dev/audioDemo";
 import AudioLayer from "./AudioLayer";
 import { minutesLeft } from "./time";
-import type { AudioStatus } from "./types";
+import type { AudioBackend, AudioStatus } from "./types";
 
 /** The sound output, ended by the test. */
 let heard: { length: number; end: () => void }[] = [];
@@ -48,7 +48,7 @@ describe("recording screens", () => {
   it("proposes the known names before transcribing and sends what remains", async () => {
     const { calls } = start({ ...idle, here: { kind: "chosen" } });
     const field = await screen.findByLabelText("Noms attendus (facultatif)");
-    expect((field as HTMLTextAreaElement).value).toBe("Aubrac\nDelorme");
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe("Aubrac\nDelorme"));
     fireEvent.change(field, { target: { value: "Aubrac\n\n  Kervran  \n" } });
     fireEvent.click(screen.getByText("Transcrire"));
     await waitFor(() => expect(calls).toContain("start a Aubrac|Kervran"));
@@ -191,5 +191,85 @@ describe("listening", () => {
     become({ ...idle, caseId: "b" });
     await waitFor(() => expect(calls).toContain("closeListening"));
     expect(screen.queryByText("Relire la transcription")).toBeNull();
+  });
+});
+
+describe("nothing fails silently", () => {
+  const refused = "audio_status not allowed. Permissions associated with this command: allow-audio-status";
+  const layer = (backend: Partial<AudioBackend>, status: AudioStatus = idle, every = 5) =>
+    render(<AudioLayer backend={{ ...demoAudio(() => status), ...backend }} every={every} />);
+
+  it("says so when the commands are refused, even before anything was answered", async () => {
+    layer({ status: () => Promise.reject(refused) });
+    expect((await screen.findByRole("alert")).textContent).toContain("Les enregistrements ne répondent pas.");
+  });
+
+  it("waits out a busy workspace, but not for ever", async () => {
+    let calls = 0;
+    layer({ status: () => ++calls < 4 ? Promise.reject("busy") : Promise.resolve(ready) });
+    await screen.findByText("Relire la transcription");
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+    cleanup();
+    let asked = 0;
+    layer({ status: () => { asked++; return Promise.reject("busy"); } });
+    expect((await screen.findByRole("alert")).textContent).toContain("Une opération est déjà en cours");
+    expect(asked).toBeGreaterThanOrEqual(10);
+  });
+
+  it("opens the names screen as soon as a recording is announced", async () => {
+    let status: AudioStatus = idle;
+    let announce = () => {};
+    layer({
+      status: () => Promise.resolve(status),
+      onChange: (handler) => { announce = handler; return Promise.resolve(() => {}); },
+      // The names of the dossier have not arrived yet.
+      knownNames: () => new Promise(() => {}),
+    }, idle, 1_000_000);
+    await new Promise((done) => setTimeout(done, 20));
+    status = { ...idle, here: { kind: "chosen" } };
+    announce();
+    await screen.findByLabelText("Noms attendus (facultatif)");
+    expect(screen.getByText("Lecture des noms du dossier…")).toBeTruthy();
+    expect((screen.getByText("Transcrire") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says that the dossier's names could not be read and lets the user go on", async () => {
+    layer({ knownNames: () => Promise.reject("storage_unavailable") }, { ...idle, here: { kind: "chosen" } });
+    await waitFor(() => expect((screen.getByText("Transcrire") as HTMLButtonElement).disabled).toBe(false));
+    expect(document.querySelector("dialog")!.textContent).toContain("Les noms du dossier n’ont pas pu être lus.");
+  });
+
+  it("shows why a command failed", async () => {
+    layer({ cancel: () => Promise.reject("something broke") }, { ...idle, running });
+    fireEvent.click(await screen.findByText("Annuler la transcription"));
+    expect((await screen.findByRole("alert")).textContent).toBe("L’action n’a pas abouti.");
+  });
+
+  it("shows a transcript or a preparation which fails", async () => {
+    layer({ transcript: () => Promise.reject("protected_data_unreadable") }, ready);
+    await screen.findByRole("alert");
+    cleanup();
+    layer({ prepare: () => Promise.reject("playback_failed") }, ready);
+    await waitFor(() => expect(document.querySelector("dialog")!.textContent)
+      .toContain("Impossible d’écouter ce passage."));
+  });
+});
+
+describe("what this build opens", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is named in refusals and on the drop zone, only with recordings", async () => {
+    for (const audio of [false, true]) {
+      vi.stubEnv("VITE_AUDIO", audio ? "1" : "");
+      vi.resetModules();
+      const { messageFor } = await import("../lib/backend");
+      const { textes } = await import("../lib/textes");
+      for (const error of ["unsupported_file", "unsupported_document"]) {
+        expect(messageFor(error, "", true).includes("AAC")).toBe(audio);
+        expect(messageFor(error, "", true, "en").includes("AAC")).toBe(audio);
+      }
+      expect(textes.fr.dropNote.includes("M4A, MP3, WAV et AAC")).toBe(audio);
+      expect(textes.en.dropNote.includes("AAC")).toBe(audio);
+    }
   });
 });
