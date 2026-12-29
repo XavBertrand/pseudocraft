@@ -36,23 +36,15 @@ pub(super) enum Imported {
     Held {
         token: u32,
     },
-    /// A recording: its transcription runs on and is announced by an event.
+    /// A recording: what follows has its own commands and screen.
     #[cfg(feature = "audio")]
-    Transcribing {
-        import_id: u32,
-    },
+    Recording,
 }
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Stage {
+enum Stage {
     Identify,
-    #[cfg(feature = "audio")]
-    AudioDecode,
-    #[cfg(feature = "audio")]
-    AudioVoices,
-    #[cfg(feature = "audio")]
-    AudioWords,
     Review,
     Ocr,
     Nemo,
@@ -184,57 +176,6 @@ impl<'a> Job<'a> {
         self.stage(window, Stage::Nemo)
     }
 
-    /// Hand the slot over to a thread which outlives this import: it stays
-    /// taken, and `adopt` takes it back.
-    #[cfg(feature = "audio")]
-    pub(super) fn detach(&mut self) -> (u32, Arc<AtomicBool>) {
-        self.live = false;
-        (self.id, Arc::clone(&self.cancelled))
-    }
-
-    #[cfg(feature = "audio")]
-    pub(super) fn adopt(
-        state: &'a State,
-        selection: &'a Selection,
-        (id, cancelled): (u32, Arc<AtomicBool>),
-    ) -> Self {
-        Self {
-            state,
-            selection,
-            live: true,
-            started: std::time::Instant::now(),
-            id,
-            cancelled,
-        }
-    }
-
-    /// Progress which counts milliseconds of sound.
-    #[cfg(feature = "audio")]
-    pub(super) fn sound_progress(
-        &self,
-        window: &Window,
-        stage: Stage,
-        done_ms: u64,
-        total_ms: u64,
-    ) -> Result<(), Error> {
-        self.check()?;
-        let _ = window.emit(
-            "document-import-progress",
-            Progress {
-                selection: self.selection.clone(),
-                import_id: self.id,
-                stage,
-                completed: usize::try_from(done_ms).ok(),
-                total: usize::try_from(total_ms).ok(),
-                backend: None,
-                retries: None,
-                retry_reason: None,
-                elapsed_ms: self.started.elapsed().as_millis() as u64,
-            },
-        );
-        Ok(())
-    }
-
     pub(super) fn cancellation(&self) -> &AtomicBool {
         &self.cancelled
     }
@@ -350,6 +291,16 @@ fn open_review(
     {
         return Err(Error::ReviewPending);
     }
+    // One thing at a time while a recording is transcribed, and said exactly.
+    #[cfg(feature = "audio")]
+    if state
+        .audio
+        .lock()
+        .map_err(|_| Error::ProcessingFailed)?
+        .is_running()
+    {
+        return Err(Error::TranscriptionRunning);
+    }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
     let loaded = document::load(path).map_err(|error| match Error::from(error) {
@@ -398,10 +349,9 @@ fn open_review(
         }
         #[cfg(feature = "audio")]
         document::Loaded::Audio(input) => {
-            let revision = inspection.revision_id().to_owned();
-            Ok(Imported::Transcribing {
-                import_id: super::audio::start(window, selection, revision, input, &mut job),
-            })
+            job.finish()?;
+            super::audio::offer(window, selection, input)?;
+            Ok(Imported::Recording)
         }
         document::Loaded::Ocr(input) => {
             job.stage(window, Stage::Ocr)?;

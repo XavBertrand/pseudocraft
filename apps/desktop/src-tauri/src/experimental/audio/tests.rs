@@ -1,0 +1,68 @@
+//! The rules of what waits where, without any recording or process.
+
+use super::*;
+
+fn dossier(id: &str) -> Dossier {
+    Dossier {
+        id: id.into(),
+        name: format!("Dossier {id}"),
+    }
+}
+
+fn running(audio: &mut Audio, id: u32, case: &str) -> Arc<AtomicBool> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    audio.running = Some(Running {
+        id,
+        dossier: dossier(case),
+        cancelled: Arc::clone(&cancelled),
+        progress: None,
+        started: Instant::now(),
+        stage_started: Instant::now(),
+    });
+    cancelled
+}
+
+fn json(audio: &Audio, open: &str) -> serde_json::Value {
+    serde_json::to_value(status_of(audio, Some(&dossier(open)))).unwrap()
+}
+
+#[test]
+fn a_run_goes_on_elsewhere_and_its_outcome_waits_in_its_own_dossier() {
+    let mut audio = Audio::default();
+    running(&mut audio, 1, "a");
+    assert_eq!(json(&audio, "a")["running"]["here"], true);
+    let other = json(&audio, "b");
+    assert_eq!(other["running"]["here"], false);
+    assert_eq!(other["running"]["caseName"], "Dossier a");
+    assert_eq!(other["here"], serde_json::Value::Null);
+    assert!(audio.would_lose());
+
+    audio.finish(1, Err(Failure::Engine));
+    assert!(!audio.is_running());
+    assert_eq!(json(&audio, "a")["here"]["kind"], "refused");
+    assert_eq!(json(&audio, "b")["here"], serde_json::Value::Null);
+    // A refusal is nothing to lose.
+    assert!(!audio.would_lose());
+}
+
+#[test]
+fn a_cancelled_run_or_a_deleted_dossier_leaves_nothing() {
+    let mut audio = Audio::default();
+    let cancelled = running(&mut audio, 1, "a");
+    audio.forget("b");
+    assert!(!cancelled.load(Ordering::Acquire));
+    audio.forget("a");
+    assert!(cancelled.load(Ordering::Acquire));
+    audio.finish(1, Err(Failure::Cancelled));
+    assert!(!audio.is_running());
+    assert!(audio.waiting.is_empty());
+}
+
+#[test]
+fn a_late_end_of_an_earlier_run_changes_nothing() {
+    let mut audio = Audio::default();
+    running(&mut audio, 2, "a");
+    audio.finish(1, Err(Failure::Engine));
+    assert!(audio.is_running());
+    assert!(audio.waiting.is_empty());
+}

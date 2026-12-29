@@ -1,6 +1,6 @@
 fn main() {
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&[
+    tauri_build::try_build(audio(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(commands(&[
             "get_backend_info",
             "get_theme",
             "set_theme",
@@ -55,7 +55,37 @@ fn main() {
             "reopen_case_mappings",
             "verify_case_export",
             "set_experimental_export_history_hidden",
-        ]),
-    ))
+        ])),
+    )))
     .expect("valid PseudoCraft Tauri configuration");
+}
+
+// Recordings are declared only with the audio feature, so that a build without
+// it is unchanged.
+fn with_audio() -> bool {
+    std::env::var_os("CARGO_FEATURE_AUDIO").is_some()
+}
+
+fn commands(base: &[&'static str]) -> &'static [&'static str] {
+    let mut all = base.to_vec();
+    if with_audio() {
+        all.extend([
+            "audio_status",
+            "audio_known_names",
+            "start_audio_transcription",
+            "audio_transcript",
+            "play_audio",
+            "cancel_audio_transcription",
+            "discard_audio",
+        ]);
+    }
+    all.leak()
+}
+
+fn audio(attributes: tauri_build::Attributes) -> tauri_build::Attributes {
+    if with_audio() {
+        attributes.capabilities_path_pattern("./capabilities*/**/*")
+    } else {
+        attributes
+    }
 }
