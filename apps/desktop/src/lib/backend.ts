@@ -128,10 +128,22 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
 };
 
+/** The fixed code of a failed check, never anything else the error holds. */
+function failedCheck(error: unknown): string | undefined {
+  const code = typeof error === "object" && error !== null && "check_failed" in error
+    ? (error as { check_failed: unknown }).check_failed : undefined;
+  return typeof code === "string" && /^preview\.[a-z_]{1,30}$/.test(code) ? code : undefined;
+}
+
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (experimental) {
     const diagnostic = nemoFailureMessage(error, language);
     if (diagnostic) return diagnostic;
+    const check = failedCheck(error);
+    if (check) {
+      const text = language === "en" ? pdfErrorsEn.integrity ?? messages.integrity : messages.integrity;
+      return `${text} [integrity / ${check}]`;
+    }
     if (language === "en" && typeof error === "string" && Object.hasOwn(pdfErrorsEn, error)) {
       return pdfErrorsEn[error as ServiceError]!;
     }

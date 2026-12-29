@@ -117,6 +117,8 @@ enum Error {
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
+    /// An integrity check of the copy, with its fixed code.
+    CheckFailed(&'static str),
     ReadFailed,
     FileTooLarge,
     TextTooLarge,
@@ -143,6 +145,9 @@ impl From<TxtError> for Error {
             TxtError::PseudonymCollision => Self::PseudonymCollision,
             TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
                 Self::ReplacementUnavailable
+            }
+            TxtError::IntegrityAt(origin) if origin.code().starts_with("preview.") => {
+                Self::CheckFailed(origin.code())
             }
             TxtError::StaleReport | TxtError::Integrity | TxtError::IntegrityAt(_) => {
                 Self::Integrity

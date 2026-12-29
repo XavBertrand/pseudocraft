@@ -470,6 +470,19 @@ origins! {
     Observations => "model.observations",
     Seal => "report.seal",
     DisplayedPseudonym => "map.pseudonym_missing",
+    // The copy, from the sealed report.
+    CopyProjection => "preview.projection",
+    CopyEncoding => "preview.encoding",
+    CopyNote => "preview.note_lost",
+    CopyNameLeft => "preview.name_left",
+    CopyValueLeft => "preview.value_left",
+    CopyRange => "preview.range",
+    CopyMatcher => "preview.matcher",
+    CopyReversal => "preview.reversal",
+    CopyReopened => "preview.reopened",
+    CopyStale => "preview.stale_report",
+    CopyReplacement => "preview.replacement_missing",
+    CopyStep => "preview.step",
     // The step alone, for a check which names no origin of its own.
     DictionaryStep => "step.dictionary",
     AnalysisStep => "step.analysis",
@@ -599,6 +612,90 @@ pub fn process(
 ) -> Result<ProcessingResult, TxtError> {
     let report = session.detect(input, detector)?;
     session.rewrite(input, report)
+}
+
+/// Where the text holds a note written by the review, in order.
+pub(crate) fn note_ranges(text: &str) -> Vec<ByteSpan> {
+    let mut notes: Vec<_> = PAGE_NOTES
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(start, note)| ByteSpan {
+            start,
+            end: start + note.len(),
+        })
+        .collect();
+    notes.sort_unstable();
+    notes
+}
+
+/// What is left of `span` outside the notes of `text`, trimmed to its words:
+/// `span` itself when it touches none.
+pub fn around_page_notes(text: &str, span: ByteSpan) -> Vec<ByteSpan> {
+    outside_notes(text, span, &note_ranges(text))
+}
+
+pub(crate) fn outside_notes(text: &str, span: ByteSpan, notes: &[ByteSpan]) -> Vec<ByteSpan> {
+    let touched = |note: &&ByteSpan| note.start < span.end && span.start < note.end;
+    if !notes.iter().any(|note| touched(&note)) {
+        return vec![span];
+    }
+    let mut gaps = Vec::new();
+    let mut at = span.start;
+    for note in notes.iter().filter(touched) {
+        gaps.push((at, note.start));
+        at = note.end;
+    }
+    gaps.push((at, span.end));
+    gaps.into_iter()
+        .filter_map(|(start, end)| {
+            let gap = text.get(start..end)?;
+            let kept = gap.trim_matches(|c: char| !c.is_alphanumeric());
+            let offset = gap.find(kept)?;
+            (!kept.is_empty()).then(|| ByteSpan {
+                start: start + offset,
+                end: start + offset + kept.len(),
+            })
+        })
+        .collect()
+}
+
+impl DetectionReport {
+    pub(crate) fn cut_around_notes(&mut self, text: &str) {
+        let notes = note_ranges(text);
+        if notes.is_empty() {
+            return;
+        }
+        let mut pieces = BTreeMap::new();
+        for list in [&mut self.entities, &mut self.identifier_reviews] {
+            *list = list
+                .drain(..)
+                .flat_map(|detection| {
+                    let span = detection.span;
+                    let left = outside_notes(text, span, &notes);
+                    if left != [span] {
+                        pieces.insert(span, left.clone());
+                    }
+                    left.into_iter().map(move |span| Detection {
+                        span,
+                        ..detection.clone()
+                    })
+                })
+                .collect();
+        }
+        // What was said of a whole range is said of what is left of it.
+        for (span, left) in pieces {
+            for set in [&mut self.homonym_reviews, &mut self.keepable_remainders] {
+                if set.remove(&span) {
+                    set.extend(left.iter().copied());
+                }
+            }
+            if let Some(claims) = self.identity_claims.remove(&span) {
+                for &piece in &left {
+                    self.identity_claims.insert(piece, claims.clone());
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

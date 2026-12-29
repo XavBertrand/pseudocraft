@@ -1,12 +1,12 @@
 //! What a host shows and sends for a names review. Decisions travel by key
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
-use anonym_core::txt::Category;
 use anonym_core::txt::Origin;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
     Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
 };
+use anonym_core::txt::{Category, around_page_notes};
 use std::collections::BTreeMap;
 
 /// One explicit choice of the user about names.
@@ -310,11 +310,58 @@ fn decision(
 
 /// Bind key texts to the engine's indices, and say which keys these are: a
 /// name which only shows once a value is left in clear takes a decision too.
+/// A range the user selected across a note of the review is what stands on
+/// each side of it.
+fn around_notes(text: &str, actions: &[NameAction]) -> Vec<NameAction> {
+    use NameAction as A;
+    let mut cut = Vec::with_capacity(actions.len());
+    for action in actions {
+        let mut placed = action.clone();
+        let span = match &mut placed {
+            A::AddName { start, end }
+            | A::KeepValue { start, end }
+            | A::ReplaceKept { start, end }
+            | A::DeclarePlace { start, end }
+            | A::DeclareOrganization { start, end }
+            | A::HidePassage { start, end }
+            | A::LeaveSensitive { start, end }
+            | A::Recategorize { start, end, .. } => Some(ByteSpan {
+                start: *start,
+                end: *end,
+            }),
+            A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
+        };
+        // A range outside the text is left for the engine to refuse.
+        let Some(span) = span.filter(|s| text.get(s.start..s.end).is_some()) else {
+            cut.push(placed);
+            continue;
+        };
+        for piece in around_page_notes(text, span) {
+            let mut part = placed.clone();
+            if let A::AddName { start, end }
+            | A::KeepValue { start, end }
+            | A::ReplaceKept { start, end }
+            | A::DeclarePlace { start, end }
+            | A::DeclareOrganization { start, end }
+            | A::HidePassage { start, end }
+            | A::LeaveSensitive { start, end }
+            | A::Recategorize { start, end, .. } = &mut part
+            {
+                (*start, *end) = (piece.start, piece.end);
+            }
+            cut.push(part);
+        }
+    }
+    cut
+}
+
 fn decisions(
     analysis: &NamesAnalysis,
     draft: &TxtDraft,
     actions: &[NameAction],
 ) -> Result<(Vec<Decision>, Vec<PlanKey>), ExportError> {
+    let actions = around_notes(draft.text(), actions);
+    let actions = actions.as_slice();
     let base = analysis.base(&draft.input)?;
     let bound = |name| Decision {
         revision: base.revision,

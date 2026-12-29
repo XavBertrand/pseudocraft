@@ -187,7 +187,7 @@ fn an_organization_fragment_does_not_absorb_a_hyphenated_reference() {
     assert_eq!(&source[candidate.start..candidate.end], "SAS Orbe");
     assert!(matches!(
         session.rewrite(source.as_bytes(), report),
-        Err(anonym_core::txt::TxtError::Integrity)
+        Err(anonym_core::txt::TxtError::IntegrityAt(_))
     ));
     assert_eq!(session.mappings().count(), 0);
 }

@@ -1,7 +1,7 @@
 #[cfg(feature = "nominal-dictionary")]
 use super::nominal_dictionary::{elision_rank, heard};
 use super::{
-    ByteSpan, Category, Detection, DetectionReport, OcrNirField, ProcessingResult,
+    ByteSpan, Category, Detection, DetectionReport, OcrNirField, Origin, ProcessingResult,
     PseudonymMapping, ReplacementSpan, TxtError,
     date::ParsedDate,
     decode,
@@ -644,7 +644,10 @@ impl TxtSession {
                     let matcher = if staged.reverse.is_empty() {
                         None
                     } else {
-                        Some(matcher(staged.reverse.keys()).map_err(|_| TxtError::Integrity)?)
+                        Some(
+                            matcher(staged.reverse.keys())
+                                .map_err(|_| TxtError::IntegrityAt(Origin::CopyMatcher))?,
+                        )
                     };
                     keep_pairs(
                         &self.revision.dictionary,
@@ -670,16 +673,17 @@ impl TxtSession {
                         *conflict = Some(report.entities[position].span);
                     }
                     if mismatch.is_some() || keys.next().is_some() || restored.plain_text != text {
-                        return Err(TxtError::Integrity);
+                        return Err(TxtError::IntegrityAt(Origin::CopyReversal));
                     }
                     if !revision.dictionary.lexical_bases.is_empty() {
                         let check = Self {
                             seed: self.seed,
                             revision: revision.clone(),
                         };
-                        let reopened = Self::from_snapshot(check.snapshot())?;
+                        let reopened = Self::from_snapshot(check.snapshot())
+                            .map_err(|error| error.or_at(Origin::CopyReopened))?;
                         if reopened.restore(&output).plain_text != text {
-                            return Err(TxtError::Integrity);
+                            return Err(TxtError::IntegrityAt(Origin::CopyReopened));
                         }
                     }
                     let mut bytes = Vec::with_capacity(output.len() + usize::from(bom) * 3);

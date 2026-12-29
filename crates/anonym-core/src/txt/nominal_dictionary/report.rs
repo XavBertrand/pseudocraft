@@ -994,7 +994,10 @@ pub(super) fn compute(
             && !independent.iter().any(|&s| overlaps(s, d.span))
     };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
-    let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    let mut protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    // Other writings of a name are looked for in the whole text: never in a
+    // note of the review.
+    protected.extend(crate::txt::note_ranges(text));
     let mut held = protected.clone();
     held.extend(&applied.held);
     held.extend(&cut.masked);
@@ -1451,6 +1454,37 @@ pub(super) fn compute(
                     .insert(seed.source.name());
             }
         }
+    }
+    // The rules read the text themselves: nothing of theirs stays on a note.
+    let notes = crate::txt::note_ranges(text);
+    if !notes.is_empty() {
+        let noted = |s: ByteSpan| notes.iter().any(|&n| overlaps(n, s));
+        policy.slots = policy
+            .slots
+            .drain(..)
+            .flat_map(|slot| {
+                let left = crate::txt::outside_notes(text, slot.span, &notes);
+                let whole = left == [slot.span];
+                left.into_iter().map(move |span| ValueSlot {
+                    span,
+                    kind: slot.kind,
+                    key: if whole {
+                        slot.key.clone()
+                    } else {
+                        super::places::key(&text[span.start..span.end])
+                    },
+                })
+            })
+            .collect();
+        policy.kept.retain(|k| !noted(k.0));
+        policy.user_kept.retain(|k| !noted(k.0));
+        policy.masked = policy
+            .masked
+            .iter()
+            .flat_map(|&s| crate::txt::outside_notes(text, s, &notes))
+            .collect();
+        candidates.retain(|&s, _| !noted(s));
+        standard.cut_around_notes(text);
     }
     let mut computed = Computed {
         originals,

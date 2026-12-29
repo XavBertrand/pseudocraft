@@ -285,7 +285,37 @@ fn sentence(page: &mut Page, random: &mut Random, cast: &[(String, String)]) {
         4 => family.to_uppercase(),
         _ => format!("{given} {family}"),
     };
-    match random.below(12) {
+    match random.below(13) {
+        12 => {
+            // A note of the page review between two names, and a proposal
+            // which cuts into it or runs over it.
+            let note = random.pick(&anonym_core::txt::PAGE_NOTES);
+            let from = page.text.len();
+            page.entity(random, &full, PERSON);
+            page.write(" ");
+            let at = page.text.len();
+            page.write(note);
+            page.write(" ");
+            let city = random.pick(CITY);
+            page.entity(random, city, PLACE);
+            page.write(". ");
+            let start = if random.one_in(2) {
+                from
+            } else {
+                at + random.below(note.len())
+            };
+            let end = at + 1 + random.below(note.len() + city.len());
+            let label = random.pick(&["person", "city", "organization_name", "date", "address"]);
+            // As rare as the other noise in a long document.
+            if random.one_in(1 + page.noise / 8) {
+                page.report(
+                    start,
+                    end.max(start + 1),
+                    label,
+                    60 + random.below(40) as u32,
+                );
+            }
+        }
         0 => {
             page.write(title);
             page.entity(random, &full, PERSON);
@@ -520,18 +550,61 @@ fn reviewed(seed: u64, pages: usize) -> Result<(), String> {
             return Err(format!("attached: {error:?}"));
         }
     }
+    copied(&store, draft).map_err(|why| format!("copy: {why}"))
+}
+
+/// The copy, every question answered as protectively as it can be: no refusal,
+/// and every note of the page review still there.
+fn copied(store: &Store, mut draft: TxtDraft) -> Result<(), String> {
+    let why = |error: ExportError| format!("{error:?}");
+    let plan = draft.names_plan().map_err(why)?;
+    let names = affirm(&plan);
+    let (standard, _) = store
+        .inspect_names_standard_review(&draft, &names)
+        .map_err(why)?;
+    let answers: Vec<_> = standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect();
+    *draft.report_mut() = store
+        .prepare_names_export(&draft, &names, &answers)
+        .map_err(why)?;
+    let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+    let written = store
+        .preview_txt(&case, &revision, &mut draft)
+        .map_err(why)?;
+    for note in anonym_core::txt::PAGE_NOTES {
+        if draft.text().matches(note).count() != written.text.matches(note).count() {
+            return Err(format!("a note is lost: {note}"));
+        }
+    }
     Ok(())
 }
 
 /// Seeds `first..first + documents` of `pages` pages each, all printed.
 fn series(first: u64, documents: u64, pages: usize) {
     let (mut refused, mut unread) = (Vec::new(), Vec::new());
+    // Refusals of the copy this generator found which are not repaired yet:
+    // counted and printed, so that any other one fails.
+    let known = [
+        "NameResidual",
+        "ValueResidual",
+        "InvalidSpan",
+        "UnmaskedCritical",
+    ]
+    .map(|name| format!("copy: Txt({name})"));
+    let mut left = Vec::new();
     for seed in first..first + documents {
         match reviewed(seed, pages) {
             // Another refusal, before any review: see the reason printed.
             Err(why) if why.starts_with("inspection:") => {
                 unread.push(format!("seed {seed}: {why}"))
             }
+            Err(why) if known.contains(&why) => left.push(format!("seed {seed}: {why}")),
             Err(why) => refused.push(format!("seed {seed}: {why}")),
             Ok(()) => {}
         }
@@ -542,6 +615,11 @@ fn series(first: u64, documents: u64, pages: usize) {
         unread.len(),
         unread.join("\n")
     );
+    println!(
+        "{} copies refused by a known defect\n{}",
+        left.len(),
+        left.join("\n")
+    );
     assert!(refused.is_empty(), "{}", refused.join("\n"));
     assert!(
         (unread.len() as u64) < documents,
@@ -550,7 +628,7 @@ fn series(first: u64, documents: u64, pages: usize) {
 }
 
 #[test]
-fn long_invented_submissions_open_their_names_review() {
+fn long_invented_submissions_are_reviewed_and_copied() {
     let read = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let first = read("PSEUDOCRAFT_FUZZ_SEED");
     let documents = read("PSEUDOCRAFT_FUZZ_DOCS");

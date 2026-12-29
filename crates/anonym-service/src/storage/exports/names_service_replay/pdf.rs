@@ -373,3 +373,280 @@ fn a_town_off_the_list_is_hidden_in_a_scan() {
         "{written}"
     );
 }
+
+/// One observation over an invented page, its copy saved and restored.
+#[cfg(feature = "ocr-preview")]
+struct Noted {
+    store: Store,
+    case: String,
+    folder: tempfile::TempDir,
+}
+
+#[cfg(feature = "ocr-preview")]
+impl Noted {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = open(&folder.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        Self {
+            store,
+            case,
+            folder,
+        }
+    }
+
+    /// The review of `text` when the model reads `part` as `label`: nothing it
+    /// shows touches a note, and the copy keeps every note.
+    fn copy(&self, text: &str, part: &str, label: &str) -> (TxtDraft, String) {
+        let role = ["person", "full_name", "first_name", "last_name"]
+            .iter()
+            .find(|&&name| name == label)
+            .map_or("", |_| label);
+        let seen: &'static [(&'static str, &'static str, &'static str)] = Box::leak(Box::new([
+            ("Zyrelle Vorzan", "person", "person"),
+            (
+                String::leak(part.into()),
+                String::leak(label.into()),
+                String::leak(role.into()),
+            ),
+        ]));
+        let mut draft = scanned(
+            &self.store,
+            &self.case,
+            &self.folder.path().join("scan.pdf"),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Injected(seen, None),
+        );
+        let why = format!("{label} {part:?} in {text:?}");
+        let review = self
+            .store
+            .names_review(&draft, &[])
+            .unwrap_or_else(|e| panic!("{why}: {e:?}"));
+        let shown = draft.text().to_owned();
+        let notes = note_ranges(&shown);
+        let spans = review
+            .map
+            .names
+            .iter()
+            .flat_map(|name| &name.occurrences)
+            .chain(review.map.candidates.iter().flat_map(|c| &c.occurrences))
+            .chain(review.map.replaced.iter().flat_map(|v| &v.occurrences))
+            .chain(review.map.kept.iter().flat_map(|v| &v.occurrences))
+            .copied()
+            .chain(review.standard.entities.iter().map(|d| d.span()))
+            .chain(
+                review
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .map(|d| d.span()),
+            );
+        for span in spans {
+            assert!(
+                !notes
+                    .iter()
+                    .any(|n| span.start < n.end && n.start < span.end),
+                "{why}: {:?} is shown",
+                &shown[span.start..span.end]
+            );
+        }
+        let copy = prepared(&self.store, &mut draft);
+        for note in OCR_MARKERS {
+            assert_eq!(
+                shown.matches(note).count(),
+                copy.matches(note).count(),
+                "{why}: {copy:?}"
+            );
+        }
+        assert!(
+            !copy.contains("Zyrelle") && !copy.contains("Vorzan"),
+            "{why}: {copy:?}"
+        );
+        (draft, copy)
+    }
+}
+
+#[cfg(feature = "ocr-preview")]
+fn note_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    OCR_MARKERS
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(at, note)| at..at + note.len())
+        .collect()
+}
+
+/// A proposal of the model which holds a note, cuts into it or lies in it is
+/// cut around it: the note stays, and what stands beside it is hidden as it
+/// would be without the note.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_proposal_touching_a_page_note_is_cut_around_it() {
+    let labels: Vec<String> = serde_json::from_str(include_str!(
+        "../../../../../anonym-core/src/nemo_s2_labels.json"
+    ))
+    .unwrap();
+    let every: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let few = [
+        "person",
+        "last_name",
+        "organization_name",
+        "city",
+        "address",
+        "date",
+        "government_id",
+    ];
+    let bench = Noted::new();
+    for (number, note) in OCR_MARKERS.into_iter().enumerate() {
+        let inner = &note[1..note.len() - 1];
+        let (head, tail) = inner.split_at(inner.find(' ').unwrap());
+        let text = format!("Mme Zyrelle Vorzan signe avec Brumelot {note} Solvaret ensuite.");
+        let parts = [
+            note.to_owned(),
+            inner.to_owned(),
+            format!("Brumelot {note}"),
+            format!("{note} Solvaret"),
+            format!("Brumelot {note} Solvaret"),
+            format!("Brumelot [{head}"),
+            format!("{}] Solvaret", tail.trim_start()),
+        ];
+        // Every label on one note, the telling ones on the others.
+        let labels: &[&str] = if number == 3 { &every } else { &few };
+        for &label in labels {
+            // What the same label does of a name with no note beside it.
+            let alone = ["Brumelot", "Solvaret"].map(|name| {
+                let (_, copy) = bench.copy(&text, name, label);
+                !copy.contains(name)
+            });
+            for part in &parts {
+                let (_, copy) = bench.copy(&text, part, label);
+                for (name, hidden) in ["Brumelot", "Solvaret"].into_iter().zip(alone) {
+                    let proposed = part.contains(name);
+                    assert!(
+                        !(proposed && hidden && copy.contains(name)),
+                        "{label} {part:?}: {name} is left in {copy:?}"
+                    );
+                }
+            }
+        }
+        // Across lines, beside an address and beside a date.
+        let text = format!(
+            "Mme Zyrelle Vorzan signe.\nCabinet\n{note}\nOrvalis, 12 rue des Ormes {note}\n\
+             38000 Grenoble. Né le 12/03/1979 {note} fin."
+        );
+        for part in [
+            format!("Cabinet\n{note}\nOrvalis"),
+            format!("Cabinet\n[{head}"),
+            format!("12 rue des Ormes {note}\n38000 Grenoble"),
+            format!("12/03/1979 {note}"),
+        ] {
+            for label in few {
+                let (_, copy) = bench.copy(&text, &part, label);
+                assert!(
+                    !copy.contains("rue des Ormes"),
+                    "{label} {part:?}: {copy:?}"
+                );
+                assert!(!copy.contains("12/03/1979"), "{label} {part:?}: {copy:?}");
+                if label == "address" {
+                    // The copy restores exactly what the user approved.
+                    let mut other = Noted::new();
+                    let (draft, _) = other.copy(&text, &part, label);
+                    let (case, revision) = (other.case.clone(), draft.revision_id.clone());
+                    let projection = draft.text().to_owned();
+                    let target = other.folder.path().join("copie.md");
+                    other
+                        .store
+                        .export_ocr_markdown(&case, &revision, draft, &target)
+                        .unwrap();
+                    let written = fs::read_to_string(&target).unwrap();
+                    let restored = other.store.restore_pasted(&case, &written).unwrap();
+                    assert!(restored.plain_text.contains(&projection));
+                }
+            }
+        }
+    }
+}
+
+/// A word of a note which is also taken for a name: the note is not rewritten,
+/// and the last control, which reads the whole copy, refuses it.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_name_the_note_also_writes_is_refused_with_its_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let note = anonym_core::txt::PAGE_OMITTED_NOTE;
+    let text = format!("Mme Zyrelle Vorzan voit Page\n\nRoux {note}");
+    let mut draft = scanned(
+        &store,
+        &case,
+        &temp.path().join("s.pdf"),
+        vec![OcrReviewedPage::Transcribed(text)],
+        &mut Injected(&[("Page\n\nRoux", "person", "person")], None),
+    );
+    let names = affirm(&draft.names_plan().unwrap());
+    *draft.report_mut() = store.prepare_names_export(&draft, &names, &[]).unwrap();
+    assert!(
+        draft
+            .report()
+            .entities
+            .iter()
+            .all(|d| !draft.text()[d.span().start..d.span().end].contains("PAGE"))
+    );
+    let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+    assert!(matches!(
+        store.preview_txt(&case, &revision, &mut draft),
+        Err(ExportError::Txt(TxtError::NameResidual))
+    ));
+}
+
+/// A passage the user hides or declares across a note is hidden around it.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_passage_the_user_adds_across_a_page_note_is_cut_around_it() {
+    let bench = Noted::new();
+    let note = anonym_core::txt::CHECK_NUMBER_NOTE;
+    let text = format!("Mme Zyrelle Vorzan signe avec brumelot {note} solvaret ensuite.");
+    let draft = scanned(
+        &bench.store,
+        &bench.case,
+        &bench.folder.path().join("scan.pdf"),
+        vec![OcrReviewedPage::Transcribed(text.clone())],
+        &mut Injected(&[("Zyrelle Vorzan", "person", "person")], None),
+    );
+    let start = draft.text().find("brumelot").unwrap();
+    let end = draft.text().find("solvaret").unwrap() + "solvaret".len();
+    for action in [
+        NameAction::AddName { start, end },
+        NameAction::HidePassage { start, end },
+    ] {
+        let mut draft = draft.clone();
+        let review = bench
+            .store
+            .names_review(&draft, std::slice::from_ref(&action))
+            .unwrap();
+        let prepared = bench
+            .store
+            .prepare_names_actions(
+                &draft,
+                std::slice::from_ref(&action),
+                &review
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .map(|_| ReviewDecision::Mask)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        *draft.report_mut() = prepared;
+        let (case, revision) = (bench.case.clone(), draft.revision_id.clone());
+        let copy = bench
+            .store
+            .preview_txt(&case, &revision, &mut draft)
+            .unwrap()
+            .text;
+        assert!(
+            copy.contains(note) && !copy.contains("brumelot") && !copy.contains("solvaret"),
+            "{copy:?}"
+        );
+    }
+}

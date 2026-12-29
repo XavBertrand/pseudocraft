@@ -557,6 +557,22 @@ mod diagnostic_tests {
     }
 
     #[test]
+    fn a_refused_copy_keeps_the_code_of_its_check() {
+        use anonym_core::txt::{Origin, TxtError};
+        for &origin in Origin::ALL {
+            let copy = origin.code().starts_with("preview.");
+            assert_eq!(
+                serde_json::to_value(Error::from(TxtError::IntegrityAt(origin))).unwrap(),
+                if copy {
+                    serde_json::json!({"check_failed": origin.code()})
+                } else {
+                    serde_json::json!("integrity")
+                }
+            );
+        }
+    }
+
+    #[test]
     fn a_failed_check_says_where_with_fixed_codes_only() {
         use anonym_core::txt::{Origin, TxtError};
         for &origin in Origin::ALL {

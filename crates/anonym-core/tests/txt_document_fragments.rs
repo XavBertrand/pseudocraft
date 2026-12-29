@@ -192,7 +192,7 @@ fn an_exclamation_before_ordinary_prose_does_not_extend_an_organization() {
     assert_eq!(&source[span.start..span.end], "Maison de Verre du\nCI!");
     assert!(matches!(
         session.rewrite(source.as_bytes(), report),
-        Err(TxtError::Integrity)
+        Err(TxtError::IntegrityAt(_))
     ));
     assert_eq!(session.mappings().count(), 0);
 }
