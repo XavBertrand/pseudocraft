@@ -714,3 +714,43 @@ fn a_function_after_a_title_asks_nothing() {
     let (standard, _) = store.inspect_names_standard_review(&draft, &names).unwrap();
     assert!(standard.identifier_reviews().is_empty());
 }
+
+/// A name and the date after it, proposed as one block, are parted: the name
+/// is hidden everywhere, and the date follows the rule of dates.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_name_proposed_with_its_date_is_parted_from_it() {
+    for (text, block, label, role, gone) in [
+        (
+            "Il voit Brumelot 31/12/2015 puis Brumelot revient.",
+            "Brumelot 31/12/2015",
+            "person",
+            "person",
+            &["Brumelot"][..],
+        ),
+        (
+            "Il voit Brumelot né le 12/03/1979 puis Brumelot revient.",
+            "Brumelot né le 12/03/1979",
+            "person",
+            "person",
+            &["Brumelot", "12/03/1979"],
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let rows: &'static [(&str, &str, &str)] = Box::leak(Box::new([(block, label, role)]));
+        let mut draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("s.pdf"),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Injected(rows, None),
+        );
+        let copy = prepared(&store, &mut draft);
+        assert!(
+            gone.iter().all(|value| !copy.contains(value)),
+            "{label}: {copy:?}"
+        );
+    }
+}

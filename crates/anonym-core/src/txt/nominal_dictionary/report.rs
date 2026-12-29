@@ -403,6 +403,87 @@ fn identifier_shaped(surface: &str) -> bool {
         || domain()
 }
 
+/// A proposal of the model which holds a name and the date written after it
+/// is two proposals: the name is a name everywhere, and the date is judged
+/// alone. A street named after a date stays whole.
+fn part_names_from_dates(text: &str, standard: &mut DetectionReport) {
+    static DATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:\d{1,2}[/.]\d{1,2}[/.](?:\d{4}|\d{2})|\d{1,2}(?:er)?\s+(?:janvier|f[eé]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[eé]cembre)\s+\d{4})\b",
+        )
+        .expect("static date pattern")
+    });
+    const STREET: [&str; 12] = [
+        "rue",
+        "avenue",
+        "av",
+        "place",
+        "boulevard",
+        "bd",
+        "chemin",
+        "impasse",
+        "route",
+        "allée",
+        "cours",
+        "quai",
+    ];
+    let parts = |row: &Detection| -> Option<[ByteSpan; 2]> {
+        if row.source != DetectionSource::Nemo || row.category == Category::Address {
+            return None;
+        }
+        let written = &text[row.span.start..row.span.end];
+        let date = DATE.find(written)?;
+        let mut head = &written[..date.start()];
+        // The words which lead to the date, as "né le", are of neither part.
+        loop {
+            head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
+            let last = head
+                .rsplit(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or_default();
+            if last.is_empty() || !last.starts_with(char::is_lowercase) {
+                break;
+            }
+            head = &head[..head.len() - last.len()];
+        }
+        let words: Vec<&str> = head
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let name = !words.is_empty()
+            && words.iter().all(|w| {
+                !w.chars().any(char::is_numeric) && !STREET.contains(&tokens::key(w).as_str())
+            })
+            && words
+                .iter()
+                .any(|w| tokens::upper_initial(w) && !lexicon::is_particle(&tokens::key(w)));
+        name.then_some([
+            ByteSpan {
+                start: row.span.start,
+                end: row.span.start + head.len(),
+            },
+            ByteSpan {
+                start: row.span.start + date.start(),
+                end: row.span.end,
+            },
+        ])
+    };
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        let mut split = Vec::new();
+        for row in std::mem::take(list) {
+            match parts(&row) {
+                Some(spans) => split.extend(spans.map(|span| Detection {
+                    span,
+                    ..row.clone()
+                })),
+                None => split.push(row),
+            }
+        }
+        split.sort_by_key(Detection::span);
+        *list = split;
+    }
+}
+
 /// What is left of a split row around the names, as neutral rows. A mask is
 /// never glued to a name: punctuation beside one stays as written, and so do
 /// the particles written against one.
@@ -1079,6 +1160,7 @@ pub(super) fn compute(
     // What the user leaves in clear is no row any more: a name inside is read.
     let shown = |span: ByteSpan| super::leave::within(&applied.left, span);
     without(&mut standard, &shown);
+    part_names_from_dates(text, &mut standard);
     let splittable = |d: &Detection| {
         d.source == DetectionSource::Nemo
             && !identifier_shaped(&text[d.span.start..d.span.end])
