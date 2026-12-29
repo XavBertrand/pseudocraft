@@ -1449,7 +1449,15 @@ pub(super) fn compute(
         .iter()
         .map(|o| o.span)
         .chain(policy.slots.iter().map(|s| s.span))
-        .chain(policy.kept.iter().map(|k| k.0))
+        // What the reading of the words alone left in clear does not settle
+        // a surname: only the user's answer does.
+        .chain(
+            policy
+                .kept
+                .iter()
+                .filter(|k| k.1 == super::clear::ClearReason::UserKept)
+                .map(|k| k.0),
+        )
         .chain(applied.left.iter().copied())
         .chain(
             standard
@@ -1471,6 +1479,7 @@ pub(super) fn compute(
         .chain(standard.identifier_reviews.iter().map(Detection::span))
         .collect();
     for span in stranded_names(text, &covered) {
+        policy.kept.retain(|k| !overlaps(k.0, span));
         standard.keepable_remainders.insert(span);
         standard.identifier_reviews.push(Detection {
             category: Category::Person,

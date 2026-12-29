@@ -666,6 +666,7 @@ fn a_surname_which_is_an_ordinary_word_is_asked_after_a_title() {
         ("Mme Du signe.", "Du", &[]),
         ("M. Mars signe.", "Mars", &[]),
         ("Mme Le Mars signe.", "Mars", TITLE),
+        ("M. Mars signe.", "Mars", &[("Mars", "person", "person")]),
         ("M. Yann Le Du signe.", "Du", &[]),
         ("Mme Le Du signe. Le Du confirme.", "Du", &[]),
     ] {
