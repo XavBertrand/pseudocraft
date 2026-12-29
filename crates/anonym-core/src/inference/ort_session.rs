@@ -352,6 +352,16 @@ impl ModelSession {
         self.session.as_ref().expect("ONNX session already loaded")
     }
 
+    /// The session when several threads may run it at once: a CPU one. A GPU
+    /// session is replaced after a failed call, through `execute` alone.
+    pub fn shared(&self) -> Option<&Session> {
+        #[cfg(feature = "cuda")]
+        if self.retry.is_some() {
+            return None;
+        }
+        self.session.as_ref()
+    }
+
     /// A failed CUDA call discards the GPU session and retries the same inputs
     /// on a fresh CPU session before exposing any inference output to callers.
     /// No ORT error messages (which can include data/file paths) are published.

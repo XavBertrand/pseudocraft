@@ -1,11 +1,12 @@
 //! Pinned OCR model loading, line detection and Latin recognition.
 use super::{Error, Line, MAX_RASTER_AREA, MAX_RASTER_SIDE, cache, files, orientation::Classifier};
 use anonym_core::inference::{device::InferenceRole, ort_session::ModelSession};
-use ort::value::Tensor;
+use ort::{session::Session, value::Tensor};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufReader, Read},
     path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -14,7 +15,7 @@ const MAX_WIDTH: usize = 2048;
 const HEIGHT: usize = 48;
 const MIN_WIDTH: usize = 320;
 const MAX_CROP_HEIGHT: u32 = 180;
-// Prepared crops are processed in order, never as concurrent inference jobs.
+// Lines may be read on several threads; their results are taken in order.
 // Keeping the ONNX batch dimension at one preserves the existing padding and
 // CTC behavior and bounds the largest input tensor to roughly 1.13 MiB.
 const RECOGNITION_BATCH: usize = 32;
@@ -94,6 +95,48 @@ fn enforce_deadline(start: Instant, max: Duration, error: Error) -> Result<(), E
     } else {
         Ok(())
     }
+}
+
+/// Half the processors, at most eight, as the name detector takes.
+fn recognition_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8))
+}
+
+/// Reads the lines on several threads and returns them in their order. No line
+/// starts after the deadline of the page.
+fn read_together(
+    crops: &[LineCrop],
+    start: Instant,
+    threads: usize,
+    read_line: impl Fn(LineCrop) -> Result<Option<Line>, Error> + Sync,
+) -> Vec<Result<Option<Line>, Error>> {
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut read = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&crop) = crops.get(index) else {
+                return read;
+            };
+            let line = enforce_deadline(start, PAGE_DEADLINE, Error::RecognitionLimit)
+                .and_then(|()| read_line(crop));
+            read.push((index, line));
+        }
+    };
+    let mut read: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(crops.len()))
+            .map(|_| scope.spawn(worker))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| {
+                w.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    read.sort_by_key(|(index, _)| *index);
+    read.into_iter().map(|(_, line)| line).collect()
 }
 
 fn recognize_batches(
@@ -291,70 +334,84 @@ impl Reader {
         drop(words);
         drop(input);
 
-        recognize_batches(&crops, started, |crop| self.read_crop(gray, w, h, crop))
-    }
-
-    fn read_crop(
-        &mut self,
-        gray: &[u8],
-        w: u32,
-        h: u32,
-        crop: LineCrop,
-    ) -> Result<Option<Line>, Error> {
-        let [x0, y0, x1, y1] = crop.pixels;
-        let (cw, ch) = crop.dimensions();
-        // Preserve a detected region on any read failure unless an
-        // independent pixel check identifies background only.
-        let text = if let Some((active, width)) = tensor_width(cw, ch) {
-            let line = (y0..y1)
-                .flat_map(|y| {
-                    let start = (y * w + x0) as usize;
-                    gray[start..start + cw as usize].iter().copied()
-                })
-                .collect::<Vec<_>>();
-            let data = input_tensor(line, cw, ch, active, width).ok_or(Error::Engine)?;
-            let tensor = Tensor::from_array(([1usize, 3, HEIGHT, width], data.into_boxed_slice()))
-                .map_err(|_| Error::Engine)?;
-            self.latin.execute(Error::Engine, |session| {
-                let outputs = session
-                    .run([ort::session::SessionInputValue::from(tensor.view())])
-                    .map_err(|_| Error::Engine)?;
-                let (shape, scores) = outputs[0]
-                    .try_extract_raw_tensor::<f32>()
-                    .map_err(|_| Error::Engine)?;
-                if shape.len() != 3
-                    || shape[0] != 1
-                    || shape[2] != 504
-                    || scores.len() > 504 * MAX_WIDTH
-                {
-                    return Err(Error::Engine);
-                }
-                decode(scores, &self.alphabet)
-            })?
-        } else {
-            String::new()
-        };
-        // A detector box is not by itself evidence of text. Suppress
-        // only empty recognitions on a light, sparsely speckled raster
-        // patch. Keep all emitted characters, including punctuation.
-        if cw <= 900
-            && ch <= MAX_CROP_HEIGHT
-            && text.trim().is_empty()
-            && background_speckles(gray, w, crop.pixels)
-        {
-            return Ok(None);
+        // All global size checks run before the first inference.
+        validate_recognition_budget(&crops)?;
+        let alphabet = &self.alphabet;
+        if let Some(session) = self.latin.shared() {
+            let mut read = read_together(&crops, started, recognition_threads(), |crop| {
+                read_crop(session, alphabet, gray, w, h, crop)
+            })
+            .into_iter();
+            return recognize_batches(&crops, started, |_| {
+                read.next().unwrap_or(Err(Error::Engine))
+            });
         }
-        Ok(Some(Line {
-            text,
-            pdf_bounds: None,
-            bounds: [
-                x0 as f32 / w as f32,
-                y0 as f32 / h as f32,
-                x1 as f32 / w as f32,
-                y1 as f32 / h as f32,
-            ],
-        }))
+        let latin = &mut self.latin;
+        recognize_batches(&crops, started, |crop| {
+            latin.execute(Error::Engine, |session| {
+                read_crop(session, alphabet, gray, w, h, crop)
+            })
+        })
     }
+}
+
+/// The text of one detected line. The session is only read, and runs one
+/// thread for one line: lines read together give what they give one by one.
+fn read_crop(
+    session: &Session,
+    alphabet: &[String],
+    gray: &[u8],
+    w: u32,
+    h: u32,
+    crop: LineCrop,
+) -> Result<Option<Line>, Error> {
+    let [x0, y0, x1, y1] = crop.pixels;
+    let (cw, ch) = crop.dimensions();
+    // Preserve a detected region on any read failure unless an
+    // independent pixel check identifies background only.
+    let text = if let Some((active, width)) = tensor_width(cw, ch) {
+        let line = (y0..y1)
+            .flat_map(|y| {
+                let start = (y * w + x0) as usize;
+                gray[start..start + cw as usize].iter().copied()
+            })
+            .collect::<Vec<_>>();
+        let data = input_tensor(line, cw, ch, active, width).ok_or(Error::Engine)?;
+        let tensor = Tensor::from_array(([1usize, 3, HEIGHT, width], data.into_boxed_slice()))
+            .map_err(|_| Error::Engine)?;
+        let outputs = session
+            .run([ort::session::SessionInputValue::from(tensor.view())])
+            .map_err(|_| Error::Engine)?;
+        let (shape, scores) = outputs[0]
+            .try_extract_raw_tensor::<f32>()
+            .map_err(|_| Error::Engine)?;
+        if shape.len() != 3 || shape[0] != 1 || shape[2] != 504 || scores.len() > 504 * MAX_WIDTH {
+            return Err(Error::Engine);
+        }
+        decode(scores, alphabet)?
+    } else {
+        String::new()
+    };
+    // A detector box is not by itself evidence of text. Suppress
+    // only empty recognitions on a light, sparsely speckled raster
+    // patch. Keep all emitted characters, including punctuation.
+    if cw <= 900
+        && ch <= MAX_CROP_HEIGHT
+        && text.trim().is_empty()
+        && background_speckles(gray, w, crop.pixels)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Line {
+        text,
+        pdf_bounds: None,
+        bounds: [
+            x0 as f32 / w as f32,
+            y0 as f32 / h as f32,
+            x1 as f32 / w as f32,
+            y1 as f32 / h as f32,
+        ],
+    }))
 }
 
 // Work on the unresized crop, with a deliberately conservative definition
@@ -468,6 +525,41 @@ fn decode(scores: &[f32], alphabet: &[String]) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lines_read_together_keep_their_order_and_their_first_failure() {
+        let crops: Vec<_> = (0..90)
+            .map(|y| LineCrop {
+                pixels: [0, y, 10, y + 1],
+            })
+            .collect();
+        let read = |crop: LineCrop| {
+            let y = crop.pixels[1];
+            if y % 31 == 30 {
+                Err(Error::Engine)
+            } else {
+                Ok((!y.is_multiple_of(7)).then(|| Line {
+                    text: y.to_string(),
+                    pdf_bounds: None,
+                    bounds: [0.; 4],
+                }))
+            }
+        };
+        let seen = |threads| {
+            read_together(&crops, Instant::now(), threads, read)
+                .into_iter()
+                .map(|line| line.map(|l| l.map(|l| l.text)).map_err(|_| ()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(1), seen(8));
+        assert_eq!(seen(1).len(), crops.len());
+        let late = Instant::now() - PAGE_DEADLINE;
+        assert!(
+            read_together(&crops, late, 4, read)
+                .iter()
+                .all(|line| matches!(line, Err(Error::RecognitionLimit)))
+        );
+    }
+
     use super::*;
     #[test]
     fn screen_out_isolated_speckles_but_keep_faint_strokes_and_dark_dots() {
