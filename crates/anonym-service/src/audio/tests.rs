@@ -53,7 +53,13 @@ fn without_its_worker_nothing_is_transcribed() {
         &AtomicBool::new(false),
         |_| panic!("no progress"),
     );
-    assert_eq!(result.err(), Some(Failure::Unconfined));
+    // Windows first checks what it would run; elsewhere nothing can confine it.
+    let refusal = if cfg!(windows) {
+        Failure::WorkerUnverified
+    } else {
+        Failure::Unconfined
+    };
+    assert_eq!(result.err(), Some(refusal));
 }
 
 #[test]
@@ -146,7 +152,7 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
     })
     .unwrap();
     assert_eq!(last, Some(Stage::Words));
-    assert!(!session.transcript().paragraphs.is_empty());
+    assert!(!session.paragraphs().is_empty());
     println!("duration_ms={}", session.duration_ms());
     let sound = session
         .play(1_000, 3_000, &settings, &AtomicBool::new(false))
