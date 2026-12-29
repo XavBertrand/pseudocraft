@@ -1,6 +1,4 @@
 //! Headless persistence and durable export for pseudonymization cases.
-#[cfg(feature = "audio")]
-pub mod audio;
 #[cfg(feature = "ocr-preview")]
 pub mod base_pack;
 pub mod document;
@@ -14,6 +12,10 @@ pub mod model_store;
 pub mod ocr_preview;
 pub mod pdf;
 mod word;
+
+#[cfg(feature = "audio")]
+pub mod audio;
+
 pub use anonym_docx::DocxError;
 pub use anonym_docx::{Doubt, Leftover, Untreated};
 pub use word::WordWarning;
