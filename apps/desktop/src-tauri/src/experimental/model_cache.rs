@@ -25,6 +25,21 @@ struct Release<'a> {
     sha256: &'a str,
 }
 
+/// Whether anything was ever put in this model's folder. Looking creates
+/// nothing, unlike [`directory`].
+pub(super) fn present(model: &str) -> bool {
+    dirs::home_dir().is_none_or(|home| present_under(&home, model))
+}
+
+fn present_under(home: &Path, model: &str) -> bool {
+    // What cannot be told is left to the full check, which refuses it.
+    home.join(".pseudocraft")
+        .join("models")
+        .join(model)
+        .try_exists()
+        .unwrap_or(true)
+}
+
 pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
     let mut cache = dirs::home_dir().ok_or(Error::ModelCache)?;
     validate_local(&cache, false).map_err(|_| Error::ModelCache)?;
@@ -680,6 +695,15 @@ pub(super) fn base_error(error: model_store::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn looking_for_a_model_creates_no_folder() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!present_under(home.path(), "gliner"));
+        assert!(!home.path().join(".pseudocraft").exists());
+        fs::create_dir_all(home.path().join(".pseudocraft/models/gliner")).unwrap();
+        assert!(present_under(home.path(), "gliner"));
+    }
+
     use super::*;
     use std::{cell::Cell, io::Cursor};
     use zip::write::SimpleFileOptions;

@@ -229,6 +229,15 @@ fn fetch_selected(
         state.set_package_status(kind, ModelStatus::Downloading { received, total });
     };
     match kind {
+        // The names version does not use this model: a check which may not
+        // fetch leaves no empty folder behind.
+        ModelKind::Gliner
+            if cfg!(feature = "names-dictionary")
+                && !allow_fetch()
+                && !model_cache::present("gliner") =>
+        {
+            Err(Error::ModelMissing)
+        }
         ModelKind::Gliner => model_cache::prepare(allow_fetch, progress).map(Some),
         ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
             Err(Error::OperationUnavailable)
