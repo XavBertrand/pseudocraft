@@ -94,7 +94,7 @@ fn ocr_cache() -> Result<PathBuf, Error> {
     model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)
 }
 
-fn ocr_lock(path: &Path, kind: ModelKind) -> Result<std::fs::File, Error> {
+fn ocr_lock(path: &Path, kind: ModelKind) -> Result<anonym_service::model_store::FileLock, Error> {
     let name = match kind {
         ModelKind::Ocr => ".install.lock",
         ModelKind::Orientation => ".install-orientation.lock",

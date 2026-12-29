@@ -424,3 +424,25 @@ fn the_parts_of_another_revision_go_and_nothing_else() {
     fs::remove_file(&kept[0]).unwrap();
     assert!(!interrupted(dir.path(), &[asset]));
 }
+
+/// Another thread starting a program holds a copy of every open descriptor
+/// for a moment: a lock just released must be free all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_processes() {
+    use std::{process::Command, sync::atomic::AtomicBool, sync::atomic::Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let starter = thread::spawn(move || {
+        while !flag.load(Ordering::Relaxed) {
+            Command::new("true").status().unwrap();
+        }
+    });
+    let busy = (0..20_000)
+        .filter(|_| super::lock(dir.path(), ".lock").is_err())
+        .count();
+    stop.store(true, Ordering::Relaxed);
+    starter.join().unwrap();
+    assert_eq!(busy, 0);
+}

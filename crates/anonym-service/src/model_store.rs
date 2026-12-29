@@ -228,9 +228,28 @@ fn stale(dir: &Path, assets: &[Asset<'_>]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The lock of an installation. It is freed when the process ends, however it
-/// ends.
-fn lock(dir: &Path, name: &str) -> Result<File, Error> {
+/// A locked file, unlocked when dropped and not when the last descriptor
+/// closes: a program which another thread is starting holds a copy of it for a
+/// moment, and the next installation would be told the pack is busy.
+pub struct FileLock(File);
+
+impl FileLock {
+    /// Takes a file already locked, to release it for certain.
+    pub fn holding(file: File) -> Self {
+        Self(file)
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A failure leaves the release to the close which follows.
+        let _ = self.0.unlock();
+    }
+}
+
+/// The lock of an installation. It is also freed when the process ends, however
+/// it ends.
+fn lock(dir: &Path, name: &str) -> Result<FileLock, Error> {
     let path = dir.join(name);
     files::validate_local(&path, true).map_err(|_| Error::Local)?;
     let file = File::options()
@@ -240,7 +259,7 @@ fn lock(dir: &Path, name: &str) -> Result<File, Error> {
         .open(path)
         .map_err(|_| Error::Local)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(FileLock(file)),
         Err(TryLockError::WouldBlock) => Err(Error::Busy),
         Err(TryLockError::Error(_)) => Err(Error::Local),
     }

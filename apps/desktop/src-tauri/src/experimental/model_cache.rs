@@ -1,5 +1,5 @@
 use super::{Error, files::validate_local};
-use anonym_service::{base_pack, model_store};
+use anonym_service::{base_pack, model_store, model_store::FileLock};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -103,11 +103,11 @@ pub(super) fn import_pack(path: &Path) -> Result<PathBuf, Error> {
 }
 
 // A second PseudoCraft instance must check the cache after the first installer finishes.
-pub(super) fn lock(cache: &Path) -> Result<File, Error> {
+pub(super) fn lock(cache: &Path) -> Result<FileLock, Error> {
     lock_named(cache, ".install.lock")
 }
 
-pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
+pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<FileLock, Error> {
     let path = cache.join(filename);
     validate_local(&path, true).map_err(|_| Error::ModelCache)?;
     let file = File::options()
@@ -117,7 +117,7 @@ pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
         .open(path)
         .map_err(|_| Error::ModelCache)?;
     file.lock().map_err(|_| Error::ModelCache)?;
-    Ok(file)
+    Ok(FileLock::holding(file))
 }
 
 fn pinned_release() -> Release<'static> {
