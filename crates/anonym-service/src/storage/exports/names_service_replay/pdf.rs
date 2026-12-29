@@ -650,3 +650,67 @@ fn a_passage_the_user_adds_across_a_page_note_is_cut_around_it() {
         );
     }
 }
+
+/// A surname which is also a month or a grammatical word never stays readable
+/// after a civil title without a question, whatever the model proposes.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_surname_which_is_an_ordinary_word_is_asked_after_a_title() {
+    const TITLE: &[(&str, &str, &str)] = &[("Mme Le", "person", "person")];
+    for (text, name, rows) in [
+        ("Mme Le Du signe.", "Du", &[][..]),
+        ("Mme Le Du signe.", "Du", TITLE),
+        ("Mme Le\nDu signe.", "Du", &[]),
+        ("Mme Le\nDu signe.", "Du", TITLE),
+        ("Mme LE DU signe.", "DU", &[]),
+        ("Mme Du signe.", "Du", &[]),
+        ("M. Mars signe.", "Mars", &[]),
+        ("Mme Le Mars signe.", "Mars", TITLE),
+        ("M. Yann Le Du signe.", "Du", &[]),
+        ("Mme Le Du signe. Le Du confirme.", "Du", &[]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let pages = vec![OcrReviewedPage::Transcribed(text.into())];
+        let mut draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("s.pdf"),
+            pages,
+            &mut Injected(rows, None),
+        );
+        prepared(&store, &mut draft);
+        let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+        let copy = store
+            .preview_txt(&case, &revision, &mut draft)
+            .unwrap()
+            .text;
+        assert!(
+            !copy
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == name),
+            "{text:?} {rows:?} {copy:?}"
+        );
+    }
+}
+
+/// A function written after a title is nobody's name.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_function_after_a_title_asks_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let text = "M. Le Président et Mme Le Juge statuent en mars. M. Xavier Vorzan signe.";
+    let draft = scanned(
+        &store,
+        &case,
+        &temp.path().join("s.pdf"),
+        vec![OcrReviewedPage::Transcribed(text.into())],
+        &mut Injected(&[], None),
+    );
+    let names = affirm(&draft.names_plan().unwrap());
+    let (standard, _) = store.inspect_names_standard_review(&draft, &names).unwrap();
+    assert!(standard.identifier_reviews().is_empty());
+}

@@ -856,7 +856,7 @@ const COMPANY_FORMS: [&str; 10] = [
     "sa", "sas", "sasu", "sarl", "eurl", "sci", "sca", "scop", "snc", "selarl",
 ];
 
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "janvier",
     "fevrier",
     "mars",

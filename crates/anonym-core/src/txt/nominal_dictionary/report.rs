@@ -10,9 +10,12 @@ use super::{
     admission::{Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
+    lexicon,
     occurrences::{self, Occurrence, find},
+    places,
     roles::{Role, roles},
-    standard_policy::{self, Policy, ValueKind, ValueSlot},
+    seeds,
+    standard_policy::{self, MONTHS, Policy, ValueKind, ValueSlot},
     tokens, variants, wrapped, wraps,
 };
 use crate::txt::Origin;
@@ -948,6 +951,94 @@ impl Values<'_> {
 }
 
 /// Removes the rows of the review which `shown` names.
+/// A surname which is also a month or a grammatical word, as "Le Du" or
+/// "Mars", is never a key: written after a civil title, or after a given name
+/// and its particle, it would stay readable. Each such writing is asked, and so
+/// is every other writing of a name of several words. Nothing in `covered` is
+/// asked twice.
+fn stranded_names(text: &str, covered: &[ByteSpan]) -> Vec<ByteSpan> {
+    let words = tokens::words(text);
+    let surface = |w: ByteSpan| &text[w.start..w.end];
+    // One line break may part a title, a particle and the name.
+    let gap = |from: usize, to: usize| {
+        let gap = &text[from..to];
+        tokens::name_gap(gap)
+            || (!gap.is_empty()
+                && gap.chars().all(char::is_whitespace)
+                && gap.matches('\n').count() <= 1)
+    };
+    let particle = |w: ByteSpan| {
+        tokens::upper_initial(surface(w)) && lexicon::is_particle(&tokens::key(surface(w)))
+    };
+    let free = |w: ByteSpan| !covered.iter().any(|c| c.start < w.end && w.start < c.end);
+    let mut found = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (i, &anchor) in words.iter().enumerate() {
+        let (mut end, titled) = match tokens::title_end(text, anchor) {
+            Some(end) => (end, true),
+            None if seeds::given_name(text, anchor) && tokens::upper_initial(surface(anchor)) => {
+                (anchor.end, false)
+            }
+            None => continue,
+        };
+        let mut next = i + 1;
+        let mut particles = Vec::new();
+        while let Some(&word) = words.get(next)
+            && word.start >= end
+            && particle(word)
+            && gap(end, word.start)
+        {
+            particles.push(word);
+            end = word.end;
+            next += 1;
+        }
+        let name = words.get(next).copied().filter(|&w| {
+            let key = places::key(surface(w));
+            tokens::upper_initial(surface(w))
+                && gap(end, w.start)
+                && (MONTHS.contains(&key.as_str())
+                    || (!particles.is_empty()
+                        && lexicon::is_function_word(&tokens::key(surface(w)))))
+        });
+        // "Du" and "Des" are a whole surname when no name follows them.
+        let alone = particles.last().copied().filter(|&w| {
+            matches!(tokens::key(surface(w)).as_str(), "du" | "des")
+                && words
+                    .get(next)
+                    .is_none_or(|&n| !gap(end, n.start) || !tokens::upper_initial(surface(n)))
+        });
+        let Some(last) = name.or(alone) else { continue };
+        if (!titled && particles.is_empty()) || !free(last) {
+            continue;
+        }
+        let first = particles.first().copied().unwrap_or(last);
+        let whole = ByteSpan {
+            start: first.start,
+            end: last.end,
+        };
+        if first.start < last.start {
+            names.insert(&text[whole.start..whole.end]);
+        }
+        found.push(if free(whole) { whole } else { last });
+    }
+    for name in names {
+        for (start, _) in text.match_indices(name) {
+            let span = ByteSpan {
+                start,
+                end: start + name.len(),
+            };
+            let bounded = !text[..start].ends_with(char::is_alphanumeric)
+                && !text[span.end..].starts_with(char::is_alphanumeric);
+            if bounded && free(span) && !found.iter().any(|f| f.start < span.end && start < f.end) {
+                found.push(span);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 fn without(standard: &mut DetectionReport, shown: &impl Fn(ByteSpan) -> bool) {
     standard.entities.retain(|d| !shown(d.span));
     standard.identifier_reviews.retain(|d| !shown(d.span));
@@ -1290,6 +1381,17 @@ pub(super) fn compute(
         standard.keepable_remainders.insert(span);
         standard.identifier_reviews.push(Detection {
             category,
+            ..review_row(span)
+        });
+    }
+    let covered: Vec<ByteSpan> = covered
+        .into_iter()
+        .chain(standard.identifier_reviews.iter().map(Detection::span))
+        .collect();
+    for span in stranded_names(text, &covered) {
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category: Category::Person,
             ..review_row(span)
         });
     }
