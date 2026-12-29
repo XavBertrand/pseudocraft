@@ -494,6 +494,11 @@ pub(super) fn review_step_error(
     origin: Option<&'static str>,
     error: Error,
 ) -> Error {
+    // A check shared with the copy keeps its review form here.
+    let error = match error {
+        Error::CheckFailed(_) => Error::Integrity,
+        other => other,
+    };
     match review_error(is_nemo, error) {
         Error::NemoFailure(mut diagnostic)
             if diagnostic.stage.is_none() && matches!(diagnostic.reason, Reason::Review(_)) =>
