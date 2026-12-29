@@ -27,33 +27,53 @@ pub struct Output {
     pub spans: Vec<VoiceSpan>,
 }
 
-/// Reads the sound asked for by a clip, at most `longest` samples.
-pub fn receive_clip(
+/// Reads the whole sound of a recording, at most `longest` samples.
+pub fn receive_sound(
     output: impl Read,
     exited_well: impl FnOnce() -> bool,
     cancelled: &AtomicBool,
-    longest: usize,
+    longest: u64,
 ) -> Result<Vec<i16>, Failure> {
-    let mut input = output.take(MAX_OUTPUT);
+    // Two bytes a sample, the frame headers and the two messages around them.
+    let mut input = output.take(longest.saturating_mul(2) + (1 << 20));
+    let next = |input: &mut dyn Read| {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Failure::Cancelled);
+        }
+        read_frame(input)?.ok_or(Failure::Interrupted)
+    };
+    let message = |frame: Vec<u8>| match serde_json::from_slice(&frame) {
+        Ok(Message::Refused { code }) => {
+            Err(Failure::from_code(&code).unwrap_or(Failure::Protocol))
+        }
+        Ok(message) => Ok(message),
+        Err(_) => Err(Failure::Protocol),
+    };
     let result = (|| {
-        let mut sound = Vec::new();
-        loop {
-            if cancelled.load(Ordering::Acquire) {
-                return Err(Failure::Cancelled);
+        let Message::Sound { samples } = message(next(&mut input)?)? else {
+            return Err(Failure::Protocol);
+        };
+        if samples > longest {
+            return Err(Failure::Protocol);
+        }
+        let mut sound = Vec::with_capacity(samples as usize);
+        while (sound.len() as u64) < samples {
+            let frame = next(&mut input)?;
+            let left = samples - sound.len() as u64;
+            if frame.len() % 2 != 0 || frame.len() as u64 / 2 > left {
+                return Err(Failure::Protocol);
             }
-            let frame = read_frame(&mut input)?.ok_or(Failure::Interrupted)?;
-            match serde_json::from_slice(&frame).map_err(|_| Failure::Protocol)? {
-                Message::Sound { samples } if sound.len() + samples.len() <= longest => {
-                    sound.extend(samples);
-                }
-                Message::Done {
-                    words: 0, spans: 0, ..
-                } if matches!(read_frame(&mut input), Ok(None)) => return Ok(sound),
-                Message::Refused { code } => {
-                    return Err(Failure::from_code(&code).unwrap_or(Failure::Protocol));
-                }
-                _ => return Err(Failure::Protocol),
-            }
+            sound.extend(
+                frame
+                    .chunks_exact(2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]])),
+            );
+        }
+        match message(next(&mut input)?)? {
+            Message::Done {
+                words: 0, spans: 0, ..
+            } if matches!(read_frame(&mut input), Ok(None)) => Ok(sound),
+            _ => Err(Failure::Protocol),
         }
     })();
     let ended_well = result.is_ok() && exited_well();

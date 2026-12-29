@@ -47,7 +47,7 @@ fn input(recording: &[u8]) -> Vec<u8> {
             audio_handle: 0,
             threads: 2,
             vocabulary: vec![],
-            clip: None,
+            play: false,
         },
     )
     .unwrap();

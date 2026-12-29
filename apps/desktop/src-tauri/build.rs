@@ -74,7 +74,10 @@ fn commands(base: &[&'static str]) -> &'static [&'static str] {
             "audio_known_names",
             "start_audio_transcription",
             "audio_transcript",
+            "prepare_listening",
             "play_audio",
+            "stop_listening",
+            "close_listening",
             "cancel_audio_transcription",
             "discard_audio",
         ]);

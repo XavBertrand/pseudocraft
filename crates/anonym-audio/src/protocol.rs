@@ -21,18 +21,8 @@ pub const MAX_VOCABULARY_BYTES: usize = 80;
 pub const MAX_VOICES: u32 = 16;
 /// Items per `words` or `voices` frame.
 pub const BATCH: usize = 1_000;
-/// Longest stretch of sound handed back to be listened to.
-pub const MAX_CLIP_MS: u64 = 120_000;
-/// Samples per `sound` frame.
-pub const SOUND_BATCH: usize = 8_000;
-
-/// A stretch of the recording to hand back instead of transcribing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Clip {
-    pub start_ms: u64,
-    pub end_ms: u64,
-}
+/// Samples per binary frame of sound.
+pub const SOUND_BATCH: usize = 32_000;
 
 /// Sent once on the standard input. Context words travel here and nowhere else:
 /// never on a command line, in the environment or in a log.
@@ -44,16 +34,15 @@ pub struct Request {
     pub audio_handle: u64,
     pub threads: u8,
     pub vocabulary: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip: Option<Clip>,
+    /// Hand back the sound of the recording, to be listened to, and no
+    /// transcript: no model is loaded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play: bool,
 }
 
 impl Request {
     pub fn is_valid(&self) -> bool {
         self.schema == SCHEMA
-            && self.clip.is_none_or(|clip| {
-                clip.start_ms < clip.end_ms && clip.end_ms - clip.start_ms <= MAX_CLIP_MS
-            })
             && (1..=64).contains(&self.threads)
             && self.vocabulary.len() <= MAX_VOCABULARY
             && self.vocabulary.iter().all(|word| {
@@ -86,9 +75,10 @@ pub enum Message {
     Voices {
         spans: Vec<VoiceSpan>,
     },
-    /// Sound asked for by a `clip`, mono at 16 kHz.
+    /// Announces the sound asked for by `play`: that many samples, mono at
+    /// 16 kHz, follow as binary frames of little-endian 16-bit values.
     Sound {
-        samples: Vec<i16>,
+        samples: u64,
     },
     /// Last frame of a success: what was sent is now complete.
     Done {
@@ -180,13 +170,17 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-pub fn write_frame(mut out: impl Write, value: &impl Serialize) -> io::Result<()> {
-    let body = serde_json::to_vec(value).map_err(io::Error::other)?;
+pub fn write_frame(out: impl Write, value: &impl Serialize) -> io::Result<()> {
+    write_bytes(out, &serde_json::to_vec(value).map_err(io::Error::other)?)
+}
+
+/// One frame holding `body` as it is.
+pub fn write_bytes(mut out: impl Write, body: &[u8]) -> io::Result<()> {
     if body.is_empty() || body.len() > MAX_FRAME {
         return Err(io::Error::other("frame size"));
     }
     out.write_all(&(body.len() as u32).to_le_bytes())?;
-    out.write_all(&body)?;
+    out.write_all(body)?;
     out.flush()
 }
 

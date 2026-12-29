@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anonym_service::audio::{
-    self, AudioInput, AudioSession, Failure, Paragraph, Progress, Settings, Stage,
+    self, AudioInput, AudioSession, Failure, Listening, Paragraph, Progress, Settings, Stage,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State as Tauri, Window, async_runtime, ipc::Response};
@@ -22,6 +22,10 @@ use super::{Error, State, binary_assets, model_cache};
 const WORKER: &str = "pseudocraft-audio-worker.exe";
 /// The threads measured for one hour under ten minutes on six cores.
 const THREADS: usize = 6;
+/// Samples of sound per millisecond.
+const PER_MS: u64 = 16;
+/// Longest stretch handed to the window at once; it asks for the next one.
+const MAX_STRETCH_MS: u64 = 120_000;
 /// Sent whenever `audio_status` would now answer something else.
 const CHANGED: &str = "audio-changed";
 
@@ -33,6 +37,8 @@ pub(super) struct Audio {
     /// What waits in each dossier.
     waiting: BTreeMap<String, Waiting>,
     next_id: u32,
+    /// The sound of the transcript being read.
+    listening: Arc<Listening>,
 }
 
 #[derive(Clone)]
@@ -181,9 +187,43 @@ pub(super) fn offer(
 }
 
 pub(super) fn forget(state: &State, case_id: &str) {
-    if let Ok(mut audio) = state.audio.lock() {
+    let listening = state.audio.lock().ok().map(|mut audio| {
         audio.forget(case_id);
+        Arc::clone(&audio.listening)
+    });
+    // Whatever was being heard: the user is deleting, not listening.
+    if let Some(listening) = listening {
+        listening.release();
     }
+}
+
+fn listening(state: &State) -> Result<Arc<Listening>, Error> {
+    Ok(Arc::clone(&locked(state)?.listening))
+}
+
+/// The sound of the transcript waiting in `case_id`, decoded once by the
+/// confined process and held until the reading ends.
+fn sound(state: &State, case_id: &str) -> Result<Arc<Vec<i16>>, Error> {
+    let (id, session) = waiting_session(state, case_id)?;
+    listening(state)?
+        .sound(id, |stop| session.sound(&settings(Vec::new())?, stop))
+        .map_err(|failure| match failure {
+            Failure::Cancelled => Error::ImportCancelled,
+            _ => Error::PlaybackFailed,
+        })
+}
+
+/// The samples from `start_ms`, up to `end_ms` or the longest stretch.
+fn stretch(sound: &[i16], start_ms: u64, end_ms: u64) -> Vec<u8> {
+    let at = |ms: u64| {
+        usize::try_from(ms.saturating_mul(PER_MS)).map_or(sound.len(), |n| n.min(sound.len()))
+    };
+    let from = at(start_ms);
+    let to = at(end_ms.min(start_ms.saturating_add(MAX_STRETCH_MS))).max(from);
+    sound[from..to]
+        .iter()
+        .flat_map(|s| s.to_le_bytes())
+        .collect()
 }
 
 fn settings(names: Vec<String>) -> Result<Settings, Failure> {
@@ -401,8 +441,20 @@ pub(super) async fn audio_transcript(app: AppHandle, case_id: String) -> Result<
     .await
 }
 
+/// Decode the sound before it is asked for, so that listening starts at once.
+#[tauri::command]
+pub(super) async fn prepare_listening(app: AppHandle, case_id: String) -> Result<(), Error> {
+    async_runtime::spawn_blocking(move || {
+        let state = app.state::<State>();
+        here(&state, &case_id)?;
+        sound(&state, &case_id).map(drop)
+    })
+    .await
+    .map_err(|_| Error::ProcessingFailed)?
+}
+
 /// The sound of a stretch of the recording: little-endian 16-bit samples, mono
-/// at 16 kHz, for this window only.
+/// at 16 kHz, for this window only. At most two minutes at once.
 #[tauri::command]
 pub(super) async fn play_audio(
     app: AppHandle,
@@ -413,19 +465,31 @@ pub(super) async fn play_audio(
     async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
         here(&state, &case_id)?;
-        let (_, session) = waiting_session(&state, &case_id)?;
-        let sound = settings(Vec::new())
-            .and_then(|settings| session.play(start_ms, end_ms, &settings, &AtomicBool::new(false)))
-            .map_err(|_| Error::PlaybackFailed)?;
-        Ok(Response::new(
-            sound
-                .into_iter()
-                .flat_map(i16::to_le_bytes)
-                .collect::<Vec<u8>>(),
-        ))
+        let sound = sound(&state, &case_id)?;
+        Ok(Response::new(stretch(&sound, start_ms, end_ms)))
     })
     .await
     .map_err(|_| Error::ProcessingFailed)?
+}
+
+/// Stop: end the decoding in progress. Sound already held stays.
+#[tauri::command]
+pub(super) async fn stop_listening(app: AppHandle) -> Result<(), Error> {
+    super::worker(app, |state| {
+        listening(state)?.stop();
+        Ok(())
+    })
+    .await
+}
+
+/// The reading is closed: end the decoding and forget the sound.
+#[tauri::command]
+pub(super) async fn close_listening(app: AppHandle) -> Result<(), Error> {
+    super::worker(app, |state| {
+        listening(state)?.release();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -454,7 +518,9 @@ pub(super) async fn discard_audio(app: AppHandle, case_id: String) -> Result<(),
             audio.chosen = None;
         }
         audio.waiting.remove(&case_id);
+        let listening = Arc::clone(&audio.listening);
         drop(audio);
+        listening.release();
         changed(&handle);
         Ok(())
     })

@@ -80,7 +80,7 @@ fn request(options: &Options, audio_handle: u64) -> Vec<u8> {
             audio_handle,
             threads: options.threads,
             vocabulary: options.vocabulary.clone(),
-            clip: None,
+            play: false,
         },
     )
     .expect("request");

@@ -15,7 +15,8 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use anonym_audio::protocol::{
-    BATCH, Clip, Failure, MAX_FRAME, Message, Request, SOUND_BATCH, Stage, read_frame, write_frame,
+    BATCH, Failure, MAX_FRAME, Message, Request, SOUND_BATCH, Stage, read_frame, write_bytes,
+    write_frame,
 };
 use anonym_audio::{Limits, MediaSource, SAMPLE_RATE, VoiceSpan, Word, cpu_supported, decode};
 
@@ -88,8 +89,8 @@ fn run() -> Result<(), Failure> {
         return Err(Failure::Protocol);
     }
 
-    if let Some(clip) = request.clip {
-        return play(recording(request.audio_handle)?, clip);
+    if request.play {
+        return play(recording(request.audio_handle)?);
     }
 
     // The whole recording is decoded before any model hears it: a defect found
@@ -132,26 +133,20 @@ fn pcm(sample: f32) -> i16 {
     (sample * 32_768.0).clamp(-32_768.0, 32_767.0) as i16
 }
 
-/// Hands back one stretch of the recording; no model is loaded.
-fn play(recording: impl MediaSource + 'static, clip: Clip) -> Result<(), Failure> {
-    let at = |ms: u64| ms * u64::from(SAMPLE_RATE) / 1000;
-    let (from, to) = (at(clip.start_ms), at(clip.end_ms));
+/// Hands back the sound of the whole recording; no model is loaded.
+fn play(recording: impl MediaSource + 'static) -> Result<(), Failure> {
     let mut sound = Vec::new();
-    let mut seen = 0u64;
     let decoded = decode(recording, Limits::default(), |chunk| {
-        for &sample in chunk {
-            if (from..to).contains(&seen) {
-                sound.push(pcm(sample));
-            }
-            seen += 1;
-        }
+        sound.extend(chunk.iter().map(|&sample| pcm(sample)));
         ControlFlow::Continue(())
     })
     .map_err(Failure::Recording)?;
+    send(&Message::Sound {
+        samples: sound.len() as u64,
+    })?;
     for batch in sound.chunks(SOUND_BATCH) {
-        send(&Message::Sound {
-            samples: batch.to_vec(),
-        })?;
+        let bytes: Vec<u8> = batch.iter().flat_map(|s| s.to_le_bytes()).collect();
+        write_bytes(io::stdout().lock(), &bytes).map_err(|_| Failure::Interrupted)?;
     }
     send(&Message::Done {
         duration_ms: decoded.duration_ms(),

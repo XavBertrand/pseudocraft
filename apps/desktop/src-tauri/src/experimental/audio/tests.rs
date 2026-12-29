@@ -79,3 +79,18 @@ fn a_transcript_waiting_to_be_read_is_not_replaced_without_being_given_up() {
     audio.finish(1, Err(Failure::Engine));
     assert!(audio.accepts("a").is_ok());
 }
+
+#[test]
+fn sound_is_handed_out_by_bounded_stretches() {
+    let sound: Vec<i16> = (0..3_000_000).map(|n| (n % 100) as i16).collect();
+    assert_eq!(stretch(&sound, 0, 1_000).len(), 32_000);
+    assert_eq!(stretch(&sound, 0, u64::MAX).len(), 2 * 120_000 * 16);
+    // The next stretch starts where the longest one ended.
+    assert_eq!(
+        stretch(&sound, 120_000, u64::MAX).len(),
+        2 * (3_000_000 - 1_920_000)
+    );
+    for (start, end) in [(500_000, 600_000), (u64::MAX, u64::MAX), (10, 5)] {
+        assert!(stretch(&sound, start, end).is_empty(), "{start} {end}");
+    }
+}

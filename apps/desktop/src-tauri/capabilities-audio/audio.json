@@ -7,7 +7,10 @@
     "allow-audio-known-names",
     "allow-start-audio-transcription",
     "allow-audio-transcript",
+    "allow-prepare-listening",
     "allow-play-audio",
+    "allow-stop-listening",
+    "allow-close-listening",
     "allow-cancel-audio-transcription",
     "allow-discard-audio"
   ]

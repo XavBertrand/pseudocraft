@@ -154,10 +154,12 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
     assert_eq!(last, Some(Stage::Words));
     assert!(!session.paragraphs().is_empty());
     println!("duration_ms={}", session.duration_ms());
-    let sound = session
-        .play(1_000, 3_000, &settings, &AtomicBool::new(false))
+    let listening = Listening::default();
+    let sound = listening
+        .sound(1, |stop| session.sound(&settings, stop))
         .unwrap();
-    assert_eq!(sound.len(), 32_000);
+    let seconds = sound.len() as u64 / 16_000;
+    assert_eq!(seconds, session.duration_ms() / 1000);
     assert!(sound.iter().any(|sample| sample.unsigned_abs() > 500));
     let other = Settings {
         worker: recording.clone(),
@@ -166,12 +168,9 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
         threads: 6,
     };
     assert_eq!(
-        session
-            .play(0, 1_000, &other, &AtomicBool::new(false))
-            .err(),
+        session.sound(&other, &AtomicBool::new(false)).err(),
         Some(Failure::WorkerUnverified)
     );
-
     let cancelled = AtomicBool::new(false);
     let asked = std::cell::Cell::new(None);
     let result = transcribe(open(), &settings, &cancelled, |_| {
@@ -185,4 +184,122 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
     println!("stopped in {} ms", stopped.as_millis());
     assert!(stopped < std::time::Duration::from_secs(2));
     assert_eq!(staged(), before, "a staging directory stayed");
+}
+
+/// How long a paragraph takes to be heard, near the start and near the end of a
+/// long invented recording. No transcription: only its identity is needed.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs the worker and a long recording"]
+fn time_before_a_paragraph_is_heard() {
+    let var = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let settings = Settings {
+        worker: var("PSEUDOCRAFT_AUDIO_WORKER"),
+        models: std::env::temp_dir(),
+        vocabulary: Vec::new(),
+        threads: 6,
+    };
+    for recording in std::env::var("PSEUDOCRAFT_AUDIO_LONG")
+        .expect("list")
+        .split(';')
+    {
+        let recording = PathBuf::from(recording);
+        let opened = std::time::Instant::now();
+        let input = match document::load(&recording).unwrap() {
+            Loaded::Audio(input) => input,
+            _ => panic!("not a recording"),
+        };
+        let hashed = opened.elapsed().as_millis();
+        let output = Output {
+            duration_ms: 3_600_000,
+            words: Vec::new(),
+            spans: Vec::new(),
+        };
+        let session = AudioSession::new(input.source, input.digest, &output);
+        let extension = recording
+            .extension()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let listening = Listening::default();
+        for place in ["first listen", "second listen", "third listen"] {
+            let asked = std::time::Instant::now();
+            let sound = listening
+                .sound(1, |stop| session.sound(&settings, stop))
+                .unwrap();
+            println!(
+                "TIME {extension} {place}: {} ms, {} samples (hash at open {hashed} ms)",
+                asked.elapsed().as_millis(),
+                sound.len()
+            );
+        }
+        // A stop asked while it is decoded ends the process at once.
+        let fresh = Listening::default();
+        let asked = std::thread::scope(|scope| {
+            let decoding = scope.spawn(|| fresh.sound(1, |stop| session.sound(&settings, stop)));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let asked = std::time::Instant::now();
+            fresh.stop();
+            let result = decoding.join().unwrap();
+            println!(
+                "TIME {extension} stop: {} ms, {:?}",
+                asked.elapsed().as_millis(),
+                result.as_ref().map(|s| s.len()).map_err(|f| f.code())
+            );
+            asked
+        });
+        assert!(asked.elapsed() < std::time::Duration::from_secs(2));
+    }
+}
+
+#[test]
+fn sound_is_decoded_once_and_one_at_a_time() {
+    let listening = Listening::default();
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let decode = |_: &AtomicBool| {
+        count.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        Ok(vec![1, 2, 3])
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| listening.sound(1, decode).unwrap());
+        }
+    });
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    // Another transcript replaces what was held.
+    listening.sound(2, decode).unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    listening.release();
+    assert!(!listening.holds_sound());
+}
+
+#[test]
+fn a_stop_ends_the_decoding_and_keeps_nothing_of_it() {
+    let listening = Listening::default();
+    for release in [false, true] {
+        std::thread::scope(|scope| {
+            let decoding = scope.spawn(|| {
+                listening.sound(1, |stop| {
+                    while !stop.load(Ordering::Acquire) {
+                        std::thread::yield_now();
+                    }
+                    Err(Failure::Cancelled)
+                })
+            });
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            if release {
+                listening.release();
+            } else {
+                listening.stop();
+            }
+            assert_eq!(decoding.join().unwrap().err(), Some(Failure::Cancelled));
+        });
+        assert!(!listening.holds_sound());
+    }
+    // The next request is not stopped.
+    assert!(listening.sound(1, |_| Ok(vec![0])).is_ok());
+    // Stopping leaves sound already held.
+    listening.stop();
+    assert!(listening.holds_sound());
 }

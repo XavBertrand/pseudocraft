@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anonym_audio::protocol::{
-    Clip, Failure, MAX_CLIP_MS, MAX_FRAME, Message, Request, SCHEMA, Stage, write_frame,
+    Failure, MAX_FRAME, Message, Request, SCHEMA, Stage, write_bytes, write_frame,
 };
-use anonym_audio::{Output, Refusal, VoiceSpan, Word, receive, receive_clip};
+use anonym_audio::{Output, Refusal, VoiceSpan, Word, receive, receive_sound};
 
 fn word(text: &str, start_ms: u64, end_ms: u64) -> Word {
     Word {
@@ -167,7 +167,7 @@ fn requests_are_bounded() {
         audio_handle: 4,
         threads: 6,
         vocabulary,
-        clip: None,
+        play: false,
     };
     assert!(request(vec!["Le Goff".into()]).is_valid());
     assert!(!request(vec![String::new()]).is_valid());
@@ -189,47 +189,56 @@ fn every_failure_survives_its_code() {
 }
 
 #[test]
-fn a_clip_is_bounded_and_only_sound() {
-    let request = |start_ms, end_ms| Request {
-        schema: SCHEMA,
-        audio_handle: 4,
-        threads: 6,
-        vocabulary: Vec::new(),
-        clip: Some(Clip { start_ms, end_ms }),
-    };
-    assert!(request(0, MAX_CLIP_MS).is_valid());
-    for (start, end) in [(5, 5), (6, 5), (0, MAX_CLIP_MS + 1)] {
-        assert!(!request(start, end).is_valid(), "{start} {end}");
-    }
-
-    let frames = |messages: &[Message]| {
+fn the_sound_of_a_recording_is_announced_bounded_and_whole() {
+    let message = |m: &Message| {
         let mut bytes = Vec::new();
-        for message in messages {
-            write_frame(&mut bytes, message).unwrap();
-        }
+        write_frame(&mut bytes, m).unwrap();
         bytes
     };
-    let sound = Message::Sound {
-        samples: vec![1, -2, 3],
+    let raw = |body: &[u8]| {
+        let mut bytes = Vec::new();
+        write_bytes(&mut bytes, body).unwrap();
+        bytes
     };
-    let done = Message::Done {
+    let header = message(&Message::Sound { samples: 3 });
+    let done = message(&Message::Done {
         duration_ms: 10,
         words: 0,
         spans: 0,
+    });
+    let samples: Vec<u8> = [1i16, -2, 3].iter().flat_map(|s| s.to_le_bytes()).collect();
+    let read = |parts: &[&[u8]], longest| {
+        let bytes = parts.concat();
+        receive_sound(&bytes[..], || true, &AtomicBool::new(false), longest)
     };
-    let read =
-        |bytes: &[u8], longest| receive_clip(bytes, || true, &AtomicBool::new(false), longest);
-    let whole = frames(&[sound.clone(), done.clone()]);
-    assert_eq!(read(&whole, 3), Ok(vec![1, -2, 3]));
-    assert_eq!(read(&whole, 2), Err(Failure::Protocol));
-    for cut in 0..whole.len() {
-        assert!(read(&whole[..cut], 3).is_err(), "{cut}");
+    let two = [raw(&samples[..4]), raw(&samples[4..])].concat();
+    assert_eq!(read(&[&header, &two, &done], 3), Ok(vec![1, -2, 3]));
+    // Too long, odd, too many, short, followed by something.
+    for (name, parts, longest) in [
+        ("long", vec![header.clone(), two.clone(), done.clone()], 2),
+        (
+            "odd",
+            vec![header.clone(), raw(&samples[..3]), done.clone()],
+            3,
+        ),
+        ("many", vec![header.clone(), raw(&[0; 8]), done.clone()], 3),
+        (
+            "short",
+            vec![header.clone(), raw(&samples[..4]), done.clone()],
+            3,
+        ),
+        (
+            "after",
+            vec![header.clone(), two.clone(), done.clone(), done.clone()],
+            3,
+        ),
+        ("no header", vec![two.clone(), done.clone()], 3),
+    ] {
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        assert!(read(&parts, longest).is_err(), "{name}");
     }
-    let words = Message::Words { words: Vec::new() };
-    assert_eq!(
-        read(&frames(&[words, done.clone()]), 3),
-        Err(Failure::Protocol)
-    );
-    let after = frames(&[done, sound]);
-    assert_eq!(read(&after, 3), Err(Failure::Protocol));
+    let whole = [header, two, done].concat();
+    for cut in 0..whole.len() {
+        assert!(read(&[&whole[..cut]], 3).is_err(), "{cut}");
+    }
 }

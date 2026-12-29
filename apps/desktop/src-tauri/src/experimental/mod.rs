@@ -1272,7 +1272,13 @@ pub fn run() {
             #[cfg(feature = "audio")]
             audio::audio_transcript,
             #[cfg(feature = "audio")]
+            audio::prepare_listening,
+            #[cfg(feature = "audio")]
             audio::play_audio,
+            #[cfg(feature = "audio")]
+            audio::stop_listening,
+            #[cfg(feature = "audio")]
+            audio::close_listening,
             #[cfg(feature = "audio")]
             audio::cancel_audio_transcription,
             #[cfg(feature = "audio")]
