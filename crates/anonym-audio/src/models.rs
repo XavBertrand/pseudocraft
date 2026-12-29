@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -34,8 +35,14 @@ pub const MODELS: [Pinned; 2] = [PARAKEET, NEMOTRON];
 
 /// Copies `model` from `source` into `stage`, hashing what is written, and
 /// returns the staged file open. Keep it open until the process has loaded it:
-/// on Windows nothing can then write to it or remove it.
-pub fn stage(model: Pinned, source: &Path, stage: &Path) -> Result<File, Failure> {
+/// on Windows nothing can then write to it or remove it. `cancelled` is read
+/// between blocks: a model takes seconds to copy from a slow disk.
+pub fn stage(
+    model: Pinned,
+    source: &Path,
+    stage: &Path,
+    cancelled: &AtomicBool,
+) -> Result<File, Failure> {
     let refuse = |_| Failure::ModelUnavailable;
     let mut input = File::open(source.join(model.file)).map_err(refuse)?;
     let metadata = input.metadata().map_err(refuse)?;
@@ -52,6 +59,9 @@ pub fn stage(model: Pinned, source: &Path, stage: &Path) -> Result<File, Failure
     let mut block = vec![0; 1 << 20];
     let mut copied = 0u64;
     loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Failure::Cancelled);
+        }
         let read = input.read(&mut block).map_err(refuse)?;
         if read == 0 {
             break;
@@ -93,7 +103,7 @@ mod tests {
         sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     };
 
-    fn run(content: Option<&[u8]>) -> Result<(), Failure> {
+    fn run(content: Option<&[u8]>, cancelled: bool) -> Result<(), Failure> {
         let root = std::env::temp_dir().join(format!(
             "anonym-audio-model-{}-{:?}",
             std::process::id(),
@@ -105,16 +115,21 @@ mod tests {
         if let Some(content) = content {
             std::fs::write(source.join(SMALL.file), content).unwrap();
         }
-        let result = stage(SMALL, &source, &staged).map(drop);
+        let result = stage(SMALL, &source, &staged, &AtomicBool::new(cancelled)).map(drop);
         std::fs::remove_dir_all(root).unwrap();
         result
     }
 
     #[test]
     fn only_the_pinned_bytes_are_staged() {
-        assert_eq!(run(Some(b"abc")), Ok(()));
+        assert_eq!(run(Some(b"abc"), false), Ok(()));
+        assert_eq!(run(Some(b"abc"), true), Err(Failure::Cancelled));
         for wrong in [None, Some(&b"abd"[..]), Some(b"ab"), Some(b"abcd")] {
-            assert_eq!(run(wrong), Err(Failure::ModelUnavailable), "{wrong:?}");
+            assert_eq!(
+                run(wrong, false),
+                Err(Failure::ModelUnavailable),
+                "{wrong:?}"
+            );
         }
     }
 }

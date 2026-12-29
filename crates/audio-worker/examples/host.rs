@@ -168,7 +168,12 @@ fn main() {
             .map_err(|_| Failure::Unconfined)?;
         let mut held = Vec::new();
         for model in MODELS {
-            held.push(stage(model, &options.models, &directory)?);
+            held.push(stage(
+                model,
+                &options.models,
+                &directory,
+                &AtomicBool::new(false),
+            )?);
         }
         if let Some(bench) = &options.bench {
             std::fs::write(directory.join("bench.json"), bench).expect("bench.json");
