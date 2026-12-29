@@ -1,0 +1,38 @@
+/* Recording screens. Every colour comes from theme.css, light and dark. */
+.audio-card {
+  position: fixed; inset-inline-end: 16px; inset-block-end: 16px; z-index: 20;
+  width: min(340px, calc(100vw - 32px)); max-height: 60vh; overflow: auto;
+  display: grid; gap: 10px; padding: 14px 16px; font-size: 13px;
+  background: var(--carte); color: var(--encre); border: 1px solid var(--bord); border-radius: 12px;
+  box-shadow: 0 8px 24px var(--voile);
+}
+.audio-card section { display: grid; gap: 6px; justify-items: start; }
+.audio-card p { margin: 0; overflow-wrap: anywhere; }
+.audio-card progress { appearance: none; width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--gris); }
+.audio-card progress::-webkit-progress-bar { background: var(--gris); }
+.audio-card progress::-webkit-progress-value { background: var(--accent); }
+.audio-language { display: flex; gap: 8px; align-items: center; justify-content: end; color: var(--doux); }
+.audio-setup label { display: block; font-weight: 650; margin-block: 10px 5px; }
+dialog :is(.audio-voices input, .audio-paragraphs textarea, #audio-names) {
+  font: inherit; color: var(--encre); background: var(--champ);
+  border: 1px solid var(--bord); border-radius: 8px; padding: 7px 9px;
+}
+#audio-names { width: 100%; min-height: 0; resize: vertical; }
+.audio-hint { font-size: 13px; color: var(--doux); }
+.audio-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+dialog.audio-review { max-width: min(820px, calc(100vw - 34px)); width: 100%; max-height: calc(100vh - 34px); }
+.audio-voices { display: flex; flex-wrap: wrap; gap: 10px 16px; border: 1px solid var(--trait); border-radius: 8px; padding: 8px 12px 12px; margin: 0 0 12px; }
+.audio-voices legend { font-weight: 650; padding-inline: 4px; }
+.audio-voices label { display: grid; gap: 4px; font-size: 13px; }
+.audio-paragraphs { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.audio-paragraphs li { display: grid; gap: 5px; }
+/* As tall as its text, and no taller: the general rule for text areas is for pasting. */
+.audio-paragraphs textarea { width: 100%; min-height: 0; height: auto; field-sizing: content; resize: vertical; line-height: 1.5; }
+.audio-paragraphs p { margin: 0; }
+.audio-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.audio-turn time { color: var(--doux); font-variant-numeric: tabular-nums; }
+.audio-listen { min-height: 30px; min-width: 34px; }
+.audio-uncertain, .audio-missing mark { background: var(--ambre); color: var(--ambre-encre); border-radius: 5px; padding: 1px 6px; }
+.audio-missing { border-inline-start: 4px solid var(--ambre-encre); padding-inline-start: 10px; }
+.audio-footer { position: sticky; bottom: -20px; background: var(--carte); border-top: 1px solid var(--trait); margin-top: 14px; padding-block: 10px 20px; }
+.audio-footer p { margin: 0 0 8px; }

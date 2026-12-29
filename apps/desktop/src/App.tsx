@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
 import examples from "../../../tests/fixtures/examples.json";
 import icone from "./assets/icone.svg";
@@ -11,6 +11,9 @@ import { wordDemo } from "./lib/wordDemo";
 import { useRestoration } from "./hooks/useRestoration";
 import { connectBackend, messageFor } from "./lib/backend";
 import type { BackendConnection, NativeDropEvent, SessionSummary, WordResult, WorkspaceBackend } from "./types/workspace";
+
+// Recordings: only in a build made with them, and left out of the bundle otherwise.
+const AudioLayer = import.meta.env.VITE_AUDIO === "1" ? lazy(() => import("./audio/AudioLayer")) : null;
 
 type Notice = { text: string; error?: boolean };
 
@@ -37,7 +40,10 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
       {error ? <Feedback notice={{ text: error, error: true }} /> : <p role="status">Connexion à PseudoCraft…</p>}
     </div>
   </main>;
-  if ("cases" in connection) return <CaseWorkspace backend={connection.cases} info={connection.info} />;
+  if ("cases" in connection) return <>
+    <CaseWorkspace backend={connection.cases} info={connection.info} />
+    {AudioLayer && <Suspense fallback={null}><AudioLayer /></Suspense>}
+  </>;
   return <DemoWorkspace connection={connection} />;
 }
 
