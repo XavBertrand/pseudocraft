@@ -3,10 +3,13 @@ param(
     [switch] $AllowPythonLauncherFallback,
     [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu",
     [switch] $S2,
-    [switch] $Names
+    [switch] $Names,
+    # Recordings. A recording is only reviewed by name.
+    [switch] $Audio
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Audio -and !$Names) { throw 'La transcription nécessite -Names.' }
 if ($Names -and !$S2) { throw 'Le dictionnaire des noms nécessite -S2.' }
 if ($Names -and $Backend -ne 'cpu') { throw 'Le dictionnaire des noms nécessite le backend CPU.' }
 if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
@@ -175,6 +178,26 @@ try {
     $cudaWorker = $null
     $features = if ($Names) { 'names-dictionary' } elseif ($S2) { 's2-portable' } else { 'experimental' }
     $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
+    Remove-Item Env:PSEUDOCRAFT_AUDIO_WORKER_SHA256, Env:VITE_AUDIO -ErrorAction SilentlyContinue
+    $audioWorker = $null
+    if ($Audio) {
+        $features = "$features,audio"
+        $step = 'Compilation du processus de transcription confiné'
+        $audioTarget = Join-Path $out 'audio-worker'
+        # From its own directory, so that its .cargo/config.toml applies: the
+        # portable AVX2 engine and the static CRT. Its build script refuses an
+        # engine tuned to this machine.
+        Push-Location -LiteralPath (Join-Path $root 'crates/audio-worker')
+        try {
+            Invoke-Checked $step 'cargo.exe' @(
+                'build', '--locked', '--release', '--target-dir', $audioTarget, '--target', $target,
+                '--bin', 'pseudocraft-audio-worker'
+            )
+        } finally { Pop-Location }
+        $audioWorker = Join-Path $audioTarget "$target/release/pseudocraft-audio-worker.exe"
+        $env:PSEUDOCRAFT_AUDIO_WORKER_SHA256 = (Get-FileHash -LiteralPath $audioWorker).Hash.ToLowerInvariant()
+        $env:VITE_AUDIO = '1'
+    }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {
         $features = 'experimental,cuda'
@@ -248,7 +271,7 @@ try {
     & ./tools/m3b/assemble-experimental.ps1 `
         -Executable (Join-Path $out "$target/release/pseudocraft.exe") `
         -RuntimeDirectory $ort -Destination $stage -NoticeDirectory $notices `
-        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker
+        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker -AudioWorker $audioWorker
     if ($Backend -eq 'cpu') {
         $gpu = Get-ChildItem -LiteralPath $stage -File -Recurse |
             Where-Object Name -Match '^(?:pseudocraft-qwen-cuda-worker\.exe|(?:nvcuda|cudart|cublas|cufft|cudnn|nvrtc|onnxruntime_providers_cuda).*\.dll)$'

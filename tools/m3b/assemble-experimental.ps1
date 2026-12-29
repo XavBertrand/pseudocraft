@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string] $PrerequisiteChecker,
     [string] $PdfiumDirectory,
     [string] $CudaWorker,
+    [string] $AudioWorker,
     [Parameter(Mandatory = $true)][string] $NoticeDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,13 @@ try {
             throw 'Invalid optional x64 CUDA worker build identity.'
         }
         Copy-Verified $CudaWorker 'assets/pseudocraft-qwen-cuda-worker.exe' $pin
+    }
+    if ($AudioWorker) {
+        $pin = $env:PSEUDOCRAFT_AUDIO_WORKER_SHA256
+        if ($pin -cnotmatch '^[0-9a-f]{64}$' -or !(Test-X64Pe $AudioWorker)) {
+            throw 'Expected an x64 transcription worker with a baked-in checksum.'
+        }
+        Copy-Verified $AudioWorker 'assets/pseudocraft-audio-worker.exe' $pin
     }
     Copy-Verified $exe.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe'
     Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/M3B-tasks.md') 'M3B-tasks.md'
