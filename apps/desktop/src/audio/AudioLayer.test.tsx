@@ -63,20 +63,23 @@ describe("recording screens", () => {
     expect(calls.some((call) => call.startsWith("transcript"))).toBe(false);
   });
 
-  it("applies a voice name everywhere, marks what was not written and keeps corrections", async () => {
+  it("opens as a text to read: no field, no list, no tool", async () => {
     start(ready);
-    const name = await screen.findByLabelText("Nom de l’intervenant 2");
-    fireEvent.change(name, { target: { value: "Mme Aubrac" } });
-    const chosen = () => screen.getAllByRole<HTMLSelectElement>("combobox", { name: /^Voix à/, hidden: true })
-      .map((select) => select.selectedOptions[0].textContent);
-    expect(chosen()).toEqual(["Intervenant 1", "Mme Aubrac", "Mme Aubrac", "Intervenant 1", "Intervenant inconnu"]);
+    await screen.findByText("Relire la transcription");
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.querySelectorAll("input, textarea, select, fieldset")).toHaveLength(0);
+    for (const tool of ["Couper au curseur", "Réunir au précédent", "Annuler la modification", "C’est la bonne voix"]) {
+      expect(screen.queryByText(tool)).toBeNull();
+    }
+    expect(screen.getByText("Cliquez sur un paragraphe ou sur un nom pour corriger.")).toBeTruthy();
     expect(screen.getByText("[passage non transcrit]")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Texte à 00:00:01"), { target: { value: "Corrigé." } });
-    fireEvent.click(screen.getByText("Plus tard"));
-    expect(screen.queryByText("Relire la transcription")).toBeNull();
-    fireEvent.click(screen.getByText("Relire"));
-    expect((screen.getByLabelText("Texte à 00:00:01") as HTMLTextAreaElement).value).toBe("Corrigé.");
-    // The names review of a transcript does not exist yet.
+    expect(screen.getByText("3 passages à vérifier")).toBeTruthy();
+    // Two neighbouring turns of one voice are read on, under one name.
+    expect(dialog.querySelectorAll(".audio-turn")).toHaveLength(4);
+    expect(dialog.querySelectorAll(".audio-text")).toHaveLength(5);
+    // Every paragraph can be heard without a mouse.
+    expect(dialog.querySelectorAll(".audio-listen")).toHaveLength(5);
+    // The names review does not exist yet.
     expect((screen.getByText("Continuer vers la revue des noms") as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -116,29 +119,122 @@ describe("time left", () => {
 });
 
 describe("correcting on screen", () => {
-  it("writes what was not transcribed, changes a voice, cuts, joins and undoes", async () => {
-    start(ready);
-    const field = await screen.findByLabelText("Ce qui est dit à 00:00:22 (facultatif)");
-    fireEvent.change(field, { target: { value: "Je crois que oui." } });
-    expect(screen.queryByText("[passage non transcrit]")).toBeNull();
-    fireEvent.change(field, { target: { value: "" } });
-    expect(screen.getByText("[passage non transcrit]")).toBeTruthy();
+  const texts = () => [...document.querySelectorAll<HTMLButtonElement>(".audio-text")];
+  const field = () => document.querySelector<HTMLTextAreaElement>(".audio-editor textarea")!;
+  const editors = () => document.querySelectorAll(".audio-editor");
+  const opened = async () => {
+    const all = start(ready);
+    await screen.findByText("Relire la transcription");
+    return all;
+  };
 
-    const voice = screen.getByRole<HTMLSelectElement>("combobox", { name: "Voix à 00:00:42", hidden: true });
+  it("opens one paragraph at a time and keeps what was typed when it closes", async () => {
+    await opened();
+    fireEvent.click(texts()[0]);
+    expect(editors()).toHaveLength(1);
+    expect(document.activeElement).toBe(field());
+    fireEvent.change(field(), { target: { value: "Corrigé." } });
+    // Another paragraph: the first one closes, its correction stays.
+    fireEvent.click(texts()[0]);
+    expect(editors()).toHaveLength(1);
+    expect(field().value).toContain("Bonjour Maître.");
+    expect(texts()[0].textContent).toBe("Corrigé.");
+    // Escape closes the paragraph only, and gives the keyboard back to it.
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(editors()).toHaveLength(0);
+    expect(screen.getByText("Relire la transcription")).toBeTruthy();
+    expect(document.activeElement).toBe(texts()[1]);
+    // So does a click elsewhere.
+    fireEvent.click(texts()[1]);
+    fireEvent.click(screen.getByText("Relire la transcription"));
+    expect(editors()).toHaveLength(0);
+    // Nothing is lost by closing the reading either.
+    fireEvent.click(screen.getByText("Plus tard"));
+    fireEvent.click(screen.getByText("Relire"));
+    expect(texts()[0].textContent).toBe("Corrigé.");
+  });
+
+  it("offers undoing only once something was changed", async () => {
+    await opened();
+    expect(screen.queryByText("Annuler la modification")).toBeNull();
+    fireEvent.click(texts()[0]);
+    fireEvent.change(field(), { target: { value: "Autre." } });
+    fireEvent.click(screen.getByText("Annuler la modification"));
+    expect(texts()[0].textContent).toContain("Bonjour Madame Aubrac");
+    expect(screen.queryByText("Annuler la modification")).toBeNull();
+  });
+
+  it("writes what was not transcribed", async () => {
+    await opened();
+    fireEvent.click(texts()[2]);
+    expect(screen.getByText("[passage non transcrit]")).toBeTruthy();
+    expect(screen.queryByText("Couper au curseur")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Ce qui est dit à 00:00:22 (facultatif)"), { target: { value: "Oui." } });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(texts()[2].textContent).toBe("Oui.");
+    expect(screen.getByText("2 passages à vérifier")).toBeTruthy();
+  });
+
+  it("changes the voice, or says it is the right one", async () => {
+    await opened();
+    fireEvent.click(texts()[3]);
+    fireEvent.click(screen.getByText("C’est la bonne voix"));
+    expect(screen.queryByText("C’est la bonne voix")).toBeNull();
+    expect(screen.getByText("2 passages à vérifier")).toBeTruthy();
+    expect(field().value).toContain("Kervran");
+    fireEvent.click(texts()[texts().length - 1]);
+    const voice = screen.getByLabelText<HTMLSelectElement>("Voix à 00:00:42");
     fireEvent.change(voice, { target: { value: "new" } });
     expect(voice.selectedOptions[0].textContent).toBe("Intervenant 3");
-    expect(screen.getByLabelText("Nom de l’intervenant 3")).toBeTruthy();
+  });
 
-    const first = screen.getByLabelText<HTMLTextAreaElement>("Texte à 00:00:01");
-    const whole = first.value;
-    first.setSelectionRange(whole.indexOf("Nous"), whole.indexOf("Nous"));
-    fireEvent.click(screen.getByLabelText("Couper au curseur à 00:00:01"));
-    expect(first.value).toBe("Bonjour Madame Aubrac, je suis Maître Delorme.");
-    fireEvent.click(screen.getByLabelText(/^Réunir au précédent à 00:00:0[2-8]$/));
-    expect(first.value).toBe(whole);
-    for (let i = 0; i < 10; i++) fireEvent.click(screen.getByText("Annuler la modification"));
-    expect(screen.queryByLabelText("Nom de l’intervenant 3")).toBeNull();
-    expect((screen.getByText("Annuler la modification") as HTMLButtonElement).disabled).toBe(true);
+  it("cuts at the cursor and joins to the one before", async () => {
+    await opened();
+    fireEvent.click(texts()[0]);
+    const whole = field().value;
+    field().setSelectionRange(whole.indexOf("Nous"), whole.indexOf("Nous"));
+    expect(screen.queryByText("Réunir au précédent")).toBeNull();
+    fireEvent.click(screen.getByText("Couper au curseur"));
+    expect(field().value).toBe("Bonjour Madame Aubrac, je suis Maître Delorme.");
+    fireEvent.click(texts()[0]);
+    expect(field().value).toBe("Nous allons reprendre le bail de l’atelier.");
+    fireEvent.click(screen.getByText("Réunir au précédent"));
+    // The joined paragraph stays open.
+    expect(editors()).toHaveLength(1);
+    expect(field().value).toBe(whole);
+  });
+
+  it("renames a voice everywhere from its name", async () => {
+    await opened();
+    fireEvent.click(screen.getAllByLabelText("Renommer Intervenant 2")[0]);
+    const name = screen.getByLabelText("Nom de l’intervenant 2");
+    fireEvent.change(name, { target: { value: "Mme Aubrac" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    expect(screen.queryByLabelText("Nom de l’intervenant 2")).toBeNull();
+    expect(screen.getByText("Relire la transcription")).toBeTruthy();
+    expect(screen.getAllByLabelText("Renommer Mme Aubrac")).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByLabelText("Renommer Mme Aubrac"));
+  });
+
+  it("goes from one passage to check to the next, and round again", async () => {
+    await opened();
+    const visited = () => texts().indexOf(document.activeElement as HTMLButtonElement);
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      fireEvent.click(screen.getByText("Suivant"));
+      seen.push(visited());
+    }
+    expect(seen).toEqual([2, 3, 4, 2]);
+    expect(editors()).toHaveLength(0);
+  });
+});
+
+describe("the names screen", () => {
+  it("is passed with Enter: the button has the keyboard once the names are there", async () => {
+    start({ ...idle, here: { kind: "chosen" } });
+    const transcribe = await screen.findByText("Transcrire");
+    await waitFor(() => expect(document.activeElement).toBe(transcribe));
+    expect(screen.getByText(/^Facultatif : Entrée suffit/)).toBeTruthy();
   });
 });
 

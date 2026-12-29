@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import type { AudioText } from "./texts";
 
@@ -14,6 +14,14 @@ export function AudioSetup({ t, known, error, onStart, onCancel }: {
   // What the user typed wins over the names arriving afterwards.
   const [typed, setTyped] = useState<string | null>(null);
   const names = typed ?? known?.join("\n") ?? "";
+  // The names are optional: once they are there, Enter is enough to go on.
+  const start = useRef<HTMLButtonElement>(null);
+  const untouched = useRef(true);
+  untouched.current = typed === null;
+  const ready = known !== null;
+  useEffect(() => {
+    if (ready && untouched.current) start.current?.focus();
+  }, [ready]);
   return <Dialog title={t.recording} className="audio-setup" onClose={onCancel}>
     <form onSubmit={(event) => {
       event.preventDefault();
@@ -27,7 +35,7 @@ export function AudioSetup({ t, known, error, onStart, onCancel }: {
       {error && <p className="feedback error" role="alert">{error}</p>}
       <div className="audio-actions">
         <button type="button" className="button" onClick={onCancel}>{t.cancel}</button>
-        <button type="submit" className="button primary" disabled={!known}>{t.transcribe}</button>
+        <button ref={start} type="submit" className="button primary" disabled={!known}>{t.transcribe}</button>
       </div>
     </form>
   </Dialog>;

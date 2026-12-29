@@ -1,51 +1,44 @@
 import { Play, Square } from "lucide-react";
-import { memo, useRef } from "react";
-import type { Block, Change } from "./draft";
+import { memo } from "react";
+import type { Block } from "./draft";
 import type { AudioText } from "./texts";
 import { clock } from "./time";
+import { VoiceName } from "./VoiceName";
 
-export type VoiceOption = { value: string; label: string };
+export type Listening = "waiting" | "playing" | null;
 
-/** One paragraph. Redrawn only when something of its own changes. */
-export const ParagraphRow = memo(function ParagraphRow({ t, block, voices, joinable, listening, change, onListen }: {
+/**
+ * A paragraph as it is read: no field, no tool. Listening stays at hand, and a
+ * click on the text opens its correction. Redrawn only when it changes.
+ */
+export const ParagraphRow = memo(function ParagraphRow({ t, block, turn, listening, onOpen, onListen, onRename }: {
   t: AudioText;
   block: Block;
-  voices: VoiceOption[];
-  joinable: boolean;
-  /** Whether this paragraph is being heard, or about to be. */
-  listening: "waiting" | "playing" | null;
-  change: (action: Change) => void;
+  /** The voice which starts to speak here; `null` goes on with the previous one. */
+  turn: string | null;
+  listening: Listening;
+  onOpen: (key: number) => void;
   onListen: (key: number | null) => void;
+  onRename: (voice: number, name: string) => void;
 }) {
-  const field = useRef<HTMLTextAreaElement>(null);
   const time = clock(block.startMs);
-  return <li className={block.gap && !block.text.trim() ? "audio-missing" : undefined}>
-    <div className="audio-turn">
-      <button type="button" className="button audio-listen" aria-pressed={listening !== null}
+  const missing = block.gap && !block.text.trim();
+  return <li className={turn === null ? "audio-goes-on" : undefined} data-listening={listening ?? undefined}>
+    {turn !== null && <div className="audio-turn">
+      {block.voice === null ? <strong>{turn}</strong>
+        : <VoiceName t={t} voice={block.voice} label={turn} onRename={onRename} />}
+      <time>{time}</time>
+    </div>}
+    <div className="audio-line">
+      <button type="button" className="audio-listen" aria-pressed={listening !== null}
         aria-label={listening ? t.stop : t.listen(time)} onClick={() => onListen(listening ? null : block.key)}>
         {listening ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
       </button>
-      <time>{time}</time>
-      <select value={block.voice ?? ""} aria-label={t.voiceAt(time)} onChange={(event) => {
-        const value = event.target.value;
-        change({ type: "voice", key: block.key, voice: value === "new" ? "new" : value ? Number(value) : null });
-      }}>
-        {voices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      {block.uncertain && <span className="audio-uncertain">{t.uncertain}</span>}
-      {listening === "waiting" && <span role="status">{t.preparing}</span>}
-      <span className="audio-tools">
-        {!block.gap && <button type="button" className="button" aria-label={t.split(time)}
-          onClick={() => change({ type: "split", key: block.key, at: field.current?.selectionStart ?? 0 })}>
-          {t.splitShort}
-        </button>}
-        {joinable && <button type="button" className="button" aria-label={t.merge(time)}
-          onClick={() => change({ type: "merge", key: block.key })}>{t.mergeShort}</button>}
-      </span>
+      <button type="button" className="audio-text" data-key={block.key} onClick={() => onOpen(block.key)}>
+        {missing ? <mark>{t.missing}</mark> : block.text}
+        {block.uncertain && <> <mark className="audio-uncertain">{t.uncertain}</mark></>}
+      </button>
     </div>
-    {block.gap && !block.text.trim() && <p><mark>{t.missing}</mark> {t.missingNote}</p>}
-    <textarea ref={field} value={block.text} rows={1} spellCheck lang="fr"
-      aria-label={block.gap ? t.missingText(time) : t.text(time)}
-      onChange={(event) => change({ type: "text", key: block.key, text: event.target.value, at: Date.now() })} />
+    {listening === "waiting" && <p className="audio-hint" role="status">{t.preparing}</p>}
   </li>;
 });
