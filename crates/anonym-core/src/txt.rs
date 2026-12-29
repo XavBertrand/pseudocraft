@@ -63,6 +63,7 @@ mod protected;
 mod pseudonyms;
 mod review;
 mod review_snapshot;
+pub mod spoken;
 pub use review_snapshot::{ReviewBasis, ReviewEvidenceAvailability};
 mod rules;
 mod surface;
