@@ -58,6 +58,29 @@ fn main() {
         ])),
     )))
     .expect("valid PseudoCraft Tauri configuration");
+    allow_recordings();
+}
+
+// `tauri.conf.json` lists the capabilities the window has: a file it does not
+// name is read and then ignored. With the audio feature, the list of
+// `tauri.audio.conf.json` replaces it, for every way of building, through the
+// variable the compile-time configuration is read from.
+fn allow_recordings() {
+    println!("cargo:rerun-if-changed=tauri.audio.conf.json");
+    if !with_audio() {
+        return;
+    }
+    let json = |text: &str| -> serde_json::Value {
+        serde_json::from_str(text).expect("valid Tauri configuration")
+    };
+    // What a `--config` of the Tauri command line already overrides stays.
+    let mut config = std::env::var("TAURI_CONFIG")
+        .map(|text| json(&text))
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let audio = std::fs::read_to_string("tauri.audio.conf.json").expect("tauri.audio.conf.json");
+    config["app"]["security"]["capabilities"] =
+        json(&audio)["app"]["security"]["capabilities"].take();
+    println!("cargo:rustc-env=TAURI_CONFIG={config}");
 }
 
 // Recordings are declared only with the audio feature, so that a build without

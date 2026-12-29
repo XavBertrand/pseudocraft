@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import api from "@tauri-apps/api/package.json" with { type: "json" };
 
@@ -42,6 +42,20 @@ const manifest = new Set([
 const capabilities = ["capabilities/main.json", "capabilities-audio/audio.json"].map((path) => JSON.parse(read(path)));
 if (capabilities.some(({ windows, remote }) => windows.length !== 1 || windows[0] !== "main" || remote)) {
   throw new Error("Tauri application commands must be scoped to the local main window.");
+}
+// A capability the configuration does not list is silently ignored: the window
+// would be refused every one of its commands. Any explicit list must be held by
+// the one used with the audio feature, which must name the audio capability.
+const listed = (path) => JSON.parse(read(path)).app?.security?.capabilities;
+const audioList = listed("tauri.audio.conf.json");
+const needed = new Set([
+  ...capabilities.map(({ identifier }) => identifier),
+  ...readdirSync(desktop).filter((name) => /^tauri.*\.conf\.json$/.test(name)).flatMap((name) => listed(name) ?? []),
+]);
+const forgotten = [...needed].filter((identifier) => !audioList?.includes(identifier));
+if (forgotten.length) throw new Error(`tauri.audio.conf.json forgets capabilities: ${forgotten.join(", ")}`);
+if (!read("build.rs").includes('"tauri.audio.conf.json"')) {
+  throw new Error("build.rs no longer applies tauri.audio.conf.json with the audio feature.");
 }
 const allowed = new Set(capabilities.flatMap(({ permissions }) => permissions)
   .filter((permission) => permission.startsWith("allow-")));

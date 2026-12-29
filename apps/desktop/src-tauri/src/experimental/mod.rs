@@ -1304,6 +1304,9 @@ pub fn run() {
 }
 
 #[cfg(test)]
+mod window_rights;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
