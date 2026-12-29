@@ -792,3 +792,33 @@ fn a_proposal_which_names_nobody_asks_nothing() {
         1
     );
 }
+
+/// A named establishment is asked and hidden by default: only its type stays.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_named_establishment_keeps_only_its_type() {
+    for (text, name, rows) in [
+        (
+            "Il va au Collège de Zorvany chaque jour.",
+            "Zorvany",
+            &[("Collège de", "organization_name", "")][..],
+        ),
+        ("Elle est au lycée de\nZorvany depuis peu.", "Zorvany", &[]),
+        ("Il travaille au CHU de Zorvany.", "Zorvany", &[]),
+        ("Suivi à l'hôpital Clairval ce mois.", "Clairval", &[]),
+        ("Affecté au 132e régiment depuis mai.", "132e", &[]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let mut draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("s.pdf"),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Injected(rows, None),
+        );
+        let copy = prepared(&store, &mut draft);
+        assert!(!copy.contains(name), "{text:?} {copy:?}");
+    }
+}

@@ -19,6 +19,7 @@ use super::{
     tokens, variants, wrapped, wraps,
 };
 use crate::txt::Origin;
+mod establishments;
 mod second_reading;
 
 use crate::txt::case_memory::CaseMemory;
@@ -1535,6 +1536,29 @@ pub(super) fn compute(
         standard.keepable_remainders.insert(span);
         standard.identifier_reviews.push(Detection {
             category: Category::Person,
+            ..review_row(span)
+        });
+    }
+    let covered: Vec<ByteSpan> = covered
+        .into_iter()
+        .chain(standard.identifier_reviews.iter().map(Detection::span))
+        .collect();
+    let named = establishments::named(text, &covered);
+    // A proposal which only reads the type of an establishment is answered by
+    // the question on its name.
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|d| {
+            d.source != DetectionSource::Nemo
+                || !named
+                    .iter()
+                    .any(|n| n.type_words.start <= d.span.start && d.span.end <= n.name.start)
+        });
+    }
+    for span in named.iter().map(|n| n.name) {
+        policy.kept.retain(|k| !overlaps(k.0, span));
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category: Category::Organization,
             ..review_row(span)
         });
     }
