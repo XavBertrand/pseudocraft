@@ -29,6 +29,7 @@ use std::{fs, path::Path};
 mod metric;
 
 mod categories;
+mod generated;
 mod menu;
 mod pdf;
 mod screen;

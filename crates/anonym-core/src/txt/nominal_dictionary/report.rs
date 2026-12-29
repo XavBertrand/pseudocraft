@@ -1070,6 +1070,13 @@ pub(super) fn compute(
         // Neither a name nor a row of its own is left inside such a town.
         held.extend(towns.iter().map(|t| t.0));
         occurrences = find(text, &admission.keys, &held)?;
+        // The names cut at a line end are not found again by that reading.
+        let apart: Vec<ByteSpan> = protected
+            .iter()
+            .copied()
+            .chain(towns.iter().map(|t| t.0))
+            .collect();
+        occurrences::add_cut(text, &mut occurrences, &cut.names, &admission.keys, &apart);
         admission.keys.retain(|key, _| {
             !towns.iter().any(|&(town, _)| {
                 super::places::key(&text[town.start..town.end])
@@ -1486,9 +1493,19 @@ impl Computed {
 
     /// The keys a plan lists, in the order their ids follow.
     fn listed(&self) -> impl Iterator<Item = &String> {
-        self.statuses
-            .keys()
-            .filter(|k| !k.chars().any(name_hyphen) && !self.relabeled.contains(*k))
+        // A key has a pseudonym to show when it is written somewhere as a name,
+        // or when a name attached to it is. One written only inside what is
+        // replaced otherwise has none; it stays known to the guards.
+        let written: BTreeSet<&String> = self
+            .occurrences
+            .iter()
+            .flat_map(|o| &o.parts)
+            .flat_map(|p| [Some(&p.key), self.attached.get(&p.key)])
+            .flatten()
+            .collect();
+        self.statuses.keys().filter(move |k| {
+            !k.chars().any(name_hyphen) && !self.relabeled.contains(*k) && written.contains(k)
+        })
     }
 
     fn id(&self, key: &str) -> Option<KeyId> {
