@@ -367,7 +367,10 @@ fn open_review(
             let page = session.preview(0, None, false)?;
             job.finish()?;
             let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+            let id = session.id;
             *current = Some(session);
+            drop(current);
+            super::ocr_review::read_ahead(window.app_handle().clone(), id);
             Ok(Imported::Ocr {
                 page: Box::new(page),
             })
