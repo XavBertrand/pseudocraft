@@ -10,6 +10,9 @@ use crate::{DocxError, ExportError, PdfInspectionError, files, pdf, word};
 
 pub enum Loaded {
     Review(ReviewInput),
+    /// A recording, to be transcribed before anything can be reviewed.
+    #[cfg(feature = "audio")]
+    Audio(crate::audio::AudioInput),
     #[cfg(feature = "ocr-preview")]
     Ocr(OcrInput),
 }
@@ -124,6 +127,16 @@ pub fn load(path: &Path) -> Result<Loaded, PdfInspectionError> {
             }))
         }
         Some(ext) if ext.eq_ignore_ascii_case("pdf") => load_pdf(path),
+        #[cfg(feature = "audio")]
+        Some(ext)
+            if crate::audio::EXTENSIONS
+                .iter()
+                .any(|audio| ext.eq_ignore_ascii_case(audio)) =>
+        {
+            Ok(Loaded::Audio(
+                crate::audio::AudioInput::open(path).map_err(ExportError::from)?,
+            ))
+        }
         Some(ext) if ext.eq_ignore_ascii_case("docx") => load_word(path),
         Some(ext) if ext.eq_ignore_ascii_case("doc") => {
             Err(ExportError::Word(DocxError::LegacyFormat).into())
@@ -228,6 +241,8 @@ mod tests {
             Loaded::Review(input) => input,
             #[cfg(feature = "ocr-preview")]
             Loaded::Ocr(_) => panic!("expected verified review"),
+            #[cfg(feature = "audio")]
+            Loaded::Audio(_) => panic!("expected verified review"),
         }
     }
 
