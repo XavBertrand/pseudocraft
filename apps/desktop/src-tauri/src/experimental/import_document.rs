@@ -157,6 +157,22 @@ impl<'a> Job<'a> {
         self.progress(window, stage, None)
     }
 
+    /// The reading of the pages left before the analysis. Refuses once
+    /// cancelled, so no further page is read.
+    pub(super) fn reading_page(
+        &self,
+        window: &Window,
+        completed: usize,
+        total: usize,
+    ) -> Result<(), Error> {
+        self.send(window, Stage::Ocr, None, Some((completed, total)))
+    }
+
+    /// Shown while the model opens, before it reports anything itself.
+    pub(super) fn opening_model(&self, window: &Window) -> Result<(), Error> {
+        self.stage(window, Stage::Nemo)
+    }
+
     pub(super) fn cancellation(&self) -> &AtomicBool {
         &self.cancelled
     }
@@ -189,6 +205,17 @@ impl<'a> Job<'a> {
         stage: Stage,
         event: Option<anonym_core::nemo_runtime::NemoProgress>,
     ) -> Result<(), Error> {
+        let count = event.and_then(|e| e.total.map(|total| (e.completed, total)));
+        self.send(window, stage, event, count)
+    }
+
+    fn send(
+        &self,
+        window: &Window,
+        stage: Stage,
+        event: Option<anonym_core::nemo_runtime::NemoProgress>,
+        count: Option<(usize, usize)>,
+    ) -> Result<(), Error> {
         self.check()?;
         let _ = window.emit(
             "document-import-progress",
@@ -196,8 +223,10 @@ impl<'a> Job<'a> {
                 selection: self.selection.clone(),
                 import_id: self.id,
                 stage,
-                completed: event.map(|event| event.completed),
-                total: event.and_then(|event| event.total),
+                completed: count
+                    .map(|c| c.0)
+                    .or_else(|| event.map(|event| event.completed)),
+                total: count.map(|c| c.1),
                 backend: event.and_then(|event| event.backend),
                 retries: event.map(|event| event.retries),
                 retry_reason: event.and_then(|event| event.retry_reason),

@@ -776,8 +776,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   const labels = textes[reviewLanguage];
   const importInProgress = dropping || work === "import";
-  const nemoStage = importStage?.stage === "nemo" || importStage?.stage === "nemo_detect"
-    || importStage?.stage === "nemo_validate" || importStage?.stage === "nemo_augment";
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
     if (!importStage || importStage.elapsedMs === undefined) return;
@@ -798,6 +796,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     cancel: labels.cancel, cancelling: cancellingImport,
     onCancel: () => void cancelDocumentImport(),
   };
+  // After the last click on a preview, the bar names the step it is in.
+  const approvalStep = !importStage || cancellingImport ? stageLabel
+    : importStage.stage === "ocr" && importStage.total !== undefined
+      ? labels.readingPages(Math.min((importStage.completed ?? 0) + 1, importStage.total), importStage.total)
+      : importStage.stage === "nemo_detect" ? labels.findingNames
+        : importStage.stage === "nemo_validate" || importStage.stage === "nemo_augment" ? labels.checkingNames
+          : importStage.stage === "nemo"
+            ? importStage.total !== undefined && importStage.completed === importStage.total
+              ? labels.preparingReview : labels.openingModel
+            : stageLabel;
   // Nothing can be read before the detection model is installed. Restoring needs
   // no model, so the first start can be left for later.
   const nemoOnly = model.contextual?.detection_engine === "nemo" ? model.nemo : model;
@@ -976,7 +984,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                     : <><FileUp size={18} aria-hidden="true" /> {labels.choose}</>}
                 </button>
               </div>}
-              {work === "ocrApprove" && nemoStage && progress && <ReadingProgress {...progress} />}
+              {work === "ocrApprove" && progress && <ReadingProgress {...progress} label={approvalStep} />}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
               {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked} preparing={work === "ocrApprove"}

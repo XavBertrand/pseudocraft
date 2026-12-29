@@ -2471,7 +2471,13 @@ describe("NeMo desktop entry", () => {
     fireEvent.change(editor, { target: { value: "Texte synthétique corrigé" } });
     fireEvent.click(button("Pseudonymiser le document"));
     await waitFor(() => expect(service.approveOcrReview).toHaveBeenCalled());
+    // The bar names each step, from the pages read again before the analysis.
+    act(() => progress({ selection, importId: 17, stage: "ocr", completed: 3, total: 40 }));
+    expect(await screen.findByRole("progressbar", { name: "Relecture des pages\u00a0: 4 sur 40" })).toBeTruthy();
+    act(() => progress({ selection, importId: 17, stage: "nemo" }));
+    expect(screen.getByRole("progressbar", { name: "Chargement du modèle…" })).toBeTruthy();
     act(() => progress({ selection, importId: 17, stage: "nemo_detect" }));
+    expect(screen.getByRole("progressbar", { name: "Détection des noms…" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Annuler" }));
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 17));
     act(() => fail("import_cancelled"));

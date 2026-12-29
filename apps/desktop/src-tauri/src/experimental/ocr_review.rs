@@ -315,9 +315,21 @@ pub(super) async fn approve_ocr_review(
         if session.revision != revision {
             return Err(Error::StaleRevision);
         }
+        // The bar and its cancellation come before any page is read again.
+        let mut job = if state.model_preferences().detection_engine
+            == super::model_preferences::DetectionEngine::Nemo
+        {
+            Some(super::import_document::Job::start(state, &selection)?)
+        } else {
+            None
+        };
+        let total = session.ledger.pages.len();
         let source = &mut session.source;
         let reader = &mut session.reader;
         let pages = session.ledger.approve(pages, |index, visited| {
+            if let Some(job) = job.as_ref() {
+                job.reading_page(&window, index, total)?;
+            }
             let manual = visited
                 .and_then(|stamp| stamp.manual)
                 .map(ocr_preview::orientation::QuarterTurn::try_from)
@@ -334,13 +346,9 @@ pub(super) async fn approve_ocr_review(
                 text, &page,
             )))
         })?;
-        let mut job = if state.model_preferences().detection_engine
-            == super::model_preferences::DetectionEngine::Nemo
-        {
-            Some(super::import_document::Job::start(state, &selection)?)
-        } else {
-            None
-        };
+        if let Some(job) = job.as_ref() {
+            job.opening_model(&window)?;
+        }
         let draft = super::nemo_engine::inspect(
             state,
             &window,
