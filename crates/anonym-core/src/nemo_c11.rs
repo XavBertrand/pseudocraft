@@ -40,7 +40,10 @@ pub(crate) enum C11Failure {
 pub(crate) const C11_OBSERVATION_FLOOR: f32 = 0.20;
 
 /// Each window is read a second time with these labels alone: the model finds
-/// with them companies and people it misses among the whole list.
+/// with them companies it misses among the whole list. Only the companies of
+/// that reading are kept: its other proposals hid common words and raised
+/// useless questions. All eight labels are still asked, as with fewer the
+/// model finds fewer companies.
 const SHORT_LABELS: [&str; 8] = [
     "person",
     "organization_name",
@@ -232,7 +235,11 @@ fn observe_windows(
                 nominal.observe(source, nominal_window(i, window), &item);
                 keep_best(&mut raw, item);
             }
-            added.extend(more.into_values().map(|item| (i, place(item))));
+            added.extend(
+                more.into_values()
+                    .filter(|item| item.label == "organization_name")
+                    .map(|item| (i, place(item))),
+            );
             ControlFlow::Continue(())
         },
     )?;
@@ -255,8 +262,8 @@ fn keep_best(raw: &mut EntityMap, item: Entity) {
     }
 }
 
-/// The reading with the whole list stands. The short one only adds what
-/// overlaps nothing of the same label, its best proposals first.
+/// The reading with the whole list stands. The short one only adds the
+/// companies which overlap none of it, its best proposals first.
 fn add_uncovered(
     source: &str,
     windows: &[Window],
@@ -512,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn the_short_reading_only_adds_what_the_whole_list_left() {
+    fn the_short_reading_only_adds_the_companies_the_whole_list_left() {
         let text = "Bertin SARL Orbe et Meral".to_owned();
         let windows = windows_with_width(std::slice::from_ref(&text), 128);
         let entry = |label: &str, start: usize, end: usize, score: f32| {
@@ -527,15 +534,17 @@ mod tests {
         };
         let all = EntityMap::from([entry("organization_name", 7, 17, 0.3)]);
         let short = EntityMap::from([
-            // Inside the company of the whole list, under its label: left out,
-            // whatever its score.
+            // Inside the company of the whole list: left out, whatever its
+            // score.
             entry("organization_name", 12, 17, 0.9),
-            // Under another label, and apart: added.
-            entry("person", 7, 11, 0.4),
-            entry("person", 20, 25, 0.5),
-            // Two of the short reading which overlap: the best one.
-            entry("person", 0, 6, 0.8),
-            entry("person", 0, 11, 0.6),
+            // A company apart from it: added.
+            entry("organization_name", 20, 25, 0.5),
+            // Two companies of the short reading which overlap: the best one.
+            entry("organization_name", 0, 6, 0.8),
+            entry("organization_name", 0, 11, 0.6),
+            // Anything but a company: left out, even apart.
+            entry("person", 0, 6, 0.99),
+            entry("address", 18, 19, 0.99),
         ]);
         let (raw, _) = observe_windows(
             &text,
@@ -550,10 +559,9 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("person", [0, 6]),
-                ("person", [7, 11]),
+                ("organization_name", [0, 6]),
                 ("organization_name", [7, 17]),
-                ("person", [20, 25]),
+                ("organization_name", [20, 25]),
             ]
         );
     }
