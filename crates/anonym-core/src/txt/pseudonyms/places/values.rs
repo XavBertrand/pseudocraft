@@ -191,6 +191,12 @@ fn date_as(written: &str, real: Day) -> Option<String> {
     ))
 }
 
+/// "0033" is the code of France only before nine digits: a number may itself
+/// start "00 33".
+fn french_code(compact: &str) -> Option<&str> {
+    compact.strip_prefix("0033").filter(|rest| rest.len() >= 9)
+}
+
 /// The national digits of a telephone number.
 fn phone(written: &str) -> String {
     let compact: String = written
@@ -200,7 +206,7 @@ fn phone(written: &str) -> String {
         .collect();
     match compact
         .strip_prefix("+33")
-        .or_else(|| compact.strip_prefix("0033"))
+        .or_else(|| french_code(&compact))
     {
         Some(rest) => format!("0{rest}"),
         None => compact,
@@ -232,13 +238,18 @@ fn filled(written: &str, real: &str, keep: usize, wanted: fn(char) -> bool) -> O
 fn phone_as(written: &str, real: &str) -> Option<String> {
     let digit: fn(char) -> bool = |c| c.is_ascii_digit();
     let national = phone(real);
-    let abroad = written.starts_with("+33") || written.starts_with("0033");
-    if !abroad {
+    let digits: String = written
+        .replace("(0)", "")
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    let coded = written.starts_with("0033") && french_code(&digits).is_some();
+    if !coded && !written.starts_with("+33") {
         return filled(written, &national, 0, digit);
     }
     // The country code stays; a written "(0)" stays where it is.
     let national = national.strip_prefix('0')?;
-    let keep = if written.starts_with("0033") { 4 } else { 2 };
+    let keep = if coded { 4 } else { 2 };
     let keep = keep + usize::from(written.contains("(0)"));
     filled(written, national, keep, digit)
 }

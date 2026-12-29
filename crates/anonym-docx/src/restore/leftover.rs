@@ -97,6 +97,34 @@ fn gather(node: &Node, paragraph: &mut Option<String>, found: &mut Vec<String>) 
     }
 }
 
+/// A telephone, an account or another number: many digits, hardly a letter.
+/// Its digits tell it, however it is punctuated.
+fn numeric(mark: &[char]) -> bool {
+    mark.iter().filter(|c| c.is_numeric()).count() >= 8
+        && mark.iter().filter(|c| c.is_alphabetic()).count() <= 4
+}
+
+/// Where `mark` stands in `text`, as ranges of `text`.
+fn occurrences(text: &[char], mark: &[char]) -> Vec<(usize, usize)> {
+    if !numeric(mark) {
+        return positions(text, mark)
+            .map(|start| (start, start + mark.len()))
+            .collect();
+    }
+    // What was consumed still parts what stands on its two sides.
+    let kept = |c: &char| c.is_alphanumeric() || *c == '\0';
+    let (bare, at): (Vec<char>, Vec<usize>) = text
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| kept(c))
+        .map(|(at, &c)| (c, at))
+        .unzip();
+    let wanted: Vec<char> = mark.iter().copied().filter(|c| kept(c)).collect();
+    positions(&bare, &wanted)
+        .map(|start| (at[start], at[start + wanted.len() - 1] + 1))
+        .collect()
+}
+
 /// So that what was counted once is not found again.
 fn consume(text: &mut [char], range: std::ops::Range<usize>) {
     if let Some(found) = text.get_mut(range) {
@@ -130,10 +158,9 @@ pub(super) fn leftovers(
     for written in asked {
         let mut text = folded(written).0;
         for (at, mark) in wanted.iter().enumerate() {
-            let hits: Vec<_> = positions(&text, mark).collect();
-            for start in hits {
+            for (start, end) in occurrences(&text, mark) {
                 *known.entry(at).or_default() += 1;
-                consume(&mut text, start..start + mark.len());
+                consume(&mut text, start..end);
             }
         }
     }
@@ -154,10 +181,9 @@ pub(super) fn leftovers(
         }
         let mut here = Vec::new();
         for (at, mark) in wanted.iter().enumerate() {
-            let hits: Vec<_> = positions(&text, mark).collect();
-            for start in hits {
-                let end = start + mark.len();
-                if text.get(start..end) != Some(mark.as_slice()) {
+            for (start, end) in occurrences(&text, mark) {
+                // Counted since, as part of another.
+                if text.get(start..end).is_none_or(|w| w.contains(&'\0')) {
                     continue;
                 }
                 let outside = |c: Option<&char>| c.is_none_or(|c| !c.is_alphanumeric());
