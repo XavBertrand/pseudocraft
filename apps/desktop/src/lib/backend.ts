@@ -3,6 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { nemoFailureMessage } from "./nemoDiagnostic";
 import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
+/** What a build made with recordings opens, and how much of it. */
+const withRecordings: Partial<Record<ServiceError, { fr: string; en: string }>> = {
+  unsupported_file: {
+    fr: "Format non pris en charge. Choisissez un fichier TXT, PDF, Word (.docx), ou un enregistrement M4A, MP3, WAV ou AAC.",
+    en: "Unsupported format. Choose a TXT, PDF or Word (.docx) file, or an M4A, MP3, WAV or AAC recording.",
+  },
+  file_too_large: {
+    fr: "Ce fichier est trop volumineux : 1 Mio au plus pour un TXT, 2 Gio pour un enregistrement.",
+    en: "This file is too large: at most 1 MiB for a TXT, 2 GiB for a recording.",
+  },
+};
+withRecordings.unsupported_document = withRecordings.unsupported_file;
+
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
   unsupported_document: "Format non pris en charge. Choisissez un fichier TXT UTF-8, un PDF ou un document Word (.docx).",
@@ -139,19 +152,6 @@ function failedCheck(error: unknown): string | undefined {
     ? (error as { check_failed: unknown }).check_failed : undefined;
   return typeof code === "string" && /^preview\.[a-z_]{1,30}$/.test(code) ? code : undefined;
 }
-
-/** What a build made with recordings opens, and how much of it. */
-const withRecordings: Partial<Record<ServiceError, { fr: string; en: string }>> = {
-  unsupported_file: {
-    fr: "Format non pris en charge. Choisissez un fichier TXT, PDF, Word (.docx), ou un enregistrement M4A, MP3, WAV ou AAC.",
-    en: "Unsupported format. Choose a TXT, PDF or Word (.docx) file, or an M4A, MP3, WAV or AAC recording.",
-  },
-  file_too_large: {
-    fr: "Ce fichier est trop volumineux : 1 Mio au plus pour un TXT, 2 Gio pour un enregistrement.",
-    en: "This file is too large: at most 1 MiB for a TXT, 2 GiB for a recording.",
-  },
-};
-withRecordings.unsupported_document = withRecordings.unsupported_file;
 
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (import.meta.env.VITE_AUDIO === "1" && typeof error === "string" && Object.hasOwn(withRecordings, error)) {
