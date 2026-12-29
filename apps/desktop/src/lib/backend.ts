@@ -56,6 +56,7 @@ const messages: Record<ServiceError, string> = {
   historical_review_unavailable: "Cet export ne contient pas de revue enregistrée. Il reste restaurable s’il est disponible ; réimportez l’original pour modifier les correspondances.",
   historical_review_conflict: "Les associations historiques ne concordent plus avec le dossier actuel. Réimportez le document pour créer une nouvelle analyse ; l’ancien export est intact.",
   transcription_running: "Une transcription est en cours. Attendez sa fin ou annulez-la.",
+  transcription_waiting: "Ce dossier a déjà une transcription à relire. Relisez-la ou abandonnez-la avant d’en faire une autre.",
   playback_failed: "Impossible d’écouter ce passage. L’enregistrement a peut-être été déplacé ou modifié.",
   review_expired: "Cette revue n’est plus disponible. Ouvrez de nouveau le fichier.",
   identity_conflict: "Une substitution contredit une identité du dossier. Annulez puis rouvrez le fichier pour reprendre la revue.",
@@ -97,6 +98,7 @@ const messages: Record<ServiceError, string> = {
 
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   transcription_running: "A transcription is running. Wait for it to end, or cancel it.",
+  transcription_waiting: "This case already has a transcript to read. Read it or give it up before making another one.",
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
   detector_unavailable: "The saved detector does not exist in this version. No analysis was started. Choose a detector in Options.",

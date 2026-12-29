@@ -39,7 +39,7 @@ export type ServiceError =
   | "word_too_large" | "word_unsupported" | "word_needs_names" | "selection_across_passages" | "word_reimport"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "import_cancelled"
-  | "transcription_running" | "playback_failed"
+  | "transcription_running" | "playback_failed" | "transcription_waiting"
   | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"
   | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"

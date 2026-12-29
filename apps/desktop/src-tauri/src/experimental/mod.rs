@@ -57,6 +57,8 @@ enum Error {
     #[cfg(feature = "audio")]
     TranscriptionRunning,
     #[cfg(feature = "audio")]
+    TranscriptionWaiting,
+    #[cfg(feature = "audio")]
     PlaybackFailed,
     PdfImageContent,
     PdfEncrypted,

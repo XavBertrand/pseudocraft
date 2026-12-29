@@ -89,6 +89,18 @@ impl Audio {
         self.running.is_some()
     }
 
+    /// Whether a recording may be chosen for this dossier. A transcript which
+    /// waits to be read cost minutes: only the user gives it up.
+    fn accepts(&self, case_id: &str) -> Result<(), Error> {
+        if self.is_running() {
+            return Err(Error::TranscriptionRunning);
+        }
+        if matches!(self.waiting.get(case_id), Some(Waiting::Ready { .. })) {
+            return Err(Error::TranscriptionWaiting);
+        }
+        Ok(())
+    }
+
     /// The dossier is deleted: its transcription stops and nothing of it stays.
     fn forget(&mut self, case_id: &str) {
         if self
@@ -159,9 +171,8 @@ pub(super) fn offer(
     let state = window.state::<State>();
     let dossier = here(&state, &selection.case_id)?;
     let mut audio = locked(&state)?;
-    if audio.is_running() {
-        return Err(Error::TranscriptionRunning);
-    }
+    audio.accepts(&dossier.id)?;
+    // A refusal shown here has been seen.
     audio.waiting.remove(&dossier.id);
     audio.chosen = Some(Chosen { dossier, input });
     drop(audio);

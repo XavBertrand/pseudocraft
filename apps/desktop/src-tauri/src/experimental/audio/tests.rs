@@ -66,3 +66,16 @@ fn a_late_end_of_an_earlier_run_changes_nothing() {
     assert!(audio.is_running());
     assert!(audio.waiting.is_empty());
 }
+
+#[test]
+fn a_transcript_waiting_to_be_read_is_not_replaced_without_being_given_up() {
+    let mut audio = Audio::default();
+    running(&mut audio, 1, "a");
+    assert!(matches!(
+        audio.accepts("b"),
+        Err(Error::TranscriptionRunning)
+    ));
+    // A refusal is not worth keeping.
+    audio.finish(1, Err(Failure::Engine));
+    assert!(audio.accepts("a").is_ok());
+}
