@@ -121,7 +121,10 @@ fn occurrences(text: &[char], mark: &[char]) -> Vec<(usize, usize)> {
         .unzip();
     let wanted: Vec<char> = mark.iter().copied().filter(|c| kept(c)).collect();
     positions(&bare, &wanted)
-        .map(|start| (at[start], at[start + wanted.len() - 1] + 1))
+        .filter_map(|start| {
+            let last = at.get(start + wanted.len().checked_sub(1)?)?;
+            Some((*at.get(start)?, last + 1))
+        })
         .collect()
 }
 
