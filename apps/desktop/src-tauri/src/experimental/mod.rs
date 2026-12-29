@@ -1,4 +1,6 @@
 mod accelerators;
+#[cfg(feature = "audio")]
+mod audio;
 mod cuda_driver;
 mod files;
 mod import_document;
@@ -206,6 +208,8 @@ struct State {
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
+    #[cfg(feature = "audio")]
+    audio: Mutex<Option<audio::Held>>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,

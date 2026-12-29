@@ -36,12 +36,23 @@ pub(super) enum Imported {
     Held {
         token: u32,
     },
+    /// A recording: its transcription runs on and is announced by an event.
+    #[cfg(feature = "audio")]
+    Transcribing {
+        import_id: u32,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Stage {
+pub(super) enum Stage {
     Identify,
+    #[cfg(feature = "audio")]
+    AudioDecode,
+    #[cfg(feature = "audio")]
+    AudioVoices,
+    #[cfg(feature = "audio")]
+    AudioWords,
     Review,
     Ocr,
     Nemo,
@@ -171,6 +182,57 @@ impl<'a> Job<'a> {
     /// Shown while the model opens, before it reports anything itself.
     pub(super) fn opening_model(&self, window: &Window) -> Result<(), Error> {
         self.stage(window, Stage::Nemo)
+    }
+
+    /// Hand the slot over to a thread which outlives this import: it stays
+    /// taken, and `adopt` takes it back.
+    #[cfg(feature = "audio")]
+    pub(super) fn detach(&mut self) -> (u32, Arc<AtomicBool>) {
+        self.live = false;
+        (self.id, Arc::clone(&self.cancelled))
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn adopt(
+        state: &'a State,
+        selection: &'a Selection,
+        (id, cancelled): (u32, Arc<AtomicBool>),
+    ) -> Self {
+        Self {
+            state,
+            selection,
+            live: true,
+            started: std::time::Instant::now(),
+            id,
+            cancelled,
+        }
+    }
+
+    /// Progress which counts milliseconds of sound.
+    #[cfg(feature = "audio")]
+    pub(super) fn sound_progress(
+        &self,
+        window: &Window,
+        stage: Stage,
+        done_ms: u64,
+        total_ms: u64,
+    ) -> Result<(), Error> {
+        self.check()?;
+        let _ = window.emit(
+            "document-import-progress",
+            Progress {
+                selection: self.selection.clone(),
+                import_id: self.id,
+                stage,
+                completed: usize::try_from(done_ms).ok(),
+                total: usize::try_from(total_ms).ok(),
+                backend: None,
+                retries: None,
+                retry_reason: None,
+                elapsed_ms: self.started.elapsed().as_millis() as u64,
+            },
+        );
+        Ok(())
     }
 
     pub(super) fn cancellation(&self) -> &AtomicBool {
@@ -334,6 +396,13 @@ fn open_review(
                 review: Box::new(review),
             })
         }
+        #[cfg(feature = "audio")]
+        document::Loaded::Audio(input) => {
+            let revision = inspection.revision_id().to_owned();
+            Ok(Imported::Transcribing {
+                import_id: super::audio::start(window, selection, revision, input, &mut job),
+            })
+        }
         document::Loaded::Ocr(input) => {
             job.stage(window, Stage::Ocr)?;
             let cache = state.ocr_cache()?;
@@ -388,17 +457,25 @@ pub(super) async fn pick_document(
     exclusive(app, move |state| {
         let _ = state.workspace()?.import_revision(&selection)?;
         // Word is only reviewed by name, which not every build has.
-        let (label, extensions): (_, &[&str]) = if cfg!(feature = "names-dictionary") {
-            ("Documents TXT, PDF et Word", &["txt", "pdf", "docx"])
+        #[cfg_attr(not(feature = "audio"), allow(unused_mut))]
+        let (label, mut extensions): (_, Vec<&str>) = if cfg!(feature = "names-dictionary") {
+            ("Documents TXT, PDF et Word", vec!["txt", "pdf", "docx"])
         } else {
-            ("Documents TXT et PDF", &["txt", "pdf"])
+            ("Documents TXT et PDF", vec!["txt", "pdf"])
+        };
+        #[cfg(feature = "audio")]
+        extensions.extend(anonym_service::audio::EXTENSIONS);
+        let label = if cfg!(feature = "audio") {
+            "Documents et enregistrements"
+        } else {
+            label
         };
         let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Choisir un document")
-            .add_filter(label, extensions)
+            .add_filter(label, &extensions)
             .blocking_pick_file()
         else {
             return Ok(None);
