@@ -202,3 +202,22 @@ it("empties the screen on a new message", async () => {
   expect(onUnsaved).toHaveBeenLastCalledWith(false);
   expect(document.querySelector(".message-text")).toBeNull();
 });
+
+it("stops a preparation on demand, without reporting an error", async () => {
+  let progress: (event: unknown) => void = () => {};
+  let fail: (reason: unknown) => void = () => {};
+  const cancelImport = vi.fn(async () => { fail("import_cancelled"); return true; });
+  show({
+    prepareMessage: vi.fn(() => new Promise<never>((_, reject) => { fail = reject; })),
+    onImportProgress: vi.fn(async (handler: typeof progress) => { progress = handler; return () => {}; }),
+    cancelImport,
+  });
+  await type("Bonjour Zorvane");
+  await act(async () => { fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true }); });
+  await act(async () => { progress({ selection: view.selection, importId: 7, stage: "nemo" }); });
+  await click(button(texts.cancel));
+  expect(cancelImport).toHaveBeenCalledWith(view.selection, 7);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field().value).toBe("Bonjour Zorvane");
+  expect(button(texts.prepare).disabled).toBe(false);
+});

@@ -60,6 +60,10 @@ export function MessageWorkspace({ memory, active, backend, language, shown, dis
   const field = useRef<HTMLTextAreaElement>(null);
   const token = useRef<string | null>(null);
   const running = useRef(false);
+  /** The native work which the progress events name, to stop it. */
+  const job = useRef<number | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const cancelAsked = useRef(false);
 
   const unsaved = input.trim() !== "" && copied !== input;
   useEffect(() => { onUnsaved(unsaved); }, [unsaved]);
@@ -91,10 +95,32 @@ export function MessageWorkspace({ memory, active, backend, language, shown, dis
     setTimeout(() => void prepare(text), 0);
   }
 
+  function cancelPreparation() {
+    cancelAsked.current = true;
+    setCancelling(true);
+    if (job.current !== null) void backend.cancelImport(selection, job.current).catch(() => {});
+  }
+
+  useEffect(() => {
+    if (!preparing) return;
+    let watching = true;
+    const subscription = backend.onImportProgress?.(event => {
+      if (!watching || event.selection.caseId !== selection.caseId || job.current === event.importId) return;
+      job.current = event.importId;
+      // Asked before the work said its name.
+      if (cancelAsked.current) void backend.cancelImport(selection, event.importId).catch(() => {});
+    });
+    void subscription?.catch(() => {});
+    return () => { watching = false; void subscription?.then(unlisten => unlisten(), () => {}); };
+  }, [preparing]);
+
   async function prepare(text: string) {
     if (running.current || !backend.prepareMessage || !text.trim()) return;
     running.current = true;
     setPreparing(true);
+    job.current = null;
+    cancelAsked.current = false;
+    setCancelling(false);
     setError(null);
     setCopied(null);
     try {
@@ -102,6 +128,8 @@ export function MessageWorkspace({ memory, active, backend, language, shown, dis
         try {
           return await backend.prepareMessage!(selection, text, memory.answers);
         } catch (failure) {
+          // Stopped by the user: nothing to report.
+          if (failure === "import_cancelled") return null;
           const model = typeof failure === "string" && MODEL_ERRORS.includes(failure);
           setError(model ? { text: texts.missing, install: true }
             : { text: failure === "text_too_large" ? texts.tooLong : messageFor(failure, texts.failed, true, language) });
@@ -175,7 +203,8 @@ export function MessageWorkspace({ memory, active, backend, language, shown, dis
             if (event.key === "Enter" && event.ctrlKey) { event.preventDefault(); start(); }
           }} />
         <div className="copy-row">
-          {input !== "" && <button type="button" className="button" disabled={preparing || disabled} onClick={reset}>{texts.again}</button>}
+          {preparing ? <button type="button" className="button" disabled={cancelling} onClick={cancelPreparation}>{texts.cancel}</button>
+            : input !== "" && <button type="button" className="button" disabled={disabled} onClick={reset}>{texts.again}</button>}
           <button type="submit" className="button primary" aria-keyshortcuts="Control+Enter"
             disabled={disabled || preparing || !input.trim() || (prepared !== null && !stale)}>
             {preparing ? <><LoaderCircle className="spinner" size={17} aria-hidden="true" /> {texts.preparing}</> : texts.prepare}
