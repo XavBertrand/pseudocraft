@@ -83,13 +83,6 @@ impl TxtInspection {
     }
 }
 
-impl TxtDraft {
-    /// A message typed by the user: it can be copied, never exported.
-    pub fn is_message(&self) -> bool {
-        self.message
-    }
-}
-
 impl Store {
     /// Read `typed` against the dictionary of the case. Nothing is written.
     pub fn message_text(

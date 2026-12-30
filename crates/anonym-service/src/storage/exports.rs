@@ -235,6 +235,11 @@ pub struct TxtDraft {
 }
 
 impl TxtDraft {
+    /// A message typed by the user: it can be copied, never exported.
+    pub fn is_message(&self) -> bool {
+        self.message
+    }
+
     #[cfg(feature = "c11-review-evidence")]
     pub fn set_c11_review_evidence(&mut self, evidence: anonym_core::c11_trace::C11NominalLedger) {
         self.c11_review_evidence = Some(Arc::new(evidence));

@@ -2,8 +2,8 @@ use super::Error;
 use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
 #[cfg(feature = "names-dictionary")]
-#[cfg(feature = "names-dictionary")]
 pub(super) mod message;
+#[cfg(feature = "names-dictionary")]
 pub(super) mod names;
 pub(super) mod review_diagnostic;
 pub(super) mod word_restore;

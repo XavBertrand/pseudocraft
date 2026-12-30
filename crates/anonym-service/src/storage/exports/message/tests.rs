@@ -354,7 +354,7 @@ fn a_replacement_which_may_be_a_real_name_is_asked() {
 
     // "Yes, I mean Dupont": kept as written.
     let meant = case.read(&typed, &[(&id, true)]);
-    assert_eq!(meant.kept, [family.clone()]);
+    assert_eq!(meant.kept, std::slice::from_ref(&family));
     // "No, someone else": a real name, hidden under one of its own.
     let out = case.send(
         &typed,

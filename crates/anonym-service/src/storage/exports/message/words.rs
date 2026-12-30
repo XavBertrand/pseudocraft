@@ -443,7 +443,7 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
                     .people
                     .iter()
                     .find(|(key, _)| key.chars().count() >= 4 && almost(key, &folded))
-                    .map(|(_, written)| (written.clone().into(), Category::Person))
+                    .map(|(_, written)| (written.clone(), Category::Person))
                     .or_else(|| {
                         reading
                             .known
@@ -470,7 +470,7 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
         if let Some((known, category)) = near {
             match reading.ask("near", typed, Some(&known)) {
                 Some(true) => {
-                    reading.keep(start, end, known.to_string(), Some(category));
+                    reading.keep(start, end, known, Some(category));
                     continue;
                 }
                 None => continue,
