@@ -13,7 +13,8 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   failure: unknown;
   disabled: boolean;
   language: Language;
-  onInstall: () => void;
+  /** `alongside`: documents can be read already, so they go on meanwhile. */
+  onInstall: (alongside: boolean) => void;
   onCancel: () => void;
   onImport: () => void;
 }) {
@@ -24,6 +25,7 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   // transcription, adds its line here and in the texts.
   const packs: Record<InstallStep, ModelStatus["nemo"]> = {
     detection: model.nemo, reading: model.ocr, orientation: model.orientation, tables: model.slanet,
+    transcription: model.transcription,
   };
   const verified = Object.values(packs).map((pack) => pack?.state).join();
   useEffect(() => {
@@ -72,7 +74,7 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
     {info && <table className="model-table">
       <thead><tr><th scope="col">{labels.feature}</th><th scope="col">{labels.state}</th></tr></thead>
       <tbody>
-        {rows.map((row) => <tr key={row.step}><th scope="row">{labels.steps[row.step]}</th><td>{stateLabel(row)}</td></tr>)}
+        {rows.map((row) => <tr key={row.step}><th scope="row">{(labels.steps as Record<InstallStep, string>)[row.step]}</th><td>{stateLabel(row)}</td></tr>)}
       </tbody>
     </table>}
     {copying ? <>
@@ -91,7 +93,7 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
       {failure !== null && <p className="feedback error" role="alert">
         {failure === "model_download" ? labels.network : messageFor(failure, labels.network, true, language)}</p>}
       <div className="result-actions">
-        <button type="button" className="button primary" disabled={disabled || busy || full} onClick={onInstall}>{action}</button>
+        <button type="button" className="button primary" disabled={disabled || busy || full} onClick={() => onInstall(wanting.every((row) => row.step === "transcription"))}>{action}</button>
         <button type="button" className="text-button" disabled={disabled || busy} onClick={onImport}>{labels.folder}</button>
       </div>
     </>}

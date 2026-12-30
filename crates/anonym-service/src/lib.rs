@@ -15,6 +15,9 @@ mod word;
 
 #[cfg(feature = "audio")]
 pub mod audio;
+// Installed as the other packs, which come with the reading of scans.
+#[cfg(all(feature = "audio", feature = "ocr-preview"))]
+pub mod audio_pack;
 
 pub use anonym_docx::DocxError;
 pub use anonym_docx::{Doubt, Leftover, Untreated};

@@ -28,7 +28,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function start(initial: AudioStatus, language: "fr" | "en" = "fr") {
   let status = initial;
   const calls: string[] = [];
-  render(<AudioLayer backend={demoAudio(() => status, calls)} every={5} initialLanguage={language} />);
+  render(<AudioLayer backend={demoAudio(() => status, calls)} every={5} language={language} />);
   return { calls, become: (next: AudioStatus) => { status = next; } };
 }
 

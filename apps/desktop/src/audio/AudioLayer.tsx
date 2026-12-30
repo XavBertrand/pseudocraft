@@ -17,14 +17,14 @@ const BUSY_TRIES = 10;
  * The recording screens, beside the workspace. It only ever shows what the
  * native side says belongs to the open dossier.
  */
-export default function AudioLayer({ backend = nativeAudio, every = 1000, initialLanguage = "fr" }: {
+export default function AudioLayer({ backend = nativeAudio, every = 1000, language = "fr" }: {
   backend?: AudioBackend;
   /** How often the state is asked: opening another dossier is not announced. */
   every?: number;
-  initialLanguage?: AudioLanguage;
+  /** The language of the application. */
+  language?: AudioLanguage;
 }) {
   const [status, setStatus] = useState<AudioStatus | null>(null);
-  const [language, setLanguage] = useState(initialLanguage);
   const [known, setKnown] = useState<{ caseId: string; names: string[] } | null>(null);
   const [loaded, setLoaded] = useState<{ caseId: string; transcript: Transcript } | null>(null);
   const [open, setOpen] = useState(false);
@@ -254,17 +254,12 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, initia
       </section>}
       {here?.kind === "refused" && <section role="alert">
         <p><strong>{t.refused}</strong></p>
-        <p>{here.message}</p>
+        <p>{t.refusals[here.code] ?? here.message}</p>
         <button type="button" className="button" onClick={() => act(backend.discard(caseId!))}>{t.close}</button>
       </section>}
       {status.readyElsewhere.map((name, index) => <section key={index}><p role="status">{t.readyElsewhere(name)}</p></section>)}
       {trouble && <p className="feedback error" role="alert">{trouble}</p>}
       {error && !open && <p className="feedback error" role="alert">{error}</p>}
-      <label className="audio-language">{t.language}
-        <select value={language} onChange={(event) => setLanguage(event.target.value as AudioLanguage)}>
-          <option value="fr">Français</option><option value="en">English</option>
-        </select>
-      </label>
     </aside>}
     {chosen && <AudioSetup key={chosen} t={t} known={known?.caseId === chosen ? known.names : null} error={error ?? trouble}
       onStart={(names) => act(backend.start(chosen, names))} onCancel={() => act(backend.discard(chosen))} />}

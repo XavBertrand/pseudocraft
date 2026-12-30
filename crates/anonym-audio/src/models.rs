@@ -17,14 +17,16 @@ pub struct Pinned {
     pub sha256: &'static str,
 }
 
-/// handy-computer/parakeet-ultra-gguf @ a1539be1b849ea7463b88343e5277b373d0c4ea9
+/// The file of handy-computer/parakeet-ultra-gguf @
+/// a1539be1b849ea7463b88343e5277b373d0c4ea9, unchanged.
 pub const PARAKEET: Pinned = Pinned {
     file: "parakeet-ultra-Q8_0.gguf",
     bytes: 740_363_168,
     sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
 };
 
-/// handy-computer/Nemotron-3-Diarization-gguf @ dfb4385f5adcd8a108821404b787dbf3835b4590
+/// The file of handy-computer/Nemotron-3-Diarization-gguf @
+/// dfb4385f5adcd8a108821404b787dbf3835b4590, unchanged.
 pub const NEMOTRON: Pinned = Pinned {
     file: "Nemotron-3-Diarization-Q8_0.gguf",
     bytes: 108_664_384,

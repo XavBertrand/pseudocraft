@@ -64,7 +64,12 @@ function sourceOffset(text: string, textareaOffset: number) {
   return index;
 }
 
-export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: BackendInfo }) {
+export function CaseWorkspace({ backend, info, onLanguage }: {
+  backend: CaseBackend;
+  info: BackendInfo;
+  /** For what is shown beside the workspace. */
+  onLanguage?: (language: ReviewLanguage) => void;
+}) {
   const [startup, setStartup] = useState<CaseStartup | null>(null);
   const [storageReady, setStorageReady] = useState(false);
   const [active, setActive] = useState<CaseView | null>(null);
@@ -83,6 +88,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [held, setHeld] = useState<number | null>(null);
   const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
   const [page, setPage] = useState<Page>("case");
+  const [installing, setInstalling] = useState(false);
   const [welcomeSkipped, setWelcomeSkipped] = useState(false);
   const main = useRef<HTMLElement>(null);
   const shownPage = useRef(page);
@@ -95,6 +101,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [draft, setDraft] = useState<CaseReview | null>(null);
   const [reviewError, setReviewError] = useState<unknown>(null);
   const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
+  useEffect(() => onLanguage?.(reviewLanguage), [onLanguage, reviewLanguage]);
   const [reviewConflict, setReviewConflict] = useState<ReviewConflict | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
   const [previewRequested, setPreviewRequested] = useState(true);
@@ -318,7 +325,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
   }
 
-  const modelWorking = work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
+  const modelWorking = installing || work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
   useEffect(() => {
     if (!storageReady) return;
     let watching = true;
@@ -747,12 +754,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  const [installing, setInstalling] = useState(false);
   const [installFailure, setInstallFailure] = useState<unknown>(null);
   const modelSizes = useCallback(() => backend.modelInstallation!(), [backend]);
 
-  async function installModels(method: "download" | "folder") {
-    await run("model", async () => {
+  async function installModels(method: "download" | "folder", alongside = false) {
+    const install = async () => {
       setInstallFailure(null);
       setInstalling(method === "download");
       try {
@@ -764,7 +770,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setInstalling(false);
         setModel(await backend.modelStatus());
       }
-    });
+    };
+    await (alongside ? install() : run("model", install));
   }
 
   async function saveModelPreferences(preferences: ModelPreferences) {
@@ -830,8 +837,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
   // The names version installs everything with one click.
   const oneClick = namesVersion && backend.installModels
-    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked}
-        language={reviewLanguage} onInstall={() => void installModels("download")} onImport={() => void installModels("folder")}
+    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked || installing}
+        language={reviewLanguage} onInstall={(alongside) => void installModels("download", alongside)} onImport={() => void installModels("folder")}
         onCancel={() => void backend.cancelModelInstallation!()} />
     : null;
   const tools = { model, disabled: blocked, language: reviewLanguage,

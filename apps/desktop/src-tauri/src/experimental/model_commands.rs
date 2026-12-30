@@ -156,6 +156,13 @@ pub(super) fn initialize_models(app: AppHandle) {
         );
     }
     check_caches(&app, generation);
+    #[cfg(feature = "audio")]
+    {
+        let handle = app.clone();
+        let _task = async_runtime::spawn_blocking(move || {
+            handle.state::<State>().verify_transcription();
+        });
+    }
 }
 
 /// Checks what is already on this computer. Start-up and preference changes
@@ -432,31 +439,53 @@ fn old_models(detection: &std::path::Path, ocr: &std::path::Path) -> u64 {
                 && entry.path() != detection
                 && entry.path() != ocr
                 && !entry.file_name().to_string_lossy().starts_with("settings")
+                // The transcription models, in a build which reads them.
+                && !(cfg!(feature = "audio") && entry.file_name() == "audio")
         })
         .map(|entry| size_of(&entry.path()))
         .sum()
 }
 
-fn install_folders() -> Result<(PathBuf, PathBuf), Error> {
-    Ok((model_cache::base_directory()?, ocr_cache()?))
+struct Places {
+    detection: PathBuf,
+    ocr: PathBuf,
+    #[cfg(feature = "audio")]
+    audio: PathBuf,
+}
+
+impl Places {
+    fn read() -> Result<Self, Error> {
+        Ok(Self {
+            detection: model_cache::base_directory()?,
+            ocr: ocr_cache()?,
+            #[cfg(feature = "audio")]
+            audio: model_cache::directory("audio")?,
+        })
+    }
+
+    fn folders(&self) -> model_install::Folders<'_> {
+        model_install::Folders {
+            detection: &self.detection,
+            ocr: &self.ocr,
+            #[cfg(feature = "audio")]
+            audio: &self.audio,
+        }
+    }
 }
 
 #[tauri::command]
 pub(super) async fn get_model_installation() -> Result<Installation, Error> {
     async_runtime::spawn_blocking(|| {
-        let (detection, ocr) = install_folders()?;
-        let folders = model_install::Folders {
-            detection: &detection,
-            ocr: &ocr,
-        };
+        let places = Places::read()?;
+        let folders = places.folders();
         let (repository, revision) = anonym_service::base_pack::identity();
         Ok(Installation {
             repository,
             revision,
             total: model_install::total(),
-            free: files::free_bytes(&detection),
+            free: files::free_bytes(&places.detection),
             steps: model_install::steps(&folders),
-            old: old_models(&detection, &ocr),
+            old: old_models(&places.detection, &places.ocr),
         })
     })
     .await
@@ -466,37 +495,57 @@ pub(super) async fn get_model_installation() -> Result<Installation, Error> {
 /// The one click: every pack the names version needs.
 #[tauri::command]
 pub(super) async fn install_models(app: AppHandle) -> Result<(), Error> {
+    #[cfg(feature = "audio")]
+    if only_recordings_wait(&Places::read()?) {
+        // What reads documents is all there: they keep working while the
+        // transcription models come.
+        return super::worker(app, |state| {
+            let _installing = state.start_installation()?;
+            install_all(state)
+        })
+        .await;
+    }
     exclusive(app, |state| {
-        state.installation_cancelled.store(false, Ordering::Release);
-        let (detection, ocr) = install_folders()?;
-        let folders = model_install::Folders {
-            detection: &detection,
-            ocr: &ocr,
-        };
-        let cancelled = || state.installation_cancelled.load(Ordering::Acquire);
-        let result = model_install::install(
-            &folders,
-            || !cancelled(),
-            |step, received, total| {
-                if let Ok(mut progress) = state.installation.lock() {
-                    *progress = Some(InstallProgress {
-                        step: Some(step),
-                        received,
-                        total,
-                    });
-                }
-            },
-        );
-        if let Ok(mut progress) = state.installation.lock() {
-            *progress = None;
-        }
-        state.verify_installed();
-        match result {
-            Err(model_store::Error::Missing) if cancelled() => Err(Error::ModelInstallCancelled),
-            other => other.map_err(model_cache::base_error),
-        }
+        let _installing = state.start_installation()?;
+        install_all(state)
     })
     .await
+}
+
+/// Whether everything but the transcription models is on disk, sizes only.
+#[cfg(feature = "audio")]
+fn only_recordings_wait(places: &Places) -> bool {
+    model_install::steps(&places.folders())
+        .iter()
+        .all(|s| s.step == model_install::Step::Transcription || s.received == s.bytes)
+}
+
+fn install_all(state: &State) -> Result<(), Error> {
+    state.installation_cancelled.store(false, Ordering::Release);
+    let places = Places::read()?;
+    let folders = places.folders();
+    let cancelled = || state.installation_cancelled.load(Ordering::Acquire);
+    let result = model_install::install(
+        &folders,
+        || !cancelled(),
+        |step, received, total| {
+            if let Ok(mut progress) = state.installation.lock() {
+                *progress = Some(InstallProgress {
+                    step: Some(step),
+                    received,
+                    total,
+                });
+            }
+        },
+    );
+    if let Ok(mut progress) = state.installation.lock() {
+        *progress = None;
+    }
+    state.verify_installed();
+    match result {
+        Err(model_store::Error::Missing) if cancelled() => Err(Error::ModelInstallCancelled),
+        other => other.map_err(model_cache::base_error),
+    }
 }
 
 /// Not an exclusive operation: it stops the one which is running.
@@ -521,11 +570,9 @@ pub(super) async fn import_models_folder(
             return Ok(false);
         };
         let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
-        let (detection, ocr) = install_folders()?;
-        let folders = model_install::Folders {
-            detection: &detection,
-            ocr: &ocr,
-        };
+        let _installing = state.start_installation()?;
+        let places = Places::read()?;
+        let folders = places.folders();
         if let Ok(mut progress) = state.installation.lock() {
             *progress = Some(InstallProgress {
                 step: None,
@@ -544,9 +591,43 @@ pub(super) async fn import_models_folder(
     .await
 }
 
+#[cfg(feature = "audio")]
+impl State {
+    pub(super) fn transcription_status(&self) -> ModelStatus {
+        *self
+            .transcription_status
+            .lock()
+            .expect("transcription status mutex")
+    }
+
+    /// Verifies the transcription models, without fetching anything.
+    fn verify_transcription(&self) {
+        let set = |status| {
+            *self
+                .transcription_status
+                .lock()
+                .expect("transcription status mutex") = status;
+        };
+        if matches!(self.transcription_status(), ModelStatus::Ready) {
+            return;
+        }
+        set(ModelStatus::Loading);
+        let checked = model_cache::directory("audio").and_then(|dir| {
+            anonym_service::audio_pack::prepare(&dir, || false, |_, _| {})
+                .map_err(model_cache::base_error)
+        });
+        set(match checked {
+            Ok(()) => ModelStatus::Ready,
+            Err(error) => ModelStatus::Failed { error },
+        });
+    }
+}
+
 impl State {
     /// Reads again what is now on disk. Nothing is fetched here.
     fn verify_installed(&self) {
+        #[cfg(feature = "audio")]
+        self.verify_transcription();
         for kind in [ModelKind::Ocr, ModelKind::Orientation, ModelKind::Slanet] {
             let previous = self.package_status(kind);
             if !matches!(previous, ModelStatus::Ready) {

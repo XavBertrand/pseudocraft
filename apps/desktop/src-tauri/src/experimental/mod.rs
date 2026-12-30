@@ -202,6 +202,8 @@ struct ModelsStatus {
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
     nemo: ModelStatus,
+    #[cfg(feature = "audio")]
+    transcription: ModelStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     installation: Option<model_commands::InstallProgress>,
 }
@@ -213,6 +215,9 @@ struct State {
     model_status: Mutex<ModelStatus>,
     installation: Mutex<Option<model_commands::InstallProgress>>,
     installation_cancelled: std::sync::atomic::AtomicBool,
+    installing: AtomicBool,
+    #[cfg(feature = "audio")]
+    transcription_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
@@ -382,6 +387,16 @@ impl State {
     }
 }
 
+impl State {
+    /// One installation at a time, whether or not it holds everything else.
+    fn start_installation(&self) -> Result<Operation<'_>, Error> {
+        if self.installing.swap(true, Ordering::AcqRel) {
+            return Err(Error::Busy);
+        }
+        Ok(Operation(&self.installing))
+    }
+}
+
 struct Operation<'a>(&'a AtomicBool);
 impl Drop for Operation<'_> {
     fn drop(&mut self) {
@@ -428,6 +443,8 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
+        #[cfg(feature = "audio")]
+        transcription: state.transcription_status(),
         contextual: state.contextual_status(),
         cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
         accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
@@ -1346,6 +1363,8 @@ mod tests {
                 anonym_core::inference::device::DevicePreference::Cpu,
             ),
             nemo: ModelStatus::Idle,
+            #[cfg(feature = "audio")]
+            transcription: ModelStatus::Idle,
             installation: None,
         };
         let mut expected = serde_json::json!({
@@ -1387,6 +1406,10 @@ mod tests {
                 serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": false, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
             }
         });
+        #[cfg(feature = "audio")]
+        {
+            expected["transcription"] = serde_json::json!({ "state": "idle" });
+        }
         // The screen is always told which detector is used.
         expected["contextual"]["nemo_detector"] = if cfg!(feature = "names-dictionary") {
             "gliner25_c11_names"

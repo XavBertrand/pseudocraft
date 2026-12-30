@@ -84,6 +84,8 @@ export const textes = {
 if (import.meta.env.VITE_AUDIO === "1") {
   textes.fr.dropNote += " Formats : TXT, PDF, Word, M4A, MP3, WAV et AAC.";
   textes.en.dropNote += " Formats: TXT, PDF, Word, M4A, MP3, WAV and AAC.";
+  Object.assign(textes.fr.models.steps, { transcription: "Transcription des enregistrements" });
+  Object.assign(textes.en.models.steps, { transcription: "Transcription of recordings" });
 }
 
 export type Language = keyof typeof textes;
