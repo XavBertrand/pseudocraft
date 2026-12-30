@@ -856,6 +856,15 @@ const COMPANY_FORMS: [&str; 10] = [
     "sa", "sas", "sasu", "sarl", "eurl", "sci", "sca", "scop", "snc", "selarl",
 ];
 
+/// A month introduced as one.
+fn month_of(text: &str, span: ByteSpan) -> bool {
+    static MONTH_OF: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)\b(?:mois|rentr[eé]e)[\p{Zs}\r\n]+d(?:e[\p{Zs}\r\n]+|['’])$")
+    });
+    MONTHS.contains(&places::key(&text[span.start..span.end]).as_str())
+        && MONTH_OF.is_match(&text[..span.start])
+}
+
 pub(super) const MONTHS: [&str; 12] = [
     "janvier",
     "fevrier",
@@ -1962,6 +1971,11 @@ pub(super) fn apply(
     unsure_towns.extend(unsure_after_codes);
     unsure_towns.extend(place_contexts::composed(text));
     unsure_towns.extend(announced.asked.into_iter().filter(|&span| slots.free(span)));
+    // A month introduced as one is no town, whatever town has its name.
+    unsure_towns.retain(|&span| !month_of(text, span));
+    slots
+        .taken
+        .retain(|_, s| !(s.kind == ValueKind::Place && month_of(text, s.span)));
     let replaced: Vec<ByteSpan> = slots
         .taken
         .values()
