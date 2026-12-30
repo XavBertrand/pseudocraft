@@ -564,14 +564,20 @@ fn rejected_names(
 }
 
 /// Questions about one same place, organization or date.
-fn question_groups(text: &str, standard: &DetectionReport) -> Result<Vec<Vec<usize>>, ExportError> {
+fn question_groups(
+    text: &str,
+    standard: &DetectionReport,
+    // A transcript asks about a voice name once, wherever it is written.
+    people: bool,
+) -> Result<Vec<Vec<usize>>, ExportError> {
     let mut grouped = BTreeMap::<(String, &str), Vec<usize>>::new();
     for (at, row) in standard.identifier_reviews().iter().enumerate() {
         let category = row.category();
         if matches!(
             category,
             Category::Location | Category::Organization | Category::Date
-        ) {
+        ) || (people && matches!(category, Category::Person | Category::SensitiveData))
+        {
             grouped
                 .entry((format!("{category:?}"), written(text, row.span())?))
                 .or_default()
@@ -721,7 +727,10 @@ impl Store {
             Origin::MapStep,
             replaced_values(draft.text(), &plan, &previews),
         )?;
-        names.question_groups = at(Origin::MapStep, question_groups(draft.text(), &standard))?;
+        names.question_groups = at(
+            Origin::MapStep,
+            question_groups(draft.text(), &standard, draft.is_audio()),
+        )?;
         names.rejected = rejected_names(&keys, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,

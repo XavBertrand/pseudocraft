@@ -114,6 +114,72 @@ impl DetectionReport {
         asked: &[(ByteSpan, Category)],
     ) -> Result<(), TxtError> {
         let text = std::str::from_utf8(input).map_err(|_| TxtError::InvalidEncoding)?;
+        for &span in names.iter().chain(asked.iter().map(|(span, _)| span)) {
+            span.slice(text)?;
+        }
+        self.resealed(|report| {
+            for &span in names {
+                if apart(&report.entities, span) {
+                    report
+                        .identifier_reviews
+                        .retain(|d| d.span.end <= span.start || span.end <= d.span.start);
+                    report.entities.push(spoken_row(span, Category::Person));
+                }
+            }
+            report.entities.sort_by_key(Detection::span);
+            for &(span, category) in asked {
+                if !apart(&report.entities, span) {
+                    continue;
+                }
+                // A longer question takes the place of those it holds.
+                let holds = |d: &Detection| {
+                    span.start <= d.span.start && d.span.end <= span.end && d.span != span
+                };
+                if report
+                    .identifier_reviews
+                    .iter()
+                    .filter(|d| !(d.span.end <= span.start || span.end <= d.span.start))
+                    .all(holds)
+                {
+                    report.identifier_reviews.retain(|d| !holds(d));
+                    report.keepable_remainders.retain(|held| {
+                        held.end <= span.start || span.end <= held.start || *held == span
+                    });
+                }
+                if apart(&report.identifier_reviews, span) {
+                    report.keepable_remainders.insert(span);
+                    report.identifier_reviews.push(spoken_row(span, category));
+                }
+            }
+            report.identifier_reviews.sort_by_key(Detection::span);
+        })
+    }
+
+    /// Asks about `spans` in place of whatever was read there.
+    pub fn ask_instead(
+        &mut self,
+        input: &[u8],
+        spans: &[ByteSpan],
+        category: Category,
+    ) -> Result<(), TxtError> {
+        let text = std::str::from_utf8(input).map_err(|_| TxtError::InvalidEncoding)?;
+        for &span in spans {
+            span.slice(text)?;
+        }
+        self.resealed(|report| {
+            for &span in spans {
+                let other = |d: &Detection| d.span.end <= span.start || span.end <= d.span.start;
+                report.entities.retain(other);
+                report.identifier_reviews.retain(other);
+                report.keepable_remainders.insert(span);
+                report.identifier_reviews.push(spoken_row(span, category));
+            }
+            report.identifier_reviews.sort_by_key(Detection::span);
+        })
+    }
+
+    /// Changes an inspection nothing was prepared from, and seals it again.
+    fn resealed(&mut self, change: impl FnOnce(&mut Self)) -> Result<(), TxtError> {
         #[cfg(feature = "nominal-dictionary")]
         let sealed = match self.lexical_staging {
             Some(ExportStaging::Unprepared(seal)) => {
@@ -125,34 +191,7 @@ impl DetectionReport {
             Some(_) => return Err(TxtError::StaleReport),
             None => false,
         };
-        let row = |span: ByteSpan, category| Detection {
-            span,
-            category,
-            confidence: Confidence(1.0),
-            source: DetectionSource::Rule,
-            identity: None,
-        };
-        let apart = |rows: &[Detection], span: ByteSpan| {
-            rows.iter()
-                .all(|d| d.span.end <= span.start || span.end <= d.span.start)
-        };
-        for &span in names {
-            span.slice(text)?;
-            if apart(&self.entities, span) {
-                self.identifier_reviews
-                    .retain(|d| d.span.end <= span.start || span.end <= d.span.start);
-                self.entities.push(row(span, Category::Person));
-            }
-        }
-        self.entities.sort_by_key(Detection::span);
-        for &(span, category) in asked {
-            span.slice(text)?;
-            if apart(&self.entities, span) && apart(&self.identifier_reviews, span) {
-                self.keepable_remainders.insert(span);
-                self.identifier_reviews.push(row(span, category));
-            }
-        }
-        self.identifier_reviews.sort_by_key(Detection::span);
+        change(self);
         #[cfg(feature = "nominal-dictionary")]
         if sealed {
             self.lexical_staging = Some(ExportStaging::Unprepared(staging::seal(self)?));
@@ -172,4 +211,21 @@ impl DetectionReport {
     pub fn passages(&self) -> &[ByteSpan] {
         &self.passages
     }
+}
+
+#[cfg(feature = "spoken")]
+fn spoken_row(span: ByteSpan, category: Category) -> Detection {
+    Detection {
+        span,
+        category,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Rule,
+        identity: None,
+    }
+}
+
+#[cfg(feature = "spoken")]
+fn apart(rows: &[Detection], span: ByteSpan) -> bool {
+    rows.iter()
+        .all(|d| d.span.end <= span.start || span.end <= d.span.start)
 }

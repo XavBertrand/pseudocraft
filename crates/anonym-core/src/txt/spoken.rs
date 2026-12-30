@@ -13,6 +13,10 @@ pub enum SpokenKind {
     Address,
     /// Letters said one by one.
     Letters,
+    /// A day, month and year of birth said as such.
+    BirthDate,
+    /// A postal code said after a town.
+    PostalCode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -353,6 +357,76 @@ fn spelled(tokens: &[Token], from: usize) -> Option<(usize, bool)> {
     Some((to, ask))
 }
 
+const MONTHS: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+
+/// The last token of the year said from `i`, if one is: four digits, or two
+/// which count nothing.
+fn year(text: &str, tokens: &[Token], i: usize) -> Option<usize> {
+    let token = tokens.get(i).filter(|token| token.joined)?;
+    // "dix-neuf cent quatre-vingt-six".
+    if let Some((17..=20, words)) = below_hundred(tokens, i, &token.lower)
+        && next(tokens, i + words) == Some("cent")
+    {
+        let at = i + words + 1;
+        let rest = next(tokens, at).and_then(|word| below_hundred(tokens, at, word));
+        return Some(at + rest.map_or(0, |(_, words)| words) - 1);
+    }
+    let (digits, words, value) = number(tokens, i)?;
+    let said = Run {
+        from: i,
+        to: i + words - 1,
+        digits,
+        only_years: false,
+    };
+    ((1900..2100).contains(&value) || (digits == 2 && !counted(text, tokens, &said)))
+        .then_some(said.to)
+}
+
+/// The day and month, and the year if said, of a birth announced at `i`.
+fn birth(text: &str, tokens: &[Token], i: usize) -> Option<(usize, usize)> {
+    if !matches!(tokens[i].lower.as_str(), "né" | "née" | "naissance") {
+        return None;
+    }
+    (i + 1..i + 5).find_map(|from| {
+        let day = tokens.get(from)?;
+        let words = if matches!(day.lower.as_str(), "premier" | "1er") {
+            1
+        } else {
+            let (_, words, value) = number(tokens, from)?;
+            (1..=31).contains(&value).then_some(words)?
+        };
+        let month = from + words;
+        MONTHS.contains(&next(tokens, month)?).then_some(())?;
+        Some((from, year(text, tokens, month + 1).unwrap_or(month)))
+    })
+}
+
+/// Whether the word before `i` names a town, or a postal code is announced.
+fn after_town(tokens: &[Token], i: usize) -> bool {
+    if i < 2 || !tokens[i].joined || !tokens[i - 1].joined {
+        return false;
+    }
+    tokens[i - 2..i].iter().any(|t| t.lower == "postal")
+        || (tokens[i - 1].text.starts_with(char::is_uppercase)
+            && matches!(
+                tokens[i - 2].lower.as_str(),
+                "à" | "a" | "sur" | "près" | "de" | "en"
+            ))
+}
+
 /// The passages of `text` to ask about, in order, never overlapping.
 pub fn passages(text: &str) -> Vec<Spoken> {
     let tokens = tokens(text);
@@ -368,7 +442,10 @@ pub fn passages(text: &str) -> Vec<Spoken> {
                 kind,
             });
         };
-        if let Some(run) = run(&tokens, i) {
+        if let Some((from, to)) = birth(text, &tokens, i) {
+            push(from, to, SpokenKind::BirthDate);
+            i = to + 1;
+        } else if let Some(run) = run(&tokens, i) {
             let mut way = run.to + 1;
             if matches!(next(&tokens, way), Some("bis" | "ter")) {
                 way += 1;
@@ -381,6 +458,8 @@ pub fn passages(text: &str) -> Vec<Spoken> {
             }
             if run.digits >= NUMBER_DIGITS && !run.only_years && !counted(text, &tokens, &run) {
                 push(run.from, run.to, SpokenKind::Number);
+            } else if run.digits == 5 && after_town(&tokens, i) && !counted(text, &tokens, &run) {
+                push(run.from, run.to, SpokenKind::PostalCode);
             }
             i = run.to + 1;
         } else if let Some((to, ask)) = spelled(&tokens, i) {
@@ -657,6 +736,40 @@ mod tests {
             "M. A. Durand est venu.",
             "Vingt et deux, cela ne se dit pas.",
             "[00:12:34] Intervenant 2 : oui, 2019.",
+        ] {
+            assert_eq!(of(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_birth_date_takes_its_year_and_a_town_its_postal_code() {
+        for year in [
+            "quatre-vingt-six",
+            "mille neuf cent quatre-vingt-six",
+            "dix-neuf cent quatre-vingt-six",
+            "deux mille dix",
+            "1986",
+        ] {
+            let text = format!("Je suis né le quatre avril {year}, voilà.");
+            let wanted = format!("quatre avril {year}");
+            assert_eq!(of(&text), [(wanted.as_str(), SpokenKind::BirthDate)]);
+        }
+        for text in [
+            "à Dole, trente-neuf mille cent.",
+            "Code postal trente-neuf mille cent.",
+            "Il vit à Saint-Jean-de-Losne, vingt et un mille cent soixante-dix.",
+        ] {
+            assert!(
+                matches!(of(text)[..], [(_, SpokenKind::PostalCode)]),
+                "{text}: {:?}",
+                of(text)
+            );
+        }
+        for text in [
+            "Le quatre avril, douze personnes sont venues.",
+            "Il a payé à Dole trente-neuf mille cent euros.",
+            "Elle est restée à Dole quinze mois, puis trois heures.",
+            "On se voit le deux mai à quatorze heures.",
         ] {
             assert_eq!(of(text), [], "{text}");
         }

@@ -32,6 +32,8 @@ pub struct AudioReview {
     pub(crate) passages: Vec<Range<usize>>,
     /// The voice names the user typed, and the words expected beforehand.
     pub(crate) typed_names: Vec<String>,
+    /// Where those stand as the labels of the paragraphs.
+    pub(crate) labels: Vec<Range<usize>>,
     pub(crate) expected: Vec<String>,
 }
 
@@ -106,6 +108,7 @@ impl AudioSession {
             text: Zeroizing::new(rendered.text.into_bytes()),
             passages: rendered.passages,
             typed_names,
+            labels: rendered.names,
             expected: self.expected.clone(),
         })
     }

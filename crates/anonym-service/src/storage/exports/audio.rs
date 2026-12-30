@@ -51,6 +51,7 @@ impl TxtInspection {
         review: AudioReview,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        use anonym_core::txt::nominal_dictionary::analyze_names;
         use anonym_core::txt::{Category, spoken};
 
         let known = self.known_names();
@@ -61,6 +62,7 @@ impl TxtInspection {
             text,
             passages,
             typed_names,
+            labels,
             expected,
         } = review;
         let mut draft =
@@ -72,10 +74,32 @@ impl TxtInspection {
                 .any(|p| p.start <= span.start && span.end <= p.end)
         };
 
-        // Every writing of a name the user gave, or the dossier already holds.
-        let mut names = Vec::new();
-        for name in typed_names.iter().chain(&known) {
-            names.extend(writings(text, name).into_iter().filter(&inside));
+        // The names the user typed for the voices, the surest thing known: in
+        // every label, and where speech writes them with a capital. A word
+        // said in small letters ("la rose") is not replaced for that.
+        let mut typed: Vec<ByteSpan> = labels
+            .iter()
+            .map(|label| ByteSpan {
+                start: label.start,
+                end: label.end,
+            })
+            .collect();
+        for name in &typed_names {
+            typed.extend(
+                writings(text, name).into_iter().filter(|span| {
+                    inside(span) && text[span.start..].starts_with(char::is_uppercase)
+                }),
+            );
+        }
+        typed.sort_unstable();
+        typed.dedup();
+
+        // Every writing of those, and of the names the dossier already holds.
+        let mut names = typed.clone();
+        for name in &known {
+            if name.chars().filter(|c| c.is_alphabetic()).count() >= 3 {
+                names.extend(writings(text, name).into_iter().filter(&inside));
+            }
         }
         names.sort_unstable();
         names.dedup();
@@ -94,6 +118,7 @@ impl TxtInspection {
         heard.dedup();
 
         let mut asked: Vec<(ByteSpan, Category)> = Vec::new();
+        let mut variants = Vec::new();
         for passage in &passages {
             let said = &text[passage.clone()];
             let at = |span: ByteSpan| ByteSpan {
@@ -102,21 +127,62 @@ impl TxtInspection {
             };
             asked.extend(spoken::passages(said).into_iter().map(|found| {
                 let category = match found.kind {
-                    spoken::SpokenKind::Address => Category::Address,
+                    spoken::SpokenKind::Address | spoken::SpokenKind::PostalCode => {
+                        Category::Address
+                    }
+                    // A date row is cut down to what the names review reads
+                    // of it: the whole of what was said is asked instead.
+                    spoken::SpokenKind::BirthDate => Category::SensitiveData,
                     spoken::SpokenKind::Number | spoken::SpokenKind::Letters => {
                         Category::SensitiveData
                     }
                 };
                 (at(found.span), category)
             }));
-            asked.extend(
+            variants.extend(
                 spoken::near(said, &heard)
                     .into_iter()
-                    .map(|found| (at(found.span), Category::Person)),
+                    .map(|found| at(found.span)),
             );
         }
+        asked.extend(variants.iter().map(|&span| (span, Category::Person)));
         draft.report.add_speech(&draft.input, &names, &asked)?;
         draft.report.split_at_passages(&draft.input, &passages)?;
+
+        // The names review takes what is said to be a person for itself, and
+        // may then only list it as possibly forgotten. What it would not
+        // replace of a typed name or of a variant is asked, under a category
+        // it leaves to the user.
+        let unread = {
+            let analysis = analyze_names(&draft.input, &draft.report)?;
+            let plan = analysis.under(&draft.input, &draft.report, &[])?.plan()?;
+            let covered: Vec<ByteSpan> = plan
+                .automatic
+                .iter()
+                .chain(&plan.pending)
+                .chain(&plan.masked)
+                .copied()
+                .chain(plan.values.iter().map(|value| value.span))
+                .collect();
+            let text = std::str::from_utf8(&draft.input).map_err(|_| TxtError::InvalidEncoding)?;
+            let mut wanted = typed;
+            wanted.extend(variants);
+            wanted.sort_unstable();
+            wanted.dedup();
+            wanted
+                .into_iter()
+                .filter(|span| {
+                    words(text, *span).any(|word| {
+                        !covered
+                            .iter()
+                            .any(|c| c.start <= word.start && word.end <= c.end)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        draft
+            .report
+            .ask_instead(&draft.input, &unread, Category::SensitiveData)?;
         draft.audio = Some(Recorded {
             size,
             correction: false,
@@ -131,7 +197,7 @@ impl TxtInspection {
 #[cfg(feature = "nominal-dictionary")]
 fn writings(text: &str, name: &str) -> Vec<ByteSpan> {
     let wanted: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
-    if wanted.iter().filter(|c| c.is_alphabetic()).count() < 3 {
+    if !wanted.iter().any(|c| c.is_alphabetic()) {
         return Vec::new();
     }
     let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
@@ -155,4 +221,19 @@ fn writings(text: &str, name: &str) -> Vec<ByteSpan> {
             None
         })
         .collect()
+}
+
+/// The words of `span`.
+#[cfg(feature = "nominal-dictionary")]
+fn words(text: &str, span: ByteSpan) -> impl Iterator<Item = ByteSpan> + '_ {
+    text[span.start..span.end]
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(move |word| {
+            let start = word.as_ptr() as usize - text.as_ptr() as usize;
+            ByteSpan {
+                start,
+                end: start + word.len(),
+            }
+        })
 }

@@ -148,7 +148,11 @@ fn a_transcript_is_reviewed_copied_restored_and_corrected_without_its_recording(
     let operation = record.id.clone();
     for state in [None, Some(Recording::Missing), Some(Recording::Changed)] {
         match state {
-            Some(Recording::Missing) => std::fs::remove_file(case.recording()).unwrap(),
+            // Set aside, not deleted: some file systems would hand the
+            // freed identity to the next copy, which is refused as its source.
+            Some(Recording::Missing) => {
+                std::fs::rename(case.recording(), case.temp.path().join("aside.aac")).unwrap()
+            }
             Some(Recording::Changed) => {
                 std::fs::write(case.recording(), [TONE, TONE].concat()).unwrap()
             }
@@ -239,4 +243,77 @@ fn an_acceptance_which_is_not_of_this_recording_is_refused() {
     assert!(session.accept(&late, &none).is_err());
     let colon = HashMap::from([(1, "Me : X".to_owned())]);
     assert!(session.accept(&turns(&[Some("a")]), &colon).is_err());
+}
+
+#[test]
+fn a_name_typed_for_a_voice_is_hidden_or_asked_and_never_left_readable() {
+    for (name, said) in [
+        ("Li", "Bonjour, c’est Li."),
+        ("Rose", "La rose est rouge, dit Rose."),
+        ("Maman", "Maman est là."),
+        ("Juge", "Le Juge a dit non."),
+        ("Bo Ek", "Ici Bo Ek."),
+        ("Mme D.", "Mme D. écoute."),
+        ("Paul Vorzan", "Oui, Paul Vorzan à l’appareil."),
+    ] {
+        let mut case = Case::new();
+        let draft = case.draft(&turns(&[Some(said)]), &[(1, name)]);
+        let projection = draft.text().to_owned();
+        let label = projection.find(name).unwrap();
+        let review = case.store.names_review(&draft, &[]).unwrap();
+        let asked = review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .any(|q| q.span().start == label);
+        let (copy, _) = case.save(draft, "piece.anon.txt").unwrap();
+        assert!(!copy.contains(name), "{name} (asked: {asked}): {copy}");
+        if name == "Rose" {
+            assert!(copy.contains("La rose est rouge"), "{copy}");
+        }
+    }
+}
+
+/// A role said as a voice name can be left, in every place at once.
+#[test]
+fn a_typed_role_is_one_question_which_can_be_left() {
+    let mut case = Case::new();
+    let draft = case.draft(
+        &turns(&[Some("Le Juge arrive."), Some("Merci."), Some("Au revoir.")]),
+        &[(1, "Juge")],
+    );
+    let review = case.store.names_review(&draft, &[]).unwrap();
+    let rows = review.standard.identifier_reviews();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(review.map.question_groups, [vec![0, 1, 2]]);
+    // Left as any sensitive value: one confirmation covers every writing.
+    let at = draft.text().find("Juge").unwrap();
+    let leave = [NameAction::LeaveSensitive {
+        start: at,
+        end: at + "Juge".len(),
+    }];
+    let left = case.store.names_review(&draft, &leave).unwrap();
+    assert!(left.standard.identifier_reviews().is_empty());
+    assert_eq!(left.map.confirmed.len(), 3);
+}
+
+#[test]
+fn a_dictated_date_and_postal_code_are_asked_whole() {
+    let mut case = Case::new();
+    let draft = case.draft(
+        &turns(&[
+            Some("Je suis né le quatre avril quatre-vingt-six."),
+            Some("J’habite au douze rue des Lilas à Dole, trente-neuf mille cent."),
+        ]),
+        &[],
+    );
+    let (copy, _) = case.save(draft, "piece.anon.txt").unwrap();
+    for hidden in [
+        "avril",
+        "quatre-vingt-six",
+        "trente-neuf mille cent",
+        "douze",
+    ] {
+        assert!(!copy.contains(hidden), "{hidden}: {copy}");
+    }
 }
