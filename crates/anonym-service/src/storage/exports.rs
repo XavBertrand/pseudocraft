@@ -200,6 +200,8 @@ enum Route {
 
 #[cfg(feature = "audio")]
 mod audio;
+#[cfg(all(feature = "audio", feature = "nominal-dictionary"))]
+pub use audio::{Carried, Choices};
 
 #[derive(Clone)]
 pub struct TxtDraft {

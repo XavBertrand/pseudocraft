@@ -258,6 +258,55 @@ impl AudioSession {
         self.duration_ms
     }
 
+    /// An accepted transcript read back from its sealed text, to be corrected
+    /// again, with the names of its voices. The recording is only its path and
+    /// digest: it is checked when listened to. `None` when the text does not
+    /// read back exactly.
+    pub fn reread(
+        approved: &str,
+        source: Source,
+        digest: [u8; 32],
+        size: u64,
+    ) -> Option<(Self, std::collections::HashMap<u8, String>)> {
+        let (turns, names) = anonym_audio::parse_turns(approved)?;
+        let duration_ms = anonym_audio::Limits::default().max_seconds * 1000;
+        let paragraphs = turns
+            .iter()
+            .enumerate()
+            .map(|(at, turn)| {
+                // To the next turn; several may start within one second.
+                let end_ms = turns
+                    .get(at + 1)
+                    .map_or(duration_ms, |next| next.start_ms)
+                    .max(turn.start_ms + 1000);
+                anonym_audio::Paragraph {
+                    start_ms: turn.start_ms,
+                    speaker: turn.voice.map_or(Speaker::Unknown, Speaker::Voice),
+                    content: match &turn.text {
+                        Some(text) => Content::Words(vec![anonym_audio::AssembledWord {
+                            word: anonym_audio::Word {
+                                text: text.clone(),
+                                start_ms: turn.start_ms,
+                                end_ms,
+                            },
+                            uncertain: false,
+                        }]),
+                        None => Content::NotTranscribed { end_ms },
+                    },
+                }
+            })
+            .collect();
+        let session = Self {
+            source,
+            digest,
+            size,
+            expected: Vec::new(),
+            duration_ms,
+            transcript: Transcript { paragraphs },
+        };
+        Some((session, names))
+    }
+
     /// The paragraphs to read, correct and listen to, held against the names
     /// expected and those the dossier `known`s.
     pub fn paragraphs(&self, known: &[String]) -> Vec<Paragraph> {

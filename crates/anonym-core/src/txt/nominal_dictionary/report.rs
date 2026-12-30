@@ -2448,6 +2448,46 @@ impl NamesState<'_> {
         session.nominal_preview(text, &self.computed.staging(self.decisions))
     }
 
+    /// What the copy will carry for each voice name the user said is a person:
+    /// the list of replaced values holds them as masked until then.
+    #[cfg(feature = "spoken")]
+    pub fn voiced_names(
+        &self,
+        session: &TxtSession,
+    ) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        let keep = vec![ReviewDecision::Keep; self.computed.standard.identifier_reviews.len()];
+        let (voiced, _) = voices(text, self.report, &self.computed, &keep);
+        let mut found = BTreeMap::new();
+        if matches!(voiced, Cow::Borrowed(_)) {
+            return Ok(found);
+        }
+        let names = session.nominal_preview(text, &voiced.staging(self.decisions))?;
+        for &(span, category) in &self.computed.chosen {
+            if category != Recategory::Person || !self.report.voiced.contains(&span) {
+                continue;
+            }
+            let mut written = text[span.start..span.end].to_owned();
+            let parts = voiced
+                .occurrences
+                .iter()
+                .filter(|o| span.start <= o.span.start && o.span.end <= span.end)
+                .flat_map(|o| &o.parts);
+            // From the end, so that what is left to write does not move.
+            for part in parts.collect::<Vec<_>>().into_iter().rev() {
+                if let Some(name) = names.get(&part.key) {
+                    written.replace_range(
+                        part.span.start - span.start..part.span.end - span.start,
+                        name,
+                    );
+                }
+            }
+            found.insert(span, written);
+        }
+        Ok(found)
+    }
+
     /// The pseudonym each replaced value would get now.
     pub fn values(&self, session: &TxtSession) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
         session.check_inspection(self.report)?;

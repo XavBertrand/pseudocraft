@@ -8,6 +8,11 @@
     )),
     allow(dead_code, unused_imports)
 )]
+#[cfg(feature = "nominal-dictionary")]
+mod carry;
+#[cfg(feature = "nominal-dictionary")]
+pub use carry::{Carried, Choices};
+
 use super::*;
 #[cfg(feature = "nominal-dictionary")]
 use crate::audio::AudioReview;
@@ -38,6 +43,45 @@ impl Recorded {
                 Err(found) => found,
             },
         }
+    }
+}
+
+impl TxtDraft {
+    /// This draft takes over from `previous`, whose transcript the user
+    /// corrected: what `previous` would have replaced, it replaces, and
+    /// correcting a copy still does not take the recording.
+    pub fn take_over(&mut self, previous: &TxtDraft) {
+        self.corrects.clone_from(&previous.corrects);
+        self.replacing.clone_from(&previous.replacing);
+        if let (Some(now), Some(before)) = (&mut self.audio, &previous.audio)
+            && before.correction
+        {
+            *now = *before;
+        }
+    }
+
+    /// The accepted transcript of this draft, to be corrected again, and what
+    /// became of its recording. `None` for anything but a transcript which
+    /// reads back exactly.
+    pub fn transcript(
+        &self,
+    ) -> Option<(
+        crate::audio::AudioSession,
+        std::collections::HashMap<u8, String>,
+        Recording,
+    )> {
+        let recorded = self.audio.as_ref()?;
+        let (session, names) = crate::audio::AudioSession::reread(
+            self.text(),
+            self.source.clone(),
+            self.digest,
+            recorded.size,
+        )?;
+        let recording = match check_recording(&self.source.path, self.digest) {
+            Ok(_) => Recording::Present,
+            Err(found) => found,
+        };
+        Some((session, names, recording))
     }
 }
 

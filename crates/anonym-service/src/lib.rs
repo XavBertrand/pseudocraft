@@ -31,6 +31,8 @@ pub use storage::exports::names::{
     ChosenCategory, KeptValue, LeftValue, NameAction, NameCandidate, NameEntry, NameMap,
     NamesReview, RejectedName, ReplacedValue, WordKind, carry_decisions,
 };
+#[cfg(all(feature = "audio", feature = "nominal-dictionary"))]
+pub use storage::exports::{Carried, Choices};
 pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,

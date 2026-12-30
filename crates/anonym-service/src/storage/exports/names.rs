@@ -355,7 +355,7 @@ fn around_notes(text: &str, actions: &[NameAction]) -> Vec<NameAction> {
     cut
 }
 
-fn decisions(
+pub(super) fn decisions(
     analysis: &NamesAnalysis,
     draft: &TxtDraft,
     actions: &[NameAction],
@@ -727,6 +727,15 @@ impl Store {
             Origin::MapStep,
             replaced_values(draft.text(), &plan, &previews),
         )?;
+        #[cfg(feature = "audio")]
+        {
+            let voiced = at(Origin::ValuesStep, state.voiced_names(&dictionary))?;
+            for value in &mut names.replaced {
+                if let Some(name) = value.occurrences.first().and_then(|span| voiced.get(span)) {
+                    value.replacement.clone_from(name);
+                }
+            }
+        }
         names.question_groups = at(
             Origin::MapStep,
             question_groups(draft.text(), &standard, draft.is_audio()),

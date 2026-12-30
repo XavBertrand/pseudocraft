@@ -65,11 +65,10 @@ impl Case {
 
     fn save_under(
         &mut self,
-        mut draft: TxtDraft,
+        draft: TxtDraft,
         actions: &[NameAction],
         name: &str,
     ) -> Result<(String, ExportRecord), ExportError> {
-        let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
         let review = self.store.names_review(&draft, actions)?;
         let answers: Vec<_> = review
             .standard
@@ -80,9 +79,18 @@ impl Case {
                 _ => ReviewDecision::Substitute,
             })
             .collect();
-        let prepared = self
-            .store
-            .prepare_names_actions(&draft, actions, &answers)?;
+        self.save_answered(draft, actions, &answers, name)
+    }
+
+    fn save_answered(
+        &mut self,
+        mut draft: TxtDraft,
+        actions: &[NameAction],
+        answers: &[ReviewDecision],
+        name: &str,
+    ) -> Result<(String, ExportRecord), ExportError> {
+        let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+        let prepared = self.store.prepare_names_actions(&draft, actions, answers)?;
         let basis = anonym_core::txt::ReviewBasis::capture_names(draft.report()).unwrap();
         draft
             .record_review(basis, zeroize::Zeroizing::new("edits".into()))
@@ -481,4 +489,359 @@ fn a_phone_recording_named_as_bare_aac_goes_from_import_to_correction() {
         .unwrap();
     assert_eq!(again.recording_lost(), None);
     assert_eq!(case.save(again, "piece.anon.md").unwrap().0, copy);
+}
+
+/// The user corrects the transcript of an open review: the next draft, and
+/// their choices carried onto it.
+fn corrected(
+    case: &mut Case,
+    draft: &TxtDraft,
+    actions: &[NameAction],
+    answers: &[ReviewDecision],
+    change: impl FnOnce(&mut Vec<Turn>),
+) -> (TxtDraft, crate::Carried) {
+    let choices = case.store.names_choices(draft, actions, answers).unwrap();
+    let (session, names, _) = draft.transcript().unwrap();
+    let mut turns: Vec<Turn> = session
+        .paragraphs(&[])
+        .into_iter()
+        .map(|p| Turn {
+            start_ms: p.start_ms,
+            voice: p.voice,
+            text: p.text,
+        })
+        .collect();
+    change(&mut turns);
+    let review = session.accept(&turns, &names).unwrap();
+    let expected = case.active();
+    let mut next = case
+        .store
+        .txt_inspection(&case.id, &expected)
+        .unwrap()
+        .inspect_audio(review, &mut Injected(&[], None))
+        .unwrap();
+    next.take_over(draft);
+    let carried = case.store.carry_choices(&choices, &mut next).unwrap();
+    (next, carried)
+}
+
+fn rewrite(from: &'static str, to: &'static str) -> impl FnOnce(&mut Vec<Turn>) {
+    move |turns| {
+        for turn in turns {
+            turn.text = turn.text.take().map(|text| text.replace(from, to));
+        }
+    }
+}
+
+/// The copy under the carried choices, unanswered questions hidden.
+fn copy_of(case: &mut Case, draft: TxtDraft, carried: &crate::Carried, name: &str) -> String {
+    let review = case.store.names_review(&draft, &carried.actions).unwrap();
+    let answers: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .zip(&carried.answers)
+        .map(|(item, answer)| {
+            answer.unwrap_or(match item.category() {
+                Category::Person | Category::Organization => ReviewDecision::Mask,
+                _ => ReviewDecision::Substitute,
+            })
+        })
+        .collect();
+    case.save_answered(draft, &carried.actions, &answers, name)
+        .unwrap()
+        .0
+}
+
+fn hide(draft: &TxtDraft, word: &str) -> NameAction {
+    let start = draft.text().find(word).unwrap();
+    NameAction::HidePassage {
+        start,
+        end: start + word.len(),
+    }
+}
+
+#[test]
+fn a_hidden_word_follows_its_correction_and_never_shows_again() {
+    // One review at a time, as the window holds it.
+    let open = || {
+        let mut case = Case::new();
+        let said = [
+            Some("Le dossier Vauselin est prêt."),
+            Some("Nous verrons Vauselin demain."),
+        ];
+        let draft = case.draft(&turns(&said), &[]);
+        let actions = vec![hide(&draft, "Vauselin")];
+        (case, draft, actions)
+    };
+
+    // Unchanged: the same actions on the same text, nothing to look at.
+    let (mut case, draft, actions) = open();
+    let (same, carried) = corrected(&mut case, &draft, &actions, &[], |_| {});
+    assert_eq!(same.text(), draft.text());
+    assert_eq!(carried.actions, actions);
+    assert!(carried.again.is_empty(), "{:?}", carried.again);
+
+    // Spelled right: the choice follows.
+    let (mut case, draft, actions) = open();
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &actions,
+        &[],
+        rewrite("Vauselin", "Vauzelin"),
+    );
+    let copy = copy_of(&mut case, next, &carried, "un.txt");
+    assert!(!copy.contains("Vauzelin"), "{copy}");
+
+    // Written altogether otherwise: asked, and said so.
+    let (mut case, draft, actions) = open();
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &actions,
+        &[],
+        rewrite("Vauselin", "Brissac"),
+    );
+    assert!(
+        carried.again.iter().any(|w| w == "Brissac"),
+        "{:?}",
+        carried.again
+    );
+    let copy = copy_of(&mut case, next, &carried, "deux.txt");
+    assert!(
+        !copy.contains("Brissac") && !copy.contains("Vauselin"),
+        "{copy}"
+    );
+
+    // One paragraph added, one removed, a voice renamed.
+    let (mut case, draft, actions) = open();
+    let (next, carried) = corrected(&mut case, &draft, &actions, &[], |turns| {
+        turns.remove(0);
+        let mut added = turns[0].clone();
+        added.text = Some("Bien, à demain.".into());
+        turns.push(added);
+        turns[0].voice = Some(3);
+    });
+    let copy = copy_of(&mut case, next, &carried, "trois.txt");
+    assert!(!copy.contains("Vauselin"), "{copy}");
+}
+
+#[test]
+fn a_word_left_readable_does_not_let_another_one_through() {
+    let mut case = Case::new();
+    let draft = case.draft(&turns(&[Some("Marius signe demain.")]), &[(1, "Marius")]);
+    let review = case.store.names_review(&draft, &[]).unwrap();
+    let answers = vec![ReviewDecision::Keep; review.standard.identifier_reviews().len()];
+    assert!(!answers.is_empty());
+
+    // Left readable, and written the same: still left.
+    let (next, carried) = corrected(&mut case, &draft, &[], &answers, rewrite("demain", "lundi"));
+    assert!(
+        carried
+            .answers
+            .iter()
+            .any(|a| matches!(a, Some(ReviewDecision::Keep))),
+        "{:?}",
+        carried.again
+    );
+    drop(next);
+
+    // Another word in its place is asked anew.
+    let (_, carried) = corrected(
+        &mut case,
+        &draft,
+        &[],
+        &answers,
+        rewrite("Marius signe", "Octave signe"),
+    );
+    assert!(
+        !carried
+            .answers
+            .iter()
+            .skip(1)
+            .any(|a| matches!(a, Some(ReviewDecision::Keep))),
+        "{:?}",
+        carried.again
+    );
+}
+
+#[test]
+fn a_saved_copy_is_reopened_corrected_and_both_copies_restore() {
+    let mut case = Case::new();
+    let said = [Some("Le dossier Vauselin est prêt, rendez-vous lundi.")];
+    let draft = case.draft(&turns(&said), &[(1, "Camille Aubrac")]);
+    let actions = vec![hide(&draft, "Vauselin")];
+    let spoken = draft.text().to_owned();
+    let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+
+    for (round, lost) in [(0, None), (1, Some(Recording::Missing))] {
+        if lost.is_some() {
+            std::fs::remove_file(case.recording()).unwrap();
+        }
+        let expected = case.active();
+        let (draft, ..) = case
+            .store
+            .reopen_review(&case.id, &expected, &record.id)
+            .unwrap();
+        assert_eq!(draft.text(), spoken);
+        let (session, names, recording) = draft.transcript().unwrap();
+        assert_eq!(recording, lost.unwrap_or(Recording::Present));
+        assert_eq!(names.values().collect::<Vec<_>>(), ["Camille Aubrac"]);
+        assert_eq!(session.paragraphs(&[]).len(), 1);
+        let (next, carried) = corrected(
+            &mut case,
+            &draft,
+            &actions,
+            &[],
+            rewrite("Vauselin", "Vauzelin"),
+        );
+        let text = next.text().to_owned();
+        let name = format!("nouveau-{round}.txt");
+        let copy = copy_of(&mut case, next, &carried, &name);
+        assert!(
+            !copy.contains("Vauzelin") && !copy.contains("Aubrac"),
+            "{copy}"
+        );
+        assert_eq!(
+            case.store
+                .restore_pasted(&case.id, &copy)
+                .unwrap()
+                .plain_text,
+            text
+        );
+    }
+    assert_eq!(
+        case.store
+            .restore_pasted(&case.id, &first)
+            .unwrap()
+            .plain_text,
+        spoken
+    );
+}
+
+#[test]
+fn a_text_file_has_no_transcript_to_correct() {
+    let mut case = Case::new();
+    let path = case.temp.path().join("note.txt");
+    std::fs::write(&path, "Le dossier est prêt.").unwrap();
+    let expected = case.active();
+    let draft = case
+        .store
+        .txt_inspection(&case.id, &expected)
+        .unwrap()
+        .inspect_txt(&path, &mut Injected(&[], None))
+        .unwrap();
+    assert!(draft.transcript().is_none());
+}
+
+/// Words hidden and left, corrected at random: none of those hidden is ever
+/// written in the copy made under what was carried.
+#[test]
+fn no_hidden_word_comes_back_after_random_corrections() {
+    const WORDS: [&str; 10] = [
+        "Vauselin", "Vauzelin", "Brissac", "Orbec", "Tanguy", "dossier", "demain", "Lundi",
+        "signe", "la",
+    ];
+    let mut seed = 7u64;
+    let mut pick = move |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % below
+    };
+    for round in 0..12 {
+        let mut case = Case::new();
+        let mut draft = case.draft(
+            &turns(&[
+                Some("Le dossier Vauselin avance bien."),
+                Some("Nous voyons Orbec demain avec Brissac."),
+                Some("Vauselin signe Lundi."),
+            ]),
+            &[],
+        );
+        let mut actions: Vec<NameAction> = ["Vauselin", "Orbec", "Brissac"]
+            .iter()
+            .map(|word| hide(&draft, word))
+            // Some are names the engine replaces by itself, and takes no hiding of.
+            .filter(|action| {
+                case.store
+                    .names_review(&draft, std::slice::from_ref(action))
+                    .is_ok()
+            })
+            .collect();
+        assert!(!actions.is_empty());
+        let mut answers = Vec::new();
+        let mut secrets = vec!["Vauselin".to_owned(), "Orbec".into(), "Brissac".into()];
+        for trip in 0..2 {
+            let turn = pick(3);
+            let word = pick(8);
+            let new = WORDS[pick(WORDS.len())];
+            let kind = pick(3);
+            let (next, carried) = corrected(&mut case, &draft, &actions, &answers, |turns| {
+                let at = turn % turns.len();
+                let mut said: Vec<String> = turns[at]
+                    .text
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split(' ')
+                    .map(str::to_owned)
+                    .collect();
+                let word = word % said.len();
+                // A hidden word rewritten is as secret as it was.
+                if kind == 0 {
+                    let old = said[word].trim_end_matches('.').to_owned();
+                    if secrets.contains(&old) && new.starts_with(char::is_uppercase) {
+                        secrets.push(new.to_owned());
+                    }
+                    said[word] = new.to_owned();
+                } else if kind == 1 {
+                    said.insert(word, new.to_owned());
+                } else if turns.len() > 1 {
+                    turns.rotate_left(1);
+                    return;
+                }
+                turns[at].text = Some(said.join(" "));
+            });
+            answers = carried
+                .answers
+                .iter()
+                .map(|a| a.unwrap_or(ReviewDecision::Automatic))
+                .collect();
+            actions = carried.actions.clone();
+            if trip == 1 {
+                let copy = copy_of(&mut case, next, &carried, &format!("{round}.txt"));
+                for secret in &secrets {
+                    assert!(!copy.contains(secret.as_str()), "{round} {secret}: {copy}");
+                }
+                break;
+            }
+            draft = next;
+        }
+    }
+}
+
+#[test]
+fn a_voice_name_said_to_be_a_person_is_previewed_as_the_copy_will_carry_it() {
+    let mut case = Case::new();
+    let draft = case.draft(
+        &turns(&[Some("Nous reprenons le dossier.")]),
+        &[(1, "Maman")],
+    );
+    let start = draft.text().find("Maman").unwrap();
+    let actions = vec![NameAction::Recategorize {
+        start,
+        end: start + "Maman".len(),
+        category: WordKind::Person,
+    }];
+    let review = case.store.names_review(&draft, &actions).unwrap();
+    let preview = review
+        .map
+        .replaced
+        .iter()
+        .find(|value| value.original == "Maman")
+        .unwrap()
+        .replacement
+        .clone();
+    assert!(!preview.is_empty());
+    let (copy, _) = case.save_under(draft, &actions, "un.txt").unwrap();
+    assert!(copy.contains(&preview), "{preview}: {copy}");
 }
