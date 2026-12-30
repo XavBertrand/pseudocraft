@@ -144,6 +144,57 @@ pub fn render_turns(turns: &[Turn], names: &HashMap<u8, String>) -> Rendered {
     render(&Transcript { paragraphs }, names, Format::Text)
 }
 
+/// The turns an approved plain text of [`render`] was written from, with the
+/// names of its voices: the inverse of [`render_turns`], to the second.
+/// `None` unless writing them again gives exactly that text.
+pub fn parse_turns(approved: &str) -> Option<(Vec<Turn>, HashMap<u8, String>)> {
+    let mut read = Vec::new();
+    for paragraph in approved.strip_suffix('\n')?.split("\n\n") {
+        let (label, said) = paragraph.split_once(" :")?;
+        let (time, voice) = label.strip_prefix('[')?.split_once("] ")?;
+        let mut seconds = 0u64;
+        for part in time.split(':') {
+            seconds = seconds.checked_mul(60)?.checked_add(part.parse().ok()?)?;
+        }
+        let text = said.strip_prefix(' ').unwrap_or(said);
+        read.push((seconds.checked_mul(1000)?, voice, text));
+    }
+    let numbered = |voice: &str| {
+        let number = voice.strip_prefix("Intervenant ")?.parse::<u8>().ok()?;
+        (number > 0).then_some(number)
+    };
+    let taken: Vec<u8> = read
+        .iter()
+        .filter_map(|(_, voice, _)| numbered(voice))
+        .collect();
+    let mut free = (1..=u8::MAX).filter(|number| !taken.contains(number));
+    let mut names: HashMap<u8, String> = HashMap::new();
+    let mut turns = Vec::with_capacity(read.len());
+    for (start_ms, voice, text) in read {
+        let voice = if voice == "Intervenant inconnu" {
+            None
+        } else if let Some(number) = numbered(voice) {
+            Some(number)
+        } else {
+            let known = names
+                .iter()
+                .find_map(|(&number, name)| (name == voice).then_some(number));
+            let number = match known {
+                Some(number) => number,
+                None => free.next()?,
+            };
+            names.insert(number, voice.to_owned());
+            Some(number)
+        };
+        turns.push(Turn {
+            start_ms,
+            voice,
+            text: (text != NOT_TRANSCRIBED).then(|| text.to_owned()),
+        });
+    }
+    (render_turns(&turns, &names).text == approved).then_some((turns, names))
+}
+
 /// The Markdown copy of an approved plain text, as [`render`] writes it: one
 /// paragraph per turn, its label in bold. A pure function of that text, so a
 /// copy can be written again without the recording. `None` when a paragraph has
@@ -198,4 +249,42 @@ fn clean(value: &str, markdown: bool) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod reread {
+    use super::*;
+
+    #[test]
+    fn an_approved_text_is_read_back_as_its_turns_or_refused() {
+        let turn = |start_ms, voice, text: Option<&str>| Turn {
+            start_ms,
+            voice,
+            text: text.map(str::to_owned),
+        };
+        let turns = [
+            turn(1_000, Some(1), Some("Bonjour : à 12 h.")),
+            turn(61_000, Some(2), Some("Oui.")),
+            turn(3_700_000, None, None),
+            turn(3_701_000, Some(1), Some("Bien.")),
+        ];
+        let names = HashMap::from([(1, "Camille Aubrac".to_owned())]);
+        let text = render_turns(&turns, &names).text;
+        let (read, named) = parse_turns(&text).unwrap();
+        assert_eq!(render_turns(&read, &named).text, text);
+        assert_eq!(read.len(), 4);
+        assert_eq!(read[1].voice, Some(2));
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[&read[0].voice.unwrap()], "Camille Aubrac");
+        for other in [
+            "",
+            "Bonjour.\n",
+            "[00:00:01] Intervenant 1 : a",
+            "[00:00:01] Intervenant 1 :  deux espaces\n",
+            "[0:1] Intervenant 1 : a\n",
+            "[00:00:01] Intervenant 1 : a\nb\n",
+        ] {
+            assert!(parse_turns(other).is_none(), "{other:?}");
+        }
+    }
 }
