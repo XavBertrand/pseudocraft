@@ -261,6 +261,7 @@ try {
     $notices = Join-Path $out 'distribution-notices'
     $noticeArgs = $pythonPrefix + @('tools/m3b/collect-distribution-notices.py', $notices)
     if ($Backend -eq 'cuda') { $noticeArgs += '--cuda-worker' }
+    if ($Audio) { $noticeArgs += '--audio-worker' }
     Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand $noticeArgs
 
     $step = 'Assemblage et contrôle du ZIP portable léger'
