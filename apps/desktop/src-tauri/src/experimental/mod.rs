@@ -1,4 +1,6 @@
 mod accelerators;
+#[cfg(feature = "audio")]
+mod audio;
 mod cuda_driver;
 mod files;
 mod import_document;
@@ -52,6 +54,12 @@ enum Error {
     WordNeedsNames,
     SelectionAcrossPassages,
     WordReimport,
+    #[cfg(feature = "audio")]
+    TranscriptionRunning,
+    #[cfg(feature = "audio")]
+    TranscriptionWaiting,
+    #[cfg(feature = "audio")]
+    PlaybackFailed,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -206,6 +214,8 @@ struct State {
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
+    #[cfg(feature = "audio")]
+    audio: Mutex<audio::Audio>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
@@ -516,7 +526,10 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
             .lock()
             .map_err(|_| Error::ProcessingFailed)?
             .take();
-        state.workspace()?.delete(&case_id)
+        state.workspace()?.delete(&case_id)?;
+        #[cfg(feature = "audio")]
+        audio::forget(state, &case_id);
+        Ok(())
     })
     .await
 }
@@ -1151,7 +1164,15 @@ fn request_close(window: &Window) {
             .try_lock()
             .map(|session| session.is_some())
             .unwrap_or(true);
-    if !confirm {
+    #[cfg(feature = "audio")]
+    let transcription = state
+        .audio
+        .try_lock()
+        .map(|audio| audio.would_lose())
+        .unwrap_or(true);
+    #[cfg(not(feature = "audio"))]
+    let transcription = false;
+    if !confirm && !transcription {
         let _ = window.destroy();
         return;
     }
@@ -1159,7 +1180,11 @@ fn request_close(window: &Window) {
     std::mem::forget(operation);
     let handle = window.clone();
     window.dialog()
-        .message("La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés.")
+        .message(if transcription {
+            "Le travail en cours, dont la transcription non acceptée, sera perdu. Vos dossiers et vos exports enregistrés seront conservés."
+        } else {
+            "La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés."
+        })
         .title("Fermer PseudoCraft ?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Fermer".into(), "Rester".into()))
@@ -1238,6 +1263,26 @@ pub fn run() {
             reveal_in_folder,
             copy_file_to_clipboard,
             copy_text_to_clipboard,
+            #[cfg(feature = "audio")]
+            audio::audio_status,
+            #[cfg(feature = "audio")]
+            audio::audio_known_names,
+            #[cfg(feature = "audio")]
+            audio::start_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::audio_transcript,
+            #[cfg(feature = "audio")]
+            audio::prepare_listening,
+            #[cfg(feature = "audio")]
+            audio::play_audio,
+            #[cfg(feature = "audio")]
+            audio::stop_listening,
+            #[cfg(feature = "audio")]
+            audio::close_listening,
+            #[cfg(feature = "audio")]
+            audio::cancel_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::discard_audio,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -1257,6 +1302,9 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("PseudoCraft ne peut pas démarrer");
 }
+
+#[cfg(test)]
+mod window_rights;
 
 #[cfg(test)]
 mod tests {

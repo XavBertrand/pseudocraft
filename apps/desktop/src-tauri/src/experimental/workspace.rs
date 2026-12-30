@@ -820,6 +820,24 @@ impl Workspace {
         self.active.clone().ok_or(Error::CaseNotFound)
     }
 
+    /// The dossier which is open, with its name.
+    #[cfg(feature = "audio")]
+    pub(super) fn open_dossier(&self) -> Option<(String, String)> {
+        let id = &self.active.as_ref()?.case_id;
+        let case = self.store().ok()?.case(id).ok()?;
+        Some((case.id, case.details.name))
+    }
+
+    /// The names the open dossier already replaces; none when they cannot be read.
+    #[cfg(feature = "audio")]
+    pub(super) fn known_names(&self) -> Vec<String> {
+        let inspection = self
+            .active
+            .as_ref()
+            .and_then(|active| self.import_revision(active).ok());
+        inspection.map_or_else(Vec::new, |inspection| inspection.known_names())
+    }
+
     fn require_selection(&self, selection: &Selection) -> Result<(), Error> {
         if self.active.as_ref() != Some(selection) {
             return Err(Error::StaleSelection);

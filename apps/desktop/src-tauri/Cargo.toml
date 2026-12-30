@@ -9,6 +9,8 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
+# Recordings. Off until it has its screens.
+audio = ["experimental", "anonym-service/audio"]
 names-dictionary = ["s2-portable", "anonym-service/nominal-dictionary"]
 experimental = ["anonym-core/identity-diagnostics", "dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 
@@ -19,6 +21,7 @@ nemo-qualification = ["anonym-core/nemo-qualification"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
+serde_json = "1"
 
 [dependencies]
 anonym-service = { path = "../../../crates/anonym-service", optional = true }

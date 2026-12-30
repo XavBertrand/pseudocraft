@@ -21,6 +21,8 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true 
 nemo-gliner2-qualification = { path = "../../tools/nemo-compatible/rust", default-features = false, optional = true }
 
 [features]
+# Numbers, addresses and letters as they are said aloud, for recordings.
+spoken = []
 cuda = ["native", "nemo-gliner2-qualification?/cuda"]
 native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []

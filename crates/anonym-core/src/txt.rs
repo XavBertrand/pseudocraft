@@ -63,6 +63,8 @@ mod protected;
 mod pseudonyms;
 mod review;
 mod review_snapshot;
+#[cfg(feature = "spoken")]
+pub mod spoken;
 pub use review_snapshot::{ReviewBasis, ReviewEvidenceAvailability};
 mod rules;
 mod surface;

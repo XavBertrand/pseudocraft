@@ -80,4 +80,10 @@ export const textes = {
   },
 };
 
+// A build made with recordings says what may be dropped.
+if (import.meta.env.VITE_AUDIO === "1") {
+  textes.fr.dropNote += " Formats : TXT, PDF, Word, M4A, MP3, WAV et AAC.";
+  textes.en.dropNote += " Formats: TXT, PDF, Word, M4A, MP3, WAV and AAC.";
+}
+
 export type Language = keyof typeof textes;

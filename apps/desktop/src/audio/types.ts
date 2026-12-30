@@ -1,0 +1,42 @@
+export type AudioStage = "decoding" | "voices" | "words";
+
+export type AudioStatus = {
+  caseId: string | null;
+  here: { kind: "chosen" } | { kind: "ready"; id: number } | { kind: "refused"; code: string; message: string } | null;
+  running: {
+    here: boolean; caseName: string; stage: AudioStage | null;
+    doneMs: number; totalMs: number; elapsedMs: number; stageElapsedMs: number;
+  } | null;
+  readyElsewhere: string[];
+};
+
+export type Paragraph = {
+  startMs: number; endMs: number;
+  /** `null`: nobody in particular. */
+  voice: number | null;
+  /** `null`: speech nobody wrote down. */
+  text: string | null;
+  uncertain: boolean;
+  /** When each word starts, to cut the paragraph where the user says. */
+  words: { startMs: number; text: string }[];
+};
+
+export type Transcript = { id: number; durationMs: number; paragraphs: Paragraph[] };
+
+export interface AudioBackend {
+  status(): Promise<AudioStatus>;
+  knownNames(caseId: string): Promise<string[]>;
+  start(caseId: string, names: string[]): Promise<void>;
+  transcript(caseId: string): Promise<Transcript>;
+  /** Decode the sound ahead of the first listening. */
+  prepare(caseId: string): Promise<void>;
+  /** 16-bit samples, mono, at 16 kHz: from `startMs`, at most two minutes. */
+  play(caseId: string, startMs: number, endMs: number): Promise<ArrayBuffer>;
+  /** End the decoding in progress. */
+  stopListening(): Promise<void>;
+  /** The reading is closed: forget the sound. */
+  closeListening(): Promise<void>;
+  cancel(): Promise<void>;
+  discard(caseId: string): Promise<void>;
+  onChange(handler: () => void): Promise<() => void>;
+}

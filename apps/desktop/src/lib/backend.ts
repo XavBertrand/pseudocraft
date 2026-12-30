@@ -3,7 +3,35 @@ import { listen } from "@tauri-apps/api/event";
 import { nemoFailureMessage } from "./nemoDiagnostic";
 import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
-const messages: Record<ServiceError, string> = {
+/** What a build made with recordings opens, and how much of it. */
+const withRecordings: Partial<Record<ServiceError, { fr: string; en: string }>> = {
+  unsupported_file: {
+    fr: "Format non pris en charge. Choisissez un fichier TXT, PDF, Word (.docx), ou un enregistrement M4A, MP3, WAV ou AAC.",
+    en: "Unsupported format. Choose a TXT, PDF or Word (.docx) file, or an M4A, MP3, WAV or AAC recording.",
+  },
+  file_too_large: {
+    fr: "Ce fichier est trop volumineux : 1 Mio au plus pour un TXT, 2 Gio pour un enregistrement.",
+    en: "This file is too large: at most 1 MiB for a TXT, 2 GiB for a recording.",
+  },
+  transcription_running: {
+    fr: "Une transcription est en cours. Attendez sa fin ou annulez-la.",
+    en: "A transcription is running. Wait for it to end, or cancel it.",
+  },
+  transcription_waiting: {
+    fr: "Ce dossier a déjà une transcription à relire. Relisez-la ou abandonnez-la avant d’en faire une autre.",
+    en: "This case already has a transcript to read. Read it or give it up before making another one.",
+  },
+  playback_failed: {
+    fr: "Impossible d’écouter ce passage. L’enregistrement a peut-être été déplacé ou modifié.",
+    en: "This passage cannot be played. The recording may have been moved or changed.",
+  },
+};
+withRecordings.unsupported_document = withRecordings.unsupported_file;
+
+/** Said only by a build with recordings, from `withRecordings`. */
+type RecordingError = "transcription_running" | "transcription_waiting" | "playback_failed";
+
+const messages: Record<Exclude<ServiceError, RecordingError>, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
   unsupported_document: "Format non pris en charge. Choisissez un fichier TXT UTF-8, un PDF ou un document Word (.docx).",
   word_not_docx: "Ce fichier n’est pas un document Word (.docx).",
@@ -136,6 +164,9 @@ function failedCheck(error: unknown): string | undefined {
 }
 
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
+  if (import.meta.env.VITE_AUDIO === "1" && typeof error === "string" && Object.hasOwn(withRecordings, error)) {
+    return withRecordings[error as ServiceError]![language];
+  }
   if (experimental) {
     const diagnostic = nemoFailureMessage(error, language);
     if (diagnostic) return diagnostic;
@@ -155,7 +186,7 @@ export function messageFor(error: unknown, fallback: string, experimental = fals
     if (error === "folder_unavailable") return "Impossible d’ouvrir le dossier d’export.";
   }
   return typeof error === "string" && Object.hasOwn(messages, error)
-    ? messages[error as ServiceError]
+    ? messages[error as Exclude<ServiceError, RecordingError>]
     : fallback;
 }
 

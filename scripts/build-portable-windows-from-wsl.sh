@@ -6,13 +6,20 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 backend=cpu
 backend_seen=false
 python_args=(-PythonExe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe' -AllowPythonLauncherFallback)
-usage() { fail "Usage : ${0##*/} [--names] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
+usage() { fail "Usage : ${0##*/} [--names] [--audio] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
 python_seen=false
 names=false
+audio=false
 while (($#)); do
     if [[ $1 == --names ]]; then
         ! "$names" || usage
         names=true
+        shift
+        continue
+    fi
+    if [[ $1 == --audio ]]; then
+        ! "$audio" || usage
+        audio=true
         shift
         continue
     fi
@@ -36,6 +43,10 @@ profile_args=(-S2)
 if "$names"; then
     [[ $backend == cpu ]] || fail "Le dictionnaire des noms nécessite le backend CPU."
     profile_args=(-S2 -Names)
+fi
+if "$audio"; then
+    "$names" || fail "La transcription nécessite --names."
+    profile_args+=(-Audio)
 fi
 [[ -n ${WSL_DISTRO_NAME:-} ]] || fail "Lancez ce script dans le terminal WSL."
 for tool in git rsync wslpath mktemp sha256sum stat pwsh.exe; do
@@ -93,4 +104,5 @@ size=$(stat -c %s -- "$zip") || fail "Impossible de lire la taille du ZIP."
 hash=$(sha256sum < "$zip") || fail "Impossible de calculer le SHA-256 du ZIP."
 profile=S2
 "$names" && profile='S2 + dictionnaire des noms (names-dictionary)'
+"$audio" && profile+=' + transcription (audio)'
 printf '\nVariante : %s\nProfil : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$profile" "$zip" "$size" "${hash%% *}"

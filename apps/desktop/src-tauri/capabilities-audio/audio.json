@@ -1,0 +1,17 @@
+{
+  "identifier": "audio",
+  "description": "Recordings: the transcription of the open dossier. Read only by builds with the audio feature.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-audio-status",
+    "allow-audio-known-names",
+    "allow-start-audio-transcription",
+    "allow-audio-transcript",
+    "allow-prepare-listening",
+    "allow-play-audio",
+    "allow-stop-listening",
+    "allow-close-listening",
+    "allow-cancel-audio-transcription",
+    "allow-discard-audio"
+  ]
+}
