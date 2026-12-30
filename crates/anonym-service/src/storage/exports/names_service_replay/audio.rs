@@ -434,3 +434,51 @@ fn a_voice_name_and_a_text_file_of_the_dossier_share_their_fictitious_name() {
         }
     }
 }
+
+/// What a phone writes, HE-AAC in an MP4, under the name of bare AAC: the
+/// content decides how it is read. No model and no worker here: the sound is
+/// read by the function the confined process transcribes and plays with, and
+/// the words are invented.
+#[test]
+fn a_phone_recording_named_as_bare_aac_goes_from_import_to_correction() {
+    const HE_CORE: &[u8] = include_bytes!("../../../../../anonym-audio/tests/fixtures/core24.m4a");
+    let mut bytes = HE_CORE.to_vec();
+    let at = bytes
+        .windows(5)
+        .position(|w| w == [0x13, 0x08, 0x56, 0xe5, 0x00])
+        .unwrap();
+    // Declared as HE-AAC; the file holds no real SBR data.
+    bytes[at..at + 5].copy_from_slice(&[0x2b, 0x09, 0x88, 0x00, 0x00]);
+    let mut case = Case::new();
+    std::fs::write(case.recording(), &bytes).unwrap();
+    assert!(matches!(
+        crate::document::load(&case.recording()).unwrap(),
+        crate::document::Loaded::Audio(_)
+    ));
+    let mut heard = 0;
+    let decoded = anonym_audio::decode(
+        std::io::Cursor::new(bytes),
+        anonym_audio::Limits::default(),
+        |chunk| {
+            heard += chunk.len() as u64;
+            std::ops::ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    assert_eq!(decoded.samples, heard);
+    assert!((1_950..2_200).contains(&decoded.duration_ms()));
+
+    let draft = case.draft(&turns(&[Some("Ici Paul Vorzan.")]), &[(1, "Paul Vorzan")]);
+    let projection = draft.text().to_owned();
+    let (copy, record) = case.save(draft, "piece.anon.md").unwrap();
+    assert!(!copy.contains("Vorzan"), "{copy}");
+    let restored = case.store.restore_pasted(&case.id, &copy).unwrap();
+    assert_eq!(restored.plain_text, projection);
+    let active = case.active();
+    let (again, _, _) = case
+        .store
+        .reopen_review(&case.id, &active, &record.id)
+        .unwrap();
+    assert_eq!(again.recording_lost(), None);
+    assert_eq!(case.save(again, "piece.anon.md").unwrap().0, copy);
+}

@@ -28,7 +28,7 @@ const MAX_MOOV: u64 = 64 << 20;
 const MAX_TOP_LEVEL_ITEMS: usize = 10_000;
 
 pub(crate) fn inspect<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusal> {
-    let mut head = [0u8; 16];
+    let mut head = [0u8; 64];
     let read = read_up_to(source, 0, &mut head)?;
     let head = &head[..read];
     if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
@@ -37,16 +37,8 @@ pub(crate) fn inspect<R: Read + Seek>(source: &mut R, length: u64) -> Result<Pre
     if head.get(4..8) == Some(b"ftyp") {
         return mp4(source, length);
     }
-    let other = head.starts_with(b"OggS")
-        || head.starts_with(b"#!AMR")
-        || head.starts_with(b"fLaC")
-        || head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) // Matroska, WebM
-        || head.starts_with(&[0x30, 0x26, 0xb2, 0x75]) // ASF, WMA
-        || head.starts_with(b"FORM") // AIFF
-        || head.starts_with(b"caff")
-        || head.starts_with(b"RF64");
-    if other {
-        return Err(Refusal::UnsupportedFormat);
+    if let Some(refusal) = recognised(head) {
+        return Err(refusal);
     }
     if matches!(head, [0xff, second, ..] if second & 0xf6 == 0xf0) {
         return adts(source, length);
@@ -55,6 +47,30 @@ pub(crate) fn inspect<R: Read + Seek>(source: &mut R, length: u64) -> Result<Pre
         return mp3(source, length);
     }
     Err(Refusal::NotARecording)
+}
+
+/// A recording of a kind which is not read, known by how it starts.
+fn recognised(head: &[u8]) -> Option<Refusal> {
+    // The first page of an Ogg stream names its codec right after its header.
+    if head.starts_with(b"OggS") {
+        return Some(match head.get(28..36) {
+            Some(b"OpusHead") => Refusal::UnsupportedOpus,
+            _ => Refusal::UnsupportedOgg,
+        });
+    }
+    let starts: [(&[u8], Refusal); 7] = [
+        (b"#!AMR", Refusal::UnsupportedAmr),
+        (b"fLaC", Refusal::UnsupportedFlac),
+        (&[0x1a, 0x45, 0xdf, 0xa3], Refusal::UnsupportedMatroska),
+        (&[0x30, 0x26, 0xb2, 0x75], Refusal::UnsupportedWma),
+        (b"FORM", Refusal::UnsupportedAiff),
+        (b"caff", Refusal::UnsupportedCaf),
+        (b"RF64", Refusal::UnsupportedFormat),
+    ];
+    starts
+        .into_iter()
+        .find(|(start, _)| head.starts_with(start))
+        .map(|(_, refusal)| refusal)
 }
 
 fn io(_: std::io::Error) -> Refusal {
@@ -138,7 +154,7 @@ fn wav<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusal
                 }
                 // PCM, floating point, A-law, mu-law. ADPCM and GSM are not read.
                 if !matches!(tag, 1 | 3 | 6 | 7) {
-                    return Err(Refusal::UnsupportedFormat);
+                    return Err(Refusal::UnsupportedWav);
                 }
                 let (channels, rate) = (le16(&fmt, 2), le32(&fmt, 4));
                 let (byte_rate, align) = (le32(&fmt, 8), le16(&fmt, 12));
@@ -319,6 +335,10 @@ fn track(trak: &[u8]) -> Result<Option<f64>, Refusal> {
     match entry {
         b"mp4a" => Ok(Some(duration as f64 / f64::from(timescale))),
         b"enca" | b"drms" => Err(Refusal::Encrypted),
+        b"samr" | b"sawb" => Err(Refusal::UnsupportedAmr),
+        b"Opus" => Err(Refusal::UnsupportedOpus),
+        b"alac" => Err(Refusal::UnsupportedAlac),
+        b"fLaC" => Err(Refusal::UnsupportedFlac),
         _ => Err(Refusal::UnsupportedFormat),
     }
 }
@@ -368,7 +388,7 @@ fn adts<R: Read + Seek>(source: &mut R, length: u64) -> Result<Preflight, Refusa
         let channels = (head[2] & 1) << 2 | head[3] >> 6;
         // One block of 1024 samples per frame, as the reader expects.
         if !low_complexity || !(1..=2).contains(&channels) || head[6] & 3 != 0 {
-            return Err(Refusal::UnsupportedFormat);
+            return Err(Refusal::UnsupportedAac);
         }
         frames += 1;
         at += size;

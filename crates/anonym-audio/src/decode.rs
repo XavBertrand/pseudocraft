@@ -5,15 +5,16 @@ use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::Refusal;
 use crate::preflight::{self, Kind};
 use crate::resample::Resampler;
+use crate::{Refusal, aac};
 
 /// Rate of the samples handed to the caller.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -106,19 +107,19 @@ pub fn decode<S: MediaSource + 'static>(
         .as_ref()
         .and_then(|parameters| parameters.audio())
         .ok_or(Refusal::UnsupportedFormat)?;
-    // AAC: only the low-complexity profile. HE-AAC would come out half-read.
-    if checked.kind == Kind::Mp4
-        && parameters
-            .extra_data
-            .as_ref()
-            .and_then(|data| data.first())
-            .is_some_and(|first| first >> 3 != 2)
+    // AAC: a low-complexity core only, alone or under HE-AAC. The reader is
+    // given the core's configuration, and reads what that says.
+    let mut parameters = parameters.clone();
+    if parameters.codec == CODEC_ID_AAC
+        && let Some(config) = &parameters.extra_data
     {
-        return Err(Refusal::UnsupportedFormat);
+        parameters.extra_data = Some(Box::new(aac::core(config)?));
+        parameters.sample_rate = None;
+        parameters.channels = None;
     }
     let mut decoder = guard(|| {
         symphonia::default::get_codecs()
-            .make_audio_decoder(parameters, &AudioDecoderOptions::default())
+            .make_audio_decoder(&parameters, &AudioDecoderOptions::default())
     })?;
 
     let mut shape: Option<(u32, usize)> = None; // rate, channels

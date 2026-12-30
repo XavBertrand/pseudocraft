@@ -4,6 +4,7 @@
 //! No file system, network, database or interface, and no dependency on the
 //! transcription engine.
 
+mod aac;
 mod cpu;
 mod decode;
 mod error;
