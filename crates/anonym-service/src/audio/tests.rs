@@ -79,14 +79,15 @@ fn a_session_holds_the_assembled_words_of_one_recording() {
             end_ms: 2_000,
         }],
     };
-    let session = AudioSession::new(source.source, source.digest, &output);
+    let digest = source.digest;
+    let session = AudioSession::new(source, Vec::new(), &output);
     assert_eq!(session.duration_ms(), 2_000);
     let paragraphs = session.paragraphs();
     assert_eq!(paragraphs.len(), 1);
     assert_eq!(paragraphs[0].text.as_deref(), Some("bonjour maître"));
     assert_eq!((paragraphs[0].start_ms, paragraphs[0].end_ms), (100, 800));
     assert_eq!(paragraphs[0].voice, Some(1));
-    assert_eq!(session.source().1, source.digest);
+    assert_eq!(session.source().1, digest);
 }
 
 #[test]

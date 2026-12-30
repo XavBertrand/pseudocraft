@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+mod review;
+
+pub(crate) use review::check_recording;
+pub use review::{AcceptRefusal, AudioReview, Recording};
+
+pub use anonym_audio::Turn;
 pub use anonym_audio::protocol::{Failure, Stage};
 
 /// The worker this build was made with, as PDFium's: fixed at compile time.
@@ -29,6 +35,7 @@ pub struct AudioInput {
     source: Source,
     file: File,
     digest: [u8; 32],
+    size: u64,
 }
 
 impl AudioInput {
@@ -55,6 +62,7 @@ impl AudioInput {
             source,
             file,
             digest: hash.finalize().into(),
+            size: length,
         })
     }
 }
@@ -185,15 +193,20 @@ pub struct Settings {
 pub struct AudioSession {
     source: Source,
     digest: [u8; 32],
+    size: u64,
+    /// The names expected before transcribing.
+    expected: Vec<String>,
     duration_ms: u64,
     transcript: Transcript,
 }
 
 impl AudioSession {
-    fn new(source: Source, digest: [u8; 32], output: &Output) -> Self {
+    fn new(input: AudioInput, expected: Vec<String>, output: &Output) -> Self {
         Self {
-            source,
-            digest,
+            source: input.source,
+            digest: input.digest,
+            size: input.size,
+            expected,
             duration_ms: output.duration_ms,
             transcript: assemble(&output.words, &output.spans, Assembly::default()),
         }
@@ -269,6 +282,18 @@ impl AudioSession {
     }
 }
 
+/// A transcribed recording without the process which transcribes, for tests.
+#[cfg(test)]
+pub(crate) fn transcribed(path: &Path, duration_ms: u64) -> AudioSession {
+    let input = AudioInput::open(path).unwrap();
+    let output = Output {
+        duration_ms,
+        words: Vec::new(),
+        spans: Vec::new(),
+    };
+    AudioSession::new(input, Vec::new(), &output)
+}
+
 /// Transcribes `input` in the confined process. Blocks for minutes: the caller
 /// holds no lock. Setting `cancelled` kills the process at once; `progress` is
 /// called as it advances. Nothing is returned before the whole run succeeded.
@@ -287,7 +312,11 @@ pub fn transcribe(
         return Err(Failure::Cancelled);
     }
     let output = confined::run(&input.file, settings, cancelled, progress)?;
-    Ok(AudioSession::new(input.source, input.digest, &output))
+    Ok(AudioSession::new(
+        input,
+        settings.vocabulary.clone(),
+        &output,
+    ))
 }
 
 #[cfg(windows)]

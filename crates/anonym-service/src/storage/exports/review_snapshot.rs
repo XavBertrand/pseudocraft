@@ -1,4 +1,6 @@
 //! An export can reference a separate, lazily decrypted review snapshot.
+#[cfg(feature = "audio")]
+use super::audio;
 use super::*;
 use anonym_core::txt::{ReplacementSpan, ReviewBasis};
 
@@ -442,6 +444,8 @@ impl Store {
             },
             pdf: payload.pdf.take().map(Arc::new),
             word: None,
+            #[cfg(feature = "audio")]
+            audio: None,
             case_id: case_id.to_owned(),
             revision_id: expected.to_owned(),
             operation_id: random_id()?,
@@ -461,6 +465,10 @@ impl Store {
             replacing: None,
             corrects: Some(document.destination_path.clone()),
         };
+        #[cfg(feature = "audio")]
+        if document.format == "audio" {
+            draft.audio = Some(audio::Recorded::reopened(&draft, document.source_size));
+        }
         if document.format == "docx" {
             // Without its source a Word review has no passage and no warning;
             // whatever is asked of it then fails on the source.

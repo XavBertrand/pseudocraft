@@ -140,7 +140,9 @@ impl Store {
         draft: TxtDraft,
         destination: &Path,
     ) -> Result<ExportRecord, ExportError> {
-        if !(draft.is_ocr() || draft.is_names() && (draft.is_pdf() || draft.is_word())) {
+        if !(draft.is_ocr()
+            || draft.is_names() && (draft.is_pdf() || draft.is_word() || draft.is_audio()))
+        {
             return Err(TxtError::ReviewRequired.into());
         }
         self.export_at(
@@ -167,8 +169,13 @@ impl Store {
         if draft.is_word() && format != OutputFormat::Markdown {
             return Err(files::Error::UnsupportedFile.into());
         }
+        // A transcript is reviewed by name, and copied as text or Markdown.
+        if draft.is_audio() && (!draft.is_names() || format == OutputFormat::Pdf) {
+            return Err(files::Error::UnsupportedFile.into());
+        }
         if format != OutputFormat::Txt
-            && (draft.pdf.is_none() && !draft.is_word() || draft.preview_digest.is_none())
+            && (draft.pdf.is_none() && !draft.is_word() && !draft.is_audio()
+                || draft.preview_digest.is_none())
         {
             return Err(TxtError::ReviewRequired.into());
         }
@@ -229,7 +236,9 @@ impl Store {
                 if approved.len() > files::MAX_INPUT {
                     return Err(TxtError::InvalidEncoding.into());
                 }
-                let bytes = if draft.is_word() {
+                let bytes = if draft.is_audio() {
+                    transcript_markdown(approved)?
+                } else if draft.is_word() {
                     let read = draft.reread_word()?;
                     let copy =
                         word_copy::markdown(&read.document, approved, output.replacement_spans())?
@@ -270,13 +279,18 @@ impl Store {
         if replacing.is_some() {
             statistics.insert(REPLACED.into(), 1);
         }
+        if draft.is_recording_lost() {
+            statistics.insert(RECORDING_LOST.into(), 1);
+        }
         if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
         }
         let document =
             DocumentDetails {
-                format: if draft.is_word() {
+                format: if draft.is_audio() {
+                    "audio"
+                } else if draft.is_word() {
                     "docx"
                 } else if draft.pdf.is_some() {
                     "pdf"
@@ -292,8 +306,7 @@ impl Store {
                 source_sha256: draft.digest,
                 projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256).or_else(
                     || {
-                        draft
-                            .is_word()
+                        (draft.is_word() || draft.is_audio())
                             .then(|| Sha256::digest(draft.input.as_slice()).into())
                     },
                 ),
@@ -310,7 +323,11 @@ impl Store {
             };
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
-        let _source_guard = verified_source(&document, source.identity)?;
+        // Held so that nothing changes it while the copy is written. A
+        // correction without its recording has nothing to hold.
+        let _source_guard = (!draft.is_recording_lost())
+            .then(|| verified_source(&document, source.identity))
+            .transpose()?;
         match replacing {
             Some(confirmed) => unchanged(confirmed)?,
             None => ensure_missing(&document.destination_path)?,
@@ -682,7 +699,7 @@ impl Store {
             };
             word |= record.case_id == case_id
                 && record.state == ExportState::Published
-                && record.document.format == "docx";
+                && matches!(record.document.format.as_str(), "docx" | "audio");
             let document = &record.document;
             let same = written.iter().zip(&digests).find(|(v, digest)| {
                 v.len() as u64 == document.export_size && **digest == document.export_sha256
@@ -802,7 +819,9 @@ impl Store {
             return Err(ExportError::InterventionRequired);
         }
         verify_stage(&temporary, &record.document, intent)?;
-        let _source_guard = verified_source(&record.document, intent.source)?;
+        let _source_guard = (!record.document.statistics.contains_key(RECORDING_LOST))
+            .then(|| verified_source(&record.document, intent.source))
+            .transpose()?;
         if record.state == ExportState::Pending {
             file.sync_all().map_err(fs_error)?;
             self.save_intent(record, intent, ExportState::Ready)?;
@@ -1208,3 +1227,20 @@ fn verify_content(file: &mut File, size: u64, digest: &[u8; 32]) -> Result<(), E
 
 #[cfg(test)]
 mod tests;
+
+/// The statistic of a correction published without its recording.
+const RECORDING_LOST: &str = "recording_lost";
+
+#[cfg_attr(not(feature = "audio"), allow(unused_variables))]
+fn transcript_markdown(approved: &str) -> Result<Vec<u8>, ExportError> {
+    #[cfg(feature = "audio")]
+    {
+        let copy = anonym_audio::markdown(approved).ok_or(TxtError::Integrity)?;
+        if copy.len() > files::MAX_INPUT {
+            return Err(TxtError::InvalidEncoding.into());
+        }
+        Ok(copy.into_bytes())
+    }
+    #[cfg(not(feature = "audio"))]
+    Err(TxtError::ReviewRequired.into())
+}

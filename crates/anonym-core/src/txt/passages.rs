@@ -160,6 +160,14 @@ impl DetectionReport {
         Ok(())
     }
 
+    /// Where the inspection reads the name of a person.
+    pub fn person_spans(&self) -> impl Iterator<Item = ByteSpan> + '_ {
+        self.entities
+            .iter()
+            .filter(|d| d.category == Category::Person)
+            .map(Detection::span)
+    }
+
     /// The passages the inspection was cut into.
     pub fn passages(&self) -> &[ByteSpan] {
         &self.passages

@@ -1,0 +1,144 @@
+//! What only an accepted transcript needs: its inspection, and the recording a
+//! correction may do without.
+use super::*;
+use crate::audio::{AudioReview, Recording, check_recording};
+
+/// The recording behind a draft.
+#[derive(Clone, Copy)]
+pub(super) struct Recorded {
+    /// Its size when it was read.
+    pub size: u64,
+    /// A copy already published is being corrected.
+    pub correction: bool,
+    /// As found when the correction was opened.
+    pub recording: Recording,
+}
+
+impl Recorded {
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(super) fn reopened(draft: &TxtDraft, size: u64) -> Self {
+        Self {
+            size,
+            correction: true,
+            recording: match check_recording(&draft.source.path, draft.digest) {
+                Ok(_) => Recording::Present,
+                Err(found) => found,
+            },
+        }
+    }
+}
+
+#[cfg(feature = "nominal-dictionary")]
+impl TxtInspection {
+    /// Detects and reviews by name the transcript the user accepted. Labels and
+    /// timestamps stay outside every passage; what speech calls to ask is added
+    /// as questions, and a name typed for a voice is replaced as a name.
+    pub fn inspect_audio(
+        self,
+        review: AudioReview,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        use anonym_core::txt::{Category, spoken};
+
+        let known = self.known_names();
+        let AudioReview {
+            source,
+            digest,
+            size,
+            text,
+            passages,
+            typed_names,
+            expected,
+        } = review;
+        let mut draft =
+            self.inspect_projection_mode(source, digest, text.to_vec(), None, model, Route::Names)?;
+        let text = std::str::from_utf8(&draft.input).map_err(|_| TxtError::InvalidEncoding)?;
+        let inside = |span: &ByteSpan| {
+            passages
+                .iter()
+                .any(|p| p.start <= span.start && span.end <= p.end)
+        };
+
+        // Every writing of a name the user gave, or the dossier already holds.
+        let mut names = Vec::new();
+        for name in typed_names.iter().chain(&known) {
+            names.extend(writings(text, name).into_iter().filter(&inside));
+        }
+        names.sort_unstable();
+        names.dedup();
+
+        let mut heard: Vec<String> = typed_names;
+        heard.extend(known);
+        heard.extend(expected);
+        heard.extend(
+            draft
+                .report
+                .person_spans()
+                .filter_map(|span| text.get(span.start..span.end))
+                .map(str::to_owned),
+        );
+        heard.sort();
+        heard.dedup();
+
+        let mut asked: Vec<(ByteSpan, Category)> = Vec::new();
+        for passage in &passages {
+            let said = &text[passage.clone()];
+            let at = |span: ByteSpan| ByteSpan {
+                start: span.start + passage.start,
+                end: span.end + passage.start,
+            };
+            asked.extend(spoken::passages(said).into_iter().map(|found| {
+                let category = match found.kind {
+                    spoken::SpokenKind::Address => Category::Address,
+                    spoken::SpokenKind::Number | spoken::SpokenKind::Letters => {
+                        Category::SensitiveData
+                    }
+                };
+                (at(found.span), category)
+            }));
+            asked.extend(
+                spoken::near(said, &heard)
+                    .into_iter()
+                    .map(|found| (at(found.span), Category::Person)),
+            );
+        }
+        draft.report.add_speech(&draft.input, &names, &asked)?;
+        draft.report.split_at_passages(&draft.input, &passages)?;
+        draft.audio = Some(Recorded {
+            size,
+            correction: false,
+            recording: Recording::Present,
+        });
+        Ok(draft)
+    }
+}
+
+/// Where `name` is written as such, whole words only, whatever the capitals.
+#[cfg(feature = "nominal-dictionary")]
+fn writings(text: &str, name: &str) -> Vec<ByteSpan> {
+    let wanted: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+    if wanted.iter().filter(|c| c.is_alphabetic()).count() < 3 {
+        return Vec::new();
+    }
+    let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    text.char_indices()
+        .filter_map(|(start, _)| {
+            if !boundary(text[..start].chars().next_back()) {
+                return None;
+            }
+            let mut left = wanted.iter().peekable();
+            for (at, c) in text[start..].char_indices() {
+                for lower in c.to_lowercase() {
+                    if left.next() != Some(&lower) {
+                        return None;
+                    }
+                }
+                if left.peek().is_none() {
+                    let end = start + at + c.len_utf8();
+                    return boundary(text[end..].chars().next()).then_some(ByteSpan { start, end });
+                }
+            }
+            None
+        })
+        .collect()
+}
