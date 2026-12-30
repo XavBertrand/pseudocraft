@@ -2245,7 +2245,9 @@ impl NamesAnalysis {
             let alone = decisions.iter().all(|d| {
                 matches!(
                     d.name,
-                    NameDecision::Recategorize { .. } | NameDecision::HidePassage { .. }
+                    NameDecision::Recategorize { .. }
+                        | NameDecision::HideAs { .. }
+                        | NameDecision::HidePassage { .. }
                 )
             });
             let under = |applied: &Applied| {

@@ -54,6 +54,14 @@ pub enum NameAction {
         end: usize,
         category: WordKind,
     },
+    /// The word at this range is something else, and takes a fictitious
+    /// writing of it however it is written. Saved choices without it keep the
+    /// replacement they had.
+    HideAs {
+        start: usize,
+        end: usize,
+        category: WordKind,
+    },
     /// Masks this passage and every other writing of the same words.
     HidePassage {
         start: usize,
@@ -157,6 +165,11 @@ pub struct NameMap {
     /// The category the user chose where the replacement does not say it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chosen: Vec<ChosenCategory>,
+    /// What the model took a word for where the review names no category, a
+    /// question about sensitive data or a possible miss. It is only offered
+    /// when the user hides the word.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggested: Vec<ChosenCategory>,
     /// Sensitive values confirmed as visible, to be flagged as such.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub confirmed: Vec<ConfirmedValue>,
@@ -299,6 +312,14 @@ fn decision(
             span: ByteSpan { start, end },
             category: category.into(),
         },
+        &NameAction::HideAs {
+            start,
+            end,
+            category,
+        } => NameDecision::HideAs {
+            span: ByteSpan { start, end },
+            category: category.into(),
+        },
         &NameAction::HidePassage { start, end } => NameDecision::HidePassage {
             span: ByteSpan { start, end },
         },
@@ -325,7 +346,8 @@ fn around_notes(text: &str, actions: &[NameAction]) -> Vec<NameAction> {
             | A::DeclareOrganization { start, end }
             | A::HidePassage { start, end }
             | A::LeaveSensitive { start, end }
-            | A::Recategorize { start, end, .. } => Some(ByteSpan {
+            | A::Recategorize { start, end, .. }
+            | A::HideAs { start, end, .. } => Some(ByteSpan {
                 start: *start,
                 end: *end,
             }),
@@ -345,7 +367,8 @@ fn around_notes(text: &str, actions: &[NameAction]) -> Vec<NameAction> {
             | A::DeclareOrganization { start, end }
             | A::HidePassage { start, end }
             | A::LeaveSensitive { start, end }
-            | A::Recategorize { start, end, .. } = &mut part
+            | A::Recategorize { start, end, .. }
+            | A::HideAs { start, end, .. } = &mut part
             {
                 (*start, *end) = (piece.start, piece.end);
             }
@@ -417,6 +440,8 @@ fn kind_code(kind: ValueKind) -> &'static str {
         ValueKind::Organization => "organization",
         ValueKind::Cedex => "cedex",
         ValueKind::AddressLine => "address_line",
+        ValueKind::PersonAlias => "person",
+        ValueKind::AddressAlias => "address",
     }
 }
 
@@ -563,6 +588,46 @@ fn rejected_names(
         .collect()
 }
 
+fn suggested(
+    inspected: &DetectionReport,
+    candidates: &[NameCandidate],
+    standard: &DetectionReport,
+) -> Vec<ChosenCategory> {
+    let unnamed: Vec<ByteSpan> = standard
+        .identifier_reviews()
+        .iter()
+        .filter(|row| row.category() == Category::SensitiveData)
+        .map(|row| row.span())
+        .chain(
+            candidates
+                .iter()
+                .flat_map(|c| c.occurrences.iter().copied()),
+        )
+        .collect();
+    let mut found: Vec<ChosenCategory> = inspected
+        .entities
+        .iter()
+        .chain(inspected.identifier_reviews())
+        .filter_map(|row| {
+            let category = match row.category() {
+                Category::Person => WordKind::Person,
+                Category::Organization => WordKind::Organization,
+                Category::Location => WordKind::Place,
+                Category::Address => WordKind::Address,
+                _ => return None,
+            };
+            let span = row.span();
+            unnamed
+                .iter()
+                .any(|u| u.start < span.end && span.start < u.end)
+                .then_some(ChosenCategory { span, category })
+        })
+        .collect();
+    found.sort_by_key(|c| c.span);
+    found.dedup_by_key(|c| c.span);
+    found
+}
+
 /// Questions about one same place, organization or date.
 fn question_groups(text: &str, standard: &DetectionReport) -> Result<Vec<Vec<usize>>, ExportError> {
     let mut grouped = BTreeMap::<(String, &str), Vec<usize>>::new();
@@ -670,6 +735,7 @@ fn map(
                 category: category.into(),
             })
             .collect(),
+        suggested: Vec::new(),
         confirmed: plan
             .confirmed
             .iter()
@@ -723,6 +789,7 @@ impl Store {
         )?;
         names.question_groups = at(Origin::MapStep, question_groups(draft.text(), &standard))?;
         names.rejected = rejected_names(&keys, &plan, &standard, actions);
+        names.suggested = suggested(&draft.report, &names.candidates, &standard);
         Ok(NamesReview {
             map: names,
             standard,
@@ -839,7 +906,8 @@ fn within_passages(draft: &TxtDraft, actions: &[NameAction]) -> Result<(), Expor
         | A::DeclareOrganization { start, end }
         | A::HidePassage { start, end }
         | A::LeaveSensitive { start, end }
-        | A::Recategorize { start, end, .. } => Some(ByteSpan { start, end }),
+        | A::Recategorize { start, end, .. }
+        | A::HideAs { start, end, .. } => Some(ByteSpan { start, end }),
         A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
     });
     match draft.across_passages(selected) {
