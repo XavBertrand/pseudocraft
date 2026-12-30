@@ -702,8 +702,10 @@ fn a_name_cut_at_a_line_end_is_replaced_beside_a_town_after_its_code() {
         &[("person", "Aude Solva-\nret"), ("city", "Zorvany")],
     );
     assert!(keys.iter().any(|k| k == "solvaret"), "{keys:?}");
+    // The fictitious name is drawn at random and may itself end in "ret":
+    // what must be gone is the end of the line as the source wrote it.
     assert!(
-        !written.contains("Solva") && !written.contains("ret "),
+        !written.contains("Solva") && !written.contains("ret demeure"),
         "{written}"
     );
 }
