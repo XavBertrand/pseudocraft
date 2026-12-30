@@ -667,7 +667,7 @@ struct Line {
 #[cfg(feature = "ocr-preview")]
 #[test]
 fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
-    const LINES: [Line; 18] = [
+    const LINES: [Line; 20] = [
         // A capital without its accent, on the line after a name.
         Line {
             text: "Courrier de Me Ollivrin\n4. Echanges de courriels",
@@ -776,6 +776,20 @@ fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
             asked: &[],
             hidden: &[],
             kept: &["Lettre de Mars"],
+        },
+        Line {
+            text: "Pièce 4 : Courrier de Mme Mars",
+            proposed: &[("Mme Mars", "email", "")],
+            asked: &["Mars"],
+            hidden: &[],
+            kept: &["Courrier de Mme "],
+        },
+        Line {
+            text: "Il sert au 41ème RIMa de Vesoul.",
+            proposed: &[("41ème RIMa de Vesoul", "address", "")],
+            asked: &["41ème"],
+            hidden: &["Vesoul"],
+            kept: &[" RIMa de "],
         },
         // No unit after these ranks: "BC" is asked as any unknown capitals.
         Line {

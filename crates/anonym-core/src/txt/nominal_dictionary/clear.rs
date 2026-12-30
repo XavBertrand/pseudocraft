@@ -397,22 +397,19 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
             .any(|w| tokens::upper_initial(&text[w.start..w.end]) && beside(w))
 }
 
-/// "le Président Mars": a capitalised month right after an office or a title is
-/// someone's surname.
+/// "le Président Mars": a capitalised month right after an office is someone's
+/// surname. After a civil title the names dictionary already reads it.
 fn month_after_an_office(text: &str, start: usize, end: usize) -> bool {
     let words = tokens::words(text);
     words.windows(2).any(|pair| {
         let (before, month) = (pair[0], pair[1]);
         let written = &text[month.start..month.end];
-        let office = &text[before.start..before.end];
         start <= month.start
             && month.end <= end
             && tokens::upper_initial(written)
             && super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
-            && (tokens::title_end(text, before)
-                .is_some_and(|after| tokens::only_horizontal(&text[after..month.start]))
-                || tokens::name_gap(&text[before.end..month.start])
-                    && OFFICES.contains(&lexical_canonical(office).as_str()))
+            && tokens::name_gap(&text[before.end..month.start])
+            && is_office(&text[before.start..before.end])
     })
 }
 

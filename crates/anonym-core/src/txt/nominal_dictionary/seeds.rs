@@ -165,7 +165,13 @@ pub(super) fn given_name(text: &str, word: ByteSpan) -> bool {
             && !lexicon::is_function_word(&key)
     };
     let parts = tokens::parts(text, word);
+    // "RIMa" after a rank is a unit, not "Rima".
     !structural(text, word)
+        && !super::report::establishments::is_unit_acronym(
+            text,
+            word.start,
+            &text[word.start..word.end],
+        )
         && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))
 }
 
