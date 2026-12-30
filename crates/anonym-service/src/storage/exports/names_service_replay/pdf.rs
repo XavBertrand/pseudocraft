@@ -667,7 +667,7 @@ struct Line {
 #[cfg(feature = "ocr-preview")]
 #[test]
 fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
-    const LINES: [Line; 15] = [
+    const LINES: [Line; 18] = [
         // A capital without its accent, on the line after a name.
         Line {
             text: "Courrier de Me Ollivrin\n4. Echanges de courriels",
@@ -756,6 +756,27 @@ fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
             hidden: &[],
             kept: &[" du BQT."],
         },
+        Line {
+            text: "Pièce 5 : Courrier du Président Mars",
+            proposed: &[("Courrier du Président Mars", "email", "")],
+            asked: &["Courrier du Président Mars"],
+            hidden: &[],
+            kept: &[],
+        },
+        Line {
+            text: "Entendu par le Juge Avril.",
+            proposed: &[("Juge Avril", "email", "")],
+            asked: &["Juge Avril"],
+            hidden: &[],
+            kept: &[],
+        },
+        Line {
+            text: "Pièce 6 : Lettre de Mars",
+            proposed: &[("Lettre de Mars", "email", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["Lettre de Mars"],
+        },
         // No unit after these ranks: "BC" is asked as any unknown capitals.
         Line {
             text: "Voir les numéros 3e RG et 2e BC.",
@@ -823,6 +844,19 @@ fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
             assert!(copy.contains(kept), "{kept:?} not in {copy:?}");
         }
     }
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_surname_which_is_a_month_is_not_left_where_it_names_the_sender() {
+    let bench = Noted::new();
+    let text = "Mme Zyrelle Vorzan signe avec M. Paul Mars.\nPièce 6 : Lettre de Mars";
+    let (_, copy) = bench.copy(text, "Paul Mars", "person");
+    let asked = bench.asked.borrow();
+    assert!(
+        !copy.contains("Lettre de Mars") || asked.iter().any(|a| a.contains("Mars")),
+        "{copy:?} {asked:?}"
+    );
 }
 
 /// A word of a note which is also taken for a name: the note is not rewritten,

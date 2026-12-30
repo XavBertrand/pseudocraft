@@ -282,9 +282,8 @@ const GENERIC: [&str; 17] = [
     "youtube",
 ];
 
-/// Kinds of establishments and courts, and offices: what something or someone
-/// is, never which one.
-const KINDS: [&str; 47] = [
+/// Kinds of establishments and courts: what something is, never which one.
+const KINDS: [&str; 21] = [
     "collège",
     "lycée",
     "école",
@@ -306,6 +305,10 @@ const KINDS: [&str; 47] = [
     "parquet",
     "cour",
     "tribunal",
+];
+
+/// Offices: what someone is, never who.
+const OFFICES: [&str; 26] = [
     "procureur",
     "procureure",
     "juge",
@@ -356,6 +359,7 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
             || GENERIC.contains(&folded)
             || folded.starts_with('e') && GENERIC.contains(&format!("é{}", &folded[1..]).as_str())
             || KINDS.contains(&folded)
+            || OFFICES.contains(&folded)
             || super::report::establishments::is_unit_acronym(text, start + at, written)
             || correspondence(folded)
             || !tokens::upper_initial(written) && listed(folded)
@@ -377,6 +381,7 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
         tokens::name_gap(&text[end..w.start]) && tokens::upper_initial(&text[w.start..w.end])
     });
     !titled
+        && !month_after_an_office(text, start, end)
         && !before.is_some_and(|w| {
             tokens::upper_initial(&text[w.start..w.end])
                 && tokens::name_gap(&text[w.end..start])
@@ -386,6 +391,25 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
         && !all_words[first..past]
             .iter()
             .any(|w| tokens::upper_initial(&text[w.start..w.end]) && beside(w))
+}
+
+/// "le Président Mars": a capitalised month right after an office or a title is
+/// someone's surname.
+fn month_after_an_office(text: &str, start: usize, end: usize) -> bool {
+    let words = tokens::words(text);
+    words.windows(2).any(|pair| {
+        let (before, month) = (pair[0], pair[1]);
+        let written = &text[month.start..month.end];
+        let office = &text[before.start..before.end];
+        start <= month.start
+            && month.end <= end
+            && tokens::upper_initial(written)
+            && super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
+            && (tokens::title_end(text, before)
+                .is_some_and(|after| tokens::only_horizontal(&text[after..month.start]))
+                || tokens::name_gap(&text[before.end..month.start])
+                    && OFFICES.contains(&lexical_canonical(office).as_str()))
+    })
 }
 
 /// An ordinary word where it stands.
