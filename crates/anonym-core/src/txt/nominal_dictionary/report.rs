@@ -2357,6 +2357,12 @@ fn voices<'a>(
         voiced.standard.entities.retain(|d| d.span != span);
         voiced.standard.keepable_remainders.remove(&span);
         voiced.policy.masked.retain(|&masked| masked != span);
+        // "Hide as a person" may have written it as a value of its own: it is
+        // the same name as under "Hide".
+        voiced
+            .policy
+            .slots
+            .retain(|slot| !overlaps(slot.span, span));
         for word in words {
             let mut parts = tokens::parts(written, word);
             if parts.is_empty() {

@@ -162,6 +162,9 @@ pub struct NameMap {
     pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
+    /// Questions about a name typed for a voice: it is a person's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub voices: Vec<ByteSpan>,
     /// The category the user chose where the replacement does not say it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chosen: Vec<ChosenCategory>,
@@ -733,6 +736,7 @@ fn map(
         kept: kept_values(text, base, plan)?,
         rejected: Vec::new(),
         question_groups: Vec::new(),
+        voices: Vec::new(),
         chosen: plan
             .chosen
             .iter()
@@ -801,6 +805,16 @@ impl Store {
                     value.replacement.clone_from(name);
                 }
             }
+        }
+        #[cfg(feature = "audio")]
+        {
+            let typed: std::collections::BTreeSet<ByteSpan> = draft.report.voiced().collect();
+            names.voices = standard
+                .identifier_reviews()
+                .iter()
+                .map(|row| row.span())
+                .filter(|span| typed.contains(span))
+                .collect();
         }
         names.question_groups = at(
             Origin::MapStep,

@@ -769,6 +769,24 @@ fn no_hidden_word_comes_back_after_random_corrections() {
             })
             .collect();
         assert!(!actions.is_empty());
+        // Or a category of the user's choosing.
+        let kinds = [
+            WordKind::Person,
+            WordKind::Place,
+            WordKind::Organization,
+            WordKind::Address,
+        ];
+        for (at, action) in actions.iter_mut().enumerate() {
+            if let NameAction::HidePassage { start, end } = *action
+                && (round + at) % 3 != 0
+            {
+                *action = NameAction::HideAs {
+                    start,
+                    end,
+                    category: kinds[(round + at) % 4],
+                };
+            }
+        }
         let mut answers = Vec::new();
         let mut secrets = vec!["Vauselin".to_owned(), "Orbec".into(), "Brissac".into()];
         for trip in 0..2 {
@@ -844,4 +862,208 @@ fn a_voice_name_said_to_be_a_person_is_previewed_as_the_copy_will_carry_it() {
     assert!(!preview.is_empty());
     let (copy, _) = case.save_under(draft, &actions, "un.txt").unwrap();
     assert!(copy.contains(&preview), "{preview}: {copy}");
+}
+
+/// "Cacher comme : Personne" on a voice name, as "Cacher", gives the fictitious
+/// name of a person: the one the preview shows, the same in the next recording.
+#[test]
+fn a_voice_name_hidden_as_a_person_is_previewed_as_the_copy_carries_it() {
+    for name in [
+        "Li", "Rose", "Bo Ek", "Mme D.", "Maman", "Juge", "Kermadec", "Le Juge", "La Rose",
+    ] {
+        let mut case = Case::new();
+        let mut fictitious = Vec::new();
+        for out in ["un.anon.txt", "deux.anon.txt"] {
+            let draft = case.draft(
+                &turns(&[Some("Bonjour."), Some("Oui."), Some("Merci.")]),
+                &[(1, name), (2, "Vorzan")],
+            );
+            let original = draft.text().to_owned();
+            let at = original.find(name).unwrap();
+            let chosen = [NameAction::HideAs {
+                start: at,
+                end: at + name.len(),
+                category: WordKind::Person,
+            }];
+            let actions = asked_names(&case, &draft, &chosen);
+            let review = case.store.names_review(&draft, &actions).unwrap();
+            // In the next recording the name is one the dossier knows, listed
+            // with the names; there the two copies are compared.
+            let preview = review
+                .map
+                .replaced
+                .iter()
+                .find(|value| value.original == name)
+                .map(|value| value.replacement.clone());
+            let (copy, _) = case.save_under(draft, &actions, out).unwrap();
+            assert!(!copy.contains(name), "{copy}");
+            assert!(!copy.contains("DONNEE-PROTEGEE"), "{name}: {copy}");
+            // The preview is the base writing; the copy takes the case of the
+            // word, "D" being a capital.
+            if out.starts_with("un") {
+                let preview = preview.unwrap_or_else(|| panic!("{name}: no preview"));
+                assert!(
+                    copy.to_lowercase().contains(&preview.to_lowercase()),
+                    "{name} {preview}: {copy}"
+                );
+            }
+            let label = copy.split_once("] ").unwrap().1;
+            fictitious.push(label.split_once(" : ").unwrap().0.to_owned());
+            assert_eq!(
+                case.store
+                    .restore_pasted(&case.id, &copy)
+                    .unwrap()
+                    .plain_text,
+                original
+            );
+        }
+        assert_eq!(fictitious[0], fictitious[1], "{name}");
+    }
+}
+
+/// The review says which of its questions is a name typed for a voice.
+#[test]
+fn the_question_about_a_voice_name_is_named_as_one() {
+    let mut case = Case::new();
+    let draft = case.draft(&turns(&[Some("Le Juge arrive.")]), &[(1, "Juge")]);
+    let review = case.store.names_review(&draft, &[]).unwrap();
+    let rows = review.standard.identifier_reviews();
+    assert!(!rows.is_empty());
+    assert_eq!(
+        review.map.voices,
+        rows.iter().map(|row| row.span()).collect::<Vec<_>>()
+    );
+}
+
+fn hide_as(draft: &TxtDraft, word: &str, category: WordKind) -> NameAction {
+    let start = draft.text().find(word).unwrap();
+    NameAction::HideAs {
+        start,
+        end: start + word.len(),
+        category,
+    }
+}
+
+/// The words the actions of a carried review hide as `category`.
+fn hidden_as(draft: &TxtDraft, actions: &[NameAction], category: WordKind) -> Vec<String> {
+    actions
+        .iter()
+        .filter_map(|action| match *action {
+            NameAction::HideAs {
+                start,
+                end,
+                category: said,
+            } if said == category => Some(draft.text()[start..end].to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A word hidden as a category stays so when a correction before it moves it,
+/// or when it is itself corrected; removed, nothing else takes its place.
+#[test]
+fn a_word_hidden_as_a_category_follows_the_correction() {
+    const WORD: &str = "Vauselin";
+    for category in [
+        WordKind::Person,
+        WordKind::Place,
+        WordKind::Organization,
+        WordKind::Address,
+    ] {
+        for (from, to, now) in [
+            ("Alors voici", "Alors, comme convenu, voici", Some(WORD)),
+            (WORD, "Vauzelin", Some("Vauzelin")),
+            (" Vauselin", "", None),
+        ] {
+            let mut case = Case::new();
+            let draft = case.draft(
+                &turns(&[Some(
+                    "Alors voici le dossier Vauselin, rendez-vous avec Monsieur Vorzanek.",
+                )]),
+                &[],
+            );
+            let actions = vec![hide_as(&draft, WORD, category)];
+            let (next, carried) = corrected(&mut case, &draft, &actions, &[], rewrite(from, to));
+            let original = next.text().to_owned();
+            let expected: Vec<String> = now.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                hidden_as(&next, &carried.actions, category),
+                expected,
+                "{category:?} {from}: {:?}",
+                carried.again
+            );
+            assert_eq!(carried.actions.len(), expected.len());
+            let copy = copy_of(&mut case, next, &carried, "un.txt");
+            match now {
+                Some(word) => assert!(!copy.contains(word), "{category:?}: {copy}"),
+                // What stood around the removed word stays readable.
+                None => assert!(
+                    copy.contains("le dossier, rendez-vous avec Monsieur"),
+                    "{category:?}: {copy}"
+                ),
+            }
+            assert_eq!(
+                case.store
+                    .restore_pasted(&case.id, &copy)
+                    .unwrap()
+                    .plain_text,
+                original
+            );
+        }
+    }
+}
+
+#[test]
+fn a_copy_saved_with_a_category_is_corrected_saved_again_and_both_restore() {
+    let mut case = Case::new();
+    let draft = case.draft(
+        &turns(&[Some("Le dossier Vauselin est prêt près du pré Colvert.")]),
+        &[],
+    );
+    let actions = vec![
+        hide_as(&draft, "Vauselin", WordKind::Organization),
+        hide_as(&draft, "pré Colvert", WordKind::Place),
+    ];
+    let spoken = draft.text().to_owned();
+    let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+
+    // "Corriger", then the person was not an organization after all.
+    let expected = case.active();
+    let (draft, ..) = case
+        .store
+        .reopen_review(&case.id, &expected, &record.id)
+        .unwrap();
+    let mut chosen = actions.clone();
+    chosen[0] = hide_as(&draft, "Vauselin", WordKind::Person);
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &chosen,
+        &[],
+        rewrite("Le dossier", "Bien, le dossier"),
+    );
+    assert_eq!(
+        hidden_as(&next, &carried.actions, WordKind::Person),
+        ["Vauselin"]
+    );
+    assert_eq!(
+        hidden_as(&next, &carried.actions, WordKind::Place),
+        ["pré Colvert"]
+    );
+    let text = next.text().to_owned();
+    let second = copy_of(&mut case, next, &carried, "deux.txt");
+    assert!(
+        !second.contains("Vauselin") && !second.contains("Colvert"),
+        "{second}"
+    );
+    for (copy, original) in [(&first, &spoken), (&second, &text)] {
+        assert_eq!(
+            &case
+                .store
+                .restore_pasted(&case.id, copy)
+                .unwrap()
+                .plain_text,
+            original
+        );
+    }
 }

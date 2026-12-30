@@ -351,6 +351,13 @@ impl DetectionReport {
         self.recovery_budget
     }
 
+    /// Where a name was typed for a voice and is asked about: hiding it gives
+    /// a fictitious name of a person.
+    #[cfg(feature = "spoken")]
+    pub fn voiced(&self) -> impl Iterator<Item = ByteSpan> + '_ {
+        self.voiced.iter().copied()
+    }
+
     pub fn identifier_reviews(&self) -> &[Detection] {
         &self.identifier_reviews
     }

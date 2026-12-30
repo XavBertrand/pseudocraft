@@ -301,6 +301,8 @@ export interface NameMap {
   rejected?: RejectedName[];
   /** Indices of standard questions about one same value: one answer each. */
   questionGroups?: number[][];
+  /** Questions about a name typed for a voice: it is a person's. */
+  voices?: { start: number; end: number }[];
   /** The category the user chose, where the review did not offer it. */
   chosen?: { span: { start: number; end: number }; category: WordKind }[];
   /** What the model took a word for where the review names no category. */
