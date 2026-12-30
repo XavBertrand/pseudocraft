@@ -1118,13 +1118,77 @@ fn a_header_of_firm_names_is_asked_and_its_headings_stay_readable() {
 #[cfg(feature = "ocr-preview")]
 #[test]
 fn one_answer_for_a_unit_applies_wherever_it_is_written() {
-    let mut bench = Noted::new();
+    let bench = Noted::new();
     let text = "Mme Zyrelle Vorzan signe. Reçu au CSA du 41ème RIMa. Par le CSA du 41ème RIMa. \
                 Il sert au 41ème RIMa.";
     let (_, copy) = bench.copy(text, "CSA du 41ème RIMa", "organization_name");
     assert_eq!(*bench.asked.borrow(), ["41ème"; 3], "{copy:?}");
     assert!(!copy.contains("41ème"), "{copy:?}");
     assert_eq!(copy.matches(" RIMa").count(), 3, "{copy:?}");
+}
+
+/// What the screen sends once the unit's one question is answered, "leave" or
+/// another category, applies wherever the unit is written.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn leaving_or_recategorizing_a_unit_applies_wherever_it_is_written() {
+    const TEXT: &str = "Mme Zyrelle Vorzan signe. Reçu au CSA du 41ème RIMa. Par le CSA du \
+                        41ème RIMa. Il sert au 41ème RIMa.";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    for (number, leave) in [true, false].into_iter().enumerate() {
+        let case = store
+            .create_case(&format!("synthetique {number}"))
+            .unwrap()
+            .id;
+        let mut draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("scan.pdf"),
+            vec![OcrReviewedPage::Transcribed(TEXT.into())],
+            &mut Injected(
+                &[
+                    ("Zyrelle Vorzan", "person", "person"),
+                    ("CSA du 41ème RIMa", "organization_name", ""),
+                ],
+                None,
+            ),
+        );
+        let start = draft.text().find("41ème").unwrap();
+        let actions: Vec<NameAction> = if leave {
+            Vec::new()
+        } else {
+            vec![
+                serde_json::from_value(serde_json::json!({"action": "recategorize",
+                "start": start, "end": start + "41ème".len(), "category": "person"}))
+                .unwrap(),
+            ]
+        };
+        let review = store.names_review(&draft, &actions).unwrap();
+        let answers: Vec<_> = review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|_| {
+                if leave {
+                    ReviewDecision::Keep
+                } else {
+                    ReviewDecision::Mask
+                }
+            })
+            .collect();
+        *draft.report_mut() = store
+            .prepare_names_actions(&draft, &actions, &answers)
+            .unwrap();
+        let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
+        let copy = store
+            .preview_txt(&case, &revision, &mut draft)
+            .unwrap()
+            .text;
+        let left = if leave { 3 } else { 0 };
+        assert_eq!(copy.matches("41ème").count(), left, "{copy:?}");
+        assert_eq!(copy.matches(" RIMa").count(), 3, "{copy:?}");
+    }
 }
 
 /// A word of a note which is also taken for a name: the note is not rewritten,
