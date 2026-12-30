@@ -2037,7 +2037,8 @@ pub(super) fn apply(
                 text,
                 part.start,
                 &text[part.start..part.end],
-            ) || part != *span && super::clear::never_a_name(text, part.start, part.end)
+            ) || super::clear::is_body(&text[part.start..part.end])
+                || part != *span && super::clear::never_a_name(text, part.start, part.end)
             {
                 fillers.push(part);
             } else if part == *span || tokens::upper_initial(&text[part.start..part.end]) {

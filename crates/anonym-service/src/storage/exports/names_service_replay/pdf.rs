@@ -667,7 +667,7 @@ struct Line {
 #[cfg(feature = "ocr-preview")]
 #[test]
 fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
-    const LINES: [Line; 20] = [
+    const LINES: [Line; 31] = [
         // A capital without its accent, on the line after a name.
         Line {
             text: "Courrier de Me Ollivrin\n4. Echanges de courriels",
@@ -790,6 +790,107 @@ fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
             asked: &["41ème"],
             hidden: &["Vesoul"],
             kept: &[" RIMa de "],
+        },
+        Line {
+            text: "Reçu au CSA du 41ème RIMa. Il sert au 41ème RIMa.",
+            proposed: &[("CSA du 41ème RIMa", "organization_name", "")],
+            asked: &["41ème", "41ème"],
+            hidden: &[],
+            kept: &["Reçu au CSA du ", " RIMa. Il sert au "],
+        },
+        Line {
+            text: "Sylvie Vorzan est là. Un courrier du Collège de Sylvie.",
+            proposed: &[
+                ("Sylvie Vorzan", "person", ""),
+                ("Collège de Sylvie", "organization_name", ""),
+            ],
+            asked: &[],
+            hidden: &["Sylvie"],
+            kept: &["Collège de "],
+        },
+        Line {
+            text: "Sylvie Vorzan est là. Le Lycée de Sylvie a appelé.",
+            proposed: &[
+                ("Sylvie Vorzan", "person", ""),
+                ("Lycée de Sylvie", "organization_name", ""),
+            ],
+            asked: &[],
+            hidden: &["Sylvie"],
+            kept: &["Lycée de "],
+        },
+        Line {
+            text: "Vu avec Mme Lycée hier.",
+            proposed: &[("Mme Lycée", "person", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &[],
+        },
+        Line {
+            text: "Mme Vorzan a écrit au conseil départemental de Haute Saône.\nLe conseil départemental de la Haute-Saône a répondu.\nLe conseil départemental de Loire Atlantique a fixé un rendez-vous.",
+            proposed: &[
+                ("conseil départemental de Haute Saône", "email", ""),
+                (
+                    "conseil départemental de la Haute-Saône",
+                    "organization_name",
+                    "",
+                ),
+                (
+                    "conseil départemental de Loire Atlantique",
+                    "organization_name",
+                    "",
+                ),
+            ],
+            asked: &[],
+            hidden: &["Haute Saône", "Haute-Saône", "Loire Atlantique"],
+            kept: &[
+                "au conseil départemental de ",
+                "Le conseil départemental de",
+            ],
+        },
+        Line {
+            text: "Le CMP et le CMPP ont répondu.",
+            proposed: &[
+                ("CMPP", "organization_name", ""),
+                ("CMP", "organization_name", ""),
+            ],
+            asked: &[],
+            hidden: &[],
+            kept: &["CMP et le CMPP"],
+        },
+        Line {
+            text: "Suivi par le CMP BRANCIN depuis.",
+            proposed: &[("CMP BRANCIN", "organization_name", "")],
+            asked: &[],
+            hidden: &["BRANCIN"],
+            kept: &["le CMP "],
+        },
+        Line {
+            text: "La société CMP Services SARL a écrit.",
+            proposed: &[("CMP Services SARL", "organization_name", "")],
+            asked: &[],
+            hidden: &["CMP Services"],
+            kept: &[],
+        },
+        Line {
+            text: "Elle tombe du 4ème étage, une 3ème fois.",
+            proposed: &[("4ème étage", "address", ""), ("3ème fois", "date", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["4ème étage, une 3ème fois"],
+        },
+        Line {
+            text: "La garde des en-\nfants est fixée.",
+            proposed: &[("fants", "person", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["en-\nfants"],
+        },
+        Line {
+            text: "La résidence des en\nfants, chez la mère.",
+            proposed: &[("fants,", "person", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["en\nfants"],
         },
         // No unit after these ranks: "BC" is asked as any unknown capitals.
         Line {

@@ -1613,8 +1613,17 @@ pub(super) fn compute(
     // that kind after it, is answered by the question on its name.
     let only_the_kind = |d: &Detection, n: &establishments::Named| {
         let read = n.name.start.max(n.type_words.end);
+        // "du 41ème" is what a proposal cut after "CSA" leaves of it.
+        let linked = |from: usize| {
+            text.get(from..n.type_words.start).is_some_and(|before| {
+                before.split_whitespace().all(|w| {
+                    matches!(w.to_lowercase().as_str(), "de" | "du" | "au" | "à")
+                        || super::clear::is_body(w)
+                })
+            })
+        };
         d.source == DetectionSource::Nemo
-            && n.type_words.start <= d.span.start
+            && (n.type_words.start <= d.span.start || linked(d.span.start))
             && d.span.start <= n.name.start
             && (d.span.end <= read || super::clear::never_a_name(text, read, d.span.end))
     };
@@ -1739,6 +1748,8 @@ pub(super) fn compute(
             && !super::lexicon::is_legal_stopword(&key)
             && super::lexicon::female_share(&key).is_none()
             && !super::clear::is_general(&key)
+            && !super::clear::is_body(surface)
+            && !establishments::is_unit_acronym(text, word.start, surface)
             && !admission.keys.contains_key(&key)
             && outside(word)
         {
@@ -1759,6 +1770,8 @@ pub(super) fn compute(
             && !super::lexicon::is_legal_stopword(&key)
             && super::lexicon::female_share(&key).is_none()
             && !super::clear::is_general(&key)
+            && !super::clear::is_body(surface)
+            && !establishments::is_unit_acronym(text, word.start, surface)
             && !admission.keys.contains_key(&key)
             && outside(word)
         {

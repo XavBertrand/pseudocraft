@@ -282,6 +282,8 @@ pub(super) fn admit(
                 && !refused(&key)
                 && !lexicon::is_common_word(&key)
                 && !lexicon::is_payslip_word(&key)
+                && !super::clear::is_body(surface)
+                && !super::report::establishments::is_unit_acronym(text, word.start, surface)
                 && entries(text, word).all(|e| !keys.contains_key(&word_key(text, e)))
         })
         .collect();
