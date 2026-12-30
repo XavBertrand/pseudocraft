@@ -38,9 +38,9 @@ sous-crates (**MPL-2.0**), `extended` (MIT), `lazy_static` et `regex-lite`
 (MIT ou Apache-2.0) ; les autres dépendances étaient déjà inventoriées (lignes
 ajoutées à [l’inventaire Rust](license-audit/rust.tsv), sans refaire les comptes
 ci-dessous). `symphonia` est utilisée sans modification, avec les seuls lecteurs
-AAC, MP4, MP3, WAV et PCM. Elle n’est encore liée à aucun exécutable. Dès
-qu’elle le sera, la distribution devra joindre le texte de la MPL-2.0 et
-indiquer où obtenir ses sources.
+AAC, MP4, MP3, WAV et PCM. Elle n’est liée qu’aux constructions faites avec la
+fonction `audio`, désactivée par défaut. Une distribution qui l’active doit
+joindre le texte de la MPL-2.0 et indiquer où obtenir ses sources.
 
 ## Ajout du 28 décembre 2026 : processus de transcription
 

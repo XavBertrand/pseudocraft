@@ -7,4 +7,4 @@ TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [build]
-jobs = 6
+jobs = 4
