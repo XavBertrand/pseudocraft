@@ -9,9 +9,9 @@ import type { Language } from "../../lib/textes";
 import { initialHistory, needsNative, record, redo, settle, undo, type History } from "../../review/history";
 import { decisionsFor, reviewModel, type Gesture } from "../../review/model";
 import { exactMarks, uncovered } from "../../review/view";
-import type { AliasKind } from "../../review/categories";
 import type {
   LeftValue, NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
+  WordKind,
 } from "../../types/workspace";
 
 export interface NamesReviewCalls {
@@ -174,7 +174,7 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
       }),
     /** What the native side would mask for these bytes. Changes nothing. */
     preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
-    hidePassage: (span: { start: number; end: number }, written: string, category?: AliasKind) =>
+    hidePassage: (span: { start: number; end: number }, written: string, category?: WordKind) =>
       move(record(history, model.hidePassage(span, category)), texts.done.hide(written), true),
     save,
     forget: () => setDone(null),

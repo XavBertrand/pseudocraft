@@ -601,10 +601,10 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   }
 
   /** The next snapshot with one more passage to hide, by its native range. */
-  function hidePassage({ start, end }: Span, category?: AliasKind): Snapshot {
+  function hidePassage({ start, end }: Span, category?: WordKind): Snapshot {
     const edit = begin();
-    edit.actions = withAction(edit.actions, category ? { action: "hide_as", start, end, category }
-      : { action: "hide_passage", start, end });
+    edit.actions = withAction(edit.actions, !category ? { action: "hide_passage", start, end }
+      : { action: isAlias(category) ? "hide_as" : "recategorize", start, end, category });
     return { actions: edit.actions, answers: [...edit.answers.values()] };
   }
 

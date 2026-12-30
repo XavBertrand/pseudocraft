@@ -103,19 +103,19 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       <strong>{question}</strong>
       {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
         onClick={() => onShow(word)}>{quote.before}<mark>{quote.value}</mark>{quote.after}</button>}
-      {!locked && word.choose && <HideAs texts={texts} busy={busy}
+      {!locked && word.choose && <HideAs texts={texts} busy={busy} more={folded} onMore={() => setCorrecting(word.id)}
         onHide={category => onGesture(word, category ? { kind: "category", category } : { kind: "hide" })} />}
       <div className="names-card-actions">
         {!locked && word.actions.hide && !word.choose && <button type="button" className="button primary" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "hide" })}>{texts.hide}</button>}
         {!locked && left && <button type="button" className="button" aria-disabled={busy}
           onClick={() => onGesture(word, left)}>{texts.keep}</button>}
-        {!locked && <button type="button" className="text-button" aria-expanded={folded}
+        {!locked && !word.choose && <button type="button" className="text-button" aria-expanded={folded}
           onClick={() => setCorrecting(folded ? null : word.id)}>{texts.changeCategory}</button>}
       </div>
       <WordNotes word={word} texts={texts} />
       {folded && !locked && <>
-        <Categories word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
+        {!word.choose && <Categories word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />}
         <NameChoices word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
       </>}
     </li>;

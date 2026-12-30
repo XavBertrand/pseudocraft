@@ -397,7 +397,7 @@ it("shows what a selection will really hide before hiding it, in native byte pos
   expect(bubble().getByText(/Caché à 2 endroits\..*majuscules/)).toBeTruthy();
   expect(onDecideNames).not.toHaveBeenCalled();
   const offered = within(bubble().getByRole("group", { name: "Cacher comme" })).getAllByRole("button");
-  expect(offered.map(button => button.textContent)).toEqual(["Personne", "Lieu", "Organisme", "Autre"]);
+  expect(offered.map(button => button.textContent)).toEqual(["Personne", "Lieu", "Organisme", "Autre", "Plus de choix"]);
   await click(bubble().getByRole("button", { name: "Autre" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
     [{ action: "hide_passage", ...byteSpan("porte bleue") }], expect.anything());
@@ -419,6 +419,49 @@ it("hides a selected passage as what the user says it is", async () => {
   await click(bubble().getByRole("button", { name: "Lieu" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
     [{ action: "hide_as", ...byteSpan("porte bleue"), category: "place" }], expect.anything());
+});
+
+it("shows one list of categories for a word which has none, and lengthens it on demand", async () => {
+  const onDecideNames = correct();
+  const unknown = () => draft(long, { candidates: [candidate(long, "Brumanges", { reason: "capitalized_unknown" })] });
+  show({ draft: unknown(), onDecideNames });
+  await click(mark("Brumanges"));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Que faire de ce passage ?" }));
+  const listed = () => within(bubble().getByRole("group", { name: "Cacher comme" })).getAllByRole("button")
+    .map(button => button.textContent);
+  expect(listed()).toEqual(["Personne", "Lieu", "Organisme", "Autre", "Plus de choix"]);
+  expect(bubble().queryByText("Catégorie")).toBeNull();
+  expect(bubble().queryByRole("button", { name: "Adresse" })).toBeNull();
+  await click(bubble().getByRole("button", { name: "Plus de choix" }));
+  expect(listed()).toEqual(ten);
+  expect(document.activeElement).toBe(bubble().getByRole("button", { name: "Adresse" }));
+  await click(bubble().getByRole("button", { name: "Date" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "recategorize", ...byteSpan("Brumanges"), category: "date" }], expect.anything());
+});
+
+it("gives a selected passage any category from the same list", async () => {
+  const onDecideNames = correct();
+  show({ draft: corrected(), onDecideNames, onPreviewPassage: passages() });
+  const at = long.indexOf("orte bl");
+  await act(async () => select(at, at + "orte bl".length));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
+  await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
+  await click(bubble().getByRole("button", { name: "Plus de choix" }));
+  await click(bubble().getByRole("button", { name: "Référence" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "recategorize", ...byteSpan("porte bleue"), category: "reference" }], expect.anything());
+});
+
+it("shows the same single list on the card of a question about sensitive data", async () => {
+  const asked = draft(long, {}, { identifierReviews: [{ ...question(long, "Brumanges"),
+    category: "sensitive_data", reason: "identifier" }] });
+  show({ draft: asked, onDecideNames: correct() });
+  expect(card("Brumanges").queryByRole("button", { name: "Changer la catégorie" })).toBeNull();
+  expect(card("Brumanges").queryByRole("button", { name: "Cacher" })).toBeNull();
+  await click(card("Brumanges").getByRole("button", { name: "Plus de choix" }));
+  expect(within(card("Brumanges").getByRole("group", { name: "Cacher comme" })).getAllByRole("button")
+    .map(button => button.textContent)).toEqual(ten);
 });
 
 it("hides a passage typed with the keyboard and says when it is not written so", async () => {

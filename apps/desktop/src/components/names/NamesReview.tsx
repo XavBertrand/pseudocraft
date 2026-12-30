@@ -6,12 +6,11 @@ import { textesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { positions } from "../../review/positions";
 import { marks as layMarks, type Mark } from "../../review/view";
-import type { ApprovedReview, ReviewConflict, ReviewDraft } from "../../types/workspace";
+import type { ApprovedReview, ReviewConflict, ReviewDraft, WordKind } from "../../types/workspace";
 import { ConfirmAbandon } from "./ConfirmAbandon";
 import { ConfirmLeave, type Leaving } from "./ConfirmLeave";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { DocumentView, markAt, type Spot } from "./DocumentView";
-import type { AliasKind } from "../../review/categories";
 import { PassageBubble } from "./PassageBubble";
 import { SidePanel, type Tab, type Target } from "./SidePanel";
 import { useNamesReview, type NamesReviewCalls } from "./useNamesReview";
@@ -160,7 +159,7 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     }
   }
   useEffect(() => { if (!pending) setWorking(new Set()); }, [pending]);
-  async function hidePassage(span: { start: number; end: number }, written: string, category?: AliasKind) {
+  async function hidePassage(span: { start: number; end: number }, written: string, category?: WordKind) {
     if (pending || locked) return;
     resolved();
     setPassage(null);

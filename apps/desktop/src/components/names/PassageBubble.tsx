@@ -3,6 +3,7 @@ import type { TextesRevue } from "../../lib/textesRevue";
 import { byteAt, positions } from "../../review/positions";
 import type { Word } from "../../review/model";
 import type { AliasKind } from "../../review/categories";
+import type { WordKind } from "../../types/workspace";
 import { HideAs } from "./WordMenu";
 
 type Span = { start: number; end: number };
@@ -39,11 +40,12 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, sugg
   busy: boolean;
   suggestedAt(span: Span): AliasKind | undefined;
   onPreview(start: number, end: number): Promise<Span[]>;
-  onHide(span: Span, written: string, category?: AliasKind): void;
+  onHide(span: Span, written: string, category?: WordKind): void;
   onClose(): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState("");
+  const [more, setMore] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -82,7 +84,7 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, sugg
     return () => { asked.current++; };
   }, [selected?.from, selected?.to]);
   useEffect(() => {
-    if (found) box.current?.querySelector<HTMLElement>("button.primary")?.focus({ preventScroll: true });
+    if (found) box.current?.querySelector<HTMLElement>("button.primary, .names-hide-as button")?.focus({ preventScroll: true });
   }, [found]);
   useLayoutEffect(() => {
     const element = box.current!;
@@ -124,7 +126,7 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, sugg
       {others.map(value => <p key={value} className="names-note">{labels.also(value)}</p>)}
       <p className="names-note">{labels.places(found.spans.length)} {labels.exact}</p>
     </>}
-    {found && !suggested && <HideAs texts={texts} busy={busy}
+    {found && !suggested && <HideAs texts={texts} busy={busy} more={more} onMore={() => setMore(true)}
       onHide={category => onHide(found.spans[0]!.span, first!, category)} />}
     <div className="names-steps">
       {found && suggested ? <button type="button" className="button primary" aria-disabled={busy}
