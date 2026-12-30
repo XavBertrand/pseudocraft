@@ -7,6 +7,7 @@ use super::{
     tokens::{self, key, upper_initial},
 };
 use crate::inference::nominal_evidence::NominalEvidence;
+use crate::txt::Origin;
 use crate::txt::{TxtError, nominal_context::horizontal};
 
 /// Model observations below this score seed nothing. Chosen on the synthetic
@@ -164,7 +165,13 @@ pub(super) fn given_name(text: &str, word: ByteSpan) -> bool {
             && !lexicon::is_function_word(&key)
     };
     let parts = tokens::parts(text, word);
+    // "RIMa" after a rank is a unit, not "Rima".
     !structural(text, word)
+        && !super::report::establishments::is_unit_acronym(
+            text,
+            word.start,
+            &text[word.start..word.end],
+        )
         && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))
 }
 
@@ -207,7 +214,7 @@ pub(super) fn model(
     evidence: &NominalEvidence,
 ) -> Result<Vec<Seed>, TxtError> {
     if !evidence.checked_for_source(text) {
-        return Err(TxtError::Integrity);
+        return Err(TxtError::IntegrityAt(Origin::Observations));
     }
     let mut seeds = Vec::new();
     for row in evidence.observations() {

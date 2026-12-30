@@ -16,6 +16,15 @@ describe("review preparation diagnostic", () => {
     );
   });
 
+  it("says which check failed, from a fixed code only", () => {
+    const at = (origin: string) =>
+      nemoFailureMessage(failure({ stage: "names_review", cause: "integrity", origin }), "fr");
+    expect(at("map.pseudonym_missing")).toContain("[names_review / integrity / map.pseudonym_missing].");
+    for (const origin of ["M. Exemple", "map.12 rue", "map.pseudonym_missing Exemple", "/tmp/piece.pdf"]) {
+      expect(at(origin)).toMatch(/\[names_review \/ integrity\]\.$/);
+    }
+  });
+
   it("keeps the previous message without a step and never echoes unknown values", () => {
     expect(nemoFailureMessage(failure({}), "fr")).toMatch(/\[review_preparation\]\.$/);
     for (const extra of [

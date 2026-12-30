@@ -50,6 +50,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
+  | "model_install_busy" | "model_install_cancelled" | "model_disk_full" | "model_pack_unpublished"
   | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
@@ -93,7 +94,15 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
+export type InstallStep = "detection" | "reading" | "orientation" | "tables";
+/** Bytes of the one-click installation: all of them, those on disk, the space left. */
+export type ModelInstallation = {
+  repository: string | null; revision: string | null; total: number; free: number | null;
+  steps: { step: InstallStep; bytes: number; received: number; interrupted: boolean }[];
+  /** Bytes of what earlier versions downloaded, which stays on disk. */
+  old: number;
+};
+export type ModelStatus = ModelState & { installation?: { step?: InstallStep; received: number; total: number }; cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -608,6 +617,11 @@ export interface CaseBackend {
   modelStatus(): Promise<ModelStatus>;
   setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
+  /** The one-click installation of the names version. */
+  modelInstallation?(): Promise<ModelInstallation>;
+  installModels?(): Promise<void>;
+  cancelModelInstallation?(): Promise<void>;
+  importModelsFolder?(): Promise<boolean>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
   closeOcrPreview?(selection: CaseSelection, sessionId: number): Promise<void>;

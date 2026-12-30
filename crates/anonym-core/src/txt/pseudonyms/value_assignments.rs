@@ -1,6 +1,7 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
 use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
+use crate::txt::Origin;
 use crate::txt::nominal_dictionary::{elision_rank, heard};
 use crate::txt::{
     ByteSpan,
@@ -223,18 +224,23 @@ fn case_number(seed: &[u8; 32], surface: &str, key: &str) -> String {
 /// Same year, another day, written as the original is.
 fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError> {
     let mut fields = key.splitn(3, '-').map(|f| f.parse::<i32>().ok());
-    let mut next = || fields.next().flatten().ok_or(TxtError::Integrity);
+    let mut next = || {
+        fields
+            .next()
+            .flatten()
+            .ok_or(TxtError::IntegrityAt(Origin::BirthDate))
+    };
     let (year, month, day) = (next()?, next()?, next()?);
     let month = u8::try_from(month)
         .ok()
         .and_then(|m| Month::try_from(m).ok())
-        .ok_or(TxtError::Integrity)?;
+        .ok_or(TxtError::IntegrityAt(Origin::BirthDate))?;
     let date = u8::try_from(day)
         .ok()
         .and_then(|d| Date::from_calendar_date(year, month, d).ok())
-        .ok_or(TxtError::Integrity)?;
-    let first =
-        Date::from_calendar_date(year, Month::January, 1).map_err(|_| TxtError::Integrity)?;
+        .ok_or(TxtError::IntegrityAt(Origin::BirthDate))?;
+    let first = Date::from_calendar_date(year, Month::January, 1)
+        .map_err(|_| TxtError::IntegrityAt(Origin::BirthDate))?;
     let length = u64::from(time::util::days_in_year(year));
     let mut shifted = first + Duration::days((number % length) as i64);
     // Within the month, the real day, or a day ending with its figure, would
@@ -268,7 +274,9 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
             - surface
                 .trim_start_matches(|c: char| c.is_ascii_digit())
                 .len();
-        let month_at = surface.find(word).ok_or(TxtError::Integrity)?;
+        let month_at = surface
+            .find(word)
+            .ok_or(TxtError::IntegrityAt(Origin::BirthDate))?;
         let rest = &surface[month_at + word.len()..];
         return Ok(format!(
             "{:0width$}{}{new}{}",
@@ -287,7 +295,10 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
         runs.next().ok_or(TxtError::InvalidPseudonymSurface)?,
     );
     let after_day = d.len();
-    let month_at = surface[after_day..].find(m).ok_or(TxtError::Integrity)? + after_day;
+    let month_at = surface[after_day..]
+        .find(m)
+        .ok_or(TxtError::IntegrityAt(Origin::BirthDate))?
+        + after_day;
     Ok(format!(
         "{:0dw$}{}{:0mw$}{}",
         shifted.day(),
@@ -375,7 +386,9 @@ pub(super) fn assign(
                 ValueKind::BirthDate | ValueKind::Date => birth_date(
                     surface,
                     &slot.key,
-                    words.parse().map_err(|_| TxtError::Integrity)?,
+                    words
+                        .parse()
+                        .map_err(|_| TxtError::IntegrityAt(Origin::BirthDate))?,
                 )?,
             };
             // Two writings which render alike still restore apart.

@@ -1,12 +1,15 @@
 //! Model provisioning isolated from document import and analysis.
 use super::{
     Error, ModelStatus, State, binary_assets, exclusive, model_cache,
-    model_preferences::ModelPreferences,
+    model_preferences::{ModelPreferences, NemoDetector},
     model_registry::{self, ModelKind},
 };
-use anonym_service::ocr_preview::cache;
+use anonym_service::{files, model_install, model_store, ocr_preview::cache};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 use tauri::{AppHandle, Manager, WebviewWindow, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
@@ -91,7 +94,7 @@ fn ocr_cache() -> Result<PathBuf, Error> {
     model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)
 }
 
-fn ocr_lock(path: &Path, kind: ModelKind) -> Result<std::fs::File, Error> {
+fn ocr_lock(path: &Path, kind: ModelKind) -> Result<anonym_service::model_store::FileLock, Error> {
     let name = match kind {
         ModelKind::Ocr => ".install.lock",
         ModelKind::Orientation => ".install-orientation.lock",
@@ -107,10 +110,13 @@ fn cache_error(error: cache::Error) -> Error {
         cache::Error::Integrity => Error::OcrModelInvalid,
         cache::Error::Local => Error::OcrModelCache,
         cache::Error::Missing => Error::ModelMissing,
+        cache::Error::Busy => Error::ModelInstallBusy,
+        cache::Error::Cancelled => Error::ModelInstallCancelled,
+        cache::Error::DiskFull => Error::ModelDiskFull,
     }
 }
 
-/// Read preferences once, then verify or provision each model independently.
+/// Read preferences once, then verify each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
     let generation = {
         let state = app.state::<State>();
@@ -121,8 +127,6 @@ pub(super) fn initialize_models(app: AppHandle) {
         match ModelPreferences::read() {
             Ok(preferences) => model.preferences = preferences,
             Err(error) => {
-                // A broken local policy must never become permission to fetch.
-                model.preferences.automatic_downloads = false;
                 model.preferences.inference_device =
                     anonym_core::inference::device::DevicePreference::Cpu;
                 model.status = ModelStatus::Failed { error };
@@ -151,33 +155,23 @@ pub(super) fn initialize_models(app: AppHandle) {
             None,
         );
     }
-    start_provisioning(&app, generation);
+    check_caches(&app, generation);
 }
 
-fn start_provisioning(app: &AppHandle, generation: u64) {
-    #[cfg(feature = "cuda")]
-    if let Some(&probe) = app.state::<State>().accelerator_probe.get() {
-        for role in [
-            model_cache::AcceleratorPack::CudaOnnx,
-            model_cache::AcceleratorPack::CudaQwen,
-        ] {
-            let handle = app.clone();
-            let _task = async_runtime::spawn_blocking(move || {
-                super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
-            });
-        }
-    }
+/// Checks what is already on this computer. Start-up and preference changes
+/// come here: neither may open a connection, so nothing is ever allowed to fetch.
+fn check_caches(app: &AppHandle, generation: u64) {
     for entry in model_registry::entries() {
         let handle = app.clone();
         let kind = entry.kind;
         let _task = async_runtime::spawn_blocking(move || {
             let state = handle.state::<State>();
             if kind == ModelKind::Contextual {
-                refresh_contextual(&state, generation, true);
+                refresh_contextual(&state, generation, false);
             } else if kind == ModelKind::Qwen3 {
-                refresh_qwen3(&state, generation);
+                refresh_qwen3(&state, generation, false);
             } else if kind == ModelKind::Gliner2 {
-                let _ = refresh_nemo(&state, generation, true);
+                let _ = refresh_nemo(&state, generation, false);
             } else {
                 let previous = state.package_status(kind);
                 if matches!(previous, ModelStatus::Ready)
@@ -186,15 +180,26 @@ fn start_provisioning(app: &AppHandle, generation: u64) {
                     return;
                 }
                 state.set_package_status(kind, ModelStatus::Loading);
-                let result = fetch_selected(&state, kind, || {
-                    let settings = state
-                        .contextual_model
-                        .lock()
-                        .expect("contextual model mutex");
-                    model_registry::automatic(kind, settings.preferences)
-                });
+                let result = fetch_selected(&state, kind, || false);
                 let _ = state.finish_package(kind, result, Some(previous));
             }
+        });
+    }
+}
+
+/// The accelerator packs are used from the next start on.
+#[cfg(feature = "cuda")]
+fn provision_accelerators(app: &AppHandle) {
+    let Some(&probe) = app.state::<State>().accelerator_probe.get() else {
+        return;
+    };
+    for role in [
+        model_cache::AcceleratorPack::CudaOnnx,
+        model_cache::AcceleratorPack::CudaQwen,
+    ] {
+        let handle = app.clone();
+        let _task = async_runtime::spawn_blocking(move || {
+            super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
         });
     }
 }
@@ -224,13 +229,22 @@ fn fetch_selected(
         state.set_package_status(kind, ModelStatus::Downloading { received, total });
     };
     match kind {
+        // The names version does not use this model: a check which may not
+        // fetch leaves no empty folder behind.
+        ModelKind::Gliner
+            if cfg!(feature = "names-dictionary")
+                && !allow_fetch()
+                && !model_cache::present("gliner") =>
+        {
+            Err(Error::ModelMissing)
+        }
         ModelKind::Gliner => model_cache::prepare(allow_fetch, progress).map(Some),
         ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
             Err(Error::OperationUnavailable)
         }
         ModelKind::Ocr | ModelKind::Orientation | ModelKind::Slanet => {
+            // The store takes its own lock, and says when it is taken.
             let path = ocr_cache()?;
-            let _lock = ocr_lock(&path, kind)?;
             let (pack, legacy) = match kind {
                 ModelKind::Ocr => (
                     cache::Pack::Base,
@@ -256,12 +270,14 @@ fn fetch_selected(
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
-    if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
-        return Err(Error::OperationUnavailable);
-    }
+    #[cfg(feature = "cuda")]
+    provision_accelerators(&app);
     exclusive(app, move |state| {
         if kind == ModelKind::Gliner2 {
             return refresh_nemo(state, state.model_generation(), true);
+        }
+        if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
+            return state.download_language_model(kind);
         }
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
@@ -285,6 +301,9 @@ pub(super) async fn import_model_pack(
         }
         let dialog = window.dialog().file().set_parent(&window);
         let source = match kind {
+            ModelKind::Gliner2 if state.model_preferences().uses_c11() => dialog
+                .set_title("Choisir le dossier du modèle Base")
+                .blocking_pick_folder(),
             ModelKind::Gliner2 => dialog
                 .set_title("Choisir le dossier du pack GLiNER2 vérifié")
                 .blocking_pick_folder(),
@@ -317,12 +336,16 @@ pub(super) async fn import_model_pack(
         };
         let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
         if kind == ModelKind::Gliner2 {
-            let path = model_cache::import_gliner2(&source)?;
+            let path = if state.model_preferences().uses_c11() {
+                model_cache::import_gliner25_base(&source, |_, _| {})?
+            } else {
+                model_cache::import_gliner2(&source)?
+            };
             let mut model = state
                 .contextual_model
                 .lock()
                 .expect("contextual model mutex");
-            if model.preferences.needs_nemo_model() && !model.preferences.uses_c11() {
+            if model.preferences.needs_nemo_model() {
                 model.nemo_cache = Some(path);
                 model.nemo_status = ModelStatus::Ready;
             }
@@ -353,6 +376,188 @@ pub(super) async fn import_model_pack(
         Ok(true)
     })
     .await
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(super) struct InstallProgress {
+    /// None while a prepared folder is being checked and copied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<model_install::Step>,
+    received: u64,
+    total: u64,
+}
+
+/// What the screen says before and between two installations.
+#[derive(Serialize)]
+pub(super) struct Installation {
+    /// The detection model and its commit, shown as technical details.
+    repository: Option<&'static str>,
+    revision: Option<&'static str>,
+    total: u64,
+    free: Option<u64>,
+    steps: Vec<model_install::StepState>,
+    /// What earlier versions downloaded and this one does not read. Nothing
+    /// of it is removed.
+    old: u64,
+}
+
+/// The files under `directory`, links not followed.
+fn size_of(directory: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?, entry.path())))
+        .map(|(meta, path)| match () {
+            () if meta.is_dir() => size_of(&path),
+            () if meta.is_file() => meta.len(),
+            () => 0,
+        })
+        .sum()
+}
+
+/// The model folders beside the two in use and the settings.
+fn old_models(detection: &std::path::Path, ocr: &std::path::Path) -> u64 {
+    let Some(entries) = detection
+        .parent()
+        .and_then(|models| std::fs::read_dir(models).ok())
+    else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry.path() != detection
+                && entry.path() != ocr
+                && !entry.file_name().to_string_lossy().starts_with("settings")
+        })
+        .map(|entry| size_of(&entry.path()))
+        .sum()
+}
+
+fn install_folders() -> Result<(PathBuf, PathBuf), Error> {
+    Ok((model_cache::base_directory()?, ocr_cache()?))
+}
+
+#[tauri::command]
+pub(super) async fn get_model_installation() -> Result<Installation, Error> {
+    async_runtime::spawn_blocking(|| {
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        let (repository, revision) = anonym_service::base_pack::identity();
+        Ok(Installation {
+            repository,
+            revision,
+            total: model_install::total(),
+            free: files::free_bytes(&detection),
+            steps: model_install::steps(&folders),
+            old: old_models(&detection, &ocr),
+        })
+    })
+    .await
+    .map_err(|_| Error::ModelCache)?
+}
+
+/// The one click: every pack the names version needs.
+#[tauri::command]
+pub(super) async fn install_models(app: AppHandle) -> Result<(), Error> {
+    exclusive(app, |state| {
+        state.installation_cancelled.store(false, Ordering::Release);
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        let cancelled = || state.installation_cancelled.load(Ordering::Acquire);
+        let result = model_install::install(
+            &folders,
+            || !cancelled(),
+            |step, received, total| {
+                if let Ok(mut progress) = state.installation.lock() {
+                    *progress = Some(InstallProgress {
+                        step: Some(step),
+                        received,
+                        total,
+                    });
+                }
+            },
+        );
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = None;
+        }
+        state.verify_installed();
+        match result {
+            Err(model_store::Error::Missing) if cancelled() => Err(Error::ModelInstallCancelled),
+            other => other.map_err(model_cache::base_error),
+        }
+    })
+    .await
+}
+
+/// Not an exclusive operation: it stops the one which is running.
+#[tauri::command]
+pub(super) fn cancel_model_installation(state: tauri::State<'_, State>) {
+    state.installation_cancelled.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+pub(super) async fn import_models_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<bool, Error> {
+    exclusive(app, move |state| {
+        let Some(source) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir le dossier des modèles préparés")
+            .blocking_pick_folder()
+        else {
+            return Ok(false);
+        };
+        let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
+        let (detection, ocr) = install_folders()?;
+        let folders = model_install::Folders {
+            detection: &detection,
+            ocr: &ocr,
+        };
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = Some(InstallProgress {
+                step: None,
+                received: 0,
+                total: 0,
+            });
+        }
+        let result = model_install::import(&folders, &source);
+        if let Ok(mut progress) = state.installation.lock() {
+            *progress = None;
+        }
+        state.verify_installed();
+        result.map_err(model_cache::base_error)?;
+        Ok(true)
+    })
+    .await
+}
+
+impl State {
+    /// Reads again what is now on disk. Nothing is fetched here.
+    fn verify_installed(&self) {
+        for kind in [ModelKind::Ocr, ModelKind::Orientation, ModelKind::Slanet] {
+            let previous = self.package_status(kind);
+            if !matches!(previous, ModelStatus::Ready) {
+                let result = fetch_selected(self, kind, || false);
+                let _ = self.finish_package(kind, result, Some(previous));
+            }
+        }
+        if self.model_preferences().needs_nemo_model() {
+            let _ = refresh_nemo(self, self.model_generation(), false);
+        }
+    }
 }
 
 pub(super) struct ContextualModel {
@@ -396,6 +601,10 @@ pub(super) struct ContextualStatus {
     detector_unavailable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
+    /// The settings file leaves the default detector out; the screen is always
+    /// told which one is used.
+    #[serde(rename = "nemo_detector", skip_serializing_if = "Option::is_none")]
+    default_detector: Option<NemoDetector>,
     runtime_available: bool,
     cache: ModelStatus,
     qwen3_cache: ModelStatus,
@@ -482,6 +691,8 @@ impl State {
             detector_unavailable: model.preferences.nemo_detector
                 == super::model_preferences::NemoDetector::Unavailable,
             preferences: model.preferences,
+            default_detector: Some(model.preferences.nemo_detector)
+                .filter(super::model_preferences::is_default_detector),
             runtime_available: contextual_runtime_available(),
             cache: model.status,
             qwen3_cache: model.qwen3_status,
@@ -591,7 +802,33 @@ fn reset_generation(model: &mut ContextualModel) -> u64 {
     model.generation
 }
 
-fn refresh_qwen3(state: &State, generation: u64) {
+impl State {
+    fn download_language_model(&self, kind: ModelKind) -> Result<(), Error> {
+        if !contextual_runtime_available() {
+            return Err(Error::OperationUnavailable);
+        }
+        let generation = self.begin_contextual(None)?;
+        if kind == ModelKind::Qwen3 {
+            refresh_qwen3(self, generation, true);
+        } else {
+            refresh_contextual(self, generation, true);
+        }
+        let model = self
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        match if kind == ModelKind::Qwen3 {
+            model.qwen3_status
+        } else {
+            model.status
+        } {
+            ModelStatus::Failed { error } => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn refresh_qwen3(state: &State, generation: u64, allow_network: bool) {
     if !contextual_runtime_available() {
         return;
     }
@@ -607,14 +844,7 @@ fn refresh_qwen3(state: &State, generation: u64) {
             return;
         }
     }
-    let allowed = || {
-        let model = state
-            .contextual_model
-            .lock()
-            .expect("contextual model mutex");
-        model.generation == generation
-            && model_registry::automatic(ModelKind::Qwen3, model.preferences)
-    };
+    let allowed = || allow_network && state.model_generation() == generation;
     let result = model_cache::qwen3(allowed(), allowed, |received, total| {
         let mut model = state
             .contextual_model
@@ -653,29 +883,20 @@ fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(
         }
         model.preferences.uses_c11()
     };
+    let allowed = || allow_network && state.model_generation() == generation;
+    let progress = |received, total| {
+        let mut model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation == generation {
+            model.nemo_status = ModelStatus::Downloading { received, total };
+        }
+    };
     let result = if use_c11 {
-        model_cache::gliner25_c11()
+        model_cache::gliner25_base(allowed, progress)
     } else {
-        model_cache::gliner2(
-            || {
-                let model = state
-                    .contextual_model
-                    .lock()
-                    .expect("contextual model mutex");
-                allow_network
-                    && model.generation == generation
-                    && model_registry::automatic(ModelKind::Gliner2, model.preferences)
-            },
-            |received, total| {
-                let mut model = state
-                    .contextual_model
-                    .lock()
-                    .expect("contextual model mutex");
-                if model.generation == generation {
-                    model.nemo_status = ModelStatus::Downloading { received, total };
-                }
-            },
-        )
+        model_cache::gliner2(allowed, progress)
     };
     let mut model = state
         .contextual_model
@@ -704,7 +925,7 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
     if !contextual_runtime_available() {
         return;
     }
-    let automatic = {
+    {
         let model = state
             .contextual_model
             .lock()
@@ -715,18 +936,10 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
         {
             return;
         }
-        allow_network && model_registry::automatic(ModelKind::Contextual, model.preferences)
-    };
+    }
     let result = model_cache::contextual(
-        automatic,
-        || {
-            let model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            model.generation == generation
-                && model_registry::automatic(ModelKind::Contextual, model.preferences)
-        },
+        allow_network,
+        || allow_network && state.model_generation() == generation,
         |received, total| {
             let mut model = state
                 .contextual_model
@@ -765,7 +978,7 @@ pub(super) async fn set_model_preferences(
     })
     .await
     .map_err(|_| Error::ModelCache)??;
-    start_provisioning(&app, generation);
+    check_caches(&app, generation);
     Ok(())
 }
 
@@ -808,7 +1021,7 @@ mod tests {
 
     /// A detector this build does not know is readable, refuses the import, and
     /// stops refusing once the user selects another one in Options.
-    #[cfg(feature = "s2-portable")]
+    #[cfg(all(feature = "s2-portable", not(feature = "names-dictionary")))]
     #[test]
     fn an_unknown_saved_detector_is_readable_blocks_import_and_is_replaceable() {
         use super::super::model_preferences::NemoDetector;
@@ -850,5 +1063,34 @@ mod tests {
             state.nemo_models().unwrap().1,
             PathBuf::from("verified-c11")
         );
+    }
+
+    /// The screen tests start from this file: it is what a first start of the
+    /// names version really sends.
+    #[cfg(feature = "names-dictionary")]
+    #[test]
+    fn a_first_start_sends_the_status_the_screen_is_tested_with() {
+        let state = State::default();
+        reset_generation(&mut state.contextual_model.lock().unwrap());
+        let sent = serde_json::to_value(state.contextual_status()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../src/test-names-status.json")).unwrap();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn old_models_are_counted_and_nothing_else() {
+        let models = tempfile::tempdir().unwrap();
+        let folder = |name: &str, bytes: usize| {
+            let path = models.path().join(name).join("pack");
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("file"), vec![0; bytes]).unwrap();
+            models.path().join(name)
+        };
+        let (detection, ocr) = (folder("gliner25-base", 3), folder("ocr", 5));
+        folder("settings-s2", 7);
+        folder("gliner2", 11);
+        folder("gliner25-c11", 13);
+        assert_eq!(old_models(&detection, &ocr), 24);
     }
 }

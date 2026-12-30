@@ -10,11 +10,16 @@ use super::{
     admission::{Status, admit},
     correction,
     decisions::{Applied, Decision, KeyId, NameDecision, Recategory, resolve},
+    lexicon,
     occurrences::{self, Occurrence, find},
+    places,
     roles::{Role, roles},
-    standard_policy::{self, Policy, ValueKind, ValueSlot},
+    seeds,
+    standard_policy::{self, MONTHS, Policy, ValueKind, ValueSlot},
     tokens, variants, wrapped, wraps,
 };
+use crate::txt::Origin;
+pub(super) mod establishments;
 mod second_reading;
 
 use crate::txt::case_memory::CaseMemory;
@@ -61,7 +66,7 @@ pub(in crate::txt) fn staging_seal(
 ) -> Result<[u8; 32], TxtError> {
     let mut sha = Sha256::new();
     sha.update(export_state_seal(report)?);
-    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::Integrity)?;
+    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     Ok(sha.finalize().into())
 }
 
@@ -397,6 +402,202 @@ fn identifier_shaped(surface: &str) -> bool {
         || surface.contains("://")
         || surface.starts_with("www.")
         || domain()
+}
+
+/// A proposal of the model which holds a name and the date written after it
+/// is two proposals: the name is a name everywhere, and the date is judged
+/// alone. A street named after a date stays whole.
+fn part_names_from_dates(text: &str, standard: &mut DetectionReport) {
+    static DATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:\d{1,2}[/.]\d{1,2}[/.](?:\d{4}|\d{2})|\d{1,2}(?:er)?\s+(?:janvier|f[eé]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[eé]cembre)\s+\d{4})\b",
+        )
+        .expect("static date pattern")
+    });
+    const STREET: [&str; 12] = [
+        "rue",
+        "avenue",
+        "av",
+        "place",
+        "boulevard",
+        "bd",
+        "chemin",
+        "impasse",
+        "route",
+        "allée",
+        "cours",
+        "quai",
+    ];
+    let parts = |row: &Detection| -> Option<[ByteSpan; 2]> {
+        if row.source != DetectionSource::Nemo || row.category == Category::Address {
+            return None;
+        }
+        let written = &text[row.span.start..row.span.end];
+        let date = DATE.find(written)?;
+        let mut head = &written[..date.start()];
+        // The words which lead to the date, as "né le", are of neither part.
+        loop {
+            head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
+            let last = head
+                .rsplit(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or_default();
+            if last.is_empty() || !last.starts_with(char::is_lowercase) {
+                break;
+            }
+            head = &head[..head.len() - last.len()];
+        }
+        let words: Vec<&str> = head
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let name = !words.is_empty()
+            && words.iter().all(|w| {
+                !w.chars().any(char::is_numeric) && !STREET.contains(&tokens::key(w).as_str())
+            })
+            && words
+                .iter()
+                .any(|w| tokens::upper_initial(w) && !lexicon::is_particle(&tokens::key(w)));
+        name.then_some([
+            ByteSpan {
+                start: row.span.start,
+                end: row.span.start + head.len(),
+            },
+            ByteSpan {
+                start: row.span.start + date.start(),
+                end: row.span.end,
+            },
+        ])
+    };
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        let mut split = Vec::new();
+        for row in std::mem::take(list) {
+            match parts(&row) {
+                Some(spans) => split.extend(spans.map(|span| Detection {
+                    span,
+                    ..row.clone()
+                })),
+                None => split.push(row),
+            }
+        }
+        split.sort_by_key(Detection::span);
+        *list = split;
+    }
+}
+
+/// The labels of a proposal which names a person or a company.
+const NAMES: [&str; 10] = [
+    "person",
+    "person_name",
+    "full_name",
+    "first_name",
+    "middle_name",
+    "last_name",
+    "name",
+    "organization_name",
+    "organization",
+    "company_name",
+];
+
+/// The labels whose values have a written form: digits, an "@", an address.
+const SHAPED: [&str; 28] = [
+    "email",
+    "phone_number",
+    "government_id",
+    "national_id_number",
+    "passport_number",
+    "drivers_license_number",
+    "license_number",
+    "tax_id",
+    "tax_number",
+    "bank_account",
+    "account_number",
+    "routing_number",
+    "iban",
+    "payment_card",
+    "card_number",
+    "card_expiry",
+    "card_cvv",
+    "ip_address",
+    "account_id",
+    "sensitive_account_id",
+    "employee_id",
+    "license_plate",
+    "swift_bic",
+    "url",
+    "mac_address",
+    "medical_record_number",
+    "health_plan_beneficiary_number",
+    "postal_code",
+];
+
+/// Any sign of such a form, however badly it was read: a digit, what stands for
+/// an "@", a dot inside a word, an underscore or a web prefix. The year of a
+/// month is a date, no such sign. Without one the proposal is not a value of its
+/// label, and is read as words.
+fn has_a_shape(seen: &str) -> bool {
+    static MONTH_YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)\b(?:janvier|f[eé]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre",
+            r"|octobre|novembre|d[eé]cembre)[\p{Zs}\r\n]+(?:19|20)[0-9]{2}\b",
+        ))
+        .expect("static month and year")
+    });
+    let chars: Vec<char> = MONTH_YEAR.replace_all(seen, " ").chars().collect();
+    let lower = seen.to_lowercase();
+    chars
+        .iter()
+        .any(|c| c.is_ascii_digit() || matches!(c, '@' | '(' | '[' | '{' | '_'))
+        || chars
+            .windows(3)
+            .any(|w| w[1] == '.' && w[0].is_alphanumeric() && w[2].is_alphanumeric())
+        || ["arobase", "www", "http"]
+            .iter()
+            .any(|mark| lower.contains(mark))
+}
+
+/// A proposal of a name or a company which names nobody is neither asked nor
+/// replaced: it is listed with what stays in clear, where the user may hide it.
+/// A proposal under any other label, as a health or a religion, is unchanged.
+fn set_non_names_aside(
+    text: &str,
+    report: &DetectionReport,
+    standard: &mut DetectionReport,
+    policy: &mut standard_policy::Policy,
+) {
+    let named = |span: ByteSpan| {
+        let mut labels = report
+            .nemo_product_observations()
+            .iter()
+            .filter(|row| row.raw.start < span.end && span.start < row.raw.end)
+            .map(|row| (row.raw.label.as_str(), &text[row.raw.start..row.raw.end]))
+            .peekable();
+        labels.peek().is_some()
+            && labels.all(|(label, seen)| {
+                NAMES.contains(&label) || SHAPED.contains(&label) && !has_a_shape(seen)
+            })
+    };
+    let mut aside = Vec::new();
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|row| {
+            let out = row.source == DetectionSource::Nemo
+                && named(row.span)
+                && super::clear::never_a_name(text, row.span.start, row.span.end);
+            if out {
+                aside.push(row.span);
+            }
+            !out
+        });
+    }
+    for span in aside {
+        standard.keepable_remainders.remove(&span);
+        standard.identity_claims.remove(&span);
+        policy
+            .kept
+            .push((span, super::clear::ClearReason::OrdinaryWords));
+    }
+    policy.kept.sort_unstable_by_key(|k| k.0);
+    policy.kept.dedup_by_key(|k| k.0);
 }
 
 /// What is left of a split row around the names, as neutral rows. A mask is
@@ -846,7 +1047,7 @@ fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>
         if super::lexicon::is_hagiographic(&key) && !super::admission::titled_alone(text, &key) {
             return;
         }
-        let status = if super::lexicon::is_common_word(&key) {
+        let status = if super::lexicon::is_common_word_as_written(&key) {
             Status::Ask
         } else {
             Status::Auto
@@ -930,6 +1131,7 @@ impl Values<'_> {
                 .kept
                 .retain(|k| matches!(k.1, UserKept | NotABirthDate));
         }
+        set_non_names_aside(text, report, standard, &mut policy);
         replace_kept(text, standard, &mut policy, &applied.values.replace);
         hide_cut_names(standard, &mut policy, &cut.masked);
         let rest = finish_cut_words(text, standard, &mut policy, occurrences, &cut.cuts);
@@ -947,6 +1149,148 @@ impl Values<'_> {
 }
 
 /// Removes the rows of the review which `shown` names.
+/// "PELVOZAN - DRUSSET": on a line of capitalised words alone, joined as the
+/// names of a firm are, once one of them is a name the others may be names
+/// too. Each unknown one is asked.
+fn names_of_a_firm(text: &str, names: &[ByteSpan], covered: &[ByteSpan]) -> Vec<ByteSpan> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let line = line.trim_end();
+        let words = tokens::words(line);
+        let joined = [" - ", " – ", " — ", "/", "&"]
+            .iter()
+            .any(|c| line.contains(c));
+        let alone = line.chars().all(|c| {
+            c.is_alphabetic()
+                || matches!(c, ' ' | '\u{a0}' | '-' | '–' | '—' | '/' | '&' | '\'' | '’')
+        });
+        if !joined
+            || !alone
+            || words
+                .iter()
+                .any(|w| !tokens::upper_initial(&line[w.start..w.end]))
+        {
+            continue;
+        }
+        let spans: Vec<ByteSpan> = words
+            .iter()
+            .map(|w| ByteSpan {
+                start: start + w.start,
+                end: start + w.end,
+            })
+            .collect();
+        if !spans.iter().any(|&w| names.iter().any(|&n| overlaps(n, w))) {
+            continue;
+        }
+        found.extend(spans.into_iter().filter(|&w| {
+            let written = &text[w.start..w.end];
+            let key = tokens::key(written);
+            written.chars().count() > 1
+                && !covered.iter().any(|&c| overlaps(c, w))
+                && !lexicon::is_common_word(&key)
+                && !lexicon::is_function_word(&key)
+                && !lexicon::is_particle(&key)
+                && !lexicon::is_civil_title(&key)
+                && !lexicon::is_legal_stopword(&key)
+                && !super::clear::is_general(&key)
+                && !super::clear::never_a_name(text, w.start, w.end)
+                && !super::places::known(&places::key(written)).is_some_and(|k| k.commune)
+        }));
+    }
+    found
+}
+
+/// A surname which is also a month or a grammatical word, as "Le Du" or
+/// "Mars", is never a key: written after a civil title, or after a given name
+/// and its particle, it would stay readable. Each such writing is asked, and so
+/// is every other writing of a name of several words. Nothing in `covered` is
+/// asked twice.
+fn stranded_names(text: &str, covered: &[ByteSpan]) -> Vec<ByteSpan> {
+    let words = tokens::words(text);
+    let surface = |w: ByteSpan| &text[w.start..w.end];
+    // One line break may part a title, a particle and the name.
+    let gap = |from: usize, to: usize| {
+        let gap = &text[from..to];
+        tokens::name_gap(gap)
+            || (!gap.is_empty()
+                && gap.chars().all(char::is_whitespace)
+                && gap.matches('\n').count() <= 1)
+    };
+    let particle = |w: ByteSpan| {
+        tokens::upper_initial(surface(w)) && lexicon::is_particle(&tokens::key(surface(w)))
+    };
+    let free = |w: ByteSpan| !covered.iter().any(|c| c.start < w.end && w.start < c.end);
+    let mut found = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (i, &anchor) in words.iter().enumerate() {
+        let (mut end, titled) = match tokens::title_end(text, anchor) {
+            Some(end) => (end, true),
+            None if seeds::given_name(text, anchor) && tokens::upper_initial(surface(anchor)) => {
+                (anchor.end, false)
+            }
+            None => continue,
+        };
+        let mut next = i + 1;
+        let mut particles = Vec::new();
+        while let Some(&word) = words.get(next)
+            && word.start >= end
+            && particle(word)
+            && gap(end, word.start)
+        {
+            particles.push(word);
+            end = word.end;
+            next += 1;
+        }
+        let name = words.get(next).copied().filter(|&w| {
+            let key = places::key(surface(w));
+            tokens::upper_initial(surface(w))
+                && gap(end, w.start)
+                && (MONTHS.contains(&key.as_str())
+                    || (!particles.is_empty()
+                        && lexicon::is_function_word(&tokens::key(surface(w)))))
+        });
+        // "Du" and "Des" are a whole surname when no name follows them.
+        let alone = particles.last().copied().filter(|&w| {
+            matches!(tokens::key(surface(w)).as_str(), "du" | "des")
+                && words
+                    .get(next)
+                    .is_none_or(|&n| !gap(end, n.start) || !tokens::upper_initial(surface(n)))
+        });
+        let Some(last) = name.or(alone) else { continue };
+        if (!titled && particles.is_empty()) || !free(last) {
+            continue;
+        }
+        let first = particles.first().copied().unwrap_or(last);
+        let whole = ByteSpan {
+            start: first.start,
+            end: last.end,
+        };
+        if first.start < last.start {
+            names.insert(&text[whole.start..whole.end]);
+        }
+        found.push(if free(whole) { whole } else { last });
+    }
+    for name in names {
+        for (start, _) in text.match_indices(name) {
+            let span = ByteSpan {
+                start,
+                end: start + name.len(),
+            };
+            let bounded = !text[..start].ends_with(char::is_alphanumeric)
+                && !text[span.end..].starts_with(char::is_alphanumeric);
+            if bounded && free(span) && !found.iter().any(|f| f.start < span.end && start < f.end) {
+                found.push(span);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 fn without(standard: &mut DetectionReport, shown: &impl Fn(ByteSpan) -> bool) {
     standard.entities.retain(|d| !shown(d.span));
     standard.identifier_reviews.retain(|d| !shown(d.span));
@@ -972,7 +1316,9 @@ pub(super) fn compute(
     let mut admission = admit(text, evidence, &applied.added)?;
     remember(text, &report.case_memory, &mut admission.keys);
     // Before the user's answers, which apply to what a break made us ask.
-    let cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
+    let mut cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
+    cut.masked
+        .extend(super::admission::office_surnames(text, &admission.seeds));
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {
@@ -987,13 +1333,17 @@ pub(super) fn compute(
     // What the user leaves in clear is no row any more: a name inside is read.
     let shown = |span: ByteSpan| super::leave::within(&applied.left, span);
     without(&mut standard, &shown);
+    part_names_from_dates(text, &mut standard);
     let splittable = |d: &Detection| {
         d.source == DetectionSource::Nemo
             && !identifier_shaped(&text[d.span.start..d.span.end])
             && !independent.iter().any(|&s| overlaps(s, d.span))
     };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
-    let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    let mut protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    // Other writings of a name are looked for in the whole text: never in a
+    // note of the review.
+    protected.extend(crate::txt::note_ranges(text));
     let mut held = protected.clone();
     held.extend(&applied.held);
     held.extend(&cut.masked);
@@ -1069,6 +1419,13 @@ pub(super) fn compute(
         // Neither a name nor a row of its own is left inside such a town.
         held.extend(towns.iter().map(|t| t.0));
         occurrences = find(text, &admission.keys, &held)?;
+        // The names cut at a line end are not found again by that reading.
+        let apart: Vec<ByteSpan> = protected
+            .iter()
+            .copied()
+            .chain(towns.iter().map(|t| t.0))
+            .collect();
+        occurrences::add_cut(text, &mut occurrences, &cut.names, &admission.keys, &apart);
         admission.keys.retain(|key, _| {
             !towns.iter().any(|&(town, _)| {
                 super::places::key(&text[town.start..town.end])
@@ -1265,7 +1622,15 @@ pub(super) fn compute(
         .iter()
         .map(|o| o.span)
         .chain(policy.slots.iter().map(|s| s.span))
-        .chain(policy.kept.iter().map(|k| k.0))
+        // What the reading of the words alone left in clear does not settle
+        // a surname: only the user's answer does.
+        .chain(
+            policy
+                .kept
+                .iter()
+                .filter(|k| k.1 == super::clear::ClearReason::UserKept)
+                .map(|k| k.0),
+        )
         .chain(applied.left.iter().copied())
         .chain(
             standard
@@ -1279,6 +1644,80 @@ pub(super) fn compute(
         standard.keepable_remainders.insert(span);
         standard.identifier_reviews.push(Detection {
             category,
+            ..review_row(span)
+        });
+    }
+    let covered: Vec<ByteSpan> = covered
+        .into_iter()
+        .chain(standard.identifier_reviews.iter().map(Detection::span))
+        .collect();
+    let names: Vec<ByteSpan> = occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .filter(|d| d.category == Category::Person)
+                .map(Detection::span),
+        )
+        .collect();
+    let firm = names_of_a_firm(text, &names, &covered);
+    let mut stranded = stranded_names(text, &covered);
+    stranded.extend(firm.iter().copied());
+    stranded.sort_unstable();
+    stranded.dedup();
+    for span in stranded {
+        policy.kept.retain(|k| !overlaps(k.0, span));
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category: Category::Person,
+            ..review_row(span)
+        });
+    }
+    let covered: Vec<ByteSpan> = covered
+        .into_iter()
+        .chain(standard.identifier_reviews.iter().map(Detection::span))
+        .collect();
+    // A proposal which only reads the type of an establishment, or words of
+    // that kind after it, is answered by the question on its name.
+    let only_the_kind = |d: &Detection, n: &establishments::Named| {
+        let read = n.name.start.max(n.type_words.end);
+        // "du 41ème" is what a proposal cut after "CSA" leaves of it.
+        let linked = |from: usize| {
+            text.get(from..n.type_words.start).is_some_and(|before| {
+                before.split_whitespace().all(|w| {
+                    matches!(w.to_lowercase().as_str(), "de" | "du" | "au" | "à")
+                        || super::clear::is_body(w)
+                })
+            })
+        };
+        d.source == DetectionSource::Nemo
+            && (n.type_words.start <= d.span.start || linked(d.span.start))
+            && d.span.start <= n.name.start
+            && (d.span.end <= read || super::clear::never_a_name(text, read, d.span.end))
+    };
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
+    let proposed: Vec<ByteSpan> = rows()
+        .filter(|d| d.source == DetectionSource::Nemo)
+        .map(Detection::span)
+        .collect();
+    let settled: Vec<ByteSpan> = covered
+        .iter()
+        .copied()
+        .filter(|span| !proposed.contains(span))
+        .collect();
+    let mut named = establishments::named(text, &settled);
+    named.retain(|n| rows().all(|d| !overlaps(n.name, d.span) || only_the_kind(d, n)));
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        list.retain(|d| !named.iter().any(|n| only_the_kind(d, n)));
+    }
+    for span in named.iter().map(|n| n.name) {
+        policy.kept.retain(|k| !overlaps(k.0, span));
+        standard.keepable_remainders.insert(span);
+        standard.identifier_reviews.push(Detection {
+            category: Category::Organization,
             ..review_row(span)
         });
     }
@@ -1353,6 +1792,8 @@ pub(super) fn compute(
         )
         .chain(replaced_whole)
         .chain(applied.left.iter().copied())
+        // Already asked: not listed a second time as an unknown word.
+        .chain(firm.iter().copied())
         .collect();
     // The initials of a name are written with it: never a lone letter left.
     let initial = |word: ByteSpan| {
@@ -1380,6 +1821,8 @@ pub(super) fn compute(
             && !super::lexicon::is_legal_stopword(&key)
             && super::lexicon::female_share(&key).is_none()
             && !super::clear::is_general(&key)
+            && !super::clear::is_body(surface)
+            && !establishments::is_unit_acronym(text, word.start, surface)
             && !admission.keys.contains_key(&key)
             && outside(word)
         {
@@ -1400,6 +1843,8 @@ pub(super) fn compute(
             && !super::lexicon::is_legal_stopword(&key)
             && super::lexicon::female_share(&key).is_none()
             && !super::clear::is_general(&key)
+            && !super::clear::is_body(surface)
+            && !establishments::is_unit_acronym(text, word.start, surface)
             && !admission.keys.contains_key(&key)
             && outside(word)
         {
@@ -1444,6 +1889,52 @@ pub(super) fn compute(
             }
         }
     }
+    // The rules read the text themselves: nothing of theirs stays on a note.
+    let notes = crate::txt::note_ranges(text);
+    if !notes.is_empty() {
+        let noted = |s: ByteSpan| notes.iter().any(|&n| overlaps(n, s));
+        policy.slots = policy
+            .slots
+            .drain(..)
+            .flat_map(|slot| {
+                let left = crate::txt::outside_notes(text, slot.span, &notes);
+                let whole = left == [slot.span];
+                left.into_iter().map(move |span| {
+                    let piece = &text[span.start..span.end];
+                    // A part of a date, or of a street without its way word,
+                    // has no replacement of its own kind: it is masked.
+                    let shapeless = !whole
+                        && match slot.kind {
+                            ValueKind::BirthDate | ValueKind::Date => true,
+                            ValueKind::Street => standard_policy::way_end(piece).is_none(),
+                            _ => false,
+                        };
+                    ValueSlot {
+                        span,
+                        kind: if shapeless {
+                            ValueKind::AddressLine
+                        } else {
+                            slot.kind
+                        },
+                        key: if whole {
+                            slot.key.clone()
+                        } else {
+                            super::places::key(piece)
+                        },
+                    }
+                })
+            })
+            .collect();
+        policy.kept.retain(|k| !noted(k.0));
+        policy.user_kept.retain(|k| !noted(k.0));
+        policy.masked = policy
+            .masked
+            .iter()
+            .flat_map(|&s| crate::txt::outside_notes(text, s, &notes))
+            .collect();
+        candidates.retain(|&s, _| !noted(s));
+        standard.cut_around_notes(text);
+    }
     let mut computed = Computed {
         originals,
         attached,
@@ -1485,9 +1976,19 @@ impl Computed {
 
     /// The keys a plan lists, in the order their ids follow.
     fn listed(&self) -> impl Iterator<Item = &String> {
-        self.statuses
-            .keys()
-            .filter(|k| !k.chars().any(name_hyphen) && !self.relabeled.contains(*k))
+        // A key has a pseudonym to show when it is written somewhere as a name,
+        // or when a name attached to it is. One written only inside what is
+        // replaced otherwise has none; it stays known to the guards.
+        let written: BTreeSet<&String> = self
+            .occurrences
+            .iter()
+            .flat_map(|o| &o.parts)
+            .flat_map(|p| [Some(&p.key), self.attached.get(&p.key)])
+            .flatten()
+            .collect();
+        self.statuses.keys().filter(move |k| {
+            !k.chars().any(name_hyphen) && !self.relabeled.contains(*k) && written.contains(k)
+        })
     }
 
     fn id(&self, key: &str) -> Option<KeyId> {
@@ -2251,5 +2752,47 @@ mod tests {
         let result = session.rewrite(TEXT.as_bytes(), report).map(|_| ());
         crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(false);
         assert_eq!(result, Err(TxtError::NameResidual));
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{NAMES, SHAPED, has_a_shape};
+
+    /// Every label asked of the model is known here when it names someone, and
+    /// no shaped label is one it is never asked.
+    #[test]
+    fn every_label_which_names_is_a_name() {
+        let labels: Vec<String> =
+            serde_json::from_str(include_str!("../../nemo_s2_labels.json")).unwrap();
+        for label in &labels {
+            let names = label == "person" || label.ends_with("_name") && label != "court_name";
+            if names && label != "username" {
+                assert!(NAMES.contains(&label.as_str()), "{label}");
+            }
+        }
+        for label in SHAPED {
+            assert!(labels.iter().any(|l| l == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_shape_is_kept_even_badly_read() {
+        for shaped in [
+            "jean.dupont(a)orange",
+            "jean dupont[at]orange",
+            "jean.dupont orange",
+            "06 12",
+            "www orange",
+        ] {
+            assert!(has_a_shape(shaped), "{shaped}");
+        }
+        for words in [
+            "Lettre simple",
+            "Lettre au Procureur.",
+            "Courrier de Me\nVorzan",
+        ] {
+            assert!(!has_a_shape(words), "{words}");
+        }
     }
 }

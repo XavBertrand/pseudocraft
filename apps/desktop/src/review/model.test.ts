@@ -382,6 +382,21 @@ test("answers one company once, however its name is capitalized or spaced", () =
   expect(decisionsFor(review, hidden)).toEqual(writings.map(() => ({ action: "separate" })));
 });
 
+test("one unit written three times is one question, and each answer covers all three", () => {
+  const source = "Reçu du 41ème RIMa. Vu au 41ème RIMa. Il sert au 41ème RIMa.";
+  const review = draft(source, {}, { identifierReviews: [0, 1, 2].map(at =>
+    question(source, "41ème", { category: "organization", reason: "identifier" }, at)) });
+  expect(model(review).questions).toBe(1);
+  expect(word(review, "41ème").occurrences).toHaveLength(3);
+  for (const [gesture, state] of [[{ kind: "hide" }, "hidden"], [{ kind: "keep" }, "visible"],
+    [as("person"), "hidden"]] as const) {
+    const next = model(review).apply("41ème", gesture)!;
+    expect(word(review, "41ème", next).occurrences.map(at => at.state)).toEqual([state, state, state]);
+    const decisions = decisionsFor(review, next);
+    expect(new Set(decisions.map(decision => JSON.stringify(decision))).size).toBe(1);
+  }
+});
+
 const twice = "Ville\n\nBrignoud\n\nSuite";
 const both = draft(twice, { candidates: [candidate(twice, "Brignoud", { reason: "capitalized_unknown" })] },
   { identifierReviews: [question(twice, "Brignoud", { category: "location", reason: "identifier" })] });

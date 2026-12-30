@@ -12,7 +12,7 @@ use crate::{
 };
 use nemo_gliner2_qualification::{
     c11_boundary::BoundaryRuntime,
-    infer::EntityMap,
+    infer::{Entity, EntityMap},
     native::{self, Backend as NemoBackend, NativeResult, NemoProgress, NemoStage},
     prepare::{Window, windows_with_width},
 };
@@ -38,6 +38,22 @@ pub(crate) enum C11Failure {
 }
 
 pub(crate) const C11_OBSERVATION_FLOOR: f32 = 0.20;
+
+/// Each window is read a second time with these labels alone: the model finds
+/// with them companies it misses among the whole list. Only the companies of
+/// that reading are kept: its other proposals hid common words and raised
+/// useless questions. All eight labels are still asked, as with fewer the
+/// model finds fewer companies.
+const SHORT_LABELS: [&str; 8] = [
+    "person",
+    "organization_name",
+    "email",
+    "phone_number",
+    "address",
+    "date_of_birth",
+    "iban",
+    "employee_id",
+];
 
 type C11Result = (NativeResult, NominalEvidence, Option<C11NominalLedger>);
 
@@ -145,6 +161,7 @@ pub(crate) fn observe_decoded(
     timings.windows = total;
     timings.threads = parallel::thread_count(threads, available, total);
     let started = Instant::now();
+    let short: Vec<String> = SHORT_LABELS.map(String::from).into();
     let (raw, mut nominal) = observe_windows(
         source,
         &windows,
@@ -161,9 +178,14 @@ pub(crate) fn observe_decoded(
         // C11's native floor for the first experimental arm. S2 still applies
         // its own unchanged label/geometry rules to the complete candidate map.
         |_, piece| {
-            runtime
-                .extract(piece, &labels, C11_OBSERVATION_FLOOR)
-                .map_err(|_| C11Failure::OrtExecution)
+            let read = |labels: &[String]| {
+                runtime
+                    .extract(piece, labels, C11_OBSERVATION_FLOOR)
+                    .map_err(|_| C11Failure::OrtExecution)
+            };
+            let all = read(&labels)?;
+            check_cancel(cancel)?;
+            Ok((all, read(&short)?))
         },
     )?;
     timings.inference_ms = milliseconds(started);
@@ -184,11 +206,13 @@ fn observe_windows(
     threads: usize,
     cancel: &AtomicBool,
     mut completed: impl FnMut(usize),
-    extract: impl Fn(usize, &str) -> Result<EntityMap, C11Failure> + Sync,
+    // What the whole list finds in a window, and what the short one does.
+    extract: impl Fn(usize, &str) -> Result<(EntityMap, EntityMap), C11Failure> + Sync,
 ) -> Result<(EntityMap, NominalCollector), C11Failure> {
     let total = windows.len();
     let mut raw = EntityMap::new();
     let mut nominal = NominalCollector::new(total);
+    let mut added = Vec::new();
     completed(0);
     parallel::in_order(
         total,
@@ -196,33 +220,67 @@ fn observe_windows(
         cancel,
         |i| extract(i, piece(source, &windows[i])?),
         completed,
-        |i, found: EntityMap| {
+        |i, (found, more): (EntityMap, EntityMap)| {
             let window = &windows[i];
-            for (_, mut item) in found {
+            let place = |mut item: Entity| {
                 for b in &mut item.utf8 {
                     *b += window.byte[0];
                 }
                 for c in &mut item.char {
                     *c += window.char[0];
                 }
-                nominal.observe(
-                    source,
-                    NominalWindow {
-                        ordinal: i,
-                        start: window.byte[0],
-                        end: window.byte[1],
-                    },
-                    &item,
-                );
-                let key = (item.char, item.label.clone());
-                if raw.get(&key).is_none_or(|old| item.score > old.score) {
-                    raw.insert(key, item);
-                }
+                item
+            };
+            for item in found.into_values().map(place) {
+                nominal.observe(source, nominal_window(i, window), &item);
+                keep_best(&mut raw, item);
             }
+            added.extend(
+                more.into_values()
+                    .filter(|item| item.label == "organization_name")
+                    .map(|item| (i, place(item))),
+            );
             ControlFlow::Continue(())
         },
     )?;
+    add_uncovered(source, windows, &mut raw, &mut nominal, added);
     Ok((raw, nominal))
+}
+
+fn nominal_window(ordinal: usize, window: &Window) -> NominalWindow {
+    NominalWindow {
+        ordinal,
+        start: window.byte[0],
+        end: window.byte[1],
+    }
+}
+
+fn keep_best(raw: &mut EntityMap, item: Entity) {
+    let key = (item.char, item.label.clone());
+    if raw.get(&key).is_none_or(|old| item.score > old.score) {
+        raw.insert(key, item);
+    }
+}
+
+/// The reading with the whole list stands. The short one only adds the
+/// companies which overlap none of it, its best proposals first.
+fn add_uncovered(
+    source: &str,
+    windows: &[Window],
+    raw: &mut EntityMap,
+    nominal: &mut NominalCollector,
+    mut added: Vec<(usize, Entity)>,
+) {
+    added.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+    for (i, item) in added {
+        let covered = raw.values().any(|old| {
+            old.label == item.label && old.utf8[0] < item.utf8[1] && item.utf8[0] < old.utf8[1]
+        });
+        if !covered {
+            nominal.observe(source, nominal_window(i, &windows[i]), &item);
+            keep_best(raw, item);
+        }
+    }
 }
 
 pub(crate) fn finalize_observed(
@@ -423,7 +481,9 @@ mod tests {
 
     /// A fake engine: every window reports its own first word, and a word the
     /// next window reports too, at the same score.
-    fn fake(windows: &[Window], i: usize, piece: &str) -> Result<EntityMap, C11Failure> {
+    type Readings = (EntityMap, EntityMap);
+
+    fn fake(windows: &[Window], i: usize, piece: &str) -> Result<Readings, C11Failure> {
         use nemo_gliner2_qualification::infer::Entity;
         // Later windows finish first.
         std::thread::sleep(std::time::Duration::from_millis(
@@ -446,7 +506,64 @@ mod tests {
                 },
             );
         }
-        Ok(found)
+        // The short reading finds the same ranges under another label.
+        let short = found
+            .iter()
+            .map(|(&(char, _), e)| {
+                let mut e = e.clone();
+                e.label = "person".to_owned();
+                ((char, e.label.clone()), e)
+            })
+            .collect();
+        Ok((found, short))
+    }
+
+    #[test]
+    fn the_short_reading_only_adds_the_companies_the_whole_list_left() {
+        let text = "Bertin SARL Orbe et Meral".to_owned();
+        let windows = windows_with_width(std::slice::from_ref(&text), 128);
+        let entry = |label: &str, start: usize, end: usize, score: f32| {
+            use nemo_gliner2_qualification::infer::Entity;
+            let entity = Entity {
+                label: label.to_owned(),
+                utf8: [start, end],
+                char: [start, end],
+                score,
+            };
+            (([start, end], label.to_owned()), entity)
+        };
+        let all = EntityMap::from([entry("organization_name", 7, 17, 0.3)]);
+        let short = EntityMap::from([
+            // Inside the company of the whole list: left out, whatever its
+            // score.
+            entry("organization_name", 12, 17, 0.9),
+            // A company apart from it: added.
+            entry("organization_name", 20, 25, 0.5),
+            // Two companies of the short reading which overlap: the best one.
+            entry("organization_name", 0, 6, 0.8),
+            entry("organization_name", 0, 11, 0.6),
+            // Anything but a company: left out, even apart.
+            entry("person", 0, 6, 0.99),
+            entry("address", 18, 19, 0.99),
+        ]);
+        let (raw, _) = observe_windows(
+            &text,
+            &windows,
+            1,
+            &AtomicBool::new(false),
+            |_| {},
+            |_, _| Ok((all.clone(), short.clone())),
+        )
+        .unwrap();
+        let found: Vec<_> = raw.values().map(|e| (e.label.as_str(), e.utf8)).collect();
+        assert_eq!(
+            found,
+            [
+                ("organization_name", [0, 6]),
+                ("organization_name", [7, 17]),
+                ("organization_name", [20, 25]),
+            ]
+        );
     }
 
     fn long_text() -> String {

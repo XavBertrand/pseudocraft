@@ -253,6 +253,7 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             }),
             stage: None,
             cause: None,
+            origin: None,
         }));
     }
 }
@@ -295,6 +296,19 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for C11Engine<'_, F> {
             analysis
         });
         finish_native_analysis(self.engine.profile, result)
+    }
+
+    fn detector(&self) -> Option<anonym_core::inference::Detector> {
+        if self.engine.profile != NemoProfile::ExperimentalS2 {
+            return None;
+        }
+        let (repository, revision) = anonym_service::base_pack::identity();
+        Some(anonym_core::inference::Detector {
+            model: repository?.into(),
+            // Each window is read with all labels, then with eight of them.
+            variant: "fp32-two-label-sets".into(),
+            revision: revision?.into(),
+        })
     }
 
     fn take_c11_functional_nominal(
@@ -357,6 +371,9 @@ pub(super) struct Diagnostic {
     /// Static variant name only, see `TxtError::code`.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    /// Which check failed, from the closed list of `anonym_core::txt::Origin`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
 }
 
 /// The review preparation step which failed.
@@ -448,6 +465,7 @@ impl Diagnostic {
             progress,
             stage: None,
             cause: None,
+            origin: None,
         }
     }
 }
@@ -460,6 +478,7 @@ pub(super) fn review_error(is_nemo: bool, error: Error) -> Error {
             progress: None,
             stage: None,
             cause: None,
+            origin: None,
         })
     } else {
         error
@@ -472,14 +491,21 @@ pub(super) fn review_step_error(
     is_nemo: bool,
     stage: ReviewStage,
     cause: &'static str,
+    origin: Option<&'static str>,
     error: Error,
 ) -> Error {
+    // A check shared with the copy keeps its review form here.
+    let error = match error {
+        Error::CheckFailed(_) => Error::Integrity,
+        other => other,
+    };
     match review_error(is_nemo, error) {
         Error::NemoFailure(mut diagnostic)
             if diagnostic.stage.is_none() && matches!(diagnostic.reason, Reason::Review(_)) =>
         {
             diagnostic.stage = Some(stage);
             diagnostic.cause = Some(cause);
+            diagnostic.origin = origin;
             Error::NemoFailure(diagnostic)
         }
         other => other,
@@ -521,10 +547,11 @@ mod diagnostic_tests {
             true,
             ReviewStage::NamesReview,
             "stale_report",
+            None,
             Error::Integrity,
         );
         // A later step never relabels the first failure.
-        let relabeled = review_step_error(true, ReviewStage::ReviewView, "integrity", staged);
+        let relabeled = review_step_error(true, ReviewStage::ReviewView, "integrity", None, staged);
         assert_eq!(
             serde_json::to_value(relabeled).unwrap(),
             serde_json::json!({"nemo_failure":{
@@ -532,6 +559,45 @@ mod diagnostic_tests {
                 "stage":"names_review","cause":"stale_report"
             }})
         );
+    }
+
+    #[test]
+    fn a_refused_copy_keeps_the_code_of_its_check() {
+        use anonym_core::txt::{Origin, TxtError};
+        for &origin in Origin::ALL {
+            let copy = origin.code().starts_with("preview.");
+            assert_eq!(
+                serde_json::to_value(Error::from(TxtError::IntegrityAt(origin))).unwrap(),
+                if copy {
+                    serde_json::json!({"check_failed": origin.code()})
+                } else {
+                    serde_json::json!("integrity")
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_check_says_where_with_fixed_codes_only() {
+        use anonym_core::txt::{Origin, TxtError};
+        for &origin in Origin::ALL {
+            let error = TxtError::IntegrityAt(origin);
+            let shown = review_step_error(
+                true,
+                ReviewStage::NamesReview,
+                error.code(),
+                error.origin(),
+                error.into(),
+            );
+            // The whole of what reaches the screen: nothing of a document.
+            assert_eq!(
+                serde_json::to_value(shown).unwrap(),
+                serde_json::json!({"nemo_failure":{
+                    "phase":"review","reason":"review_preparation","progress":null,
+                    "stage":"names_review","cause":"integrity","origin":origin.code()
+                }})
+            );
+        }
     }
 }
 

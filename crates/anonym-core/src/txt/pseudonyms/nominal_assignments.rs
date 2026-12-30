@@ -8,6 +8,7 @@ use super::{
     },
     random, style,
 };
+use crate::txt::Origin;
 use crate::txt::nominal_dictionary::lexicon::is_particle;
 use crate::txt::{
     ByteSpan,
@@ -155,7 +156,7 @@ fn allocate(
         } else if let Some(role) = plan.roles.get(key) {
             roles.insert(key.clone(), *role);
         } else {
-            return Err(TxtError::Integrity);
+            return Err(TxtError::IntegrityAt(Origin::NameRole));
         }
     }
     let start = |key: &str| random(seed, Category::Person, key, 0) as usize;
@@ -204,7 +205,9 @@ fn allocate(
         {
             continue;
         }
-        let base = chosen.get(base).ok_or(TxtError::Integrity)?;
+        let base = chosen
+            .get(base)
+            .ok_or(TxtError::IntegrityAt(Origin::AttachmentBase))?;
         let value = (2..=512)
             .map(|i| format!("{base}-{i}"))
             .find(|value| free(&canonical(value), &used))
@@ -269,7 +272,9 @@ fn assemble(
     let mut value = String::new();
     let mut at = occurrence.start;
     for (span, key) in parts {
-        let base = chosen.get(key).ok_or(TxtError::Integrity)?;
+        let base = chosen
+            .get(key)
+            .ok_or(TxtError::IntegrityAt(Origin::NamePart))?;
         value.push_str(text.get(at..span.start).ok_or(TxtError::InvalidSpan)?);
         value.push_str(&render(span.slice(text)?, base));
         at = span.end;

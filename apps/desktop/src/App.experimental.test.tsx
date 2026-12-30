@@ -3,8 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
+  CaseSummary,
+  ModelStatus,
   AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, MappingTarget, ModelPreferences, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
+
+import namesContextual from "./test-names-status.json";
 
 const info: BackendInfo = {
   mode: "native_experimental", local_only: true, real_document_processing: true,
@@ -1333,16 +1337,153 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByRole("textbox", { name: "Nom du dossier" })).toBeTruthy();
   });
 
-  it("tells a first start where the C11 pack goes, which has no installation action", async () => {
+  const missingPieces = { ocr: { state: "failed", error: "ocr_model_missing" }, orientation: { state: "failed", error: "ocr_model_missing" },
+    slanet: { state: "failed", error: "ocr_model_missing" }, nemo: { state: "failed", error: "nemo_model_missing" } } as const;
+  /** A first start of the names version, from the file the native test checks.
+   * The old GLiNER is absent there too: nothing may speak of it. */
+  const namesStatus = (): ModelStatus => ({ state: "failed", error: "model_missing", ...missingPieces,
+    contextual: namesContextual as NonNullable<ModelStatus["contextual"]> });
+  const stepSizes = [["detection", 1_155_000_000], ["reading", 0], ["orientation", 7_000_000], ["tables", 8_000_000]] as const;
+  /** Sizes of an installation, `held` steps being already on disk. */
+  const installation = (held: string[] = [], interrupted?: string) => ({
+    repository: "exemple/modele", revision: "0123456789012345678901234567890123456789",
+    total: 1_170_000_000, free: 50_000_000_000, old: 1_200_000_000,
+    steps: stepSizes.map(([step, bytes]) => ({ step, bytes, received: held.includes(step) ? bytes : 0, interrupted: step === interrupted })),
+  });
+  function namesBackend(cases: CaseSummary[] = [], status = namesStatus()) {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases, issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue(status);
+    service.modelInstallation = vi.fn().mockResolvedValue(installation());
+    service.installModels = vi.fn();
+    service.importModelsFolder = vi.fn().mockResolvedValue(false);
+    return service;
+  }
+  const cells = () => screen.getAllByRole("cell").map((cell) => cell.textContent!.replace(/\s/g, " "));
+  function onlyTheModelsBlock() {
+    expect(screen.getByRole("button", { name: /Tout installer \(1,17\sGo\)/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
+    expect(cells()).toEqual(["À installer (1,16 Go)", "À installer (0 Mo)", "À installer (7 Mo)", "À installer (8 Mo)"].map((text, at) => at === 1 ? cells()[1] : text));
+    expect(screen.getByRole("rowheader", { name: "Détection des noms et données (GLiNER2.5)" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/GLiNER(?!2\.5)|C11|N0|NeMo|Qwen|[Ff]acultati/);
+    expect(screen.queryByRole("button", { name: /Télécharger/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /Moteur|Périphérique|Assistance/ })).toBeNull();
+  }
+
+  it("shows a first start of the names version the models block only", async () => {
+    renderBackend(namesBackend());
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    await screen.findByRole("button", { name: /Tout installer/ });
+    onlyTheModelsBlock();
+  });
+
+  it("warns about the names version without naming a format, in both languages", async () => {
+    renderBackend(namesBackend());
+    expect(await screen.findByText(/Version d’essai — utilisez uniquement des documents inventés, sans données client\./)).toBeTruthy();
+    expect(screen.queryByText(/Import expérimental/)).toBeNull();
+    fireEvent.click(button("Continuer sans installer"));
+    fireEvent.click(button("Réglages"));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "en" } });
+    expect(screen.getByText(/Trial version — use only made-up documents, with no client data\./)).toBeTruthy();
+  });
+
+  it("shows the options of the names version the same block, with nothing to choose", async () => {
+    renderBackend(namesBackend([first]));
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    await screen.findByRole("button", { name: /Tout installer/ });
+    onlyTheModelsBlock();
+    expect(screen.getByText("Afficher les détails techniques")).toBeTruthy();
+    expect(screen.getByText("exemple/modele")).toBeTruthy();
+    expect(screen.getByText(/version précédente restent .*1,20\sGo.*Aucun n’est supprimé/)).toBeTruthy();
+    // The language alone: no engine, profile or detector.
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+  });
+
+  it("offers only what is missing or damaged, and to resume what was cut", async () => {
+    const status = { ...namesStatus(), nemo: { state: "ready" }, ocr: { state: "ready" }, slanet: { state: "failed", error: "ocr_model_invalid" } } as ModelStatus;
+    const service = namesBackend([], status);
+    vi.mocked(service.modelInstallation!).mockResolvedValue(installation(["detection", "reading", "tables"]));
+    renderBackend(service);
+    await screen.findByRole("button", { name: /Installer ce qui manque \(15\sMo\)/ });
+    expect(cells()).toEqual(["Installé", "Installé", "À installer (7 Mo)", "Abîmé : à réinstaller"]);
+    cleanup();
+    const cut = namesBackend([], status);
+    vi.mocked(cut.modelInstallation!).mockResolvedValue(installation(["detection", "reading", "tables"], "orientation"));
+    renderBackend(cut);
+    await screen.findByRole("button", { name: "Reprendre" });
+    expect(cells()[2]).toBe("Incomplet : à reprendre");
+  });
+
+  it("says everything is ready, without a button", async () => {
+    const pieces = { state: "ready" } as const;
+    const service = namesBackend([first], { ...namesStatus(), nemo: pieces, ocr: pieces, orientation: pieces, slanet: pieces });
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    expect(await screen.findByText("Tout est prêt. Fonctionne hors ligne.")).toBeTruthy();
+    expect(cells()).toEqual(["Installé", "Installé", "Installé", "Installé"]);
+    expect(screen.queryByRole("button", { name: /installer|Importer/i })).toBeNull();
+  });
+
+  it("says a model is missing when a document is imported, and opens the installation", async () => {
+    const service = namesBackend([first]);
+    vi.mocked(service.pickDocument).mockRejectedValue("nemo_model_missing");
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: first.name }));
+    fireEvent.click(await screen.findByRole("button", { name: "Choisir un document" }));
+    expect(await screen.findByText(/Un modèle manque sur cet ordinateur/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/GLiNER/);
+    fireEvent.click(button("Ouvrir l’installation"));
+    expect(await screen.findByRole("button", { name: /Tout installer/ })).toBeTruthy();
+  });
+
+  it("installs every model with one click, shows the bytes and can be cancelled", async () => {
     const service = backend();
     vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
-      contextual: { contextual_enabled: false, automatic_downloads: false, cache: { state: "idle" }, s2_portable: true,
-        detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_detector: "gliner25_c11_names" } });
+    const status: ModelStatus = { state: "idle", ocr: { state: "failed", error: "ocr_model_missing" },
+      nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: namesContextual as NonNullable<ModelStatus["contextual"]> };
+    let current = status;
+    vi.mocked(service.modelStatus).mockImplementation(async () => current);
+    let stop: (reason: string) => void = () => undefined;
+    service.modelInstallation = vi.fn().mockResolvedValue(installation());
+    service.installModels = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => {
+      current = { ...status, installation: { step: "detection", received: 640_000_000, total: 1_170_500_000 } };
+      stop = reject;
+    }));
+    service.cancelModelInstallation = vi.fn().mockImplementation(async () => { current = status; stop("model_download"); });
+    service.importModelsFolder = vi.fn().mockResolvedValue(false);
     renderBackend(service);
-    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
-    expect(screen.getByText(".pseudocraft/models/gliner25-c11/v1")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+    const install = await screen.findByRole("button", { name: /Tout installer \(1,17\sGo\)/ });
+    expect(cells()).toHaveLength(4);
+    expect(service.installModels).not.toHaveBeenCalled();
+    fireEvent.click(install);
+    await screen.findByText("En cours…");
+    expect(await screen.findByText(/640\sMo \/ 1,17\sGo/)).toBeTruthy();
+    // The installation goes on behind: the way out of this screen says so.
+    expect(button("Continuer pendant l’installation")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continuer sans installer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByText(/le modèle n’est pas en cause/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
+  });
+
+  it("says that a prepared folder is being copied, with nothing to cancel", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    const status: ModelStatus = { state: "idle", ocr: { state: "ready" }, nemo: { state: "failed", error: "nemo_model_missing" },
+      contextual: namesContextual as NonNullable<ModelStatus["contextual"]> };
+    let current = status;
+    vi.mocked(service.modelStatus).mockImplementation(async () => current);
+    service.modelInstallation = vi.fn().mockResolvedValue({ ...installation(), free: null });
+    service.installModels = vi.fn();
+    service.importModelsFolder = vi.fn().mockImplementation(() => new Promise<boolean>(() => {
+      current = { ...status, installation: { received: 0, total: 0 } };
+    }));
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: "Importer depuis un dossier" }));
+    expect(await screen.findByText("Vérification et copie en cours")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+    expect(service.installModels).not.toHaveBeenCalled();
   });
 
   it("does not replace existing cases or a pending recovery with the welcome screen", async () => {
@@ -2221,11 +2362,11 @@ describe("NeMo desktop entry", () => {
     expect(generation.value).toBe("reference");
     fireEvent.change(generation, { target: { value: "qwen_compact" } });
     await waitFor(() => expect(generation.value).toBe("qwen_compact"));
-    fireEvent.click(screen.getByLabelText("Autoriser les téléchargements automatiques de modèles"));
     await waitFor(() => expect(service.setModelPreferences).toHaveBeenLastCalledWith(expect.objectContaining({
-      automatic_downloads: true, detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm: "qwen_2_5_1_5b",
+      automatic_downloads: false, detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm: "qwen_2_5_1_5b",
       nemo_prompt_profile: "qwen_compact",
     })));
+    expect(service.downloadModels).not.toHaveBeenCalled();
     fireEvent.change(generation, { target: { value: "reference" } });
     await waitFor(() => expect(generation.value).toBe("reference"));
   });
@@ -2330,7 +2471,13 @@ describe("NeMo desktop entry", () => {
     fireEvent.change(editor, { target: { value: "Texte synthétique corrigé" } });
     fireEvent.click(button("Pseudonymiser le document"));
     await waitFor(() => expect(service.approveOcrReview).toHaveBeenCalled());
+    // The bar names each step, from the pages read again before the analysis.
+    act(() => progress({ selection, importId: 17, stage: "ocr", completed: 3, total: 40 }));
+    expect(await screen.findByRole("progressbar", { name: "Relecture des pages\u00a0: 4 sur 40" })).toBeTruthy();
+    act(() => progress({ selection, importId: 17, stage: "nemo" }));
+    expect(screen.getByRole("progressbar", { name: "Chargement du modèle…" })).toBeTruthy();
     act(() => progress({ selection, importId: 17, stage: "nemo_detect" }));
+    expect(screen.getByRole("progressbar", { name: "Détection des noms…" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Annuler" }));
     await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 17));
     act(() => fail("import_cancelled"));

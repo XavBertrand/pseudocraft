@@ -89,7 +89,13 @@ fn an_answer_in_word_is_restored_with_the_dictionary_of_the_dossier() {
     );
     // The initial too: the dossier wrote this given name beside this surname.
     assert!(report.doubts.is_empty(), "{report:?}");
-    assert!(report.values.iter().any(|(value, _)| value == "G. Bastin"));
+    // A replacement given name in "G" leaves the initial already right: the
+    // surname alone is restored, here and on the full line.
+    if initial == 'G' {
+        assert!(report.values.contains(&("Bastin".into(), 2)), "{report:?}");
+    } else {
+        assert!(report.values.iter().any(|(value, _)| value == "G. Bastin"));
+    }
 
     let target = temp.path().join("reponse (noms rétablis).docx");
     let accepted = BTreeMap::new();

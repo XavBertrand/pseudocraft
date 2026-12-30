@@ -7,7 +7,7 @@ use anonym_service::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use super::{
     Error, State, exclusive,
@@ -31,6 +31,8 @@ pub(super) struct OcrSession {
     pub reader: ocr_preview::Reader,
     original: OcrReviewSource,
     ledger: PageLedger,
+    read: ReadPages,
+    displayed: usize,
 }
 
 impl OcrSession {
@@ -46,7 +48,10 @@ impl OcrSession {
             pages: vec![None; source.page_count()],
             version: 0,
         };
+        let read = ReadPages(vec![Slot::Missing; source.page_count()]);
         Self {
+            read,
+            displayed: 0,
             selection,
             id,
             revision,
@@ -83,12 +88,106 @@ impl OcrSession {
         if let Some(stamp) = &mut self.ledger.pages[index] {
             stamp.frame = Frame::from(&page.evidence);
         }
+        self.read.keep(index, manual, &page);
+        self.displayed = index;
         Ok(Preview {
             session_id: self.id,
             page_version: version,
             page,
         })
     }
+
+    /// Reads the next page nobody has read yet, from the displayed one onwards.
+    /// False once there is none left.
+    fn read_ahead(&mut self) -> bool {
+        let Some(index) = self.read.next_missing(self.displayed) else {
+            return false;
+        };
+        let manual = self.ledger.pages[index].and_then(|stamp| stamp.manual);
+        match render(&mut self.source, &mut self.reader, index, manual) {
+            Ok(page) => self.read.keep(index, manual, &page),
+            // The click reads it again and reports what is wrong, as before.
+            Err(_) => self.read.0[index] = Slot::Unusable,
+        }
+        true
+    }
+}
+
+/// What has been read of each page, so that the click reads only what is missing.
+/// Only the text and its evidence are kept, never the page image.
+struct ReadPages(Vec<Slot>);
+
+#[derive(Clone)]
+enum Slot {
+    Missing,
+    Unusable,
+    Read {
+        manual: Option<u16>,
+        fingerprint: [u8; 32],
+        page: Box<GeneratedPage>,
+    },
+}
+
+impl ReadPages {
+    fn keep(&mut self, index: usize, manual: Option<u16>, page: &ocr_preview::Page) {
+        let read = generated_text(page).and_then(|text| {
+            Ok(Slot::Read {
+                manual,
+                fingerprint: fingerprint(page)?,
+                page: Box::new(GeneratedPage::from_preview(text, page)),
+            })
+        });
+        self.0[index] = read.unwrap_or(Slot::Unusable);
+    }
+
+    /// A page read under another rotation is not that page: it is read again.
+    fn get(&self, index: usize, manual: Option<u16>) -> Option<([u8; 32], &GeneratedPage)> {
+        match self.0.get(index)? {
+            Slot::Read {
+                manual: turned,
+                fingerprint,
+                page,
+            } if *turned == manual => Some((*fingerprint, page)),
+            _ => None,
+        }
+    }
+
+    fn next_missing(&self, from: usize) -> Option<usize> {
+        let count = self.0.len();
+        (0..count)
+            .map(|step| (from + step) % count)
+            .find(|&index| matches!(self.0[index], Slot::Missing))
+    }
+}
+
+/// Reads the other pages while the preview is shown, one at a time: the session
+/// is free between two pages. Stops when that preview is closed or replaced, or
+/// when its case is no longer the one it was opened in.
+pub(super) fn read_ahead(app: AppHandle, session_id: u32) {
+    std::thread::spawn(move || {
+        loop {
+            let state = app.state::<State>();
+            let more = {
+                let Ok(mut current) = state.ocr.lock() else {
+                    return;
+                };
+                let Some(session) = current.as_mut().filter(|s| s.id == session_id) else {
+                    return;
+                };
+                let same_case = state.workspace().ok().is_some_and(|workspace| {
+                    workspace
+                        .import_revision(&session.selection)
+                        .is_ok_and(|now| now.revision_id() == session.revision)
+                });
+                same_case && session.read_ahead()
+            };
+            if !more {
+                return;
+            }
+            // Lets a waiting command take the session.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
 }
 
 fn render(
@@ -315,25 +414,7 @@ pub(super) async fn approve_ocr_review(
         if session.revision != revision {
             return Err(Error::StaleRevision);
         }
-        let source = &mut session.source;
-        let reader = &mut session.reader;
-        let pages = session.ledger.approve(pages, |index, visited| {
-            let manual = visited
-                .and_then(|stamp| stamp.manual)
-                .map(ocr_preview::orientation::QuarterTurn::try_from)
-                .transpose()
-                .map_err(|_| Error::InvalidSelection)?;
-            let page = source.preview_with_rotation(reader, index, manual)?;
-            if let Some(stamp) = visited
-                && stamp.fingerprint != fingerprint(&page)?
-            {
-                return Err(Error::ReviewExpired);
-            }
-            let text = generated_text(&page)?;
-            Ok(OcrReviewedPage::Generated(GeneratedPage::from_preview(
-                text, &page,
-            )))
-        })?;
+        // The bar and its cancellation come before any page is read again.
         let mut job = if state.model_preferences().detection_engine
             == super::model_preferences::DetectionEngine::Nemo
         {
@@ -341,6 +422,39 @@ pub(super) async fn approve_ocr_review(
         } else {
             None
         };
+        let total = session.ledger.pages.len();
+        let read = &session.read;
+        let source = &mut session.source;
+        let reader = &mut session.reader;
+        let pages = session.ledger.approve(pages, |index, visited| {
+            if let Some(job) = job.as_ref() {
+                job.reading_page(&window, index, total)?;
+            }
+            let manual = visited
+                .and_then(|stamp| stamp.manual)
+                .map(ocr_preview::orientation::QuarterTurn::try_from)
+                .transpose()
+                .map_err(|_| Error::InvalidSelection)?;
+            let turned = manual.map(u16::from);
+            let (seen, page) = match read.get(index, turned) {
+                Some((seen, page)) => (seen, page.clone()),
+                None => {
+                    let page = source.preview_with_rotation(reader, index, manual)?;
+                    let text = generated_text(&page)?;
+                    (
+                        fingerprint(&page)?,
+                        GeneratedPage::from_preview(text, &page),
+                    )
+                }
+            };
+            if visited.is_some_and(|stamp| stamp.fingerprint != seen) {
+                return Err(Error::ReviewExpired);
+            }
+            Ok(OcrReviewedPage::Generated(page))
+        })?;
+        if let Some(job) = job.as_ref() {
+            job.opening_model(&window)?;
+        }
         let draft = super::nemo_engine::inspect(
             state,
             &window,
@@ -390,6 +504,22 @@ mod tests {
             text: text.into(),
             resolution,
         }
+    }
+
+    #[test]
+    fn pages_are_read_from_the_displayed_one_and_again_when_turned() {
+        let mut read = ReadPages(vec![Slot::Missing; 4]);
+        assert_eq!(read.next_missing(2), Some(2));
+        read.0[2] = Slot::Unusable;
+        assert_eq!(read.next_missing(2), Some(3));
+        read.0[3] = Slot::Unusable;
+        assert_eq!(read.next_missing(2), Some(0));
+        read.0[0] = Slot::Unusable;
+        read.0[1] = Slot::Unusable;
+        assert_eq!(read.next_missing(2), None);
+        // An unusable page is never served from here.
+        assert!(read.get(2, None).is_none());
+        assert!(read.get(9, None).is_none());
     }
 
     #[test]

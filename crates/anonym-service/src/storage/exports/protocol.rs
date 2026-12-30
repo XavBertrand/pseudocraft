@@ -305,6 +305,7 @@ impl Store {
                 processed_at: now()?,
                 adapter_version: ADAPTER_VERSION,
                 engine_version: DICTIONARY_ENGINE_VERSION,
+                detector: draft.report().detector().cloned(),
                 statistics,
             };
         let _lock = export_lock(&self.export_lock)?;

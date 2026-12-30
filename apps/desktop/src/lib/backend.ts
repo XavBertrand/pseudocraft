@@ -37,14 +37,18 @@ const messages: Record<ServiceError, string> = {
   folder_unavailable: "Impossible d’ouvrir le dossier de démonstration.",
   operation_unavailable: "Cette opération est indisponible dans ce mode.",
   detector_unavailable: "Le détecteur enregistré n’existe pas dans cette version. Aucune analyse n’est lancée. Choisissez un détecteur dans Options.",
-  nemo_analysis_incomplete: "L’analyse NeMo n’a pas pu être terminée. Aucun export n’est possible pour cette analyse. Réessayez ou choisissez explicitement le moteur M8 dans Options.",
+  nemo_analysis_incomplete: "L’analyse n’a pas pu être terminée. Aucun export n’est possible pour cette analyse. Réessayez ou choisissez explicitement le moteur M8 dans Options.",
   nemo_model_missing: "NeMo n’est pas prêt : GLiNER2 et le modèle de langue sélectionné doivent être installés et vérifiés. Consultez Options → Modèles locaux.",
   model_loading: "Le moteur local est en cours de chargement.",
   model_missing: "Modèle GLiNER ou moteur local manquant. Ouvrez Options → Modèles locaux pour installer GLiNER ou réextrayez le paquet complet.",
   model_invalid: "Ressources du moteur non conformes. Réessayez le téléchargement ou réextrayez le paquet Windows.",
   model_initialization: "Le moteur CPU n’a pas pu démarrer. Vérifiez le dossier assets et les prérequis Windows x64, puis relancez l’application.",
-  model_download: "Impossible de télécharger le modèle GLiNER. Vérifiez votre connexion et la disponibilité du paquet, puis réessayez.",
-  model_cache: "Impossible d’accéder au cache du modèle GLiNER. Vérifiez les droits d’accès et l’espace disque, puis réessayez.",
+  model_install_busy: "Une installation est en cours ailleurs, peut-être dans une autre fenêtre de PseudoCraft. Attendez qu’elle se termine, puis réessayez.",
+  model_install_cancelled: "Installation interrompue. Ce qui a été reçu est conservé : relancez pour reprendre.",
+  model_disk_full: "Le disque est plein. Libérez de la place, puis relancez : le téléchargement reprendra.",
+  model_pack_unpublished: "Cette version ne propose pas encore le téléchargement du modèle Base. Importez un dossier préparé : ses fichiers sont vérifiés.",
+  model_download: "Impossible de télécharger le modèle. Vérifiez votre connexion et la disponibilité du paquet, puis réessayez.",
+  model_cache: "Impossible d’accéder au cache du modèle. Vérifiez les droits d’accès et l’espace disque, puis réessayez.",
   inference_failed: "La détection locale a échoué. Aucun résultat exportable n’a été créé.",
   input_limit: "Un fragment du texte dépasse la capacité du moteur. Essayez avec un extrait plus court.",
   busy: "Une opération est déjà en cours. Attendez qu’elle se termine.",
@@ -93,10 +97,14 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
   detector_unavailable: "The saved detector does not exist in this version. No analysis was started. Choose a detector in Options.",
-  nemo_analysis_incomplete: "The NeMo analysis could not be completed. This analysis cannot be exported. Retry or explicitly select M8 in Options.",
+  nemo_analysis_incomplete: "The analysis could not be completed. This analysis cannot be exported. Retry or explicitly select M8 in Options.",
   nemo_model_missing: "NeMo is not ready: GLiNER2 and the selected language model must be installed and verified. See Options → Local models.",
   ocr_model_missing: "This PDF needs OCR. Install or import the OCR models in Options → Local models, then reopen the document.",
   ocr_model_download: "The OCR model download failed. Check your connection and try again.",
+  model_install_busy: "An installation is already running, perhaps in another PseudoCraft window. Wait for it to finish, then try again.",
+  model_install_cancelled: "Installation interrupted. What was received is kept: start again to resume.",
+  model_disk_full: "The disk is full. Free some space and start again: the download will resume.",
+  model_pack_unpublished: "This version does not offer the Base model for download yet. Import a prepared folder: its files are checked.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
 
@@ -120,10 +128,22 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
 };
 
+/** The fixed code of a failed check, never anything else the error holds. */
+function failedCheck(error: unknown): string | undefined {
+  const code = typeof error === "object" && error !== null && "check_failed" in error
+    ? (error as { check_failed: unknown }).check_failed : undefined;
+  return typeof code === "string" && /^preview\.[a-z_]{1,30}$/.test(code) ? code : undefined;
+}
+
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (experimental) {
     const diagnostic = nemoFailureMessage(error, language);
     if (diagnostic) return diagnostic;
+    const check = failedCheck(error);
+    if (check) {
+      const text = language === "en" ? pdfErrorsEn.integrity ?? messages.integrity : messages.integrity;
+      return `${text} [integrity / ${check}]`;
+    }
     if (language === "en" && typeof error === "string" && Object.hasOwn(pdfErrorsEn, error)) {
       return pdfErrorsEn[error as ServiceError]!;
     }
@@ -159,6 +179,10 @@ export async function connectBackend(): Promise<BackendConnection> {
           setModelPreferences: (preferences) => invoke("set_model_preferences", { preferences }),
           downloadModels: (kind) => invoke("download_models", { kind }),
           importModelPack: (kind) => invoke("import_model_pack", { kind }),
+          modelInstallation: () => invoke("get_model_installation"),
+          installModels: () => invoke("install_models"),
+          cancelModelInstallation: () => invoke("cancel_model_installation"),
+          importModelsFolder: () => invoke("import_models_folder"),
           ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
             { selection, page, rotation, sessionId, resetRotation }),
           closeOcrPreview: (selection, sessionId) => invoke("close_ocr_preview", { selection, sessionId }),

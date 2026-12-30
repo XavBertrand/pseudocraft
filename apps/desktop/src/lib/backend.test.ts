@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import cases from "../../../../tests/fixtures/restoration.json";
 import sessions from "../../../../tests/fixtures/sessions.json";
-import { connectBackend } from "./backend";
+import { connectBackend, messageFor } from "./backend";
 import { createBrowserBackend } from "./browserMock";
 import type { BackendInfo } from "../types/workspace";
 
@@ -107,5 +107,15 @@ describe("shared mock contract", () => {
     await backend.deleteSession(added.id);
     await expect(backend.reveal(added.id)).rejects.toBe("session_not_found");
     expect(await backend.listSessions()).toHaveLength(3);
+  });
+});
+
+describe("a refused copy", () => {
+  it("says which check failed, from a fixed code only", () => {
+    expect(messageFor({ check_failed: "preview.note_lost" }, "x", true))
+      .toContain("[integrity / preview.note_lost]");
+    for (const check_failed of ["M. Exemple", "preview.12 rue", "preview.note_lost Exemple", 3]) {
+      expect(messageFor({ check_failed }, "x", true)).not.toContain("integrity /");
+    }
   });
 });

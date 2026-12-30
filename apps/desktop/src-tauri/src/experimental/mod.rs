@@ -91,6 +91,10 @@ enum Error {
     ModelInvalid,
     ModelInitialization,
     ModelDownload,
+    ModelInstallBusy,
+    ModelInstallCancelled,
+    ModelDiskFull,
+    ModelPackUnpublished,
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
@@ -113,6 +117,8 @@ enum Error {
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
+    /// An integrity check of the copy, with its fixed code.
+    CheckFailed(&'static str),
     ReadFailed,
     FileTooLarge,
     TextTooLarge,
@@ -140,7 +146,12 @@ impl From<TxtError> for Error {
             TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
                 Self::ReplacementUnavailable
             }
-            TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
+            TxtError::IntegrityAt(origin) if origin.code().starts_with("preview.") => {
+                Self::CheckFailed(origin.code())
+            }
+            TxtError::StaleReport | TxtError::Integrity | TxtError::IntegrityAt(_) => {
+                Self::Integrity
+            }
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
             TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
@@ -179,6 +190,8 @@ struct ModelsStatus {
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
     nemo: ModelStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installation: Option<model_commands::InstallProgress>,
 }
 
 #[derive(Default)]
@@ -186,6 +199,8 @@ struct State {
     model: OnceLock<Mutex<ProductionModel>>,
     gliner_cache: OnceLock<PathBuf>,
     model_status: Mutex<ModelStatus>,
+    installation: Mutex<Option<model_commands::InstallProgress>>,
+    installation_cancelled: std::sync::atomic::AtomicBool,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
@@ -405,6 +420,11 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         inference_devices: state.device_reports(),
         nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
         nemo: state.nemo_status(),
+        installation: state
+            .installation
+            .lock()
+            .ok()
+            .and_then(|progress| *progress),
     }
 }
 
@@ -1174,6 +1194,10 @@ pub fn run() {
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,
+            model_commands::get_model_installation,
+            model_commands::install_models,
+            model_commands::cancel_model_installation,
+            model_commands::import_models_folder,
             initialize_cases,
             create_case,
             open_case,
@@ -1260,8 +1284,8 @@ mod tests {
                 anonym_core::inference::device::DevicePreference::Cpu,
             ),
             nemo: ModelStatus::Idle,
+            installation: None,
         };
-        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
         let mut expected = serde_json::json!({
             "state": "downloading",
             "received": 10,
@@ -1298,9 +1322,16 @@ mod tests {
                     "cache": {"state":"loading"}
                 })
             } else {
-                serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
+                serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": false, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
             }
         });
+        // The screen is always told which detector is used.
+        expected["contextual"]["nemo_detector"] = if cfg!(feature = "names-dictionary") {
+            "gliner25_c11_names"
+        } else {
+            "n0"
+        }
+        .into();
         #[cfg(feature = "names-dictionary")]
         {
             expected["contextual"]["namesDictionaryAvailable"] = true.into();

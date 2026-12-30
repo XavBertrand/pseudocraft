@@ -856,7 +856,16 @@ const COMPANY_FORMS: [&str; 10] = [
     "sa", "sas", "sasu", "sarl", "eurl", "sci", "sca", "scop", "snc", "selarl",
 ];
 
-const MONTHS: [&str; 12] = [
+/// A month introduced as one.
+fn month_of(text: &str, span: ByteSpan) -> bool {
+    static MONTH_OF: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)\b(?:mois|rentr[eé]e)[\p{Zs}\r\n]+d(?:e[\p{Zs}\r\n]+|['’])$")
+    });
+    MONTHS.contains(&places::key(&text[span.start..span.end]).as_str())
+        && MONTH_OF.is_match(&text[..span.start])
+}
+
+pub(super) const MONTHS: [&str; 12] = [
     "janvier",
     "fevrier",
     "mars",
@@ -1198,8 +1207,71 @@ fn street_end(
     end.map(|end| (end, named))
 }
 
+/// The text without the notes of the review, and where each of its pieces was.
+struct Unnoted {
+    text: String,
+    /// Where a piece starts, here and in the original, and its length.
+    pieces: Vec<(usize, usize, usize)>,
+}
+
+impl Unnoted {
+    fn of(original: &str) -> Option<Self> {
+        let notes = crate::txt::note_ranges(original);
+        if notes.is_empty() {
+            return None;
+        }
+        let mut read = Self {
+            text: String::new(),
+            pieces: Vec::new(),
+        };
+        let mut at = 0;
+        let ends = notes.iter().map(|n| (n.start, n.end));
+        for (end, next) in ends.chain([(original.len(), original.len())]) {
+            let piece = original[at..end].trim();
+            if !piece.is_empty() {
+                if !read.text.is_empty() {
+                    read.text.push(' ');
+                }
+                let from = at + original[at..end].find(piece).unwrap_or_default();
+                read.pieces.push((read.text.len(), from, piece.len()));
+                read.text.push_str(piece);
+            }
+            at = next;
+        }
+        Some(read)
+    }
+
+    /// Where a byte of this text was.
+    fn place(&self, at: usize) -> usize {
+        let after = self.pieces.partition_point(|p| p.0 <= at);
+        let (here, there, length) = self.pieces[after.saturating_sub(1)];
+        there + (at - here).min(length)
+    }
+}
+
 /// Streets and postcodes. The town which follows is a place like any other.
+/// A note of the review may part an address: it is also read without them, and
+/// what it shows is then cut around them.
 fn addresses(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>) {
+    if let Some(read) = Unnoted::of(slots.text) {
+        let mut across = Slots {
+            text: &read.text,
+            blocked: Vec::new(),
+            taken: BTreeMap::new(),
+        };
+        addresses_as_written(&mut across, &tokens::words(&read.text), towns);
+        for slot in across.taken.into_values() {
+            let span = ByteSpan {
+                start: read.place(slot.span.start),
+                end: read.place(slot.span.end - 1) + 1,
+            };
+            slots.add(span, slot.kind, slot.key);
+        }
+    }
+    addresses_as_written(slots, words, towns);
+}
+
+fn addresses_as_written(slots: &mut Slots, words: &[ByteSpan], towns: &mut BTreeSet<String>) {
     let text = slots.text;
     let mut streets = Vec::new();
     for found in STREET.captures_iter(text) {
@@ -1899,6 +1971,11 @@ pub(super) fn apply(
     unsure_towns.extend(unsure_after_codes);
     unsure_towns.extend(place_contexts::composed(text));
     unsure_towns.extend(announced.asked.into_iter().filter(|&span| slots.free(span)));
+    // A month introduced as one is no town, whatever town has its name.
+    unsure_towns.retain(|&span| !month_of(text, span));
+    slots
+        .taken
+        .retain(|_, s| !(s.kind == ValueKind::Place && month_of(text, s.span)));
     let replaced: Vec<ByteSpan> = slots
         .taken
         .values()
@@ -1951,9 +2028,20 @@ pub(super) fn apply(
         .chain(blocked.iter().copied())
         .collect();
     cuts.sort_unstable();
+    // What is left of one around what is already decided, when it names nobody.
+    let mut fillers = Vec::new();
     for (span, key) in &organizations.found {
         for part in around(text, *span, &cuts) {
-            if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
+            // The short name of a unit says its arm, not which unit.
+            if super::report::establishments::is_unit_acronym(
+                text,
+                part.start,
+                &text[part.start..part.end],
+            ) || super::clear::is_body(&text[part.start..part.end])
+                || part != *span && super::clear::never_a_name(text, part.start, part.end)
+            {
+                fillers.push(part);
+            } else if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
                 let key = if part == *span {
                     key.clone()
                 } else {
@@ -2024,6 +2112,10 @@ pub(super) fn apply(
             .filter(|&span| slots.free(span))
             .collect(),
         slots: slots.taken.values().cloned().collect(),
+        kept: fillers
+            .into_iter()
+            .map(|span| (span, ClearReason::OrdinaryWords))
+            .collect(),
         ..Policy::default()
     };
     // A kept value is cut out of the other rows like a replaced one.

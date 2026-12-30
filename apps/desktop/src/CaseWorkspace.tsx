@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle 
 import { NamesReview } from "./components/names/NamesReview";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
+import { ModelInstallation } from "./components/ModelInstallation";
 import { ThemeChoice } from "./components/ThemeChoice";
 import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
 import { CaseHistory, publishedDocuments, exportedFiles } from "./components/CaseHistory";
@@ -25,20 +26,23 @@ import type {
 } from "./types/workspace";
 
 /** `correct` is the copy just saved, when its review can be reopened. */
-type Notice = { text: string; error?: boolean; correct?: string };
+type Notice = { text: string; error?: boolean; correct?: string; install?: string };
+/** A file which is absent or wrong: installing puts it back. */
+const MODEL_ERRORS = ["model_missing", "nemo_model_missing", "ocr_model_missing", "model_invalid", "ocr_model_invalid"];
 type Page = "case" | "restore" | "settings";
 type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "ocrApprove" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
-function Feedback({ notice, onCorrect, disabled }: {
-  notice: Notice | null; onCorrect?: (id: string) => void; disabled?: boolean;
+function Feedback({ notice, onCorrect, onInstall, disabled }: {
+  notice: Notice | null; onCorrect?: (id: string) => void; onInstall?: () => void; disabled?: boolean;
 }) {
   const correct = notice?.correct;
   return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>
     {notice.text}
     {correct && onCorrect && <> <button type="button" className="button" disabled={disabled}
       onClick={() => onCorrect(correct)}>Corriger</button></>}
+    {notice.install && <> <button type="button" className="button" disabled={disabled} onClick={onInstall}>{notice.install}</button></>}
   </p>;
 }
 
@@ -103,7 +107,20 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const selection = active?.selection;
   const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
 
+  // The names version installs all of its models at once and offers no choice.
+  const namesVersion = model.contextual?.s2_portable === true && model.contextual.namesDictionaryAvailable === true;
+
   function failure(error: unknown, fallback: string) {
+    // Elsewhere this error sends the user to choose another engine: not here.
+    if (namesVersion && error === "nemo_analysis_incomplete") {
+      setNotice({ text: textes[reviewLanguage].models.analysis, error: true });
+      return;
+    }
+    if (namesVersion && typeof error === "string" && MODEL_ERRORS.includes(error)) {
+      const { missing, open } = textes[reviewLanguage].models;
+      setNotice({ text: missing, error: true, install: open });
+      return;
+    }
     setNotice({ text: messageFor(error, fallback, true, reviewLanguage), error: true });
   }
 
@@ -718,6 +735,26 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  const [installing, setInstalling] = useState(false);
+  const [installFailure, setInstallFailure] = useState<unknown>(null);
+  const modelSizes = useCallback(() => backend.modelInstallation!(), [backend]);
+
+  async function installModels(method: "download" | "folder") {
+    await run("model", async () => {
+      setInstallFailure(null);
+      setInstalling(method === "download");
+      try {
+        if (method === "download") await backend.installModels!();
+        else if (!(await backend.importModelsFolder!())) return;
+      } catch (error) {
+        setInstallFailure(error);
+      } finally {
+        setInstalling(false);
+        setModel(await backend.modelStatus());
+      }
+    });
+  }
+
   async function saveModelPreferences(preferences: ModelPreferences) {
     if (!backend.setModelPreferences) return;
     await run("model", async () => {
@@ -739,8 +776,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   const labels = textes[reviewLanguage];
   const importInProgress = dropping || work === "import";
-  const nemoStage = importStage?.stage === "nemo" || importStage?.stage === "nemo_detect"
-    || importStage?.stage === "nemo_validate" || importStage?.stage === "nemo_augment";
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
     if (!importStage || importStage.elapsedMs === undefined) return;
@@ -761,13 +796,32 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     cancel: labels.cancel, cancelling: cancellingImport,
     onCancel: () => void cancelDocumentImport(),
   };
+  // After the last click on a preview, the bar names the step it is in.
+  const approvalStep = !importStage || cancellingImport ? stageLabel
+    : importStage.stage === "ocr" && importStage.total !== undefined
+      ? labels.readingPages(Math.min((importStage.completed ?? 0) + 1, importStage.total), importStage.total)
+      : importStage.stage === "nemo_detect" ? labels.findingNames
+        : importStage.stage === "nemo_validate" || importStage.stage === "nemo_augment" ? labels.checkingNames
+          : importStage.stage === "nemo"
+            ? importStage.total !== undefined && importStage.completed === importStage.total
+              ? labels.preparingReview : labels.openingModel
+            : stageLabel;
   // Nothing can be read before the detection model is installed. Restoring needs
   // no model, so the first start can be left for later.
-  const required = model.contextual?.detection_engine === "nemo" ? model.nemo : model;
+  const nemoOnly = model.contextual?.detection_engine === "nemo" ? model.nemo : model;
+  const required = namesVersion
+    ? [model.nemo, model.ocr, model.orientation, model.slanet].find((pack) => pack?.state === "failed" || pack?.state === "downloading")
+    : nemoOnly;
   const firstStart = storageReady && !active && !welcomeSkipped && startup?.cases.length === 0 && startup.issues.length === 0
     && (required?.state === "failed" || required?.state === "downloading");
   const published = active ? publishedDocuments(active.documents) : [];
   const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
+  // The names version installs everything with one click.
+  const oneClick = namesVersion && backend.installModels
+    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked}
+        language={reviewLanguage} onInstall={() => void installModels("download")} onImport={() => void installModels("folder")}
+        onCancel={() => void backend.cancelModelInstallation!()} />
+    : null;
   const tools = { model, disabled: blocked, language: reviewLanguage,
     onDownload: (kind: ModelKind) => void provision(kind, "download"),
     onImport: (kind: ModelKind) => void provision(kind, "local") };
@@ -827,8 +881,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
-        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>
-        <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)}
+        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> {namesVersion ? textes[reviewLanguage].trial
+          : <>Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</>}</p>
+        <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)} onInstall={() => setPage("settings")}
           onCorrect={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined} />
         {reading && progress && <div className="reading-screen">
           <h1>{labels.reading}</h1>
@@ -845,8 +900,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               </select>
             </label>
             <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
-            {storageReady && <ModelPreparation model={model} />}
-            {storageReady && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}
+            {storageReady && !namesVersion && <ModelPreparation model={model} />}
+            {storageReady && oneClick}
+            {storageReady && !namesVersion && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}
             <div className="result-actions">
               <button className="button" disabled={caseNavigationBlocked}
                 onClick={() => { setPage("case"); void initialize(true); }}>Vérifier les exports interrompus</button>
@@ -856,14 +912,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           : firstStart ? <div className="settings-page first-start">
             <h1>{labels.welcome}</h1>
             <p>{labels.welcomeNote}</p>
-            <ModelTools {...tools} technical={false} />
+            {oneClick ?? <ModelTools {...tools} technical={false} />}
             <div className="result-actions">
-              <button className="button" onClick={() => setWelcomeSkipped(true)}>{labels.later}</button>
+              <button className="button" onClick={() => setWelcomeSkipped(true)}>{installing || model.installation ? labels.laterInstalling : labels.later}</button>
             </div>
           </div>
           : <>
-            {storageReady && <ModelPreparation model={model} />}
-            {storageReady && model.state === "failed" && <p className="feedback">
+            {storageReady && !namesVersion && <ModelPreparation model={model} />}
+            {storageReady && !namesVersion && model.state === "failed" && <p className="feedback">
               Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
               <button type="button" className="text-button" disabled={Boolean(ocr || dropping)}
                 onClick={() => setPage("settings")}>Gérer les modèles locaux</button>
@@ -928,7 +984,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                     : <><FileUp size={18} aria-hidden="true" /> {labels.choose}</>}
                 </button>
               </div>}
-              {work === "ocrApprove" && nemoStage && progress && <ReadingProgress {...progress} />}
+              {work === "ocrApprove" && progress && <ReadingProgress {...progress} label={approvalStep} />}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
               {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked} preparing={work === "ocrApprove"}

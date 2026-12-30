@@ -531,6 +531,9 @@ pub enum Approval {
 struct RefusedPreparation {
     code: String,
     stage: &'static str,
+    /// Which check of the copy failed, from the closed list of codes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
     succeeded_since: bool,
 }
 
@@ -860,7 +863,8 @@ impl Workspace {
         let is_nemo = draft.report().nemo_profile().is_some();
         let failed = |stage, error: ExportError| {
             let cause = export_cause(&error);
-            review_step_error(is_nemo, stage, cause, error.into())
+            let origin = export_origin(&error);
+            review_step_error(is_nemo, stage, cause, origin, error.into())
         };
         // A names draft carries its own sealed report. The legacy snapshot
         // rejects it and is only needed for historical reopen.
@@ -911,7 +915,7 @@ impl Workspace {
             } else {
                 "processing_failed"
             };
-            review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
+            review_step_error(is_nemo, ReviewStage::ReviewView, cause, None, error)
         })?;
         #[cfg(feature = "names-dictionary")]
         let names_revision = name_map.as_ref().map(|map| map.revision.clone());
@@ -1512,18 +1516,20 @@ impl Workspace {
             &mut stage,
         );
         let refused = match &result {
-            Err(error) => Some(wire_code(error)),
-            Ok(Approval::Conflict { issue, .. }) => Some(wire_code(issue)),
+            Err(Error::CheckFailed(origin)) => Some((wire_code(&Error::Integrity), Some(*origin))),
+            Err(error) => Some((wire_code(error), None)),
+            Ok(Approval::Conflict { issue, .. }) => Some((wire_code(issue), None)),
             Ok(_) => None,
         };
         if self.operation(selection, token).is_ok()
             && let Some(operation) = self.operation.as_mut()
         {
             match refused {
-                Some(code) => {
+                Some((code, origin)) => {
                     operation.last_refused_preparation = Some(RefusedPreparation {
                         code,
                         stage,
+                        origin,
                         succeeded_since: false,
                     });
                 }
@@ -1611,9 +1617,10 @@ impl Workspace {
                 Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)) => {
                     Some(ReviewIssue::Identity)
                 }
-                Err(ExportError::Txt(anonym_core::txt::TxtError::Integrity)) => {
-                    Some(ReviewIssue::Reversal)
-                }
+                Err(ExportError::Txt(
+                    anonym_core::txt::TxtError::Integrity
+                    | anonym_core::txt::TxtError::IntegrityAt(_),
+                )) => Some(ReviewIssue::Reversal),
                 Err(ExportError::Txt(
                     anonym_core::txt::TxtError::InvalidPseudonymSurface
                     | anonym_core::txt::TxtError::PseudonymExhausted
@@ -1637,7 +1644,27 @@ impl Workspace {
         ) {
             self.operation = None;
         }
-        let preview = preview?;
+        // Every refusal of the copy says which check failed.
+        let preview = preview.map_err(|error| match error {
+            ExportError::Txt(anonym_core::txt::TxtError::StaleReport) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyStale.code())
+            }
+            ExportError::Txt(anonym_core::txt::TxtError::Integrity) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyStep.code())
+            }
+            ExportError::Txt(anonym_core::txt::TxtError::InvalidSpan) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyRange.code())
+            }
+            #[cfg(feature = "names-dictionary")]
+            ExportError::Txt(anonym_core::txt::TxtError::NameResidual) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyNameLeft.code())
+            }
+            #[cfg(feature = "names-dictionary")]
+            ExportError::Txt(anonym_core::txt::TxtError::ValueResidual) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyValueLeft.code())
+            }
+            other => other.into(),
+        })?;
         let operation = self.operation.as_mut().expect("preview succeeded");
         for edit in &saved.edits.mapping {
             if let MappingTarget::Replacement {
@@ -1672,7 +1699,12 @@ impl Workspace {
                 .iter()
                 .map(|item| {
                     let span = item.span();
-                    let replacement = preview.rendered_replacement(span).ok_or(Error::Integrity)?;
+                    let replacement =
+                        preview
+                            .rendered_replacement(span)
+                            .ok_or(Error::CheckFailed(
+                                anonym_core::txt::Origin::CopyReplacement.code(),
+                            ))?;
                     Ok(PreparedReplacement {
                         span,
                         category: item.category(),
@@ -2104,6 +2136,13 @@ fn export_cause(error: &ExportError) -> &'static str {
         ExportError::File(_) => "file",
         ExportError::SourceChanged => "source_changed",
         _ => "service",
+    }
+}
+
+fn export_origin(error: &ExportError) -> Option<&'static str> {
+    match error {
+        ExportError::Txt(error) => error.origin(),
+        _ => None,
     }
 }
 

@@ -1,11 +1,12 @@
 //! What a host shows and sends for a names review. Decisions travel by key
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
-use anonym_core::txt::Category;
+use anonym_core::txt::Origin;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
     Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
 };
+use anonym_core::txt::{Category, around_page_notes};
 use std::collections::BTreeMap;
 
 /// One explicit choice of the user about names.
@@ -309,11 +310,58 @@ fn decision(
 
 /// Bind key texts to the engine's indices, and say which keys these are: a
 /// name which only shows once a value is left in clear takes a decision too.
+/// A range the user selected across a note of the review is what stands on
+/// each side of it.
+fn around_notes(text: &str, actions: &[NameAction]) -> Vec<NameAction> {
+    use NameAction as A;
+    let mut cut = Vec::with_capacity(actions.len());
+    for action in actions {
+        let mut placed = action.clone();
+        let span = match &mut placed {
+            A::AddName { start, end }
+            | A::KeepValue { start, end }
+            | A::ReplaceKept { start, end }
+            | A::DeclarePlace { start, end }
+            | A::DeclareOrganization { start, end }
+            | A::HidePassage { start, end }
+            | A::LeaveSensitive { start, end }
+            | A::Recategorize { start, end, .. } => Some(ByteSpan {
+                start: *start,
+                end: *end,
+            }),
+            A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
+        };
+        // A range outside the text is left for the engine to refuse.
+        let Some(span) = span.filter(|s| text.get(s.start..s.end).is_some()) else {
+            cut.push(placed);
+            continue;
+        };
+        for piece in around_page_notes(text, span) {
+            let mut part = placed.clone();
+            if let A::AddName { start, end }
+            | A::KeepValue { start, end }
+            | A::ReplaceKept { start, end }
+            | A::DeclarePlace { start, end }
+            | A::DeclareOrganization { start, end }
+            | A::HidePassage { start, end }
+            | A::LeaveSensitive { start, end }
+            | A::Recategorize { start, end, .. } = &mut part
+            {
+                (*start, *end) = (piece.start, piece.end);
+            }
+            cut.push(part);
+        }
+    }
+    cut
+}
+
 fn decisions(
     analysis: &NamesAnalysis,
     draft: &TxtDraft,
     actions: &[NameAction],
 ) -> Result<(Vec<Decision>, Vec<PlanKey>), ExportError> {
+    let actions = around_notes(draft.text(), actions);
+    let actions = actions.as_slice();
     let base = analysis.base(&draft.input)?;
     let bound = |name| Decision {
         revision: base.revision,
@@ -553,7 +601,10 @@ fn map(
             Ok(NameEntry {
                 key: k.key.clone(),
                 original: k.original.clone(),
-                pseudonym: pseudonyms.get(&k.key).cloned().ok_or(TxtError::Integrity)?,
+                pseudonym: pseudonyms
+                    .get(&k.key)
+                    .cloned()
+                    .ok_or(TxtError::IntegrityAt(Origin::DisplayedPseudonym))?,
                 role: k.role,
                 status: if k.question { "ask" } else { "auto" },
                 occurrences: k.occurrences.clone(),
@@ -632,6 +683,14 @@ fn map(
     })
 }
 
+/// Says which step of the review failed an integrity check.
+fn at<T, E: Into<ExportError>>(origin: Origin, result: Result<T, E>) -> Result<T, ExportError> {
+    result.map_err(|error| match error.into() {
+        ExportError::Txt(error) => error.or_at(origin).into(),
+        other => other,
+    })
+}
+
 impl Store {
     /// Recompute the name map and the standard review under `actions`, with
     /// the same checks as an export. Nothing is written or approved.
@@ -640,26 +699,29 @@ impl Store {
         draft: &TxtDraft,
         actions: &[NameAction],
     ) -> Result<NamesReview, ExportError> {
-        let dictionary = self.names_dictionary(draft)?;
+        let dictionary = at(Origin::DictionaryStep, self.names_dictionary(draft))?;
         within_passages(draft, actions)?;
-        let analysis = draft.analysis()?;
-        let base = analysis.base(&draft.input)?;
-        let (decisions, keys) = decisions(analysis, draft, actions)?;
-        let state = analysis.under(&draft.input, &draft.report, &decisions)?;
-        let plan = state.plan()?;
-        let pseudonyms = state.pseudonyms(&dictionary)?;
-        let (standard, review) = state.standard_review(&dictionary)?;
-        let previews = state.values(&dictionary)?;
-        let mut names = map(
-            draft.text(),
-            base,
-            &keys,
-            &plan,
-            &pseudonyms,
-            revision(base, actions)?,
+        let analysis = at(Origin::AnalysisStep, draft.analysis())?;
+        let base = at(Origin::AnalysisStep, analysis.base(&draft.input))?;
+        let (decisions, keys) = at(Origin::DecisionsStep, decisions(analysis, draft, actions))?;
+        let state = at(
+            Origin::PlanStep,
+            analysis.under(&draft.input, &draft.report, &decisions),
         )?;
-        names.replaced = replaced_values(draft.text(), &plan, &previews)?;
-        names.question_groups = question_groups(draft.text(), &standard)?;
+        let plan = at(Origin::PlanStep, state.plan())?;
+        let pseudonyms = at(Origin::PseudonymsStep, state.pseudonyms(&dictionary))?;
+        let (standard, review) = at(Origin::StandardStep, state.standard_review(&dictionary))?;
+        let previews = at(Origin::ValuesStep, state.values(&dictionary))?;
+        let mut names = at(
+            Origin::MapStep,
+            revision(base, actions)
+                .and_then(|revision| map(draft.text(), base, &keys, &plan, &pseudonyms, revision)),
+        )?;
+        names.replaced = at(
+            Origin::MapStep,
+            replaced_values(draft.text(), &plan, &previews),
+        )?;
+        names.question_groups = at(Origin::MapStep, question_groups(draft.text(), &standard))?;
         names.rejected = rejected_names(&keys, &plan, &standard, actions);
         Ok(NamesReview {
             map: names,

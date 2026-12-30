@@ -109,7 +109,7 @@ Dans **Options → Modèles locaux → Moteur de détection**, choisir
 **PseudoCraft M8 (par défaut)** ou **NeMo-compatible (expérimental)**.
 Pour NeMo, choisir **NeMo de référence** ou **Juridique français**. Une fois
 les deux modèles disponibles, désactiver les téléchargements automatiques
-pour l’essai hors ligne. Une analyse NeMo incomplète bloque l’export et ne
+sans un clic. Une analyse NeMo incomplète bloque l’export et ne
 se replie pas sur M8.
 
 ## Ce que couvre le workflow Windows

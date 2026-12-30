@@ -242,3 +242,25 @@ fn two_streets_above_the_same_town_ask_once() {
         }
     }
 }
+
+/// The two refusals seen with the two-list detector: a postal code written again
+/// away from its town, and a company's letters opening a reference.
+#[test]
+fn a_value_written_again_in_another_shape_is_asked_not_refused() {
+    for (text, rows, again) in [
+        (
+            "Mme Lise Arborin, 12 rue des Aulnes, 75000 Paris\nSecteur 75000 concerné.",
+            vec![],
+            "75000",
+        ),
+        (
+            "La société XYZ a écrit.\nDossier XYZ-4",
+            vec![("organization_name", "XYZ")],
+            "XYZ-4",
+        ),
+    ] {
+        let (output, asked) = run(text, &rows, false).unwrap();
+        assert_eq!(asked, [again]);
+        assert!(!output.contains(again), "{output}");
+    }
+}

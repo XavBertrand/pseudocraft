@@ -228,6 +228,8 @@ pub struct DetectionReport {
     recovery_budget: RecoveryBudget,
     #[serde(skip)]
     nemo_profile: Option<crate::inference::NemoProfile>,
+    #[serde(skip)]
+    detector: Option<crate::inference::Detector>,
     nemo_llm_enabled: Option<bool>,
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
@@ -282,6 +284,10 @@ pub struct DetectionReport {
 impl DetectionReport {
     pub fn nemo_llm_enabled(&self) -> Option<bool> {
         self.nemo_llm_enabled
+    }
+
+    pub fn detector(&self) -> Option<&crate::inference::Detector> {
+        self.detector.as_ref()
     }
 
     pub fn nemo_profile(&self) -> Option<crate::inference::NemoProfile> {
@@ -423,6 +429,8 @@ pub enum TxtError {
     PseudonymCollision,
     IdentityConflict,
     Integrity,
+    /// `Integrity`, with the check which failed.
+    IntegrityAt(Origin),
     UnsupportedDictionaryVersion,
     ReviewRequired,
     UnmaskedSensitive,
@@ -434,7 +442,75 @@ pub enum TxtError {
     #[cfg(feature = "nominal-dictionary")]
     ValueResidual,
 }
+/// Where an integrity check failed: a closed list of fixed codes, so that a
+/// refusal can be reported without anything of the document.
+macro_rules! origins {
+    ($($(#[$doc:meta])* $name:ident => $code:literal,)*) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Origin { $($(#[$doc])* $name,)* }
+
+        impl Origin {
+            pub const ALL: &'static [Self] = &[$(Self::$name,)*];
+
+            pub fn code(self) -> &'static str {
+                match self { $(Self::$name => $code,)* }
+            }
+        }
+    };
+}
+
+origins! {
+    BirthDate => "values.birth_date",
+    ValueNumber => "values.number",
+    NameRole => "names.role_missing",
+    AttachmentBase => "names.attachment_base",
+    NamePart => "names.part_without_name",
+    Matcher => "surface.matcher",
+    MatchCount => "surface.match_count",
+    Observations => "model.observations",
+    Seal => "report.seal",
+    DisplayedPseudonym => "map.pseudonym_missing",
+    // The copy, from the sealed report.
+    CopyProjection => "preview.projection",
+    CopyEncoding => "preview.encoding",
+    CopyNote => "preview.note_lost",
+    CopyNameLeft => "preview.name_left",
+    CopyValueLeft => "preview.value_left",
+    CopyRange => "preview.range",
+    CopyMatcher => "preview.matcher",
+    CopyReversal => "preview.reversal",
+    CopyReopened => "preview.reopened",
+    CopyStale => "preview.stale_report",
+    CopyReplacement => "preview.replacement_missing",
+    CopyStep => "preview.step",
+    // The step alone, for a check which names no origin of its own.
+    DictionaryStep => "step.dictionary",
+    AnalysisStep => "step.analysis",
+    DecisionsStep => "step.decisions",
+    PlanStep => "step.plan",
+    PseudonymsStep => "step.pseudonyms",
+    StandardStep => "step.standard_review",
+    ValuesStep => "step.values",
+    MapStep => "step.map",
+}
+
 impl TxtError {
+    /// The fixed code of the check which failed, when it is known.
+    pub fn origin(&self) -> Option<&'static str> {
+        match self {
+            Self::IntegrityAt(origin) => Some(origin.code()),
+            _ => None,
+        }
+    }
+
+    /// Say where an integrity failure happened, unless it already says it.
+    pub fn or_at(self, origin: Origin) -> Self {
+        match self {
+            Self::Integrity => Self::IntegrityAt(origin),
+            other => other,
+        }
+    }
+
     /// Stable variant name for diagnostics; never carries document content.
     pub fn code(&self) -> &'static str {
         match self {
@@ -447,7 +523,7 @@ impl TxtError {
             Self::PseudonymExhausted => "pseudonym_exhausted",
             Self::PseudonymCollision => "pseudonym_collision",
             Self::IdentityConflict => "identity_conflict",
-            Self::Integrity => "integrity",
+            Self::Integrity | Self::IntegrityAt(_) => "integrity",
             Self::UnsupportedDictionaryVersion => "unsupported_dictionary_version",
             Self::ReviewRequired => "review_required",
             Self::UnmaskedSensitive => "unmasked_sensitive",
@@ -486,7 +562,9 @@ impl std::fmt::Display for TxtError {
             Self::IdentityConflict => {
                 f.write_str("linked variants have conflicting historical pseudonyms")
             }
-            Self::Integrity => f.write_str("TXT round-trip verification failed"),
+            Self::Integrity | Self::IntegrityAt(_) => {
+                f.write_str("TXT round-trip verification failed")
+            }
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
             Self::UnmaskedCritical => {
                 f.write_str("a known critical identifier would remain unmasked")
@@ -534,4 +612,111 @@ pub fn process(
 ) -> Result<ProcessingResult, TxtError> {
     let report = session.detect(input, detector)?;
     session.rewrite(input, report)
+}
+
+/// Where the text holds a note written by the review, in order.
+pub(crate) fn note_ranges(text: &str) -> Vec<ByteSpan> {
+    let mut notes: Vec<_> = PAGE_NOTES
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(start, note)| ByteSpan {
+            start,
+            end: start + note.len(),
+        })
+        .collect();
+    notes.sort_unstable();
+    notes
+}
+
+/// What is left of `span` outside the notes of `text`, trimmed to its words:
+/// `span` itself when it touches none.
+pub fn around_page_notes(text: &str, span: ByteSpan) -> Vec<ByteSpan> {
+    outside_notes(text, span, &note_ranges(text))
+}
+
+pub(crate) fn outside_notes(text: &str, span: ByteSpan, notes: &[ByteSpan]) -> Vec<ByteSpan> {
+    let touched = |note: &&ByteSpan| note.start < span.end && span.start < note.end;
+    if !notes.iter().any(|note| touched(&note)) {
+        return vec![span];
+    }
+    let mut gaps = Vec::new();
+    let mut at = span.start;
+    for note in notes.iter().filter(touched) {
+        gaps.push((at, note.start));
+        at = note.end;
+    }
+    gaps.push((at, span.end));
+    gaps.into_iter()
+        .filter_map(|(start, end)| {
+            let gap = text.get(start..end)?;
+            let kept = gap.trim_matches(|c: char| !c.is_alphanumeric());
+            let offset = gap.find(kept)?;
+            (!kept.is_empty()).then(|| ByteSpan {
+                start: start + offset,
+                end: start + offset + kept.len(),
+            })
+        })
+        .collect()
+}
+
+impl DetectionReport {
+    pub(crate) fn cut_around_notes(&mut self, text: &str) {
+        let notes = note_ranges(text);
+        if notes.is_empty() {
+            return;
+        }
+        let mut pieces = BTreeMap::new();
+        for list in [&mut self.entities, &mut self.identifier_reviews] {
+            *list = list
+                .drain(..)
+                .flat_map(|detection| {
+                    let span = detection.span;
+                    let left = outside_notes(text, span, &notes);
+                    if left != [span] {
+                        pieces.insert(span, left.clone());
+                    }
+                    left.into_iter().map(move |span| Detection {
+                        span,
+                        ..detection.clone()
+                    })
+                })
+                .collect();
+        }
+        // What was said of a whole range is said of what is left of it.
+        for (span, left) in pieces {
+            for set in [&mut self.homonym_reviews, &mut self.keepable_remainders] {
+                if set.remove(&span) {
+                    set.extend(left.iter().copied());
+                }
+            }
+            if let Some(claims) = self.identity_claims.remove(&span) {
+                for &piece in &left {
+                    self.identity_claims.insert(piece, claims.clone());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::Origin;
+    use std::collections::BTreeSet;
+
+    /// The screen shows a code only under this shape.
+    #[test]
+    fn every_origin_code_is_distinct_and_holds_no_document_text() {
+        let codes: BTreeSet<_> = Origin::ALL.iter().map(|o| o.code()).collect();
+        assert_eq!(codes.len(), Origin::ALL.len());
+        for code in codes {
+            let (step, check) = code.split_once('.').expect("step.check");
+            for (part, most) in [(step, 20), (check, 30)] {
+                assert!((1..=most).contains(&part.len()), "{code}");
+                assert!(
+                    part.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                    "{code}"
+                );
+            }
+        }
+    }
 }

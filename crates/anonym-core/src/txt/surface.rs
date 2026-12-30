@@ -1,3 +1,5 @@
+#[cfg(feature = "nominal-dictionary")]
+use crate::txt::Origin;
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization_alignments::UnicodeNormalization;
@@ -63,7 +65,8 @@ pub(super) fn multi_hits(
             .ok()
             .map(|idx| alignment[idx].1)
     };
-    let dict = aho_corasick::AhoCorasick::new(patterns).map_err(|_| TxtError::Integrity)?;
+    let dict = aho_corasick::AhoCorasick::new(patterns)
+        .map_err(|_| TxtError::IntegrityAt(Origin::Matcher))?;
     let mut hits = Vec::new();
     for found in dict.find_overlapping_iter(&folded) {
         if let (Some(start), Some(end)) = (source(found.start()), source(found.end())) {
@@ -76,7 +79,7 @@ pub(super) fn multi_hits(
         // linear envelope covers the repository's existing document limits
         // while rejecting pathological pattern explosions.
         if hits.len() > text.len() {
-            return Err(TxtError::Integrity);
+            return Err(TxtError::IntegrityAt(Origin::MatchCount));
         }
     }
     hits.sort_unstable_by_key(|(span, k)| (span.start, std::cmp::Reverse(span.end), *k));

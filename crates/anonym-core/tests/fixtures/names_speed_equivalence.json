@@ -8,13 +8,13 @@
   "medium": {
     "accepted": 31,
     "bytes": 1711,
-    "digest": "1673f7390a77608875eb6cafb0a23856bdf4fc3eaa808b006ae672e0254b660a",
+    "digest": "58772967eab1460ed27c2f737b1434bf757c163844020a09eedee1f5b691cc48",
     "refused": 6
   },
   "short": {
     "accepted": 33,
     "bytes": 867,
-    "digest": "18ec3b773b21cdb924766329cc9c131e1e718b236a425ab2ed35f2b1ab3bafb3",
+    "digest": "213e7b119fdf4e04cdef90259b5a784e3e7969dd56970f980b9bc2fc0513c205",
     "refused": 27
   }
 }

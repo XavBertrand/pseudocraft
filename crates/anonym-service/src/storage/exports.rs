@@ -5,7 +5,7 @@ use crate::{
 };
 use anonym_core::{
     inference::InferenceEngine,
-    txt::{ByteSpan, DetectionReport, ReviewDecision, ReviewPlan, TxtError},
+    txt::{ByteSpan, DetectionReport, Origin, ReviewDecision, ReviewPlan, TxtError},
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
@@ -1051,7 +1051,8 @@ impl Store {
             .ok()
         });
         let replacement_spans = output.replacement_spans().to_vec();
-        let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
+        let text = String::from_utf8(output.bytes)
+            .map_err(|_| TxtError::IntegrityAt(Origin::CopyEncoding))?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
             substitutions: output.substitution_count,
@@ -1072,7 +1073,7 @@ impl Store {
         if let Some(pdf) = &draft.pdf
             && <[u8; 32]>::from(Sha256::digest(draft.input.as_slice())) != pdf.projection_sha256
         {
-            return Err(TxtError::Integrity.into());
+            return Err(TxtError::IntegrityAt(Origin::CopyProjection).into());
         }
         dictionary.check_inspection(&draft.report)?;
         Ok(dictionary)
@@ -1103,17 +1104,18 @@ impl TxtDraft {
         mut dictionary: TxtSession,
         conflict: &mut Option<ByteSpan>,
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        let output =
-            dictionary.rewrite_with_conflict(&self.input, self.report.clone(), conflict)?;
+        let output = dictionary
+            .rewrite_with_conflict(&self.input, self.report.clone(), conflict)
+            .map_err(|error| error.or_at(Origin::CopyStep))?;
         if self.is_ocr() {
-            let output_text =
-                std::str::from_utf8(&output.bytes).map_err(|_| TxtError::Integrity)?;
+            let output_text = std::str::from_utf8(&output.bytes)
+                .map_err(|_| TxtError::IntegrityAt(Origin::CopyEncoding))?;
             if OCR_MARKERS.into_iter().any(|marker| {
                 self.text().matches(marker).count() != output_text.matches(marker).count()
             }) {
                 // Refuse rather than publish an OCR omission label that was lost
                 // through a manual or automatically propagated substitution.
-                return Err(TxtError::Integrity.into());
+                return Err(TxtError::IntegrityAt(Origin::CopyNote).into());
             }
         }
         if output.substitution_count == 0 {
@@ -1212,6 +1214,10 @@ pub struct DocumentDetails {
     pub processed_at: i64,
     pub adapter_version: u32,
     pub engine_version: u32,
+    /// The model which read the text; none for an analysis made before it
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detector: Option<anonym_core::inference::Detector>,
     pub statistics: std::collections::BTreeMap<String, u64>,
 }
 

@@ -382,7 +382,7 @@ fn editable_reports_validate_identity_spans_and_output_before_commit() {
     ));
     assert!(matches!(
         active.rewrite(input, embedded),
-        Err(TxtError::Integrity)
+        Err(TxtError::IntegrityAt(_))
     ));
     assert_eq!(active.mappings().count(), 0);
     let valid = active.rewrite(input, report).unwrap();

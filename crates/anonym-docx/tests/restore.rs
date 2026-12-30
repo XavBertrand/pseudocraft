@@ -611,6 +611,32 @@ fn a_replacement_found_only_once_written_is_counted() {
 }
 
 #[test]
+fn a_replacement_number_left_under_another_punctuation_is_said() {
+    let marks = ["00 33 76 38 72", "FR00 0000 0012 3456 7890 123"].map(String::from);
+    let nothing = |_: &str| Search::default();
+    for written in [
+        "00 33 76 38 72",
+        "00.33.76.38.72",
+        "00-33-76-38-72",
+        "0033763872",
+        "00\u{a0}33/76 38,72",
+        "FR0000000012345678 90123",
+    ] {
+        let source = doc(p(&format!("Rappeler au {written}."))).build();
+        let result = restore(&source, &nothing, &marks, &BTreeMap::new()).unwrap();
+        let left: Vec<_> = result
+            .remaining
+            .iter()
+            .map(|l| l.written.as_str())
+            .collect();
+        assert_eq!(left, [written], "{written}");
+    }
+    let source = doc(p("Article 33, page 76 sur 38.")).build();
+    let result = restore(&source, &nothing, &marks, &BTreeMap::new()).unwrap();
+    assert!(result.remaining.is_empty(), "{result:?}");
+}
+
+#[test]
 fn a_thumbnail_is_its_own_kind() {
     let mut source = doc(p("Zarvil Quenot"));
     source

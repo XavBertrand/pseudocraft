@@ -398,12 +398,17 @@ impl DetectionReport {
         } else {
             BTreeSet::new()
         };
+        // A note of the review is no writing of a name, whatever it holds.
+        let notes = super::note_ranges(text);
         for (span, representative_anchor) in name_hits_with_role_proof(text, &anchors, role_proof)?
         {
             // Search literal source ranges only. A hit crossing a replacement
             // boundary is not a literal residual. Its wholly retained name
             // components are still checked as independent matches.
             if span.start < added_end
+                || notes
+                    .iter()
+                    .any(|n| n.start < span.end && span.start < n.end)
                 || protected.overlaps(span)
                 || overlaps(&staged.entities, span)
                 || kept

@@ -265,7 +265,7 @@ fn status(error: TxtError) -> &'static str {
         TxtError::ReviewRequired => "review_required",
         TxtError::UnmaskedCritical => "unmasked_critical",
         TxtError::UnmaskedSensitive => "unmasked_sensitive",
-        TxtError::Integrity => "integrity",
+        TxtError::Integrity | TxtError::IntegrityAt(_) => "integrity",
         TxtError::PseudonymCollision | TxtError::PseudonymExhausted => {
             "alias_collision_or_exhaustion"
         }

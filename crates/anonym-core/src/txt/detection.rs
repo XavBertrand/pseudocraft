@@ -115,7 +115,29 @@ pub(super) fn detect_with_history(
     detect_with_policy(input, model, history, ocr_nir_fields, false, false)
 }
 
+/// No proposal holds or cuts into a note the review wrote: what touches one is
+/// cut around it, and both sides are still replaced or asked.
 pub(super) fn detect_with_policy(
+    input: &[u8],
+    model: &mut dyn InferenceEngine,
+    history: Option<&Dictionary>,
+    ocr_nir_fields: &[OcrNirField],
+    lexical: bool,
+    hybrid_temporal: bool,
+) -> Result<DetectionReport, TxtError> {
+    let mut report = detect_over_notes(
+        input,
+        model,
+        history,
+        ocr_nir_fields,
+        lexical,
+        hybrid_temporal,
+    )?;
+    report.cut_around_notes(decode(input)?.0);
+    Ok(report)
+}
+
+fn detect_over_notes(
     input: &[u8],
     model: &mut dyn InferenceEngine,
     history: Option<&Dictionary>,
@@ -304,6 +326,7 @@ pub(super) fn detect_with_policy(
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
+        report.detector = model.detector();
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
             if checked_c11_source {
                 report.c11_functional_nominal = functional_nominal.into();
@@ -635,6 +658,7 @@ pub(super) fn detect_with_policy(
     let homonym_reviews = incompatible_full_names(text, &identifier_reviews);
     Ok(DetectionReport {
         nemo_profile: None,
+        detector: None,
         nemo_llm_enabled: None,
         nemo_product_observations: Default::default(),
         c11_functional_nominal: Default::default(),

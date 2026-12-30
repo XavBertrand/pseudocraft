@@ -2591,3 +2591,117 @@ fn a_released_lock_is_free_while_other_threads_start_processes() {
     starter.join().unwrap();
     assert_eq!(busy, 0);
 }
+
+#[test]
+fn each_analysis_keeps_its_model_and_an_older_one_keeps_none() {
+    use anonym_core::{
+        inference::{
+            Detector, EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity,
+            NemoOutput, NemoProfile,
+        },
+        txt::{ReviewBasis, ReviewDecision},
+    };
+    const TEXT: &str = "Éloïse Brumelle signe le procès-verbal.\n";
+    struct Replay(Option<Detector>);
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("no model is called")
+        }
+        fn detector(&self) -> Option<Detector> {
+            self.0.clone()
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::Reference,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![NemoEntity {
+                    start: 0,
+                    end: "Éloïse Brumelle".len(),
+                    label: "person_name".into(),
+                    score: Some(0.91),
+                    source: "fallback".into(),
+                }],
+            }))
+        }
+    }
+    let model = Detector {
+        model: "atelier/modele".into(),
+        variant: "essai".into(),
+        revision: "0".repeat(40),
+    };
+    // An engine which names no model writes what was written before the field.
+    for detector in [Some(model), None] {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join(DB);
+        let source = root.path().join("proces-verbal.txt");
+        let output = root.path().join("proces-verbal.anon.txt");
+        fs::write(&source, TEXT).unwrap();
+        let mut store = open(&database);
+        let case = store.create_case("Revue fictive").unwrap();
+        let base = &case.active_revision;
+        let mut draft = store
+            .txt_inspection(&case.id, base)
+            .unwrap()
+            .inspect_txt(&source, &mut Replay(detector.clone()))
+            .unwrap();
+        assert_eq!(draft.report().detector(), detector.as_ref());
+        let basis = ReviewBasis::capture(draft.report()).unwrap();
+        let written = serde_json::to_value(&basis).unwrap();
+        assert_eq!(written.get("detector").is_some(), detector.is_some());
+        let plan = store
+            .prepare_txt_review(&case.id, base, &mut draft)
+            .unwrap();
+        let mut resolved = draft.report().clone();
+        draft
+            .resolve_safe_export_review(
+                &mut resolved,
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+            )
+            .unwrap();
+        *draft.report_mut() = resolved;
+        store.preview_txt(&case.id, base, &mut draft).unwrap();
+        draft
+            .record_review(basis, Zeroizing::new("{}".into()))
+            .unwrap();
+        let first = store.export_txt(&case.id, base, draft, &output).unwrap();
+        assert_eq!(first.document.detector, detector);
+        drop(store);
+
+        // Read again, corrected and saved again without any new analysis.
+        let mut store = open(&database);
+        let revision = first.revision_id.clone();
+        let (mut draft, saved, _) = store.reopen_review(&case.id, &revision, &first.id).unwrap();
+        assert_eq!(draft.report().detector(), detector.as_ref());
+        let basis = ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
+        let plan = store
+            .prepare_reopened_review(&case.id, &revision, &mut draft)
+            .unwrap();
+        let mut resolved = draft.report().clone();
+        draft
+            .resolve_safe_export_review(
+                &mut resolved,
+                &plan,
+                &vec![ReviewDecision::Separate; plan.pending.len()],
+            )
+            .unwrap();
+        *draft.report_mut() = resolved;
+        store.preview_txt(&case.id, &revision, &mut draft).unwrap();
+        draft
+            .record_review(basis, Zeroizing::new("{}".into()))
+            .unwrap();
+        let corrected = root.path().join("proces-verbal.corrige.txt");
+        let second = store
+            .export_txt(&case.id, &revision, draft, &corrected)
+            .unwrap();
+        assert_eq!(second.document.detector, detector);
+        let text = fs::read_to_string(&corrected).unwrap();
+        let restored = store
+            .revision(&case.id, &second.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&text);
+        assert_eq!(restored.plain_text, TEXT);
+    }
+}

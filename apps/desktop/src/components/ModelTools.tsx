@@ -71,7 +71,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const portableS2 = contextual?.s2_portable === true;
   const nemoSelected = contextual?.detection_engine === "nemo";
   const c11Selected = portableS2 && contextual?.nemo_profile === "experimental_s2"
-    && (contextual.nemo_detector === "c11" || contextual.nemo_detector === "gliner25_c11_names");
+    && contextual.nemo_detector === "c11";
   const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
   const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
@@ -99,7 +99,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   }
   return <section className="model-tools" aria-label="Modèles locaux">
     {technical && <h2>{labels.functions}</h2>}
-    <p>Les modèles installés fonctionnent hors ligne.</p>
+    <p>Les modèles installés fonctionnent hors ligne. Rien n’est téléchargé sans un clic.</p>
     {tools.map(({ kind, name, note, source }) => {
       const status: Status = kind === "gliner" ? model
         : kind === "ocr" ? model.ocr
@@ -120,21 +120,24 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <p className="feedback error" role="alert">{messageFor(status.error, "Impossible de préparer ce modèle.", true)}</p>}
         {status.state === "downloading" &&
           <progress aria-label={`Téléchargement de ${name}`} max={status.total} value={status.received} />}
-        {(kind !== "slanet" || contextual?.provision_tables) && !ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
+        {!ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
           onClick={() => onDownload(kind)}>Télécharger</button>}
         <button type="button" className="button" aria-label={`Importer ${name}`} disabled={disabled || pending}
           onClick={() => onImport(kind)}>{kind === "slanet" ? "Importer un fichier ONNX" : "Importer un pack local"}</button>
         {source && <p><a href={source} target="_blank" rel="noopener noreferrer">Source officielle</a></p>}
       </div>;
     })}
-    {model.nemo && <div aria-label={c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}>
-      <h3>{c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}</h3>
+    {model.nemo && <div aria-label={c11Selected ? "Modèle Base (GLiNER2.5)" : "GLiNER2 pour NeMo"}>
+      <h3>{c11Selected ? "Modèle Base (GLiNER2.5)" : "GLiNER2 pour NeMo"}</h3>
       {nemoSelected && usedDevice(model.nemo_inference_device)}
       <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
-      {!technical && c11Selected && model.nemo.state === "failed" && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>.</p>}
-      {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
-      {!c11Selected && <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
-        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>}
+      {c11Selected && model.nemo.state === "failed" && !["model_missing", "nemo_model_missing"].includes(model.nemo.error) &&
+        <p className="feedback error" role="alert">{messageFor(model.nemo.error, "Impossible de préparer ce modèle.", true)}</p>}
+      {model.nemo.state === "downloading" && <progress aria-label={c11Selected ? "Téléchargement du modèle Base" : "Téléchargement de GLiNER2"} max={model.nemo.total} value={model.nemo.received} />}
+      {(!portableS2 || c11Selected) && model.nemo.state !== "ready" && <button type="button" className="button" aria-label={c11Selected ? "Télécharger le modèle Base" : "Télécharger GLiNER2"} disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onDownload("gliner2")}>Télécharger</button>}
+      <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onImport("gliner2")}>{c11Selected ? "Importer depuis un dossier" : "Importer le pack local GLiNER2"}</button>
     </div>}
     {technical && <details className="technical" open={contextual?.nemo_detector === "unavailable" || undefined}>
       <summary>{labels.technical}</summary>
@@ -179,18 +182,14 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             <label>Modèle de détection
               <select value={contextual.nemo_detector ?? "n0"} onChange={(event) => {
                 const detector = event.currentTarget.value;
-                if (detector === "n0" || detector === "c11"
-                  || (detector === "gliner25_c11_names" && contextual.namesDictionaryAvailable === true))
-                  void changePreferences({ nemo_detector: detector });
+                if (detector === "n0" || detector === "c11") void changePreferences({ nemo_detector: detector });
               }}>
                 {contextual.nemo_detector === "unavailable" && <option value="unavailable" disabled>Détecteur enregistré indisponible</option>}
                 <option value="n0">GLiNER2 N0 (par défaut)</option>
-                <option value="c11">GLiNER2.5 C11 (expérimental)</option>
-                {contextual.namesDictionaryAvailable && <option value="gliner25_c11_names">GLiNER2.5 C11 + dictionnaire des noms (expérimental)</option>}
+                <option value="c11">GLiNER2.5 (expérimental)</option>
               </select>
             </label>
-            {contextual.nemo_detector === "gliner25_c11_names" && <p>Dictionnaire des noms expérimental : documents TXT uniquement. Les noms sont revus dans la « Carte des noms ».</p>}
-            {c11Selected && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>. Aucun repli automatique sur N0.</p>}
+            {c11Selected && <p>Modèle Base requis. Aucun repli automatique sur N0.</p>}
           </>}
           {!portableS2 && <label className="settings-checkbox"><input type="checkbox" checked={nemoLlmEnabled}
             onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />
@@ -207,7 +206,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           </label>
           {qwen3Selected ? <>
             {usedDevice(model.inference_devices?.[4])}
-            <p>Qwen3 utilise le profil compact. Le téléchargement est automatique s’il est autorisé.</p>
+            <p>Qwen3 utilise le profil compact.</p>
             <p role="status">{contextual.qwen3_cache?.state === "ready" ? "Qwen3 installé"
               : contextual.qwen3_cache?.state === "downloading" ? "Téléchargement de Qwen3…"
               : contextual.qwen3_cache?.state === "loading" ? "Vérification locale de Qwen3…"
@@ -215,6 +214,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             {contextual.qwen3_cache?.state === "downloading" && <progress aria-label="Téléchargement de Qwen3" max={contextual.qwen3_cache.total} value={contextual.qwen3_cache.received} />}
             <button type="button" className="button" disabled={contextual.runtime_available === false || contextual.qwen3_cache?.state === "loading" || contextual.qwen3_cache?.state === "downloading"}
               onClick={() => onImport("qwen3")}>Importer le GGUF local Qwen3</button>
+            {contextual.qwen3_cache?.state !== "ready" && <button type="button" className="button" aria-label="Télécharger Qwen3" disabled={contextual.runtime_available === false || contextual.qwen3_cache?.state === "loading" || contextual.qwen3_cache?.state === "downloading"}
+              onClick={() => onDownload("qwen3")}>Télécharger</button>}
           </> : <label>Profil de génération NeMo
             <select value={contextual.nemo_prompt_profile ?? "reference"} onChange={(event) =>
               void changePreferences({ nemo_prompt_profile: event.currentTarget.value as NemoPromptProfile })}>
@@ -223,24 +224,9 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             </select>
           </label>}
           </>}
-          {!nemoLlmEnabled && <p>NeMo sans Qwen : détection {c11Selected ? "GLiNER2.5 C11" : "GLiNER2"} et règles locales. Les propositions non validées restent à examiner.</p>}
+          {!nemoLlmEnabled && <p>NeMo sans Qwen : détection {c11Selected ? "GLiNER2.5" : "GLiNER2"} et règles locales. Les propositions non validées restent à examiner.</p>}
           <p>Réglage appliqué aux prochaines analyses. L’analyse peut être annulée ; l’export est bloqué si elle est incomplète.</p>
         </>}
-      </fieldset>}
-      {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
-        <legend>Téléchargements de modèles</legend>
-        <label className="settings-checkbox"><input type="checkbox" checked={contextual.automatic_downloads}
-          onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
-          <span>Autoriser les téléchargements automatiques de modèles</span>
-        </label>
-        <label className="settings-checkbox"><input type="checkbox" checked={contextual.provision_orientation ?? false}
-          onChange={event => void changePreferences({ provision_orientation: event.currentTarget.checked })} />
-          <span>Préparer automatiquement l’orientation des pages numérisées</span>
-        </label>
-        <label className="settings-checkbox"><input type="checkbox" checked={contextual.provision_tables ?? false}
-          onChange={event => void changePreferences({ provision_tables: event.currentTarget.checked })} />
-          <span>Préparer automatiquement l’aide à la lecture des tableaux</span>
-        </label>
       </fieldset>}
       {(!nemoSelected || nemoLlmEnabled) && contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
         <legend>{nemoSelected ? "Assistance contextuelle de M8" : "Assistance contextuelle facultative"}</legend>
@@ -266,6 +252,9 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
         <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
           onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>
+        {((nemoSelected && !qwen3Selected) || contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
+          <button type="button" className="button" aria-label="Télécharger le modèle contextuel" disabled={disabled || contextual.runtime_available === false}
+            onClick={() => onDownload("contextual")}>Télécharger</button>}
       </fieldset>}
     </details>}
   </section>;

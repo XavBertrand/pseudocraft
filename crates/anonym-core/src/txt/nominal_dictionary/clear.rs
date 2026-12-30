@@ -233,9 +233,9 @@ fn temporal(surface: &str) -> bool {
 }
 
 fn listed(folded: &str) -> bool {
-    folded
-        .split(crate::txt::surface::name_hyphen)
-        .all(|p| super::lexicon::is_common_word(p) || super::lexicon::is_function_word(p))
+    folded.split(crate::txt::surface::name_hyphen).all(|p| {
+        super::lexicon::is_common_word_as_written(p) || super::lexicon::is_function_word(p)
+    })
 }
 
 fn correspondence(folded: &str) -> bool {
@@ -261,9 +261,201 @@ fn every_word(surface: &str, accepted: impl Fn(usize, &str, &str) -> bool) -> bo
         })
 }
 
+/// Words of the trade and sites which are no one's name, however written.
+const GENERIC: [&str; 17] = [
+    "affaires",
+    "service",
+    "services",
+    "éducatif",
+    "éducatifs",
+    "officiel",
+    "officielle",
+    "échange",
+    "échanges",
+    "facebook",
+    "instagram",
+    "whatsapp",
+    "messenger",
+    "snapchat",
+    "twitter",
+    "internet",
+    "youtube",
+];
+
+/// Short names of public and care bodies, only as capitals: what kind of
+/// service, never which one.
+const BODIES: [&str; 20] = [
+    "CMP", "CMPP", "CAMSP", "CSAPA", "CAF", "CPAM", "MSA", "MDPH", "PMI", "ASE", "CCAS", "SPIP",
+    "PJJ", "AEMO", "CRIP", "UDAF", "SESSAD", "IME", "ITEP", "CSA",
+];
+
+pub(super) fn is_body(written: &str) -> bool {
+    BODIES.contains(&written)
+}
+
+/// Kinds of establishments and courts: what something is, never which one.
+const KINDS: [&str; 32] = [
+    "conseil",
+    "départemental",
+    "départementale",
+    "régional",
+    "régionale",
+    "municipal",
+    "municipale",
+    "mairie",
+    "préfecture",
+    "rectorat",
+    "académie",
+    "collège",
+    "lycée",
+    "école",
+    "hôpital",
+    "chu",
+    "chru",
+    "clinique",
+    "ehpad",
+    "crèche",
+    "régiment",
+    "bataillon",
+    "escadron",
+    "caserne",
+    "cabinet",
+    "chambre",
+    "famille",
+    "pôle",
+    "greffe",
+    "parquet",
+    "cour",
+    "tribunal",
+];
+
+/// Offices: what someone is, never who.
+const OFFICES: [&str; 26] = [
+    "procureur",
+    "procureure",
+    "juge",
+    "greffier",
+    "greffière",
+    "bâtonnier",
+    "bâtonnière",
+    "avocat",
+    "avocate",
+    "huissier",
+    "commissaire",
+    "notaire",
+    "médiateur",
+    "médiatrice",
+    "expert",
+    "experte",
+    "président",
+    "présidente",
+    "directeur",
+    "directrice",
+    "proviseur",
+    "maire",
+    "préfet",
+    "docteur",
+    "maître",
+    "substitut",
+];
+
+pub(super) fn is_office(word: &str) -> bool {
+    OFFICES.contains(&lexical_canonical(word).as_str())
+}
+
+/// The year of a date written without its day.
+static YEAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:19|20)[0-9]{2}\b").expect("static year"));
+
+/// A proposal of a name made only of functions, titles, legal forms, months,
+/// general institutions, sites and lowercase ordinary words, with nothing
+/// beside it which says a name: no civil title before it, no given name in it
+/// or beside it. Any other capitalised word may be a name.
+pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
+    // A year says when, never who.
+    let undated = YEAR.replace_all(&text[start..end], "    ");
+    let all = every_word(&undated, |at, written, folded| {
+        let key = tokens::key(written);
+        super::lexicon::is_function_word(&key)
+            || super::lexicon::is_particle(&key)
+            || super::admission::title_key(&key)
+            || super::lexicon::is_legal_stopword(&key)
+            || super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
+            || GENERAL.contains(folded)
+            || GENERIC.contains(&folded)
+            || folded.starts_with('e') && GENERIC.contains(&format!("é{}", &folded[1..]).as_str())
+            || KINDS.contains(&folded)
+            || is_body(written)
+            || OFFICES.contains(&folded)
+            || super::report::establishments::is_unit_acronym(text, start + at, written)
+            || correspondence(folded)
+            || !tokens::upper_initial(written) && listed(folded)
+    });
+    if !all {
+        return false;
+    }
+    let all_words = tokens::words(text);
+    let first = all_words.partition_point(|w| w.end <= start);
+    let beside = |w: &crate::txt::ByteSpan| super::seeds::given_name(text, *w);
+    let before = first.checked_sub(1).map(|i| all_words[i]);
+    let titled = before.is_some_and(|w| {
+        tokens::title_end(text, w)
+            .is_some_and(|after| after <= start && tokens::only_horizontal(&text[after..start]))
+    });
+    // The words written in the range, the year left aside above included.
+    let past = all_words.partition_point(|w| w.start < end);
+    let next = all_words.get(past).filter(|w| {
+        tokens::name_gap(&text[end..w.start]) && tokens::upper_initial(&text[w.start..w.end])
+    });
+    !titled
+        && !month_after_an_office(text, start, end)
+        && !before.is_some_and(|w| {
+            tokens::upper_initial(&text[w.start..w.end])
+                && tokens::name_gap(&text[w.end..start])
+                && beside(&w)
+        })
+        // "Collège de" is no part of the name which follows it.
+        && (!next.is_some_and(beside) || of_a_kind(&text[start..end]))
+        && !all_words[first..past]
+            .iter()
+            .any(|w| tokens::upper_initial(&text[w.start..w.end]) && beside(w))
+}
+
+/// Whether `surface` ends as "Collège de" or "conseil départemental de la" do.
+fn of_a_kind(surface: &str) -> bool {
+    let words = tokens::words(surface);
+    let link = |w: &&crate::txt::ByteSpan| {
+        let word = lexical_canonical(&surface[w.start..w.end]);
+        matches!(word.as_str(), "de" | "du" | "des" | "d" | "la" | "le" | "l")
+    };
+    let links = words.iter().rev().take_while(link).count();
+    links > 0
+        && words.len() > links
+        && words[..words.len() - links]
+            .last()
+            .is_some_and(|w| KINDS.contains(&lexical_canonical(&surface[w.start..w.end]).as_str()))
+}
+
+/// "le Président Mars": a capitalised month right after an office is someone's
+/// surname. After a civil title the names dictionary already reads it.
+fn month_after_an_office(text: &str, start: usize, end: usize) -> bool {
+    let words = tokens::words(text);
+    words.windows(2).any(|pair| {
+        let (before, month) = (pair[0], pair[1]);
+        let written = &text[month.start..month.end];
+        start <= month.start
+            && month.end <= end
+            && tokens::upper_initial(written)
+            && super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
+            && tokens::name_gap(&text[before.end..month.start])
+            && is_office(&text[before.start..before.end])
+    })
+}
+
 /// An ordinary word where it stands.
 fn plain(text: &str, at: usize, written: &str, folded: &str) -> bool {
     GENERAL.contains(folded)
+        || is_body(written)
         // A capital in the middle of a sentence may be a proper name.
         || listed(folded)
             && (!tokens::upper_initial(written) || super::admission::sentence_initial(text, at))
@@ -315,7 +507,64 @@ pub(super) fn reason(text: &str, start: usize, end: usize) -> Option<ClearReason
     if temporal(surface) {
         return Some(ClearReason::Temporal);
     }
-    ordinary(text, start, surface).then_some(ClearReason::OrdinaryWords)
+    (ordinary(text, start, surface) || ranked_word(text, start, end) || cut_word(text, start, end))
+        .then_some(ClearReason::OrdinaryWords)
+}
+
+/// What a rank counts in an army: its number says which unit.
+const UNIT_WORDS: [&str; 6] = [
+    "régiment",
+    "bataillon",
+    "escadron",
+    "escadrille",
+    "flottille",
+    "compagnie",
+];
+
+/// "4ème étage", "3ème fois": a rank of an ordinary thing, proposed whole or
+/// only as its number.
+fn ranked_word(text: &str, start: usize, end: usize) -> bool {
+    static RANK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[0-9]{1,3}(?:er|re|ère|e|ème|ᵉ|ᵉʳ)\b\p{Zs}*").expect("static rank")
+    });
+    let Some(rank) = RANK.find(&text[start..]) else {
+        return false;
+    };
+    let from = start + rank.end();
+    let word: String = text[from..]
+        .chars()
+        .take_while(|c| c.is_alphabetic())
+        .collect();
+    let folded = lexical_canonical(&word);
+    // Nothing else of the proposal may be left out of that reading.
+    (end <= from || end == from + word.len())
+        && !word.starts_with(char::is_uppercase)
+        && !word.is_empty()
+        && !super::lexicon::is_function_word(&folded)
+        && !UNIT_WORDS.contains(&folded.as_str())
+        && listed(&folded)
+}
+
+/// "en-⏎fants": the end of an ordinary word which a line or a page cut.
+fn cut_word(text: &str, start: usize, end: usize) -> bool {
+    let piece = text[start..end].trim_end_matches(|c: char| !c.is_alphabetic());
+    if piece.is_empty() || !piece.chars().all(|c| c.is_alphabetic() && c.is_lowercase()) {
+        return false;
+    }
+    let before = text[..start].trim_end();
+    if !text[before.len()..start].contains('\n') {
+        return false;
+    }
+    let before = before
+        .strip_suffix(crate::txt::surface::name_hyphen)
+        .unwrap_or(before);
+    let head = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_alphabetic())
+        .last()
+        .map_or("", |(at, _)| &before[at..]);
+    !head.is_empty() && listed(&lexical_canonical(&format!("{head}{piece}")))
 }
 
 #[cfg(test)]

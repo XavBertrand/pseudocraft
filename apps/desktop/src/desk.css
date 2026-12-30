@@ -115,6 +115,16 @@ body { min-width: 320px; }
 .settings-page .review-language { justify-self: start; max-width: 16rem; }
 .settings-page .result-actions { justify-content: flex-start; }
 .technical > summary { cursor: pointer; font-weight: 650; padding-block: 8px; }
+.model-installation { display: grid; gap: 12px; justify-items: start; }
+.model-table { width: 100%; border-collapse: collapse; text-align: left; }
+.model-table th, .model-table td { padding: 10px 14px 10px 0; border-bottom: 1px solid var(--trait); }
+.model-table th { font-weight: 500; }
+.model-table thead th { color: var(--doux); font-size: 12px; font-weight: 650; }
+.model-table td { white-space: nowrap; }
+.model-installation progress { width: 100%; }
+.model-installation .text-button { font-weight: 500; color: var(--doux); }
+.technical dt { color: var(--doux); font-size: 12px; }
+.technical dd { margin: 0 0 8px; overflow-wrap: anywhere; }
 .eyebrow { color: var(--doux); text-transform: uppercase; font-size: 10px; font-weight: 750; letter-spacing: .16em; margin: 0 0 10px; }
 .workspace h1, .workspace h2, .review-doc-heading h1, .startup-card h1 {
   color: var(--encre); font-weight: 650; letter-spacing: -.022em; overflow-wrap: anywhere;

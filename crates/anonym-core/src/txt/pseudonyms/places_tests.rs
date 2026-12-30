@@ -197,6 +197,24 @@ fn a_telephone_number_keeps_its_country_code() {
         ("+33 6 39 98 12 34", "+33 7 00 11 22 33"),
         ("+33 (0)6 39 98 12 34", "+33 (0)7 00 11 22 33"),
         ("0033639981234", "0033700112233"),
+        // Spaced, the whole real number is written, as before.
+        ("00 33 6 39 98 12 34", "07 00 11 22 33"),
+    ] {
+        assert_eq!(restored(&search, input).0, expected, "{input}");
+    }
+}
+
+#[test]
+fn a_national_replacement_starting_00_33_is_not_the_country_code() {
+    let (dictionary, matcher) =
+        dictionary(&[(Category::PhoneNumber, "00 33 76 38 72", "01 99 00 41 27")]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    for (input, expected) in [
+        ("00.33.76.38.72", "01.99.00.41.27"),
+        // Unbreakable spaces are only typography: the value as the dossier has it.
+        ("00\u{a0}33\u{a0}76\u{a0}38\u{a0}72", "01 99 00 41 27"),
+        ("00-33-76-38-72", "01-99-00-41-27"),
+        ("0033763872", "0199004127"),
     ] {
         assert_eq!(restored(&search, input).0, expected, "{input}");
     }

@@ -75,7 +75,7 @@ fn default_detector() -> NemoDetector {
 
 /// Only the default is left out of the file, so an explicit N0 survives a
 /// build whose default is another detector.
-fn is_default_detector(model: &NemoDetector) -> bool {
+pub(super) fn is_default_detector(model: &NemoDetector) -> bool {
     *model == default_detector()
 }
 
@@ -85,6 +85,8 @@ pub(super) struct ModelPreferences {
     pub contextual_enabled: bool,
     #[serde(default)]
     pub augmentation_enabled: bool,
+    /// Read and written for saved settings only: nothing downloads without a
+    /// click, whatever it says.
     pub automatic_downloads: bool,
     #[serde(default)]
     pub provision_orientation: bool,
@@ -127,7 +129,7 @@ impl Default for ModelPreferences {
         Self {
             contextual_enabled: false,
             augmentation_enabled: false,
-            automatic_downloads: !cfg!(feature = "s2-portable"),
+            automatic_downloads: false,
             provision_orientation: false,
             provision_tables: false,
             inference_device: DevicePreference::Auto,
@@ -146,7 +148,21 @@ impl Default for ModelPreferences {
 }
 
 impl ModelPreferences {
-    #[cfg(feature = "s2-portable")]
+    /// The names version has one detection, whatever a test version saved: no
+    /// choice is offered, so none is kept.
+    #[cfg(feature = "names-dictionary")]
+    pub(super) fn for_distribution(mut self) -> Self {
+        self.contextual_enabled = false;
+        self.augmentation_enabled = false;
+        self.inference_device = DevicePreference::Cpu;
+        self.detection_engine = DetectionEngine::Nemo;
+        self.nemo_llm_enabled = false;
+        self.nemo_profile = NemoProfile::ExperimentalS2;
+        self.nemo_detector = NemoDetector::Gliner25C11Names;
+        self
+    }
+
+    #[cfg(all(feature = "s2-portable", not(feature = "names-dictionary")))]
     pub(super) fn for_distribution(mut self) -> Self {
         self.contextual_enabled = false;
         self.augmentation_enabled = false;
@@ -156,14 +172,10 @@ impl ModelPreferences {
         if self.nemo_profile == NemoProfile::Reference {
             self.nemo_profile = NemoProfile::ExperimentalS2;
         }
-        if self.nemo_profile != NemoProfile::ExperimentalS2 {
-            #[cfg(feature = "names-dictionary")]
-            if self.nemo_detector == NemoDetector::Gliner25C11Names {
-                self.nemo_detector = NemoDetector::Unavailable;
-            }
-            if self.nemo_detector != NemoDetector::Unavailable {
-                self.nemo_detector = NemoDetector::N0;
-            }
+        if self.nemo_profile != NemoProfile::ExperimentalS2
+            && self.nemo_detector != NemoDetector::Unavailable
+        {
+            self.nemo_detector = NemoDetector::N0;
         }
         self
     }
@@ -272,10 +284,7 @@ mod tests {
         let preferences = ModelPreferences::read_at(dir.path()).unwrap();
         assert!(!preferences.contextual_enabled);
         assert!(!preferences.augmentation_enabled);
-        assert_eq!(
-            preferences.automatic_downloads,
-            !cfg!(feature = "s2-portable")
-        );
+        assert!(!preferences.automatic_downloads);
     }
 
     #[test]
@@ -344,7 +353,8 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "s2-portable")]
+    // The names version has one detector: see the test of its saved choices.
+    #[cfg(all(feature = "s2-portable", not(feature = "names-dictionary")))]
     #[test]
     fn an_unknown_saved_detector_stays_unavailable_instead_of_becoming_n0() {
         let dir = tempfile::tempdir().unwrap();
@@ -401,12 +411,27 @@ mod tests {
             .unwrap()
             .for_distribution();
         assert!(saved.uses_names() && saved.uses_c11());
-        let other = ModelPreferences {
-            nemo_profile: NemoProfile::LegalFr,
-            ..saved
+    }
+
+    /// Whatever an earlier test version saved, the names version reads with
+    /// the names dictionary.
+    #[cfg(feature = "names-dictionary")]
+    #[test]
+    fn the_names_version_keeps_no_other_saved_choice() {
+        for saved in [
+            r#""nemo_detector":"n0""#,
+            r#""nemo_detector":"c11""#,
+            r#""nemo_detector":"from_a_newer_build""#,
+            r#""nemo_profile":"legal_fr""#,
+        ] {
+            let read = serde_json::from_str::<ModelPreferences>(&format!(
+                r#"{{"contextual_enabled":true,"automatic_downloads":false,{saved}}}"#
+            ))
+            .unwrap()
+            .for_distribution();
+            assert!(read.uses_names(), "{saved}");
+            assert_eq!(read.nemo_profile, NemoProfile::ExperimentalS2);
         }
-        .for_distribution();
-        assert_eq!(other.nemo_detector, NemoDetector::Unavailable);
     }
 
     #[test]

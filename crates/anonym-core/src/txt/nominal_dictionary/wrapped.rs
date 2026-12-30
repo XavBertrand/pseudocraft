@@ -27,6 +27,40 @@ enum Join {
     Unhyphened,
 }
 
+/// The words of the headings of a document of the courts.
+const HEADING: [&str; 20] = [
+    "conclusions",
+    "pour",
+    "contre",
+    "et",
+    "motifs",
+    "par",
+    "ces",
+    "les",
+    "faits",
+    "discussion",
+    "dispositif",
+    "procédure",
+    "rappel",
+    "des",
+    "bordereau",
+    "de",
+    "pièces",
+    "en",
+    "présence",
+    "demandes",
+];
+
+/// "CONCLUSIONS", "PAR CES MOTIFS": a line of its own, which neither an address
+/// nor a firm runs into.
+fn heading(line: &str) -> bool {
+    let line = line.trim().trim_end_matches([':', ' ']);
+    line.starts_with(char::is_uppercase)
+        && line
+            .split_whitespace()
+            .all(|w| HEADING.contains(&w.to_lowercase().as_str()))
+}
+
 /// The text with its single line breaks undone.
 struct View {
     text: String,
@@ -77,9 +111,13 @@ impl View {
             {
                 continue;
             }
-            // Nor is a field's label: a blank line, which nothing crosses, is
-            // written before it.
-            if join == Join::Words && super::organizations::opens_a_field(after) {
+            // Nor is a field's label or a heading: a blank line, which nothing
+            // crosses, is written before it.
+            if join == Join::Words
+                && (super::organizations::opens_a_field(after)
+                    || heading(line)
+                    || heading(after.lines().next().unwrap_or_default()))
+            {
                 view.copy(source, copied, at + 1);
                 view.text.push('\n');
                 view.from.push(at);
@@ -536,8 +574,15 @@ pub(super) fn hidden(
         .map(|d| d.span)
         .chain(policy.slots.iter().map(|s| s.span))
         .chain(names.iter().flat_map(|o| &o.parts).map(|p| p.span))
-        // What was deliberately left in clear stays so.
-        .chain(policy.kept.iter().map(|k| k.0))
+        // What was deliberately left in clear stays so. Words which only name
+        // nobody were not: a line of an address still hides them.
+        .chain(
+            policy
+                .kept
+                .iter()
+                .filter(|k| k.1 != super::clear::ClearReason::OrdinaryWords)
+                .map(|k| k.0),
+        )
         .collect();
     covered.sort_unstable();
     // The longest reading first: a part of it is then already covered.
