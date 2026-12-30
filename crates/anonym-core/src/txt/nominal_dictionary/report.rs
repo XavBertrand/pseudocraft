@@ -1149,6 +1149,60 @@ impl Values<'_> {
 }
 
 /// Removes the rows of the review which `shown` names.
+/// "PELVOZAN - DRUSSET": on a line of capitalised words alone, joined as the
+/// names of a firm are, once one of them is a name the others may be names
+/// too. Each unknown one is asked.
+fn names_of_a_firm(text: &str, names: &[ByteSpan], covered: &[ByteSpan]) -> Vec<ByteSpan> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let line = line.trim_end();
+        let words = tokens::words(line);
+        let joined = [" - ", " – ", " — ", "/", "&"]
+            .iter()
+            .any(|c| line.contains(c));
+        let alone = line.chars().all(|c| {
+            c.is_alphabetic()
+                || matches!(c, ' ' | '\u{a0}' | '-' | '–' | '—' | '/' | '&' | '\'' | '’')
+        });
+        if !joined
+            || !alone
+            || words
+                .iter()
+                .any(|w| !tokens::upper_initial(&line[w.start..w.end]))
+        {
+            continue;
+        }
+        let spans: Vec<ByteSpan> = words
+            .iter()
+            .map(|w| ByteSpan {
+                start: start + w.start,
+                end: start + w.end,
+            })
+            .collect();
+        if !spans.iter().any(|&w| names.iter().any(|&n| overlaps(n, w))) {
+            continue;
+        }
+        found.extend(spans.into_iter().filter(|&w| {
+            let written = &text[w.start..w.end];
+            let key = tokens::key(written);
+            written.chars().count() > 1
+                && !covered.iter().any(|&c| overlaps(c, w))
+                && !lexicon::is_common_word(&key)
+                && !lexicon::is_function_word(&key)
+                && !lexicon::is_particle(&key)
+                && !lexicon::is_civil_title(&key)
+                && !lexicon::is_legal_stopword(&key)
+                && !super::clear::is_general(&key)
+                && !super::clear::never_a_name(text, w.start, w.end)
+                && !super::places::known(&places::key(written)).is_some_and(|k| k.commune)
+        }));
+    }
+    found
+}
+
 /// A surname which is also a month or a grammatical word, as "Le Du" or
 /// "Mars", is never a key: written after a civil title, or after a given name
 /// and its particle, it would stay readable. Each such writing is asked, and so
@@ -1597,7 +1651,24 @@ pub(super) fn compute(
         .into_iter()
         .chain(standard.identifier_reviews.iter().map(Detection::span))
         .collect();
-    for span in stranded_names(text, &covered) {
+    let names: Vec<ByteSpan> = occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .filter(|d| d.category == Category::Person)
+                .map(Detection::span),
+        )
+        .collect();
+    let firm = names_of_a_firm(text, &names, &covered);
+    let mut stranded = stranded_names(text, &covered);
+    stranded.extend(firm.iter().copied());
+    stranded.sort_unstable();
+    stranded.dedup();
+    for span in stranded {
         policy.kept.retain(|k| !overlaps(k.0, span));
         standard.keepable_remainders.insert(span);
         standard.identifier_reviews.push(Detection {
@@ -1721,6 +1792,8 @@ pub(super) fn compute(
         )
         .chain(replaced_whole)
         .chain(applied.left.iter().copied())
+        // Already asked: not listed a second time as an unknown word.
+        .chain(firm.iter().copied())
         .collect();
     // The initials of a name are written with it: never a lone letter left.
     let initial = |word: ByteSpan| {

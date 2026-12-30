@@ -667,7 +667,7 @@ struct Line {
 #[cfg(feature = "ocr-preview")]
 #[test]
 fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
-    const LINES: [Line; 31] = [
+    const LINES: [Line; 32] = [
         // A capital without its accent, on the line after a name.
         Line {
             text: "Courrier de Me Ollivrin\n4. Echanges de courriels",
@@ -892,6 +892,16 @@ fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
             hidden: &[],
             kept: &["en\nfants"],
         },
+        Line {
+            text: "Pôle du Tribunal – Greffe\nCONCLUSIONS\nPOUR\nMonsieur Gaspard Lormeyne",
+            proposed: &[
+                ("Pôle du Tribunal – Greffe", "organization_name", ""),
+                ("Gaspard Lormeyne", "person", "person"),
+            ],
+            asked: &[],
+            hidden: &["Lormeyne"],
+            kept: &["Greffe\nCONCLUSIONS\nPOUR\n"],
+        },
         // No unit after these ranks: "BC" is asked as any unknown capitals.
         Line {
             text: "Voir les numéros 3e RG et 2e BC.",
@@ -1020,6 +1030,101 @@ fn a_surname_which_is_an_office_is_hidden_after_its_given_name() {
         assert!(restored.plain_text.contains(&projection), "{text:?}");
         bench = Noted::new();
     }
+}
+
+/// A header of conclusions: the names of the firms, then headings.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_header_of_firm_names_is_asked_and_its_headings_stay_readable() {
+    const HEADER: &str = concat!(
+        "Tancrède OLLIVRIN MARSOUDE\n",
+        "SELARL XK-WZ\n",
+        "12 avenue des Lilas\n",
+        "70000 VESOUL\n",
+        "Tél : 03.84.00.00.00\n",
+        "RESEAU ORVALIS\n",
+        "BRANCIN - OLLIVRIN MARSOUDE\n",
+        "PELVOZAN - DRUSSET\n",
+        "TRIBUNAL JUDICIAIRE DE VESOUL\n",
+        "Affaire : LORMEYNE/VASTREL - 2214 - ABC -\n",
+        "N/Réf. : 21.10432/TOM\n",
+        "V/Réf : TJ – JAF VESOUL\n",
+        "Pôle du Tribunal – Greffe\n",
+        "CONCLUSIONS\n",
+        "POUR\n",
+        "Monsieur\n",
+        "Gaspard\n",
+        "LORMEYNE,\n",
+        "né\n",
+        "le\n",
+        "12/03/1980\n",
+        "à\n",
+        "DOLE,\n",
+        "demeurant 7 rue des Noyers 39100 DOLE,\n",
+        "Ayant pour avocat Maître Tancrède OLLIVRIN MARSOUDE\n",
+        "CONTRE\n",
+        "Madame Ornella VASTREL, née le 04/04/1981, demeurant 12 Impasse [NOMBRE À VÉRIFIER]\n",
+        "Brancin 70000 VESOUL,\n",
+        "Ayant pour avocat Maître Romane QUINTREC\n",
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let mut draft = scanned(
+        &store,
+        &case,
+        &temp.path().join("scan.pdf"),
+        vec![OcrReviewedPage::Transcribed(HEADER.into())],
+        &mut Injected(
+            &[
+                ("Tancrède OLLIVRIN MARSOUDE", "person_name", "person"),
+                ("ORVALIS\nBRANCIN", "organization_name", ""),
+                ("TRIBUNAL JUDICIAIRE DE VESOUL", "organization_name", ""),
+                ("Pôle du Tribunal – Greffe", "organization_name", ""),
+                ("Monsieur\nGaspard\nLORMEYNE", "person_name", "person"),
+                ("7 rue des Noyers", "street_address", ""),
+                ("Madame Ornella VASTREL", "person_name", "person"),
+                ("Romane QUINTREC", "person_name", "person"),
+            ],
+            None,
+        ),
+    );
+    let review = store.names_review(&draft, &[]).unwrap();
+    let shown = draft.text().to_owned();
+    let asked: Vec<&str> = review
+        .map
+        .candidates
+        .iter()
+        .flat_map(|c| &c.occurrences)
+        .copied()
+        .chain(
+            review
+                .standard
+                .identifier_reviews()
+                .iter()
+                .map(|d| d.span()),
+        )
+        .map(|span| &shown[span.start..span.end])
+        .collect();
+    let asked_once = asked.iter().filter(|&&word| word == "DRUSSET").count();
+    assert_eq!(asked_once, 1, "{asked:?}");
+    let copy = prepared(&store, &mut draft);
+    assert!(!copy.contains("PELVOZAN"), "{copy:?}");
+    assert!(copy.contains("\nCONCLUSIONS\nPOUR\n"), "{copy:?}");
+    assert!(copy.contains("\nCONTRE\n"), "{copy:?}");
+}
+
+/// One unit written three times: one answer for its number, everywhere.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn one_answer_for_a_unit_applies_wherever_it_is_written() {
+    let mut bench = Noted::new();
+    let text = "Mme Zyrelle Vorzan signe. Reçu au CSA du 41ème RIMa. Par le CSA du 41ème RIMa. \
+                Il sert au 41ème RIMa.";
+    let (_, copy) = bench.copy(text, "CSA du 41ème RIMa", "organization_name");
+    assert_eq!(*bench.asked.borrow(), ["41ème"; 3], "{copy:?}");
+    assert!(!copy.contains("41ème"), "{copy:?}");
+    assert_eq!(copy.matches(" RIMa").count(), 3, "{copy:?}");
 }
 
 /// A word of a note which is also taken for a name: the note is not rewritten,
