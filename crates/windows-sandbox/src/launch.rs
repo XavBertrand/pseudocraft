@@ -10,7 +10,7 @@ use std::{
 
 pub(crate) mod ipc;
 mod profile;
-#[cfg(not(feature = "probe"))]
+#[cfg(all(feature = "audio", not(feature = "probe")))]
 pub(crate) mod stream;
 mod token;
 use profile::environment_block;
