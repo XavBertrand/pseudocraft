@@ -380,6 +380,8 @@ struct Noted {
     store: Store,
     case: String,
     folder: tempfile::TempDir,
+    /// What the last review asked.
+    asked: std::cell::RefCell<Vec<String>>,
 }
 
 #[cfg(feature = "ocr-preview")]
@@ -392,6 +394,7 @@ impl Noted {
             store,
             case,
             folder,
+            asked: Default::default(),
         }
     }
 
@@ -402,14 +405,16 @@ impl Noted {
             .iter()
             .find(|&&name| name == label)
             .map_or("", |_| label);
-        let seen: &'static [(&'static str, &'static str, &'static str)] = Box::leak(Box::new([
-            ("Zyrelle Vorzan", "person", "person"),
-            (
+        // With no `part`, the model proposes the person alone.
+        let mut seen = vec![("Zyrelle Vorzan", "person", "person")];
+        if !part.is_empty() {
+            seen.push((
                 String::leak(part.into()),
                 String::leak(label.into()),
                 String::leak(role.into()),
-            ),
-        ]));
+            ));
+        }
+        let seen: &'static [(&'static str, &'static str, &'static str)] = seen.leak();
         let mut draft = scanned(
             &self.store,
             &self.case,
@@ -424,6 +429,21 @@ impl Noted {
             .unwrap_or_else(|e| panic!("{why}: {e:?}"));
         let shown = draft.text().to_owned();
         let notes = note_ranges(&shown);
+        *self.asked.borrow_mut() = review
+            .map
+            .candidates
+            .iter()
+            .flat_map(|c| &c.occurrences)
+            .copied()
+            .chain(
+                review
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .map(|d| d.span()),
+            )
+            .map(|span| shown[span.start..span.end].to_owned())
+            .collect();
         let spans = review
             .map
             .names
@@ -561,6 +581,70 @@ fn a_proposal_touching_a_page_note_is_cut_around_it() {
                     let restored = other.store.restore_pasted(&case, &written).unwrap();
                     assert!(restored.plain_text.contains(&projection));
                 }
+            }
+        }
+    }
+}
+
+/// An address parted by notes, wherever they fall, is hidden on both sides
+/// without a question, whichever side the model proposes.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn an_address_parted_by_notes_is_hidden_whole() {
+    const WORDS: [&str; 6] = ["17", "Allée", "Brancin", "70000", "Vesoul", ""];
+    let bench = Noted::new();
+    let mut other = Noted::new();
+    for note in OCR_MARKERS {
+        // Before each word of the address, then before two of them.
+        let places = (0..5).map(|at| vec![at]).chain([vec![2, 3], vec![1, 4]]);
+        for at in places {
+            for gap in [" ", "\n"] {
+                let mut address = String::new();
+                for (index, word) in WORDS.iter().enumerate().take(5) {
+                    if at.contains(&index) {
+                        address.push_str(note);
+                        address.push_str(gap);
+                    }
+                    address.push_str(word);
+                    // Line breaks stand around the notes.
+                    if index < 4 {
+                        address.push_str(if at.contains(&(index + 1)) { gap } else { " " });
+                    }
+                }
+                let text = format!("Mme Zyrelle Vorzan demeurant {address}, a déposé plainte.");
+                let first = address.find(note).unwrap();
+                let left = address[..first].trim_end();
+                let right = address[first + note.len()..].trim_start();
+                for (part, label) in [
+                    ("", ""),
+                    (left, "street_address"),
+                    (right, "address"),
+                    (address.as_str(), "address"),
+                ] {
+                    // A note before the whole address leaves no left side.
+                    let (_, copy) = bench.copy(&text, part, label);
+                    let why = format!("{label} {part:?} in {text:?}: {copy:?}");
+                    for word in ["Allée Brancin", "Brancin", "70000", "Vesoul"] {
+                        assert!(!copy.contains(word), "{why}");
+                    }
+                    assert!(!copy.contains("17 Allée"), "{why}");
+                    let asked = bench.asked.borrow();
+                    assert!(asked.is_empty(), "{why}: {asked:?} is asked");
+                }
+                // The copy restores exactly what the user approved.
+                let (draft, _) = other.copy(&text, "", "");
+                let (case, revision) = (other.case.clone(), draft.revision_id.clone());
+                let projection = draft.text().to_owned();
+                let target = other.folder.path().join("copie.md");
+                let _ = fs::remove_file(&target);
+                other
+                    .store
+                    .export_ocr_markdown(&case, &revision, draft, &target)
+                    .unwrap();
+                let written = fs::read_to_string(&target).unwrap();
+                let restored = other.store.restore_pasted(&case, &written).unwrap();
+                assert!(restored.plain_text.contains(&projection), "{text:?}");
+                other = Noted::new();
             }
         }
     }

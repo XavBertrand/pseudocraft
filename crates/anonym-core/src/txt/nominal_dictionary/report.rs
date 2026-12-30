@@ -1734,14 +1734,29 @@ pub(super) fn compute(
             .flat_map(|slot| {
                 let left = crate::txt::outside_notes(text, slot.span, &notes);
                 let whole = left == [slot.span];
-                left.into_iter().map(move |span| ValueSlot {
-                    span,
-                    kind: slot.kind,
-                    key: if whole {
-                        slot.key.clone()
-                    } else {
-                        super::places::key(&text[span.start..span.end])
-                    },
+                left.into_iter().map(move |span| {
+                    let piece = &text[span.start..span.end];
+                    // A part of a date, or of a street without its way word,
+                    // has no replacement of its own kind: it is masked.
+                    let shapeless = !whole
+                        && match slot.kind {
+                            ValueKind::BirthDate | ValueKind::Date => true,
+                            ValueKind::Street => standard_policy::way_end(piece).is_none(),
+                            _ => false,
+                        };
+                    ValueSlot {
+                        span,
+                        kind: if shapeless {
+                            ValueKind::AddressLine
+                        } else {
+                            slot.kind
+                        },
+                        key: if whole {
+                            slot.key.clone()
+                        } else {
+                            super::places::key(piece)
+                        },
+                    }
                 })
             })
             .collect();
