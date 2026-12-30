@@ -258,7 +258,7 @@ it("speaks of a selection only when a passage was selected", async () => {
   await act(async () => select(at, at + "orte bl".length));
   const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
   await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
-  await click(bubble().getByRole("button", { name: "Cacher ce passage" }));
+  await click(bubble().getByRole("button", { name: "Autre" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Sélectionnez des passages complets");
 });
 
@@ -378,7 +378,7 @@ it("changes what a word is from its bubble, to any category, and takes it back",
   expect(onDecideNames).not.toHaveBeenCalled();
   await click(bubble().getByRole("button", { name: "Lieu" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
-    [{ action: "recategorize", ...byteSpan("Élise"), category: "place" }], expect.anything());
+    [{ action: "hide_as", ...byteSpan("Élise"), category: "place" }], expect.anything());
   expect(screen.getByText("« Élise » : lieu, caché partout.")).toBeTruthy();
   await click(mark("Élise"));
   await click(bubble().getByRole("button", { name: "Annuler mon choix" }));
@@ -396,7 +396,9 @@ it("shows what a selection will really hide before hiding it, in native byte pos
   expect(bubble().getByText("La sélection s’étend aux mots entiers et à ce qu’ils touchent.")).toBeTruthy();
   expect(bubble().getByText(/Caché à 2 endroits\..*majuscules/)).toBeTruthy();
   expect(onDecideNames).not.toHaveBeenCalled();
-  await click(bubble().getByRole("button", { name: "Cacher ce passage" }));
+  const offered = within(bubble().getByRole("group", { name: "Cacher comme" })).getAllByRole("button");
+  expect(offered.map(button => button.textContent)).toEqual(["Personne", "Lieu", "Organisme", "Autre"]);
+  await click(bubble().getByRole("button", { name: "Autre" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
     [{ action: "hide_passage", ...byteSpan("porte bleue") }], expect.anything());
   expect(screen.getByText("« porte bleue » est caché partout.")).toBeTruthy();
@@ -405,6 +407,18 @@ it("shows what a selection will really hide before hiding it, in native byte pos
   await click(head().getByRole("button", { name: "Rétablir" }));
   expect(onDecideNames).toHaveBeenLastCalledWith(
     [{ action: "hide_passage", ...byteSpan("porte bleue") }], expect.anything());
+});
+
+it("hides a selected passage as what the user says it is", async () => {
+  const onDecideNames = correct();
+  show({ draft: corrected(), onDecideNames, onPreviewPassage: passages() });
+  const at = long.indexOf("orte bl");
+  await act(async () => select(at, at + "orte bl".length));
+  const bubble = () => within(screen.getByRole("dialog", { name: "Cacher ce passage" }));
+  await waitFor(() => expect(bubble().getByText("Cacher « porte bleue » ?")).toBeTruthy());
+  await click(bubble().getByRole("button", { name: "Lieu" }));
+  expect(onDecideNames).toHaveBeenLastCalledWith(
+    [{ action: "hide_as", ...byteSpan("porte bleue"), category: "place" }], expect.anything());
 });
 
 it("hides a passage typed with the keyboard and says when it is not written so", async () => {

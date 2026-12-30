@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { excerpt } from "../../review/view";
-import { Categories, NameChoices, WordNotes } from "./WordMenu";
+import { Categories, HideAs, NameChoices, WordNotes } from "./WordMenu";
 
 export type Tab = "questions" | "hidden" | "visible";
 /** A word to bring into view in the panel. `seq` asks again for the same one. */
@@ -103,8 +103,10 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       <strong>{question}</strong>
       {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
         onClick={() => onShow(word)}>{quote.before}<mark>{quote.value}</mark>{quote.after}</button>}
+      {!locked && word.choose && <HideAs texts={texts} busy={busy}
+        onHide={category => onGesture(word, category ? { kind: "category", category } : { kind: "hide" })} />}
       <div className="names-card-actions">
-        {!locked && word.actions.hide && <button type="button" className="button primary" aria-disabled={busy}
+        {!locked && word.actions.hide && !word.choose && <button type="button" className="button primary" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "hide" })}>{texts.hide}</button>}
         {!locked && left && <button type="button" className="button" aria-disabled={busy}
           onClick={() => onGesture(word, left)}>{texts.keep}</button>}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { TextesRevue } from "../../lib/textesRevue";
-import { isNeutralLabel, wordKinds } from "../../review/categories";
+import { isNeutralLabel, wordKinds, type AliasKind } from "../../review/categories";
 import type { Gesture, Word } from "../../review/model";
 
 interface Props {
@@ -16,6 +16,20 @@ export function Categories({ word, texts, busy, onGesture }: Props) {
     {wordKinds.map(category => <button key={category} type="button" className="button" aria-pressed={word.kind === category}
       aria-disabled={busy} onClick={() => { if (!busy && word.kind !== category) onGesture({ kind: "category", category }); }}>
       {texts.sort[category]}</button>)}
+  </div>;
+}
+
+/** Hides what nothing gives a category to, in one click: "other" takes the neutral label. */
+export function HideAs({ texts, busy, onHide }: {
+  texts: TextesRevue;
+  busy: boolean;
+  onHide(category?: AliasKind): void;
+}) {
+  const offered = ["person", "place", "organization", undefined] as const;
+  return <div className="names-sorts names-hide-as" role="group" aria-label={texts.hideAs}>
+    <span>{texts.hideAs} :</span>
+    {offered.map(category => <button key={category ?? "other"} type="button" className="button primary"
+      aria-disabled={busy} onClick={() => { if (!busy) onHide(category); }}>{texts.sort[category ?? "other"]}</button>)}
   </div>;
 }
 
@@ -46,8 +60,8 @@ export function WordNotes({ word, texts, replacement }: { word: Word; texts: Tex
     {word.near !== undefined && <p className="names-note">{texts.alike(word.near)}</p>}
     {word.compound.length > 0 && <p className="names-note">{texts.compound(word.compound.join(", "))}</p>}
     {word.confirmed && <p className="names-note names-flag">{texts.leftFlag}</p>}
-    {word.chosen && word.chosen !== "other" && replacement !== undefined && isNeutralLabel(replacement)
-      && <p className="names-note">{texts.neutral}</p>}
+    {replacement !== undefined && isNeutralLabel(replacement) && <p className="names-note">
+      {word.chosen && word.chosen !== "other" ? texts.neutral : texts.neutralOther}</p>}
   </>;
 }
 
@@ -67,8 +81,10 @@ export function WordMenu({ canLeave, ...props }: Props & {
       onClick={() => { if (!busy && !pressed) onGesture(gesture!); }}>{label}</button>;
 
   return <>
+    {word.choose && <HideAs texts={texts} busy={busy}
+      onHide={category => onGesture(category ? { kind: "category", category } : { kind: "hide" })} />}
     <div className="names-sorts">
-      {state(hidden, many ? texts.hideEverywhere : texts.hide, hide ? { kind: "hide" } : null)}
+      {!word.choose && state(hidden, many ? texts.hideEverywhere : texts.hide, hide ? { kind: "hide" } : null)}
       {state(visible, many ? texts.keepEverywhere : texts.keepVisible, visible ? null : left)}
     </div>
     <p className="names-note">{texts.category}</p>

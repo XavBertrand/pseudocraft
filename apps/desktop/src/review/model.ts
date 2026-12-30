@@ -11,7 +11,7 @@ import type {
   IdentityCandidate, KeptValue, NameAction, NameCandidate, NameEntry, PendingOccurrence, ReplacedValue,
   ReviewDecision, ReviewDraft, WordKind,
 } from "../types/workspace";
-import { kindOfCategory, kindOfValue } from "./categories";
+import { isAlias, kindOfCategory, kindOfValue, type AliasKind } from "./categories";
 import { positions } from "./positions";
 import { foldedByDefault, proposedAnswer, withAction } from "./rules";
 
@@ -70,6 +70,8 @@ export interface Word {
   chosen?: WordKind;
   /** Names it is written with in one compound, which stays hidden while one of them does. */
   compound: string[];
+  /** Hiding it would leave a neutral label and nothing says what it is: the user is asked. */
+  choose: boolean;
   /** A sensitive value the user confirmed as visible: always flagged. */
   confirmed: boolean;
 }
@@ -109,6 +111,8 @@ interface Part {
   yields?: boolean;
   /** Holding parts of the word decide all its positions: it has their state. */
   follows?: boolean;
+  /** A question about sensitive data: hiding it gives a neutral label. */
+  neutral?: boolean;
 }
 interface Entry {
   text: string;
@@ -121,6 +125,8 @@ interface Entry {
   links: { candidates: IdentityCandidate[]; item: PendingOccurrence }[];
   attachedTo?: string;
   near?: string;
+  /** What hiding it makes of it, where the word itself has no way of its own. */
+  alias?: AliasKind;
 }
 
 const spanKey = ({ start, end }: Span) => `${start}:${end}`;
@@ -136,7 +142,7 @@ const fromNative: Record<string, WordCategory> = {
 const fromKind: Record<ReplacedValue["kind"], WordCategory> = {
   birth_date: "date", date: "date", case_number: "numero", postal_code: "lieu", street: "lieu", place: "lieu",
   department: "lieu", department_code: "lieu", organization: "organisme", cedex: "lieu", address_line: "lieu",
-  masked: "autre",
+  masked: "autre", person: "personne", address: "lieu",
 };
 const fromReason: Record<KeptValue["reason"], WordCategory | null> = {
   model_birth_label: "date", not_a_birth_date: "date", temporal: "date", public_number: "numero",
@@ -229,7 +235,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     if (ask) ops.hide = push({ action: "is_name", key: name.key });
     if (name.added) {
       // What the user added is left visible by taking that back.
-      const added = (action: NameAction) => (action.action === "add_name" || action.action === "recategorize")
+      const added = (action: NameAction) => ["add_name", "recategorize", "hide_as"].includes(action.action)
         && startsIn(action, name.occurrences);
       if (snapshot.actions.some(added)) ops.keep = drop(added);
     } else {
@@ -267,6 +273,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       const add = listed.find(entry => entry.add)?.add;
       if (add) ops.person = push({ action: "add_name", ...add });
     }
+    if (listed.some(entry => entry.reason === "model_person_not_admitted")) found.alias = "person";
     found.folded.push(listed.every(foldedByDefault));
     // A word the user rejected is their choice, not a possible miss.
     found.parts.push({ state: rejected.has(candidate.key) ? "visible" : "oubli", category: null,
@@ -318,7 +325,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     const found = entry(written(item), item.category === "organization"
       ? `organization ${written(item).replace(/\s+/g, " ").toLocaleLowerCase("fr")}` : undefined);
     found.links.push({ candidates: item.candidates, item });
-    found.parts.push({ holds: true, kind: kindOfCategory(category), state: !decision ? "question" : decision.action === "keep"
+    found.parts.push({ holds: true, neutral: category === "sensitive_data", kind: kindOfCategory(category), state: !decision ? "question" : decision.action === "keep"
       || decision.action === "exclude_false_positive" ? "visible" : "hidden",
     category: fromNative[category] ?? "autre", occurrences: [item], ops });
   }
@@ -409,6 +416,18 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     for (const { item } of noted.links) edit.answers.delete(questionKey(item));
   }
 
+  /** The user's choices which show this word: hiding it takes them back. */
+  function shown(word: Word, noted: Entry) {
+    const mine = about(word, noted);
+    const showing = (action: NameAction) => mine(action)
+      && (action.action === "leave_sensitive" || action.action === "keep_value");
+    return snapshot.actions.some(showing) ? showing : null;
+  }
+  /** Whether the review has no way to hide it but behind a neutral label. */
+  const neutralHide = (noted: Entry) => noted.parts
+    .filter(part => !part.follows && part.state !== "hidden")
+    .every(part => !part.ops.hide || part.neutral);
+
   const built = new Map<string, { word: Word; entry: Entry }>();
   for (const [id, noted] of entries) {
     follow(noted);
@@ -448,12 +467,18 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     // not leave at once is a sensitive value.
     const sensitive = !keep && (state === "question" || state === "hidden")
       && !written.length ? occurrences.find(at => at.state === state) : undefined;
+    const kind = state === "question" && occurrences.some(at => at.state === "oubli") ? null
+      : chosen ?? parts.find(part => part.kind !== null)?.kind ?? null;
+    // What the word is, when the review or the model says.
+    const known = [chosen, ...parts.map(part => part.kind),
+      ...(names?.suggested ?? []).filter(entry => meets(entry.span)).map(entry => entry.category), noted.alias]
+      .find(isAlias);
+    noted.alias = !kind || kind === "other" || isAlias(kind) ? known : undefined;
     const word: Word = {
       id, text: noted.text,
       category: chosen ? colour[chosen] : parts.find(part => part.category !== null)?.category ?? null,
       // Not wholly that yet while a writing of it is still missed: none is pressed.
-      kind: state === "question" && occurrences.some(at => at.state === "oubli") ? null
-        : chosen ?? parts.find(part => part.kind !== null)?.kind ?? null,
+      kind, choose: false,
       chosen, compound, confirmed: (names?.confirmed ?? []).some(meets),
       state,
       occurrences,
@@ -471,6 +496,8 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     };
     word.actions.reopen = snapshot.actions.some(about(word, noted))
       || noted.links.some(({ item }) => answers.has(questionKey(item)));
+    word.choose = word.actions.hide && !word.confirmed && !shown(word, noted) && neutralHide(noted)
+      && !noted.alias && (!kind || kind === "other");
     built.set(id, { entry: noted, word });
   }
   const words = [...built.values()].map(({ word }) => word).sort((a, b) =>
@@ -509,7 +536,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
         reset(edit, word, noted);
         const written = noted.parts.find(part => part.name)?.occurrences[0] ?? at;
         edit.actions = withAction(edit.actions,
-          { action: "recategorize", start: written.start, end: written.end, category });
+          { action: isAlias(category) ? "hide_as" : "recategorize", start: written.start, end: written.end, category });
       }
     } else if (gesture.kind === "link") {
       const candidate = word.actions.links.find(entry => entry.id === gesture.candidate);
@@ -534,12 +561,11 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
       }
     } else {
       if (!word.actions.hide) return null;
-      const mine = about(word, noted);
       // Hiding again takes back what showed the word.
-      const shown = (action: NameAction) => mine(action)
-        && (action.action === "leave_sensitive" || action.action === "keep_value");
-      if (edit.actions.some(shown)) edit.actions = edit.actions.filter(action => !shown(action));
+      const showing = shown(word, noted);
+      if (showing) edit.actions = edit.actions.filter(action => !showing(action));
       else if (word.confirmed) reset(edit, word, noted);
+      else if (noted.alias && neutralHide(noted)) hideAs(edit, word, noted, noted.alias);
       else {
         const open = noted.parts.filter(part => !part.follows && part.state !== "hidden");
         const able = open.filter(part => part.ops.hide);
@@ -554,22 +580,38 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     return end(edit);
   }
 
+  /** Hides the word with a fictitious writing of this category. */
+  function hideAs(edit: Edit, word: Word, noted: Entry, category: AliasKind) {
+    const at = word.occurrences.find(item => item.state !== "hidden") ?? word.occurrences[0]!;
+    reset(edit, word, noted);
+    edit.actions = withAction(edit.actions, { action: "hide_as", start: at.start, end: at.end, category });
+  }
+
   /** Answers every open question protectively, as one step. */
   function hideAll(): Snapshot | null {
-    const open = [...built.values()].flatMap(({ entry: noted }) => noted.parts)
-      .filter(part => part.state === "question" && !part.follows);
+    const open = [...built.values()]
+      .filter(({ entry: noted }) => noted.parts.some(part => part.state === "question" && !part.follows));
     if (!open.length) return null;
     const edit = begin();
-    for (const part of open) part.ops.hide?.(edit);
+    for (const { word, entry: noted } of open) {
+      if (noted.alias && neutralHide(noted)) hideAs(edit, word, noted, noted.alias);
+      else for (const part of noted.parts) if (part.state === "question" && !part.follows) part.ops.hide?.(edit);
+    }
     return end(edit);
   }
 
   /** The next snapshot with one more passage to hide, by its native range. */
-  function hidePassage({ start, end }: Span): Snapshot {
+  function hidePassage({ start, end }: Span, category?: AliasKind): Snapshot {
     const edit = begin();
-    edit.actions = withAction(edit.actions, { action: "hide_passage", start, end });
+    edit.actions = withAction(edit.actions, category ? { action: "hide_as", start, end, category }
+      : { action: "hide_passage", start, end });
     return { actions: edit.actions, answers: [...edit.answers.values()] };
   }
 
-  return { words, questions: words.filter(word => word.state === "question").length, apply, hideAll, hidePassage };
+  /** What the model took these bytes for, where the review names no category. */
+  const suggestedAt = ({ start, end }: Span) => names?.suggested
+    ?.filter(entry => entry.span.start < end && start < entry.span.end).map(entry => entry.category).find(isAlias);
+
+  return { words, questions: words.filter(word => word.state === "question").length, apply, hideAll, hidePassage,
+    suggestedAt };
 }
