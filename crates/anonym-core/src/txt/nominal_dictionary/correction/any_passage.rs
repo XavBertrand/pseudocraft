@@ -21,6 +21,50 @@ struct Target {
     /// Every place the choice applies to, sorted and apart.
     spans: Vec<ByteSpan>,
     category: Recategory,
+    /// A fictitious writing is asked for, however the passage is written.
+    alias: bool,
+}
+
+/// What `span` says without the articles before it, which stay written, where
+/// nothing replaces them yet.
+fn without_article(text: &str, computed: &Computed, span: ByteSpan) -> ByteSpan {
+    let mut start = span.start;
+    while let Some(rest) = text.get(start..span.end) {
+        let article = ["l'", "l’", "d'", "d’"]
+            .iter()
+            .find_map(|elided| {
+                let head = rest.get(..elided.len())?;
+                (head.to_lowercase() == *elided).then_some(elided.len())
+            })
+            .or_else(|| {
+                let word = rest.split(char::is_whitespace).next()?;
+                ["le", "la", "les", "du", "des", "de", "au", "aux"]
+                    .contains(&word.to_lowercase().as_str())
+                    .then(|| rest.len() - rest[word.len()..].trim_start().len())
+            });
+        match article {
+            Some(length) if rest[length..].contains(char::is_alphabetic) => start += length,
+            _ => break,
+        }
+    }
+    let dropped = ByteSpan {
+        start: span.start,
+        end: start,
+    };
+    if covered(computed).any(|other| overlaps(other, dropped)) {
+        return span;
+    }
+    ByteSpan {
+        start,
+        end: span.end,
+    }
+}
+
+/// Words a surname can stand for.
+fn can_be_surname(surface: &str) -> bool {
+    surface.contains(char::is_alphabetic)
+        && !surface.contains(|c: char| c.is_numeric() || c == '@' || c == '\n' || c == '\r')
+        && surface.split_whitespace().all(name_component)
 }
 
 fn meets(spans: &[ByteSpan], others: &[ByteSpan]) -> bool {
@@ -145,6 +189,7 @@ fn target(
         thing,
         spans,
         category,
+        alias: false,
     })
 }
 
@@ -298,6 +343,7 @@ fn repose(
             put(computed, span, category);
             continue;
         }
+        let surface = &text[span.start..span.end];
         if target.category == Recategory::Person {
             // A value the dictionary leaves to another rule keeps its
             // replacement: a town written after its postcode stays one.
@@ -309,26 +355,44 @@ fn repose(
                     .any(|s| s.span.start <= span.start && span.end <= s.span.end);
             if named(text, computed, span) {
                 computed.corrected.push(span);
-            } else if !held {
+            } else if held {
+            } else if target.alias && can_be_surname(surface) {
+                say_value(computed, span, ValueKind::PersonAlias, places::key(surface));
+            } else {
                 mask(computed, span);
             }
             continue;
         }
-        match writing(&text[span.start..span.end], &target.thing, target.category) {
-            Writing::Value(kind, key) => {
-                clear(computed, span);
-                computed.policy.slots.push(ValueSlot { span, kind, key });
-                computed.policy.slots.sort_by_key(|s| s.span);
-                // Only once cleared: clearing forgets the mark too.
-                computed.corrected.push(span);
-            }
+        match writing(surface, &target.thing, target.category) {
+            Writing::Value(kind, key) => say_value(computed, span, kind, key),
             Writing::Row(category) => {
                 clear(computed, span);
                 put(computed, span, category);
             }
+            Writing::Neutral
+                if target.alias
+                    && target.category == Recategory::Address
+                    && surface.contains(char::is_alphabetic)
+                    && !surface.contains('@') =>
+            {
+                say_value(
+                    computed,
+                    span,
+                    ValueKind::AddressAlias,
+                    places::key(surface),
+                );
+            }
             Writing::Neutral => mask(computed, span),
         }
     }
+}
+
+fn say_value(computed: &mut Computed, span: ByteSpan, kind: ValueKind, key: String) {
+    clear(computed, span);
+    computed.policy.slots.push(ValueSlot { span, kind, key });
+    computed.policy.slots.sort_by_key(|s| s.span);
+    // Only once cleared: clearing forgets the mark too.
+    computed.corrected.push(span);
 }
 
 /// Whether the target already is what it is said to be, with nothing to ask.
@@ -362,7 +426,23 @@ pub(super) fn apply(
     };
     let mut targets = Vec::<Target>::new();
     for &(span, category) in &applied.recategorized {
-        let next = target(text, &before, span, category)?;
+        let alias = applied.aliased.contains(&span)
+            && matches!(
+                category,
+                Recategory::Person
+                    | Recategory::Place
+                    | Recategory::Organization
+                    | Recategory::Address
+            );
+        let said = if alias {
+            without_article(text, &before, span)
+        } else {
+            span
+        };
+        let next = Target {
+            alias,
+            ..target(text, &before, said, category)?
+        };
         targets.retain(|earlier| !meets(&earlier.spans, &next.spans));
         targets.push(next);
     }

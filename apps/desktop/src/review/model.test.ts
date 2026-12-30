@@ -111,7 +111,7 @@ test.each<[string, Gesture, NameAction]>([
   ["Zorvany", as("person"), { action: "is_name", key: "zorvany" }],
   ["Zorvany", as("place"), { action: "declare_place", ...spans(text, "Zorvany")[0]! }],
   ["Zorvany", as("organization"), { action: "declare_organization", ...spans(text, "Zorvany")[0]! }],
-  ["Zorvany", { kind: "hide" }, { action: "hide_passage", ...spans(text, "Zorvany")[0]! }],
+  ["Zorvany", { kind: "hide" }, { action: "hide_as", ...spans(text, "Zorvany")[0]!, category: "person" }],
   ["Belrive", { kind: "keep" }, { action: "keep_value", ...spans(text, "Belrive")[0]! }],
   ["Belrive", { kind: "category", category: "date" },
     { action: "recategorize", ...spans(text, "Belrive")[0]!, category: "date" }],
@@ -271,7 +271,22 @@ test("a candidate the native side cannot decide as a name is added instead, or n
   const refused = draft(text, { candidates: [candidate(text, "Zorvany", { attach: false })] });
   // It can still be hidden under the category, as a passage.
   expect(model(refused).apply("Zorvany", as("person"))!.actions)
-    .toEqual([{ action: "recategorize", ...span, category: "person" }]);
+    .toEqual([{ action: "hide_as", ...span, category: "person" }]);
+});
+
+test("asks what a word is only when hiding it would give a neutral label", () => {
+  const span = spans(text, "Zorvany")[0]!;
+  const unknown = draft(text, { candidates: [candidate(text, "Zorvany", { reason: "capitalized_unknown" })] });
+  expect(word(unknown, "Zorvany").choose).toBe(true);
+  // "Other" is the plain gesture, and keeps the neutral label.
+  expect(model(unknown).apply("Zorvany", { kind: "hide" })!.actions).toEqual([{ action: "hide_passage", ...span }]);
+  // What the model took it for answers the question: one plain click.
+  const said = draft(text, { candidates: [candidate(text, "Zorvany", { reason: "capitalized_unknown" })],
+    suggested: [{ span, category: "organization" }] });
+  expect(word(said, "Zorvany").choose).toBe(false);
+  expect(model(said).apply("Zorvany", { kind: "hide" })!.actions)
+    .toEqual([{ action: "hide_as", ...span, category: "organization" }]);
+  expect(model(said).suggestedAt(span)).toBe("organization");
 });
 
 test("folds the unknown capitalized words the current screen folds", () => {

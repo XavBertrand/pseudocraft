@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word } from "../../review/model";
 import { WordMenu, WordNotes } from "./WordMenu";
@@ -20,6 +20,8 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
 }) {
   const box = useRef<HTMLDivElement>(null);
   const count = word.occurrences.length;
+  // Held here so that a longer list moves the bubble back onto the screen.
+  const [more, setMore] = useState(false);
   const state = word.occurrences[occurrence]?.state ?? word.state;
 
   function place() {
@@ -56,7 +58,8 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
       : state === "hidden" ? <p className={`names-arrow of-${word.category ?? "autre"}`}>{word.text} → <strong>{replacement ?? "…"}</strong></p>
       : <p><strong>{word.text}</strong> {texts.staysVisible}</p>}
     <WordNotes word={word} texts={texts} replacement={replacement} />
-    {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture} />}
+    {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture}
+      more={more} onMore={() => setMore(true)} />}
     <div className="names-steps">
       {count > 1 ? <>
         <button type="button" className="text-button" onClick={() => onStep(-1)}>{texts.previous}</button>

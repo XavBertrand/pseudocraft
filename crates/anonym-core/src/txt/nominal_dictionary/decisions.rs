@@ -50,6 +50,13 @@ pub enum NameDecision {
         span: ByteSpan,
         category: Recategory,
     },
+    /// `Recategorize` which also asks for a fictitious writing of that
+    /// category, however the passage is written: an article stays, and a
+    /// neutral label is left only where nothing fits.
+    HideAs {
+        span: ByteSpan,
+        category: Recategory,
+    },
     /// Masks the passage at `span` and every other writing of it, whatever it
     /// holds.
     HidePassage {
@@ -110,6 +117,8 @@ pub(super) struct Applied {
     pub detached: BTreeSet<String>,
     pub values: Choices,
     pub recategorized: Vec<(ByteSpan, Recategory)>,
+    /// Those of them which ask for a fictitious writing.
+    pub aliased: Vec<ByteSpan>,
     /// A passage was given a category twice, which an earlier engine refuses.
     pub repeated: bool,
     pub passages: Vec<ByteSpan>,
@@ -188,7 +197,15 @@ pub(super) fn resolve(
             NameDecision::Recategorize { span, category } => {
                 applied.leave.retain(|&left| !meets(left, span));
                 applied.repeated |= applied.recategorized.iter().any(|c| c.0 == span);
+                applied.aliased.retain(|&earlier| !meets(earlier, span));
                 applied.recategorized.push((span, category));
+                true
+            }
+            NameDecision::HideAs { span, category } => {
+                applied.leave.retain(|&left| !meets(left, span));
+                applied.repeated |= applied.recategorized.iter().any(|c| c.0 == span);
+                applied.recategorized.push((span, category));
+                applied.aliased.push(span);
                 true
             }
             NameDecision::HidePassage { span } => {

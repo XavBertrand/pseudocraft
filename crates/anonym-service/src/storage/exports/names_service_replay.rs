@@ -30,6 +30,7 @@ mod metric;
 
 mod categories;
 mod generated;
+mod hide_as;
 mod menu;
 mod pdf;
 mod screen;

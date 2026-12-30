@@ -11,6 +11,7 @@ import { decisionsFor, reviewModel, type Gesture } from "../../review/model";
 import { exactMarks, uncovered } from "../../review/view";
 import type {
   LeftValue, NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
+  WordKind,
 } from "../../types/workspace";
 
 export interface NamesReviewCalls {
@@ -173,8 +174,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
       }),
     /** What the native side would mask for these bytes. Changes nothing. */
     preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
-    hidePassage: (span: { start: number; end: number }, written: string) =>
-      move(record(history, model.hidePassage(span)), texts.done.hide(written), true),
+    hidePassage: (span: { start: number; end: number }, written: string, category?: WordKind) =>
+      move(record(history, model.hidePassage(span, category)), texts.done.hide(written), true),
     save,
     forget: () => setDone(null),
   };

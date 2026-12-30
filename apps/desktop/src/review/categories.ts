@@ -21,8 +21,13 @@ export const kindOfCategory = (native: PendingOccurrence["category"]): WordKind 
 export const kindOfValue: Record<ReplacedValue["kind"], WordKind> = {
   birth_date: "date", date: "date", case_number: "reference", postal_code: "address", street: "address",
   cedex: "address", address_line: "address", place: "place", department: "place", department_code: "place",
-  organization: "organization", masked: "other",
+  organization: "organization", masked: "other", person: "person", address: "address",
 };
+
+/** The categories which always have a fictitious writing, however the word is written. */
+export type AliasKind = "person" | "place" | "organization" | "address";
+export const isAlias = (kind: WordKind | null | undefined): kind is AliasKind =>
+  kind === "person" || kind === "place" || kind === "organization" || kind === "address";
 
 /** A label which says nothing of the category: the value has no fitting form. */
 export const isNeutralLabel = (replacement: string) => /^(DONNEE-PROTEGEE|SECRET)-/.test(replacement);

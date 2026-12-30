@@ -1,8 +1,13 @@
 //! Reversible pseudonyms of the values which are not names. Every writing of a
 //! key shares one fictitious base and keeps its own case and separators.
-use super::{Category, Dictionary, Key, TxtError, fold_name, random, style};
+use super::{
+    Category, Dictionary, Key, TxtError, canonical, fold_name,
+    pools::{can_emit, review::SURNAMES},
+    random, style,
+};
 use crate::txt::Origin;
 use crate::txt::nominal_dictionary::{elision_rank, heard};
+use crate::txt::surface::lexical_canonical;
 use crate::txt::{
     ByteSpan,
     date::ParsedDate,
@@ -95,6 +100,8 @@ fn base(kind: ValueKind, surface: &str, number: u64) -> String {
             pick(PLACE_TAILS, number >> 8)
         ),
         ValueKind::Street => pick(STREET_NAMES, number).to_owned(),
+        ValueKind::AddressAlias => format!("{}-Fictif", pick(STREET_NAMES, number)),
+        ValueKind::PersonAlias => pick(&SURNAMES, number).to_owned(),
         ValueKind::Organization => format!(
             "{} {}",
             pick(ORGANIZATION_NAMES, number),
@@ -310,6 +317,52 @@ fn birth_date(surface: &str, key: &str, number: u64) -> Result<String, TxtError>
     ))
 }
 
+/// The surname standing for words the user says are a person. It is bound as
+/// a name's is, so a later review which reads them as a name keeps it.
+fn surname(
+    seed: &[u8; 32],
+    dict: &mut Dictionary,
+    surface: &str,
+    unaccented: &str,
+) -> Option<String> {
+    let key = lexical_canonical(surface);
+    let dict_key: Key = (Category::Person, surface.to_owned());
+    let known = dict.lexical_bases.get(&key).cloned();
+    let real = fold_name(surface);
+    for attempt in 0..512u32 {
+        let number = random(seed, Category::Person, &key, attempt);
+        let base = known
+            .clone()
+            .unwrap_or_else(|| pick(&SURNAMES, number).to_owned());
+        let mut value = style(surface, &base);
+        if known.is_some() && attempt > 0 {
+            value = format!("{value}-{attempt}");
+        }
+        let folded = fold_name(&value);
+        let taken = known.is_none() && {
+            let base = canonical(&base);
+            base == key
+                || dict.reserved_names.contains(&base)
+                || dict.person_surnames.contains(&base)
+                || dict.lexical_bases.values().any(|v| canonical(v) == base)
+                || real
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| w.len() > 2 && folded.contains(w))
+        };
+        if !taken
+            && !super::holds(&value, surface)
+            && !unaccented.contains(&folded)
+            && can_emit(dict, &dict_key, &value)
+        {
+            dict.lexical_bases.entry(key).or_insert(base);
+            dict.forward.insert(dict_key.clone(), value.clone());
+            dict.reverse.insert(value.clone(), dict_key);
+            return Some(value);
+        }
+    }
+    None
+}
+
 pub(super) fn assign(
     seed: &[u8; 32],
     dict: &mut Dictionary,
@@ -332,10 +385,21 @@ pub(super) fn assign(
             emitted.insert(slot.span, known.clone());
             continue;
         }
+        if slot.kind == ValueKind::PersonAlias
+            && let Some(value) = surname(seed, dict, surface, &unaccented)
+        {
+            emitted.insert(slot.span, value);
+            continue;
+        }
         // Each writing of a neutral mask has its own, to restore as written.
-        let owner = match slot.kind {
-            ValueKind::Cedex | ValueKind::AddressLine => format!("{:?}:{surface}", slot.kind),
-            _ => format!("{:?}:{}", slot.kind, slot.key),
+        // No surname is free: the label, as for any value.
+        let kind = match slot.kind {
+            ValueKind::PersonAlias => ValueKind::AddressLine,
+            kind => kind,
+        };
+        let owner = match kind {
+            ValueKind::Cedex | ValueKind::AddressLine => format!("{:?}:{surface}", kind),
+            _ => format!("{:?}:{}", kind, slot.key),
         };
         let mut chosen = None;
         let sounded = heard(original, surface);
@@ -343,18 +407,16 @@ pub(super) fn assign(
             let number = random(seed, category, &owner, attempt);
             let fixed = dict.value_bases.get(&owner).cloned();
             // A label is chosen on the written word itself.
-            let read = match slot.kind {
+            let read = match kind {
                 ValueKind::Cedex | ValueKind::AddressLine => surface,
                 _ => sounded,
             };
-            let words = fixed
-                .clone()
-                .unwrap_or_else(|| base(slot.kind, read, number));
+            let words = fixed.clone().unwrap_or_else(|| base(kind, read, number));
             // A new name keeps the elisions written before the real one, as
             // long as the lists can: the other family beats a failure.
             if fixed.is_none()
                 && matches!(
-                    slot.kind,
+                    kind,
                     ValueKind::Place | ValueKind::Department | ValueKind::Organization
                 )
                 && elision_rank(sounded, &words) > (attempt / 256) as u8
@@ -363,13 +425,18 @@ pub(super) fn assign(
             }
             let shared = random(seed, category, &owner, 0);
             // A fictitious name never repeats a word of the real one.
-            if fixed.is_none() && matches!(slot.kind, ValueKind::Street | ValueKind::Organization) {
+            if fixed.is_none()
+                && matches!(
+                    kind,
+                    ValueKind::Street | ValueKind::Organization | ValueKind::AddressAlias
+                )
+            {
                 let real = fold_name(surface);
                 if words.split(' ').any(|w| real.contains(&fold_name(w))) {
                     continue;
                 }
             }
-            let mut candidate = match slot.kind {
+            let mut candidate = match kind {
                 ValueKind::Place | ValueKind::Department => {
                     if fixed.is_none() && listed_place(&words.replace(' ', "")) {
                         continue;
@@ -378,6 +445,8 @@ pub(super) fn assign(
                 }
                 ValueKind::Street => street(surface, &words, shared)?,
                 ValueKind::Organization => organization(surface, &words, shared),
+                ValueKind::AddressAlias => style(surface, &words),
+                ValueKind::PersonAlias => unreachable!("bound as a name is"),
                 ValueKind::DepartmentCode
                 | ValueKind::PostalCode
                 | ValueKind::Cedex
