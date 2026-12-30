@@ -59,13 +59,18 @@ impl Case {
     }
 
     /// The copy under the answers a user gets by default, as `.md` or `.txt`.
-    fn save(
+    fn save(&mut self, draft: TxtDraft, name: &str) -> Result<(String, ExportRecord), ExportError> {
+        self.save_under(draft, &[], name)
+    }
+
+    fn save_under(
         &mut self,
         mut draft: TxtDraft,
+        actions: &[NameAction],
         name: &str,
     ) -> Result<(String, ExportRecord), ExportError> {
         let (case, revision) = (draft.case_id.clone(), draft.revision_id.clone());
-        let review = self.store.names_review(&draft, &[])?;
+        let review = self.store.names_review(&draft, actions)?;
         let answers: Vec<_> = review
             .standard
             .identifier_reviews()
@@ -75,7 +80,9 @@ impl Case {
                 _ => ReviewDecision::Substitute,
             })
             .collect();
-        let prepared = self.store.prepare_names_actions(&draft, &[], &answers)?;
+        let prepared = self
+            .store
+            .prepare_names_actions(&draft, actions, &answers)?;
         let basis = anonym_core::txt::ReviewBasis::capture_names(draft.report()).unwrap();
         draft
             .record_review(basis, zeroize::Zeroizing::new("edits".into()))
@@ -94,6 +101,18 @@ impl Case {
         };
         Ok((std::fs::read_to_string(target).unwrap(), record))
     }
+}
+
+/// `actions`, and yes to every name the review asks under them: a name the
+/// dossier knows by now may be asked as any name is.
+fn asked_names(case: &Case, draft: &TxtDraft, actions: &[NameAction]) -> Vec<NameAction> {
+    let review = case.store.names_review(draft, actions).unwrap();
+    let asked = review.map.names.iter().filter(|n| n.status == "ask");
+    actions
+        .iter()
+        .cloned()
+        .chain(asked.map(|n| NameAction::IsName { key: n.key.clone() }))
+        .collect()
 }
 
 fn spoken() -> Vec<Turn> {
@@ -315,5 +334,103 @@ fn a_dictated_date_and_postal_code_are_asked_whole() {
         "douze",
     ] {
         assert!(!copy.contains(hidden), "{hidden}: {copy}");
+    }
+}
+
+/// Hidden, or said to be a person, a voice name takes a fictitious name: the
+/// same in every label and in the next recording of the dossier.
+#[test]
+fn a_hidden_voice_name_takes_a_fictitious_name_of_a_person() {
+    for name in ["Li", "Rose", "Bo Ek", "Mme D.", "Maman", "Juge", "Kermadec"] {
+        for chosen in [false, true] {
+            let mut case = Case::new();
+            let mut fictitious = Vec::new();
+            for copy in ["un.anon.txt", "deux.anon.txt"] {
+                let draft = case.draft(
+                    &turns(&[Some("Bonjour."), Some("Oui."), Some("Merci.")]),
+                    &[(1, name), (2, "Vorzan")],
+                );
+                let original = draft.text().to_owned();
+                let at = original.find(name).unwrap();
+                let mut actions = if chosen {
+                    vec![NameAction::Recategorize {
+                        start: at,
+                        end: at + name.len(),
+                        category: WordKind::Person,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                actions = asked_names(&case, &draft, &actions);
+                let (written, record) = case
+                    .save_under(draft, &actions, copy)
+                    .unwrap_or_else(|e| panic!("{name} {chosen} {copy}: {e:?}"));
+                assert!(!written.contains(name), "{written}");
+                assert!(!written.contains("DONNEE-PROTEGEE"), "{name}: {written}");
+                let labels: Vec<&str> = written
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| {
+                        line.split_once("] ")
+                            .unwrap()
+                            .1
+                            .split_once(" : ")
+                            .unwrap()
+                            .0
+                    })
+                    .collect();
+                assert_eq!(labels.len(), 3, "{written}");
+                assert_eq!(labels[0], labels[2], "{written}");
+                assert_ne!(labels[0], labels[1], "{written}");
+                fictitious.push((labels[0].to_owned(), labels[1].to_owned()));
+                assert_eq!(
+                    case.store
+                        .restore_pasted(&case.id, &written)
+                        .unwrap()
+                        .plain_text,
+                    original
+                );
+            }
+            assert_eq!(fictitious[0], fictitious[1], "{name} {chosen}");
+        }
+    }
+}
+
+/// A voice name is a name of the dossier like any other: a text file added
+/// before or after the recording shares its fictitious name.
+#[test]
+fn a_voice_name_and_a_text_file_of_the_dossier_share_their_fictitious_name() {
+    for name in ["Kermadec", "Paul Vorzan", "Li", "Rose"] {
+        for recording_first in [true, false] {
+            let mut case = Case::new();
+            let source = case.temp.path().join("piece.txt");
+            std::fs::write(&source, format!("Monsieur {name} est présent.\n")).unwrap();
+            let mut copies = Vec::new();
+            for recording in [recording_first, !recording_first] {
+                let draft = if recording {
+                    case.draft(&turns(&[Some("Bonjour.")]), &[(1, name)])
+                } else {
+                    let expected = case.active();
+                    case.store
+                        .txt_inspection(&case.id, &expected)
+                        .unwrap()
+                        .inspect_loaded_names(text_input(&source), &mut Injected(&[], None))
+                        .unwrap()
+                };
+                let actions = asked_names(&case, &draft, &[]);
+                let out = if recording { "son.txt" } else { "texte.txt" };
+                let copy = case.save_under(draft, &actions, out);
+                let copy = copy
+                    .unwrap_or_else(|e| panic!("{name} {recording}: {e:?}"))
+                    .0;
+                assert!(!copy.contains(name), "{copy}");
+                copies.push((recording, copy));
+            }
+            copies.sort();
+            let (text, sound) = (&copies[0].1, &copies[1].1);
+            let fictitious = sound.split_once("] ").unwrap().1;
+            let fictitious = fictitious.split_once(" : ").unwrap().0;
+            assert!(text.contains(fictitious), "{name}: {sound} / {text}");
+        }
     }
 }

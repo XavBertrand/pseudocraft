@@ -2289,6 +2289,104 @@ impl NamesAnalysis {
     }
 }
 
+/// A voice name the user hides, by answering its question or by saying it is a
+/// person, is a name of the dictionary like any other: it takes a fictitious
+/// name, which later documents of the dossier share. Returns what is left to
+/// answer with it.
+#[cfg(feature = "spoken")]
+fn voices<'a>(
+    text: &str,
+    report: &DetectionReport,
+    computed: &'a Computed,
+    answers: &[ReviewDecision],
+) -> (Cow<'a, Computed>, Vec<ReviewDecision>) {
+    let mut answers = answers.to_vec();
+    let rows = &computed.standard.identifier_reviews;
+    if report.voiced.is_empty() || answers.len() != rows.len() {
+        return (Cow::Borrowed(computed), answers);
+    }
+    let mut hidden = BTreeSet::new();
+    let asked: Vec<bool> = rows
+        .iter()
+        .zip(&answers)
+        .map(|(row, answer)| {
+            let hide = report.voiced.contains(&row.span)
+                && !matches!(
+                    answer,
+                    ReviewDecision::Keep | ReviewDecision::ExcludeFalsePositive
+                );
+            if hide {
+                hidden.insert(row.span);
+            }
+            !hide
+        })
+        .collect();
+    hidden.extend(
+        computed
+            .chosen
+            .iter()
+            .filter(|&&(span, category)| {
+                category == Recategory::Person && report.voiced.contains(&span)
+            })
+            .map(|&(span, _)| span),
+    );
+    let mut voiced = computed.clone();
+    let mut kept = asked.iter();
+    answers.retain(|_| *kept.next().unwrap_or(&true));
+    for span in hidden {
+        // Word by word, as the dictionary reads a name. A title stays, and
+        // alone it is the name.
+        let written = &text[span.start..span.end];
+        let title = |word: &ByteSpan| {
+            super::admission::title_key(&tokens::key(&written[word.start..word.end]))
+        };
+        let mut words = tokens::words(written);
+        if !words.iter().all(title) {
+            words.retain(|word| !title(word));
+        }
+        let at = |word: ByteSpan| ByteSpan {
+            start: span.start + word.start,
+            end: span.start + word.end,
+        };
+        voiced
+            .standard
+            .identifier_reviews
+            .retain(|d| d.span != span);
+        voiced.standard.entities.retain(|d| d.span != span);
+        voiced.standard.keepable_remainders.remove(&span);
+        voiced.policy.masked.retain(|&masked| masked != span);
+        for word in words {
+            let mut parts = tokens::parts(written, word);
+            if parts.is_empty() {
+                parts.push(word);
+            }
+            let parts: Vec<occurrences::Part> = parts
+                .into_iter()
+                .map(|part| occurrences::Part {
+                    span: at(part),
+                    key: tokens::key(&written[part.start..part.end]),
+                })
+                .collect();
+            for part in &parts {
+                // What is said in small letters elsewhere is no residue of it.
+                voiced.questioned.insert(part.key.clone());
+                voiced
+                    .roles
+                    .entry(part.key.clone())
+                    .or_insert(Role::Surname);
+            }
+            voiced.occurrences.push(Occurrence {
+                span: at(word),
+                parts,
+                proven_compound: true,
+                initials: None,
+            });
+        }
+    }
+    voiced.occurrences.sort_by_key(|o| o.span);
+    (Cow::Owned(voiced), answers)
+}
+
 fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<NamePlan, TxtError> {
     let spans = |pending: bool| {
         computed
@@ -2490,6 +2588,10 @@ impl NamesState<'_> {
         if computed.occurrences.iter().any(|o| computed.pending(o)) {
             return Err(TxtError::ReviewRequired);
         }
+        #[cfg(feature = "spoken")]
+        let (voiced, other) = voices(text, report, computed, other);
+        #[cfg(feature = "spoken")]
+        let (computed, other): (&Computed, &[ReviewDecision]) = (&voiced, &other);
         let slot = |span| Detection {
             span,
             category: Category::Person,

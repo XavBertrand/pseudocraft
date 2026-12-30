@@ -41,6 +41,11 @@ pub(in crate::txt) fn seal(report: &DetectionReport) -> Result<[u8; 32], TxtErro
         serde_json::to_writer(&mut sha, &report.keepable_remainders)
             .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
     }
+    #[cfg(feature = "spoken")]
+    if !report.voiced.is_empty() {
+        serde_json::to_writer(&mut sha, &report.voiced)
+            .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;
+    }
     if !report.case_memory.is_empty() {
         serde_json::to_writer(&mut sha, &*report.case_memory)
             .map_err(|_| TxtError::IntegrityAt(Origin::Seal))?;

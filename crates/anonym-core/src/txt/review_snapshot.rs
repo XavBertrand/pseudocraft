@@ -512,6 +512,8 @@ impl ReviewBasis {
             identifier_reviews,
             homonym_reviews,
             keepable_remainders: Default::default(),
+            #[cfg(feature = "spoken")]
+            voiced: Default::default(),
             passages: self.passages.clone(),
             identity_claims,
             reviewed_aliases: Vec::new(),

@@ -105,6 +105,8 @@ impl TxtSession {
             entities,
             homonym_reviews,
             keepable_remainders: Default::default(),
+            #[cfg(feature = "spoken")]
+            voiced: Default::default(),
             passages: Vec::new(),
             observations: Default::default(),
             recovery_budget: Default::default(),

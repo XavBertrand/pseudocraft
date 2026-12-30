@@ -153,7 +153,7 @@ impl TxtInspection {
         // may then only list it as possibly forgotten. What it would not
         // replace of a typed name or of a variant is asked, under a category
         // it leaves to the user.
-        let unread = {
+        let (unread, voiced) = {
             let analysis = analyze_names(&draft.input, &draft.report)?;
             let plan = analysis.under(&draft.input, &draft.report, &[])?.plan()?;
             let covered: Vec<ByteSpan> = plan
@@ -165,11 +165,12 @@ impl TxtInspection {
                 .chain(plan.values.iter().map(|value| value.span))
                 .collect();
             let text = std::str::from_utf8(&draft.input).map_err(|_| TxtError::InvalidEncoding)?;
+            let voiced = typed.clone();
             let mut wanted = typed;
             wanted.extend(variants);
             wanted.sort_unstable();
             wanted.dedup();
-            wanted
+            let unread: Vec<ByteSpan> = wanted
                 .into_iter()
                 .filter(|span| {
                     words(text, *span).any(|word| {
@@ -178,11 +179,12 @@ impl TxtInspection {
                             .any(|c| c.start <= word.start && word.end <= c.end)
                     })
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            (unread, voiced)
         };
         draft
             .report
-            .ask_instead(&draft.input, &unread, Category::SensitiveData)?;
+            .ask_instead(&draft.input, &unread, Category::SensitiveData, &voiced)?;
         draft.audio = Some(Recorded {
             size,
             correction: false,

@@ -155,18 +155,23 @@ impl DetectionReport {
         })
     }
 
-    /// Asks about `spans` in place of whatever was read there.
+    /// Asks about `spans` in place of whatever was read there. Those also in
+    /// `voiced` are the names typed for voices.
     pub fn ask_instead(
         &mut self,
         input: &[u8],
         spans: &[ByteSpan],
         category: Category,
+        voiced: &[ByteSpan],
     ) -> Result<(), TxtError> {
         let text = std::str::from_utf8(input).map_err(|_| TxtError::InvalidEncoding)?;
         for &span in spans {
             span.slice(text)?;
         }
         self.resealed(|report| {
+            report
+                .voiced
+                .extend(spans.iter().filter(|span| voiced.contains(span)));
             for &span in spans {
                 let other = |d: &Detection| d.span.end <= span.start || span.end <= d.span.start;
                 report.entities.retain(other);
