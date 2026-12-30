@@ -1,7 +1,7 @@
 //! What speech leaves in a transcript that no rule written for documents sees:
 //! identifiers dictated in words or half in digits, a house number, a name
 //! spelled letter by letter. Each passage is to be asked about, never replaced
-//! without an answer. Pure: nothing calls it yet.
+//! without an answer. Pure.
 
 use super::ByteSpan;
 
@@ -395,6 +395,181 @@ pub fn passages(text: &str) -> Vec<Spoken> {
     found
 }
 
+/// A word, or two said as one, which is close to an expected name without being
+/// written like it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Near {
+    pub span: ByteSpan,
+    /// Position of the name in the list given.
+    pub name: usize,
+}
+
+/// Said too often to be taken for a name, whatever it looks like.
+const FILLERS: [&str; 40] = [
+    "alors", "avec", "avant", "après", "aussi", "autre", "bien", "bonne", "cette", "chez", "comme",
+    "dans", "depuis", "donc", "elle", "encore", "entre", "faire", "leur", "mais", "même", "moins",
+    "notre", "nous", "oui", "parce", "pour", "puis", "quand", "sans", "sont", "sous", "tout",
+    "très", "votre", "vous", "voilà", "maître", "madame", "monsieur",
+];
+
+/// Accents and capitals apart.
+fn plain(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.chars().flat_map(char::to_lowercase) {
+        out.push_str(match c {
+            'à' | 'â' | 'ä' => "a",
+            'é' | 'è' | 'ê' | 'ë' => "e",
+            'î' | 'ï' => "i",
+            'ô' | 'ö' => "o",
+            'ù' | 'û' | 'ü' => "u",
+            'ÿ' => "y",
+            'ç' => "s",
+            'œ' => "oe",
+            'æ' => "ae",
+            c if c.is_alphanumeric() => {
+                out.push(c);
+                continue;
+            }
+            _ => "",
+        });
+    }
+    out
+}
+
+/// What a French ear keeps of a word: "Marcadec", "Marcadek" and "Marcadecque"
+/// sound the same.
+fn sound(plain: &str) -> String {
+    let mut key = plain.to_owned();
+    for (from, to) in [
+        ("eau", "o"),
+        ("au", "o"),
+        ("ai", "e"),
+        ("ei", "e"),
+        ("ph", "f"),
+        ("qu", "k"),
+        ("ck", "k"),
+        ("ce", "se"),
+        ("ci", "si"),
+        ("c", "k"),
+        ("q", "k"),
+        ("z", "s"),
+        ("y", "i"),
+        ("h", ""),
+    ] {
+        key = key.replace(from, to);
+    }
+    let mut out: Vec<char> = key.chars().collect();
+    out.dedup();
+    // Letters written and not said at the end of a word.
+    while out.len() > 3 && matches!(out.last(), Some('s' | 't' | 'd' | 'x' | 'e')) {
+        out.pop();
+    }
+    out.into_iter().collect()
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &y) in b.iter().enumerate() {
+            let substituted = diagonal + usize::from(x != y);
+            diagonal = row[j + 1];
+            row[j + 1] = substituted.min(diagonal + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// One letter for a name of four to six letters, two beyond, or the same sound.
+fn close(said: &str, expected: &str) -> bool {
+    let letters = expected.chars().count();
+    if letters < 4 || said.chars().count() < 3 || said == expected {
+        return false;
+    }
+    let allowed = if letters > 6 { 2 } else { 1 };
+    distance(said, expected) <= allowed || sound(said) == sound(expected)
+}
+
+/// The words of `text` close to one of `names`, each word of a name apart.
+pub fn near(text: &str, names: &[String]) -> Vec<Near> {
+    let expected: Vec<(usize, String)> = names
+        .iter()
+        .enumerate()
+        .flat_map(|(at, name)| {
+            tokens(name)
+                .into_iter()
+                .map(move |token| (at, plain(&token.lower)))
+        })
+        .filter(|(_, word)| word.chars().count() >= 4 && !FILLERS.contains(&word.as_str()))
+        .collect();
+    if expected.is_empty() {
+        return Vec::new();
+    }
+    let tokens = tokens(text);
+    let said: Vec<String> = tokens
+        .iter()
+        .map(|token| {
+            // "d'Marcadek": what follows the elision.
+            let word = token.lower.rsplit(['\'', '’']).next().unwrap_or("");
+            if FILLERS.contains(&word) {
+                String::new()
+            } else {
+                plain(word)
+            }
+        })
+        .collect();
+    let written = |word: &str| expected.iter().any(|(_, name)| name == word);
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        // "Claire Fontaine" for "Clairefontaine".
+        if let Some(next) = said.get(i + 1)
+            && tokens[i + 1].joined
+            && !said[i].is_empty()
+            && !next.is_empty()
+            && !written(&said[i])
+            && !written(next)
+        {
+            let both = format!("{}{next}", said[i]);
+            if let Some((name, _)) = expected
+                .iter()
+                .find(|(_, word)| word.len() >= 8 && (*word == both || close(&both, word)))
+            {
+                found.push(Near {
+                    span: ByteSpan {
+                        start: tokens[i].start,
+                        end: tokens[i + 1].end,
+                    },
+                    name: *name,
+                });
+                i += 2;
+                continue;
+            }
+        }
+        if !written(&said[i])
+            && let Some((name, _)) = expected.iter().find(|(_, word)| close(&said[i], word))
+        {
+            let elided = tokens[i].text.rfind(['\'', '’']).map_or(0, |at| {
+                at + tokens[i].text[at..]
+                    .chars()
+                    .next()
+                    .map_or(0, char::len_utf8)
+            });
+            found.push(Near {
+                span: ByteSpan {
+                    start: tokens[i].start + elided,
+                    end: tokens[i].end,
+                },
+                name: *name,
+            });
+        }
+        i += 1;
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +690,36 @@ mod tests {
                 end = found.span.end;
                 assert!(text.get(found.span.start..end).is_some(), "{text}");
             }
+        }
+    }
+
+    #[test]
+    fn a_name_written_otherwise_is_found_and_common_speech_is_not() {
+        let names = vec!["Marcadec".to_owned(), "Clairefontaine".to_owned()];
+        let found = |text: &str| -> Vec<(String, usize)> {
+            near(text, &names)
+                .iter()
+                .map(|n| (text[n.span.start..n.span.end].to_owned(), n.name))
+                .collect()
+        };
+        for written in ["Marcadek", "Marcadet", "marcadecque", "Markadek"] {
+            assert_eq!(
+                found(&format!("Je vois {written} demain.")),
+                [(written.to_owned(), 0)],
+                "{written}"
+            );
+        }
+        assert_eq!(
+            found("la société Claire Fontaine, donc"),
+            [("Claire Fontaine".to_owned(), 1)]
+        );
+        assert_eq!(found("le dossier d'Marcadek"), [("Marcadek".to_owned(), 0)]);
+        for said in [
+            "Madame Marcadec est là.",
+            "Alors nous avons encore bien des choses à voir avec vous.",
+            "La fontaine est claire.",
+        ] {
+            assert!(found(said).is_empty(), "{said}");
         }
     }
 }

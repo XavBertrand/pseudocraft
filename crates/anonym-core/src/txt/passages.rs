@@ -2,6 +2,8 @@
 //! run from one into the next.
 
 use super::{ByteSpan, Category, Detection, DetectionReport, TxtError};
+#[cfg(feature = "spoken")]
+use super::{Confidence, DetectionSource};
 #[cfg(feature = "nominal-dictionary")]
 use super::{staging, staging::ExportStaging};
 use std::ops::Range;
@@ -96,5 +98,70 @@ impl DetectionReport {
             self.lexical_staging = Some(ExportStaging::Unprepared(staging::seal(self)?));
         }
         Ok(())
+    }
+}
+
+/// What a transcript needs beyond what is read in it.
+#[cfg(feature = "spoken")]
+impl DetectionReport {
+    /// Adds what speech calls for, on an inspection not yet cut into passages:
+    /// `names` the user gave are replaced as names found by the model are, and
+    /// each of `asked` is a question unless something already decides of it.
+    pub fn add_speech(
+        &mut self,
+        input: &[u8],
+        names: &[ByteSpan],
+        asked: &[(ByteSpan, Category)],
+    ) -> Result<(), TxtError> {
+        let text = std::str::from_utf8(input).map_err(|_| TxtError::InvalidEncoding)?;
+        #[cfg(feature = "nominal-dictionary")]
+        let sealed = match self.lexical_staging {
+            Some(ExportStaging::Unprepared(seal)) => {
+                if seal != staging::seal(self)? {
+                    return Err(TxtError::StaleReport);
+                }
+                true
+            }
+            Some(_) => return Err(TxtError::StaleReport),
+            None => false,
+        };
+        let row = |span: ByteSpan, category| Detection {
+            span,
+            category,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        };
+        let apart = |rows: &[Detection], span: ByteSpan| {
+            rows.iter()
+                .all(|d| d.span.end <= span.start || span.end <= d.span.start)
+        };
+        for &span in names {
+            span.slice(text)?;
+            if apart(&self.entities, span) {
+                self.identifier_reviews
+                    .retain(|d| d.span.end <= span.start || span.end <= d.span.start);
+                self.entities.push(row(span, Category::Person));
+            }
+        }
+        self.entities.sort_by_key(Detection::span);
+        for &(span, category) in asked {
+            span.slice(text)?;
+            if apart(&self.entities, span) && apart(&self.identifier_reviews, span) {
+                self.keepable_remainders.insert(span);
+                self.identifier_reviews.push(row(span, category));
+            }
+        }
+        self.identifier_reviews.sort_by_key(Detection::span);
+        #[cfg(feature = "nominal-dictionary")]
+        if sealed {
+            self.lexical_staging = Some(ExportStaging::Unprepared(staging::seal(self)?));
+        }
+        Ok(())
+    }
+
+    /// The passages the inspection was cut into.
+    pub fn passages(&self) -> &[ByteSpan] {
+        &self.passages
     }
 }

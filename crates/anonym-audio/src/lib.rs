@@ -19,7 +19,7 @@ pub use cpu::cpu_supported;
 pub use decode::{Decoded, Limits, SAMPLE_RATE, decode};
 pub use error::Refusal;
 pub use receive::{Output, Progress, receive, receive_sound};
-pub use render::{Format, Rendered, render};
+pub use render::{Format, Rendered, Turn, markdown, render, render_turns};
 /// What `decode` reads from.
 pub use symphonia::core::io::MediaSource;
 pub use transcript::{
