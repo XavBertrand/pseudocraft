@@ -32,6 +32,8 @@ pub(crate) fn markdown_shape_for_research(
 }
 
 #[cfg(feature = "nominal-dictionary")]
+pub(crate) mod message;
+#[cfg(feature = "nominal-dictionary")]
 pub(crate) mod names;
 #[cfg(all(
     test,
@@ -228,6 +230,8 @@ pub struct TxtDraft {
     replacing: Option<Arc<files::Destination>>,
     /// The destination of the copy being corrected, only to suggest it again.
     corrects: Option<PathBuf>,
+    /// Typed by the user and held in memory only: see `message`.
+    message: bool,
 }
 
 impl TxtDraft {
@@ -831,6 +835,7 @@ impl TxtInspection {
             review_snapshot: None,
             replacing: None,
             corrects: None,
+            message: false,
         })
     }
 }
@@ -1118,7 +1123,8 @@ impl TxtDraft {
                 return Err(TxtError::IntegrityAt(Origin::CopyNote).into());
             }
         }
-        if output.substitution_count == 0 {
+        // A message with nothing to hide may still be copied.
+        if output.substitution_count == 0 && !self.message {
             return Err(ExportError::NoSubstitutions);
         }
         Ok((dictionary, output))
@@ -1132,6 +1138,10 @@ impl TxtDraft {
     }
 
     fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
+        // A typed message has no file to check.
+        if self.message {
+            return Ok((self.source.clone(), self.input.len() as u64));
+        }
         #[cfg(feature = "ocr-preview")]
         if self.is_ocr() {
             return verify_snapshot(

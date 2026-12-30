@@ -29,6 +29,18 @@ pub struct Source {
     pub(crate) identity: Identity,
 }
 
+impl Source {
+    /// A text typed in the application: no file stands behind it, and the name
+    /// is never opened.
+    #[cfg(feature = "nominal-dictionary")]
+    pub(crate) fn in_memory() -> Self {
+        Self {
+            path: PathBuf::from("message.txt"),
+            identity: Identity(0, 0),
+        }
+    }
+}
+
 pub struct Exported {
     path: PathBuf,
     identity: Identity,

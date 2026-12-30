@@ -20,6 +20,8 @@ mod pdf_output;
 mod storage;
 
 #[cfg(feature = "nominal-dictionary")]
+pub use storage::exports::message::{Message, MessageAnswer, MessageQuestion, message_suspects};
+#[cfg(feature = "nominal-dictionary")]
 pub use storage::exports::names::{
     ChosenCategory, KeptValue, LeftValue, NameAction, NameCandidate, NameEntry, NameMap,
     NamesReview, RejectedName, ReplacedValue, WordKind, carry_decisions,
