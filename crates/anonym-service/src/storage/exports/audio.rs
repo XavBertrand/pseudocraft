@@ -1,5 +1,13 @@
 //! What only an accepted transcript needs: its inspection, and the recording a
 //! correction may do without.
+// Reviewing and publishing exist by name, on the platforms which publish.
+#![cfg_attr(
+    not(all(
+        feature = "nominal-dictionary",
+        any(windows, all(test, target_os = "linux"))
+    )),
+    allow(dead_code, unused_imports)
+)]
 use super::*;
 #[cfg(feature = "nominal-dictionary")]
 use crate::audio::AudioReview;
