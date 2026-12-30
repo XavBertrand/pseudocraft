@@ -54,7 +54,7 @@ export function draftOf(transcript: Transcript): Draft {
     words: paragraph.words,
   }));
   const voices = [...new Set(blocks.flatMap(({ voice }) => voice === null ? [] : [voice]))].sort((a, b) => a - b);
-  return { blocks, names: {}, voices, nextKey: blocks.length, past: [], typing: null };
+  return { blocks, names: { ...transcript.names }, voices, nextKey: blocks.length, past: [], typing: null };
 }
 
 /** A gap still empty would lose its mark if joined to anything. */

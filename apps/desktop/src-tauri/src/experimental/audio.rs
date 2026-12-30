@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+#[cfg(feature = "names-dictionary")]
+use anonym_service::audio::Recording;
 use anonym_service::audio::Refusal;
 use anonym_service::audio::{
     self, AudioInput, AudioSession, Failure, Listening, Paragraph, Progress, Settings, Stage, Turn,
@@ -17,9 +19,16 @@ use anonym_service::audio::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State as Tauri, Window, async_runtime, ipc::Response};
 
+#[cfg(feature = "names-dictionary")]
+use anonym_service::Choices;
+
 use super::import_document::{Job, Stage as ImportStage};
 use super::workspace::{Review, Selection};
 use super::{Error, State, binary_assets, model_cache, model_commands, nemo_engine};
+
+/// Nothing is carried where no review by name exists.
+#[cfg(not(feature = "names-dictionary"))]
+type Choices = std::convert::Infallible;
 
 const WORKER: &str = "pseudocraft-audio-worker.exe";
 /// The threads measured for one hour under ten minutes on six cores.
@@ -68,6 +77,13 @@ enum Waiting {
         id: u32,
         dossier: Dossier,
         session: Arc<AudioSession>,
+        /// The names of its voices, when read back from an accepted text.
+        names: std::collections::HashMap<u8, String>,
+        /// Read back from an open review, and gone with it.
+        reopened: bool,
+        /// The text last accepted from it, or the one it was read from.
+        #[cfg_attr(not(feature = "names-dictionary"), allow(dead_code))]
+        accepted: Option<String>,
     },
     Refused {
         dossier: Dossier,
@@ -141,6 +157,9 @@ impl Audio {
                 id,
                 dossier,
                 session: Arc::new(session),
+                names: Default::default(),
+                reopened: false,
+                accepted: None,
             },
             Err(failure) => Waiting::Refused { dossier, failure },
         };
@@ -336,6 +355,11 @@ pub(super) async fn audio_status(app: AppHandle) -> Result<Status, Error> {
     super::worker(app, |state| {
         let open = open_dossier(state)?;
         let reviewing = state.workspace()?.is_reviewing();
+        if !reviewing && let Some(open) = &open {
+            locked(state)?.waiting.retain(|case, waiting| {
+                *case != open.id || !matches!(waiting, Waiting::Ready { reopened: true, .. })
+            });
+        }
         let mut status = status_of(&*locked(state)?, open.as_ref());
         status.reviewing = reviewing;
         status.installing = state.installation_progress();
@@ -442,6 +466,9 @@ pub(super) struct View {
     id: u32,
     duration_ms: u64,
     paragraphs: Vec<Paragraph>,
+    /// Voice names already given, of a transcript read back.
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    names: std::collections::HashMap<u8, String>,
 }
 
 fn waiting_session(state: &State, case_id: &str) -> Result<(u32, Arc<AudioSession>), Error> {
@@ -457,13 +484,87 @@ pub(super) async fn audio_transcript(app: AppHandle, case_id: String) -> Result<
         here(state, &case_id)?;
         let (id, session) = waiting_session(state, &case_id)?;
         let known = state.workspace()?.known_names();
+        let names = match locked(state)?.waiting.get(&case_id) {
+            Some(Waiting::Ready { names, .. }) => names.clone(),
+            _ => Default::default(),
+        };
         Ok(View {
+            names,
             id,
             duration_ms: session.duration_ms(),
             paragraphs: session.paragraphs(&known),
         })
     })
     .await
+}
+
+/// The transcript of the open review, made ready to be read again.
+#[derive(Serialize)]
+pub(super) struct Reopened {
+    id: u32,
+    /// "present", "missing" or "changed": only the first can be listened to.
+    recording: &'static str,
+}
+
+#[tauri::command]
+pub(super) async fn edit_transcript(
+    app: AppHandle,
+    case_id: String,
+    token: String,
+) -> Result<Reopened, Error> {
+    #[cfg(feature = "names-dictionary")]
+    return super::worker(app, move |state| reopen(state, case_id, &token)).await;
+    #[cfg(not(feature = "names-dictionary"))]
+    {
+        let _ = (app, case_id, token);
+        Err(Error::TranscriptNeedsNames)
+    }
+}
+
+#[cfg(feature = "names-dictionary")]
+fn reopen(state: &State, case_id: String, token: &str) -> Result<Reopened, Error> {
+    let dossier = here(state, &case_id)?;
+    let ((session, names, recording), text) = {
+        let mut workspace = state.workspace()?;
+        let selection = workspace.open_selection().ok_or(Error::StaleSelection)?;
+        (
+            workspace.audio_transcript_of(&selection, token)?,
+            workspace.review_text(&selection, token)?,
+        )
+    };
+    let recording = match recording {
+        Recording::Present => "present",
+        Recording::Missing => "missing",
+        Recording::Changed => "changed",
+    };
+    let mut audio = locked(state)?;
+    // The one this very text was accepted from keeps what was typed since,
+    // and its word times; never one of another copy of the same recording.
+    if let Some(Waiting::Ready {
+        id,
+        session: held,
+        accepted,
+        ..
+    }) = audio.waiting.get(&case_id)
+        && held.source().1 == session.source().1
+        && accepted.as_deref() == Some(text.as_str())
+    {
+        return Ok(Reopened { id: *id, recording });
+    }
+    audio.next_id += 1;
+    let id = audio.next_id;
+    audio.waiting.insert(
+        case_id,
+        Waiting::Ready {
+            id,
+            dossier,
+            session: Arc::new(session),
+            names,
+            reopened: true,
+            accepted: Some(text),
+        },
+    );
+    Ok(Reopened { id, recording })
 }
 
 /// Decode the sound before it is asked for, so that listening starts at once.
@@ -561,6 +662,16 @@ pub(super) struct Accepted {
     text: Option<String>,
 }
 
+/// The review whose transcript is being corrected, with the standard answers
+/// given in it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Previous {
+    token: String,
+    #[serde(default)]
+    decisions: Vec<anonym_core::txt::ReviewDecision>,
+}
+
 /// The single action which accepts the transcript and the corrections made to
 /// it: the usual review by name opens on it. The transcript stays in its
 /// dossier until a copy is saved.
@@ -571,6 +682,7 @@ pub(super) async fn accept_audio(
     id: u32,
     paragraphs: Vec<Accepted>,
     names: std::collections::HashMap<u8, String>,
+    previous: Option<Previous>,
 ) -> Result<Review, Error> {
     let app = window.app_handle().clone();
     super::exclusive(app, move |state| {
@@ -594,11 +706,30 @@ pub(super) async fn accept_audio(
         let reviewed = session
             .accept(&turns, &names)
             .map_err(|_| Error::TranscriptInvalid)?;
-        let (selection, inspection) = {
-            let workspace = state.workspace()?;
+        let (selection, choices, inspection) = {
+            #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+            let mut workspace = state.workspace()?;
             let selection = workspace.open_selection().ok_or(Error::StaleSelection)?;
-            let inspection = workspace.import_revision(&selection)?;
-            (selection, inspection)
+            match &previous {
+                #[cfg(feature = "names-dictionary")]
+                Some(previous) => {
+                    let (choices, inspection, _) = workspace.audio_choices(
+                        &selection,
+                        &previous.token,
+                        &previous.decisions,
+                    )?;
+                    (selection, Some(choices), inspection)
+                }
+                #[cfg(not(feature = "names-dictionary"))]
+                Some(previous) => {
+                    let _ = (&previous.token, &previous.decisions);
+                    return Err(Error::TranscriptNeedsNames);
+                }
+                None => {
+                    let inspection = workspace.import_revision(&selection)?;
+                    (selection, None::<Choices>, inspection)
+                }
+            }
         };
         let revision = inspection.revision_id().to_owned();
         let mut job = Job::start(state, &selection)?;
@@ -625,7 +756,25 @@ pub(super) async fn accept_audio(
                 },
             )?;
         job.finish()?;
-        let review = state.workspace()?.begin(&selection, revision, draft)?;
+        let review = match (&previous, &choices) {
+            #[cfg(feature = "names-dictionary")]
+            (Some(previous), Some(choices)) => state.workspace()?.replace_transcript(
+                &selection,
+                &previous.token,
+                revision,
+                draft,
+                choices,
+            )?,
+            _ => state.workspace()?.begin(&selection, revision, draft)?,
+        };
+        #[cfg(feature = "names-dictionary")]
+        {
+            let text = state.workspace()?.review_text(&selection, &review.token)?;
+            if let Some(Waiting::Ready { accepted, .. }) = locked(state)?.waiting.get_mut(&case_id)
+            {
+                *accepted = Some(text);
+            }
+        }
         listening(state)?.release();
         Ok(review)
     })

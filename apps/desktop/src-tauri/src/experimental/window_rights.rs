@@ -1,7 +1,7 @@
 //! What the window of the application as built may call: declaring a command and
 //! writing its capability is not enough, the configuration must also list it.
 
-const RECORDING_COMMANDS: [&str; 11] = [
+const RECORDING_COMMANDS: [&str; 12] = [
     "audio_status",
     "audio_known_names",
     "start_audio_transcription",
@@ -13,6 +13,7 @@ const RECORDING_COMMANDS: [&str; 11] = [
     "cancel_audio_transcription",
     "discard_audio",
     "accept_audio",
+    "edit_transcript",
 ];
 
 fn allowed(commands: &[&str]) -> Vec<bool> {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { REVIEW_OPENED } from "./events";
+import { EDIT_TRANSCRIPT, REVIEW_OPENED } from "./events";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoAudio, demoTranscript, idle } from "../../dev/audioDemo";
@@ -141,6 +141,43 @@ describe("recording screens", () => {
     fireEvent.keyDown(field, { key: "Escape" });
     fireEvent.click(await screen.findByText("Corriger partout (1)"));
     expect(screen.getByText("Merci Kervan.")).toBeTruthy();
+  });
+
+  const reviewing: AudioStatus = { ...ready, reviewing: true };
+  const ask = () => window.dispatchEvent(new CustomEvent(EDIT_TRANSCRIPT, { detail: { token: "r1", decisions: [] } }));
+
+  it("opens the transcript again over its review, and leaves it unchanged without a new analysis", async () => {
+    const { calls } = start(reviewing);
+    await waitFor(() => expect(calls).toContain("transcript a"));
+    expect(screen.queryByText("Relire la transcription")).toBeNull();
+    ask();
+    await screen.findByText("Revenir à la revue");
+    expect(calls).toContain("edit a r1");
+    expect(screen.queryByText("Abandonner")).toBeNull();
+    fireEvent.click(screen.getByText("Continuer vers la revue des noms"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.some((call) => call.startsWith("accept"))).toBe(false);
+  });
+
+  it("replaces the review by that of the corrected transcript", async () => {
+    const { calls } = start(reviewing);
+    await waitFor(() => expect(calls).toContain("transcript a"));
+    ask();
+    fireEvent.click(await screen.findByText(/Nous allons reprendre/));
+    fireEvent.change(document.querySelector("textarea")!, { target: { value: "Autre chose." } });
+    fireEvent.click(screen.getByText("Continuer vers la revue des noms"));
+    await waitFor(() => expect(calls.find((call) => call.startsWith("accept"))).toContain("replacing r1"));
+  });
+
+  it("says why a reopened transcript cannot be heard, and still lets it be corrected", async () => {
+    const calls: string[] = [];
+    const backend = { ...demoAudio(() => reviewing, calls), edit: async () => ({ id: 1, recording: "missing" as const }) };
+    render(<AudioLayer backend={backend} every={5} />);
+    await waitFor(() => expect(calls).toContain("transcript a"));
+    ask();
+    await screen.findByText(/n’est plus à sa place/);
+    expect(document.querySelector(".audio-mute")).toBeTruthy();
+    expect(calls).not.toContain("prepare a");
   });
 
   it("hands what is accepted to the usual review, and waits behind it", async () => {

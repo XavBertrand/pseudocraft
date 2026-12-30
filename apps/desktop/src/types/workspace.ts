@@ -343,6 +343,8 @@ export interface ReviewDraft {
   format?: "txt" | "pdf" | "docx" | "audio";
   /** A transcript corrected without its recording. */
   recordingLost?: "missing" | "changed";
+  /** Words whose choice did not follow a corrected transcript. */
+  checkAgain?: string[];
   /** What the Word reader left out: kinds and counts, never text. */
   wordWarnings?: { kind: string; occurrences: number }[];
   ocrReviewed?: boolean;

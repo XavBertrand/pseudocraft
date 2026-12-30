@@ -13,6 +13,7 @@
     "allow-close-listening",
     "allow-cancel-audio-transcription",
     "allow-discard-audio",
-    "allow-accept-audio"
+    "allow-accept-audio",
+    "allow-edit-transcript"
   ]
 }

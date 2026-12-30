@@ -4,6 +4,11 @@ export const audioTexts = {
     namesLabel: "Noms attendus (facultatif)",
     namesHint: "Facultatif : Entrée suffit pour transcrire. Un nom par ligne ; ceux que le dossier connaît sont proposés.",
     transcribe: "Transcrire", cancel: "Annuler",
+    back: "Revenir à la revue",
+    silent: {
+      missing: "L’enregistrement n’est plus à sa place : pas d’écoute, le texte reste modifiable.",
+      changed: "L’enregistrement a changé depuis : pas d’écoute, le texte reste modifiable.",
+    },
     written: "Noms corrigés d’après votre liste", proposed: "À vérifier dans les noms",
     times: (count: number) => `${count} fois`, undoName: "Annuler", writeName: "Corriger", leaveName: "Laisser",
     showName: (heard: string) => `Voir et écouter « ${heard} »`,
@@ -54,6 +59,11 @@ export const audioTexts = {
     namesLabel: "Expected names (optional)",
     namesHint: "Optional: press Enter to transcribe. One name per line; those this case knows are proposed.",
     transcribe: "Transcribe", cancel: "Cancel",
+    back: "Back to the review",
+    silent: {
+      missing: "The recording is no longer where it was: no listening, the text can still be changed.",
+      changed: "The recording has changed since: no listening, the text can still be changed.",
+    },
     written: "Names corrected from your list", proposed: "Names to check",
     times: (count: number) => `${count} time(s)`, undoName: "Undo", writeName: "Correct", leaveName: "Leave",
     showName: (heard: string) => `See and hear “${heard}”`,

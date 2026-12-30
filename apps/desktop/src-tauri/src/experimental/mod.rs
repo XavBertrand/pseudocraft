@@ -1314,6 +1314,8 @@ pub fn run() {
             audio::discard_audio,
             #[cfg(feature = "audio")]
             audio::accept_audio,
+            #[cfg(feature = "audio")]
+            audio::edit_transcript,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

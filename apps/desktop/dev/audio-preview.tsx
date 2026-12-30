@@ -1,6 +1,9 @@
-/** `?screen=setup|progress|elsewhere|ready|review|long|refused&theme=clair|nuit&lang=fr|en` */
+/** `?screen=setup|progress|elsewhere|ready|review|long|refused|names|again|reopened&theme=clair|nuit&lang=fr|en` */
 import { createRoot } from "react-dom/client";
 import AudioLayer from "../src/audio/AudioLayer";
+import { EDIT_TRANSCRIPT } from "../src/audio/events";
+import { NamesReview } from "../src/components/names/NamesReview";
+import { draft as reviewOf, name } from "../src/review/fixtures";
 import type { AudioStatus } from "../src/audio/types";
 import "../src/style.css";
 import "../src/desk.css";
@@ -25,13 +28,30 @@ const states: Record<string, AudioStatus> = {
     message: "Cet enregistrement est incomplet : la fin manque. Aucune transcription n'est produite." } },
 };
 
-createRoot(document.getElementById("root")!).render(<>
+states.reopened = { ...states.review, reviewing: true };
+
+// The names review of a transcript, as it stands behind the button.
+const spoken = "[00:00:01] Intervenant 1 : Bonjour Madame Vauzelin, nous reprenons le bail.\n\n"
+  + "[00:00:09] Intervenant 2 : Monsieur Brissac doit signer lundi.\n";
+const review = { ...reviewOf(spoken, { names: [name(spoken, "Vauzelin"), name(spoken, "Brissac")] }),
+  format: "audio" as const, filename: "entretien.m4a",
+  checkAgain: screen === "again" ? ["Brissac"] : undefined };
+const noop = () => undefined;
+const backend = demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : undefined);
+if (screen === "reopened") {
+  backend.edit = async () => ({ id: 1, recording: "missing" });
+  setTimeout(() => window.dispatchEvent(new CustomEvent(EDIT_TRANSCRIPT, { detail: { token: "r", decisions: [] } })), 600);
+}
+
+createRoot(document.getElementById("root")!).render(screen === "names" || screen === "again"
+  ? <NamesReview draft={review} approved={null} busy={false} exporting={false} exportCancelled={false} error={null}
+    conflict={null} language="fr" onClose={noop} onBack={noop} onExport={noop} onResolveIssue={noop} onApprove={noop} />
+  : <>
   <main className="workspace" style={{ minHeight: "100vh" }}>
     <h1>Bail de l’atelier</h1>
     <p>Aperçu avec des données inventées.</p>
   </main>
-  <AudioLayer backend={demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : undefined)} every={1000}
-    initialLanguage={query.get("lang") === "en" ? "en" : "fr"} />
+  <AudioLayer backend={backend} every={1000} language={query.get("lang") === "en" ? "en" : "fr"} />
 </>);
 
 // `&open=3` opens the fourth paragraph, as a click would.

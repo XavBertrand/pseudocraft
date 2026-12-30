@@ -150,6 +150,11 @@ pub struct Review {
     #[cfg(feature = "audio")]
     #[serde(skip_serializing_if = "Option::is_none")]
     recording_lost: Option<&'static str>,
+    /// After the transcript was corrected: the words whose choice did not
+    /// follow, to be looked at again.
+    #[cfg(feature = "audio")]
+    #[serde(rename = "checkAgain", skip_serializing_if = "Vec::is_empty")]
+    check_again: Vec<String>,
     ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
@@ -2138,6 +2143,8 @@ fn review_view_with_report(
             anonym_service::audio::Recording::Changed => "changed",
             _ => "missing",
         }),
+        #[cfg(feature = "audio")]
+        check_again: Vec::new(),
         ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,

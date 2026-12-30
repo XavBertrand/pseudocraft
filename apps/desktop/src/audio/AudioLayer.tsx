@@ -4,7 +4,7 @@ import { AudioInstall } from "./AudioInstall";
 import { AudioReview } from "./AudioReview";
 import { AudioSetup } from "./AudioSetup";
 import { nativeAudio } from "./backend";
-import { MODELS_CHANGED, REVIEW_OPENED } from "./events";
+import { EDIT_TRANSCRIPT, MODELS_CHANGED, REVIEW_OPENED, type EditTranscript } from "./events";
 import { accepted, change, draftOf, type Change, type Draft } from "./draft";
 import { audioTexts, type AudioLanguage } from "./texts";
 import { minutesLeft } from "./time";
@@ -33,6 +33,10 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const [listening, setListening] = useState<{ key: number; waiting: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
+  /** The transcript is open again, over its names review. */
+  const [editing, setEditing] = useState<(EditTranscript & { recording: "present" | "missing" | "changed" }) | null>(null);
+  /** What was accepted last, by transcript: unchanged, the review stands. */
+  const sent = useRef<Record<string, string>>({});
   /** Asked here, until the native side reports how far it is. */
   const [installAsked, setInstallAsked] = useState(false);
   const sound = useRef<{ context: AudioContext; source: AudioBufferSourceNode | null } | null>(null);
@@ -129,9 +133,29 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
     return () => { current = false; };
   }, [backend, caseId, ready, silence, report]);
 
+  // The review which asked is gone: so is what was opened over it.
+  const reviewingNow = Boolean(status?.reviewing);
+  useEffect(() => { if (!reviewingNow) setEditing(null); }, [reviewingNow]);
+
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const asked = (event as CustomEvent<EditTranscript>).detail;
+      const { caseId, t } = current.current;
+      if (!caseId) return;
+      setError(null);
+      void backend.edit(caseId, asked.token).then(async (found) => {
+        setEditing({ ...asked, recording: found.recording });
+        setOpen(true);
+        await refresh();
+      }, (failure) => setError(messageFor(failure, t.failed, true, language)));
+    };
+    window.addEventListener(EDIT_TRANSCRIPT, listener);
+    return () => window.removeEventListener(EDIT_TRANSCRIPT, listener);
+  }, [backend, refresh, language]);
+
   // While a transcript is read, its sound is decoded ahead and held; closing
   // the reading, whatever closes it, ends the process and forgets the sound.
-  const reading = open && loaded && loaded.caseId === caseId && loaded.transcript.id === ready
+  const reading = open && (!status?.reviewing || editing?.recording === "present") && loaded && loaded.caseId === caseId && loaded.transcript.id === ready
     ? `${caseId}:${ready}` : null;
   useEffect(() => {
     if (!reading || !caseId) return;
@@ -154,8 +178,8 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const draft = shown ? drafts[key] ?? draftOf(shown) : null;
 
   // Stable, so that only the paragraph which changes is drawn again.
-  const current = useRef({ key, shown, draft, caseId, t });
-  current.current = { key, shown, draft, caseId, t };
+  const current = useRef({ key, shown, draft, caseId, t, editing });
+  current.current = { key, shown, draft, caseId, t, editing };
   const edit = useCallback((action: Change) => {
     const { key, shown } = current.current;
     if (!shown) return;
@@ -205,15 +229,29 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       setError(messageFor(failure, t.playFailed, true));
     }
   }, [backend, silence, report]);
+  /** Leaves the reopened transcript; what was typed stays in its draft. */
+  function comeBack() {
+    setOpen(false);
+    setEditing(null);
+  }
   async function accept() {
-    const { draft, shown, caseId, t } = current.current;
+    const { draft, shown, caseId, key, t, editing } = current.current;
     if (!draft || !shown || !caseId) return;
     silence();
     setError(null);
     setAccepting(true);
     const { paragraphs, names } = accepted(draft);
+    const written = JSON.stringify({ paragraphs, names });
+    if (editing && written === (sent.current[key] ?? JSON.stringify(accepted(draftOf(shown))))) {
+      comeBack();
+      setAccepting(false);
+      return;
+    }
     try {
-      const review = await backend.accept(caseId, shown.id, paragraphs, names);
+      const review = await backend.accept(caseId, shown.id, paragraphs, names,
+        editing ? { token: editing.token, decisions: editing.decisions } : undefined);
+      sent.current[key] = written;
+      setEditing(null);
       // The transcript and its corrections wait behind the review.
       setOpen(false);
       window.dispatchEvent(new CustomEvent(REVIEW_OPENED, { detail: review }));
@@ -287,9 +325,9 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       onCancel={() => act(backend.discard(chosen))} />}
     {chosen && missing === null && <AudioSetup key={chosen} t={t} known={known?.caseId === chosen ? known.names : null} error={error ?? trouble}
       onStart={(names) => act(backend.start(chosen, names))} onCancel={() => act(backend.discard(chosen))} />}
-    {draft && open && !reviewing && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
-      accepting={accepting} onAccept={() => void accept()}
-      onListen={onListen} onLater={() => setOpen(false)}
+    {draft && open && (!reviewing || editing) && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
+      accepting={accepting} onAccept={() => void accept()} editing={editing}
+      onListen={onListen} onLater={comeBack}
       onDiscard={() => { silence(); act(backend.discard(caseId!)); }} />}
   </>;
 }

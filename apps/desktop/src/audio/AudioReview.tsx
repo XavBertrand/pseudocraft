@@ -10,20 +10,30 @@ import type { AudioText } from "./texts";
 /** What the user may want to look at; nothing waits for it. */
 const doubtful = (block: Block) => block.uncertain || (block.gap && !block.text.trim());
 
-export function AudioReview({ t, draft, change, listening, accepting, error, onListen, onLater, onDiscard, onAccept }: {
+export function AudioReview({ t, draft, change, listening, accepting, error, editing: reopened, onListen, onLater, onDiscard, onAccept }: {
   t: AudioText;
   draft: Draft;
   change: (action: Change) => void;
   listening: { key: number; waiting: boolean } | null;
   accepting: boolean;
   error: string | null;
+  /** Reopened from the names review: nothing to give up, and maybe no sound. */
+  editing?: { recording: "present" | "missing" | "changed"; focus?: { paragraph: number; word: string } } | null;
   onListen: (key: number | null) => void;
   onLater: () => void;
   onDiscard: () => void;
   onAccept: (draft: Draft) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
+  // The paragraph asked for, counted as the accepted text holds them.
+  const [focus] = useState(() => {
+    const asked = reopened?.focus;
+    const written = draft.blocks.filter((block) => block.gap || block.text.trim());
+    const block = asked && written[asked.paragraph];
+    return block ? { key: block.key, word: asked.word } : null;
+  });
+  const [editing, setEditing] = useState<number | null>(focus?.key ?? null);
+  const silent = reopened && reopened.recording !== "present" ? reopened.recording : null;
   const list = useRef<HTMLOListElement>(null);
   /** The text to give the keyboard back to once its editor is gone. */
   const back = useRef<number | null>(null);
@@ -82,8 +92,9 @@ export function AudioReview({ t, draft, change, listening, accepting, error, onL
     }
   }
 
-  return <Dialog title={t.title} className="audio-review" onClose={() => editing === null ? onLater() : setEditing(null)}>
+  return <Dialog title={t.title} className={silent ? "audio-review audio-mute" : "audio-review"} onClose={() => editing === null ? onLater() : setEditing(null)}>
     <p className="audio-hint">{t.clickToCorrect}</p>
+    {silent && <p className="feedback error" role="status">{t.silent[silent]}</p>}
     {doubts.length > 0 && <div className="audio-doubts">
       <span>{t.toCheck(doubts.length)}</span>
       <button type="button" className="button" onClick={(event) => { event.stopPropagation(); next(); }}>{t.next}</button>
@@ -107,6 +118,7 @@ export function AudioReview({ t, draft, change, listening, accepting, error, onL
         if (editing === block.key) {
           return <ParagraphEditor key={`edit ${block.key}`} t={t} block={block} voices={options}
             previous={canMerge(before, block) ? before.key : null} listening={heard} change={change}
+            select={focus?.key === block.key ? focus.word : undefined}
             onListen={onListen} onClose={(to, focus) => {
               back.current = focus ? block.key : null;
               // Unless another paragraph was opened meanwhile.
@@ -123,8 +135,8 @@ export function AudioReview({ t, draft, change, listening, accepting, error, onL
       <div className="audio-actions">
         {draft.past.length > 0 && <button type="button" className="button audio-undo"
           onClick={() => change({ type: "undo" })}>{t.undo}</button>}
-        <button type="button" className="button" onClick={() => setConfirming(true)}>{t.discard}</button>
-        <button type="button" className="button" onClick={onLater}>{t.later}</button>
+        {!reopened && <button type="button" className="button" onClick={() => setConfirming(true)}>{t.discard}</button>}
+        <button type="button" className="button" onClick={onLater}>{reopened ? t.back : t.later}</button>
         <button type="button" className="button primary" disabled={accepting}
           onClick={() => onAccept(draft)}>{t.accept}</button>
       </div>

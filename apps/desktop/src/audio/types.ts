@@ -32,7 +32,14 @@ export type Paragraph = {
   spellings?: { start: number; end: number; name: string; certain: boolean }[];
 };
 
-export type Transcript = { id: number; durationMs: number; paragraphs: Paragraph[] };
+export type Transcript = {
+  id: number; durationMs: number; paragraphs: Paragraph[];
+  /** Voice names already given, of a transcript read back. */
+  names?: Record<number, string>;
+};
+
+/** A transcript reopened from the names review. */
+export type Reopened = { id: number; recording: "present" | "missing" | "changed" };
 
 export interface AudioBackend {
   status(): Promise<AudioStatus>;
@@ -53,6 +60,9 @@ export interface AudioBackend {
   cancel(): Promise<void>;
   discard(caseId: string): Promise<void>;
   /** The single action: the usual review by name opens on what is accepted. */
-  accept(caseId: string, id: number, paragraphs: AcceptedParagraph[], names: Record<number, string>): Promise<CaseReview>;
+  /** With `previous`, the open review is replaced, its choices carried. */
+  accept(caseId: string, id: number, paragraphs: AcceptedParagraph[], names: Record<number, string>,
+    previous?: { token: string; decisions: unknown[] }): Promise<CaseReview>;
+  edit(caseId: string, token: string): Promise<Reopened>;
   onChange(handler: () => void): Promise<() => void>;
 }

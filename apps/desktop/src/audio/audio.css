@@ -58,3 +58,4 @@ li[data-listening] .audio-text { background: var(--survol); }
 .audio-name { text-decoration-style: dotted; text-underline-offset: 0.2em; }
 .audio-names ul { margin: 0.25rem 0; padding: 0; list-style: none; max-height: 9rem; overflow: auto; }
 .audio-names li { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+.audio-mute .audio-listen { visibility: hidden; }

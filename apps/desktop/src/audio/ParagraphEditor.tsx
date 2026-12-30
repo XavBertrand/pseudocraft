@@ -8,7 +8,7 @@ import { clock } from "./time";
 export type VoiceOption = { value: string; label: string };
 
 /** The one paragraph being corrected, with its tools. */
-export function ParagraphEditor({ t, block, voices, previous, listening, change, onListen, onClose }: {
+export function ParagraphEditor({ t, block, voices, previous, listening, select, change, onListen, onClose }: {
   t: AudioText;
   block: Block;
   voices: VoiceOption[];
@@ -16,6 +16,8 @@ export function ParagraphEditor({ t, block, voices, previous, listening, change,
   previous: number | null;
   listening: Listening;
   change: (action: Change) => void;
+  /** A word to have selected when the field opens. */
+  select?: string;
   onListen: (key: number | null) => void;
   /** `open` names the paragraph to go on with; `focus` whether to go back to the text. */
   onClose: (open: number | null, focus: boolean) => void;
@@ -24,7 +26,13 @@ export function ParagraphEditor({ t, block, voices, previous, listening, change,
   const field = useRef<HTMLTextAreaElement>(null);
   const time = clock(block.startMs);
 
-  useEffect(() => { field.current?.focus(); }, []);
+  useEffect(() => {
+    field.current?.focus();
+    const at = select ? block.text.indexOf(select) : -1;
+    if (at >= 0) field.current?.setSelectionRange(at, at + select!.length);
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // A click anywhere else, or tabbing out, closes; what was typed is already
   // kept. Not on losing focus: the text would move before the click lands.
   useEffect(() => {

@@ -50,3 +50,19 @@ it("counts a kind it does not know as unrecognized content", () => {
   const note = show({ wordWarnings: [{ kind: "something_new", occurrences: 3 }] });
   expect(note()).toContain("3 contenus non reconnus");
 });
+
+it("asks for the transcript again and lists what to look at, for a transcript alone", async () => {
+  vi.stubEnv("VITE_AUDIO", "1");
+  const asked: unknown[] = [];
+  const listener = (event: Event) => asked.push((event as CustomEvent).detail);
+  window.addEventListener("pseudocraft:edit-transcript", listener);
+  show({ format: "audio", checkAgain: ["Vauzelin", "Brissac"] });
+  expect(screen.getByText("À vérifier de nouveau").parentElement!.textContent).toContain("Vauzelin · Brissac");
+  fireEvent.click(screen.getByRole("button", { name: "Modifier la transcription" }));
+  expect(asked).toEqual([expect.objectContaining({ decisions: [] })]);
+  window.removeEventListener("pseudocraft:edit-transcript", listener);
+  cleanup();
+  show({});
+  expect(screen.queryByRole("button", { name: "Modifier la transcription" })).toBeNull();
+  vi.unstubAllEnvs();
+});
