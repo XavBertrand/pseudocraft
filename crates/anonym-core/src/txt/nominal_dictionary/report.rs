@@ -1262,7 +1262,9 @@ pub(super) fn compute(
     let mut admission = admit(text, evidence, &applied.added)?;
     remember(text, &report.case_memory, &mut admission.keys);
     // Before the user's answers, which apply to what a break made us ask.
-    let cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
+    let mut cut = wraps::apply(text, &mut admission.keys, &report.case_memory.names);
+    cut.masked
+        .extend(super::admission::office_surnames(text, &admission.seeds));
     admission.keys.retain(|k, _| !applied.rejected.contains(k));
     for (k, status) in &mut admission.keys {
         if *status == Status::Ask && applied.accepted.contains(k) {

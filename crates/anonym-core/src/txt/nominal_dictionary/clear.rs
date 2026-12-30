@@ -337,6 +337,10 @@ const OFFICES: [&str; 26] = [
     "substitut",
 ];
 
+pub(super) fn is_office(word: &str) -> bool {
+    OFFICES.contains(&lexical_canonical(word).as_str())
+}
+
 /// The year of a date written without its day.
 static YEAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:19|20)[0-9]{2}\b").expect("static year"));

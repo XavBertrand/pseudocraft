@@ -859,6 +859,54 @@ fn a_surname_which_is_a_month_is_not_left_where_it_names_the_sender() {
     );
 }
 
+/// A surname which is also an office, after a given name the model reads as a
+/// person's, is hidden there; elsewhere the word stays the office.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn a_surname_which_is_an_office_is_hidden_after_its_given_name() {
+    let mut bench = Noted::new();
+    for (text, part, kept, readable) in [
+        (
+            "Mme Zyrelle Vorzan signe avec Monsieur Gaspard Juge. Le Juge aux affaires \
+             familiales entend le juge.",
+            "Gaspard Juge",
+            "Le Juge aux affaires familiales entend le juge.",
+            false,
+        ),
+        (
+            "Mme Zyrelle Vorzan signe avec Monsieur Gaspard Brumelot, juge.",
+            "Gaspard Brumelot",
+            ", juge.",
+            true,
+        ),
+        (
+            "Mme Zyrelle Vorzan signe avec le Juge Brumelot.",
+            "Juge Brumelot",
+            "le Juge ",
+            true,
+        ),
+    ] {
+        let (draft, copy) = bench.copy(text, part, "person");
+        assert!(copy.contains(kept), "{copy:?}");
+        assert!(!copy.contains("Gaspard Juge"), "{copy:?}");
+        if !readable {
+            assert_eq!(copy.matches("Juge").count(), 1, "{copy:?}");
+        }
+        let (case, revision) = (bench.case.clone(), draft.revision_id.clone());
+        let projection = draft.text().to_owned();
+        let target = bench.folder.path().join("copie.md");
+        let _ = fs::remove_file(&target);
+        bench
+            .store
+            .export_ocr_markdown(&case, &revision, draft, &target)
+            .unwrap();
+        let written = fs::read_to_string(&target).unwrap();
+        let restored = bench.store.restore_pasted(&case, &written).unwrap();
+        assert!(restored.plain_text.contains(&projection), "{text:?}");
+        bench = Noted::new();
+    }
+}
+
 /// A word of a note which is also taken for a name: the note is not rewritten,
 /// and the last control, which reads the whole copy, refuses it.
 #[cfg(feature = "ocr-preview")]

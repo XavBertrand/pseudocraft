@@ -225,6 +225,25 @@ pub(super) fn sentence_initial(text: &str, at: usize) -> bool {
         .is_none_or(|c| matches!(c, '.' | '!' | '?' | ':' | '\n' | '\t'))
 }
 
+/// "Gaspard Juge": a surname which is also an office, right after a given name
+/// the model reads as a person's. Only that writing is masked: elsewhere the
+/// word is still the office.
+pub(super) fn office_surnames(text: &str, seeds: &[Seed]) -> Vec<ByteSpan> {
+    let model = seeds.iter().filter(|s| s.source == SeedSource::Model);
+    model
+        .flat_map(|seed| seed.words.windows(2))
+        .filter(|pair| {
+            let (given, office) = (pair[0], pair[1]);
+            let written = &text[office.start..office.end];
+            upper_initial(written)
+                && super::clear::is_office(written)
+                && seeds::given_name(text, given)
+                && tokens::name_gap(&text[given.end..office.start])
+        })
+        .map(|pair| pair[1])
+        .collect()
+}
+
 /// `added` lists the source ranges the user declared to be names.
 pub(super) fn admit(
     text: &str,
