@@ -70,6 +70,8 @@ pub(super) struct Dictionary {
     values: BTreeMap<Key, String>,
     value_bases: BTreeMap<String, String>,
     date_shift: Option<i64>,
+    /// Set for a typed message only, and never saved: see `mask_known_values`.
+    mask_known: bool,
 }
 
 #[derive(Default)]
@@ -272,6 +274,57 @@ impl TxtSession {
         Self {
             seed,
             revision: Arc::default(),
+        }
+    }
+
+    /// For a message the user types, never for a document.
+    ///
+    /// A value which nothing around it says what it is, masked, takes the
+    /// replacement the dictionary already has for these very characters: a
+    /// message writes a number or a postcode without its context. And the
+    /// English possessive of a known name takes that name's replacement
+    /// ("Dupont's"), where it would be read as another word.
+    pub fn read_as_message(&mut self, text: &str) {
+        let Some(revision) = Arc::get_mut(&mut self.revision) else {
+            return;
+        };
+        let dictionary = &mut revision.dictionary;
+        dictionary.mask_known = true;
+        let mut added = false;
+        for word in text.split(|c: char| !(c.is_alphanumeric() || "-'’".contains(c))) {
+            let Some(name) = word.strip_suffix("'s").or_else(|| word.strip_suffix("’s")) else {
+                continue;
+            };
+            let Some(known) = dictionary.forward.get(&(Category::Person, name.to_owned())) else {
+                continue;
+            };
+            let written = format!("{known}{}", &word[name.len()..]);
+            let key = (Category::Person, word.to_owned());
+            if !dictionary.forward.contains_key(&key) && !dictionary.reverse.contains_key(&written)
+            {
+                // The names route also wants the word it is made from.
+                #[cfg(feature = "nominal-dictionary")]
+                if let Some(base) = dictionary
+                    .lexical_bases
+                    .get(&super::surface::lexical_canonical(name))
+                {
+                    let base = format!("{base}{}", &word[name.len()..]);
+                    dictionary
+                        .lexical_bases
+                        .entry(super::surface::lexical_canonical(word))
+                        .or_insert(base);
+                }
+                dictionary.reverse.insert(written.clone(), key.clone());
+                dictionary.forward.insert(key, written);
+                added = true;
+            }
+        }
+        if added {
+            // Without a matcher nothing is restored: keep the saved one if
+            // this one cannot be built.
+            if let Ok(matcher) = matcher(revision.dictionary.reverse.keys()) {
+                revision.matcher = Some(matcher);
+            }
         }
     }
 
@@ -1160,7 +1213,18 @@ fn assign(
     for detection in detections {
         let surface = detection.span.slice(text)?;
         let key = (detection.category, surface.to_owned());
-        let existing = dictionary.forward.get(&key);
+        let existing = dictionary.forward.get(&key).or_else(|| {
+            (dictionary.mask_known && detection.category == Category::SensitiveData)
+                .then(|| {
+                    dictionary
+                        .forward
+                        .iter()
+                        .chain(&dictionary.values)
+                        .find(|((_, original), _)| original == surface)
+                        .map(|(_, written)| written)
+                })
+                .flatten()
+        });
         let identity = detection.identity.as_ref();
         let form = identity.map_or(Form::Full, |item| item.form);
         if identity.is_none() && dictionary.has_alias_owner(key.0, &key.1) {

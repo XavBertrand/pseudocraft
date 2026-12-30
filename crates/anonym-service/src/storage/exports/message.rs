@@ -13,6 +13,8 @@ use anonym_core::txt::nominal_dictionary::lexicon;
 use anonym_core::txt::{Category, TxtSession};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod cues;
+mod values;
 mod words;
 
 /// The reply of the user to one question.
@@ -110,13 +112,16 @@ impl Store {
         message: &Message,
     ) -> Result<Vec<NameAction>, ExportError> {
         let review = self.names_review(draft, &[])?;
-        let covered = covered(&review.map, &review.standard);
-        let mut actions = Vec::new();
-        for &(span, category) in &message.must {
-            if covered
+        // A question of the review is not a replacement.
+        let replaced = replaced(&review.map, &review.standard);
+        let inside = |spans: &[ByteSpan], span: ByteSpan| {
+            spans
                 .iter()
                 .any(|s| s.start <= span.start && span.end <= s.end)
-            {
+        };
+        let mut actions = Vec::new();
+        for &(span, category) in &message.must {
+            if inside(&replaced, span) {
                 continue;
             }
             let (start, end) = (span.start, span.end);
@@ -124,6 +129,7 @@ impl Store {
                 Category::Person => NameAction::AddName { start, end },
                 Category::Location => NameAction::DeclarePlace { start, end },
                 Category::Organization => NameAction::DeclareOrganization { start, end },
+                Category::SensitiveData => NameAction::HidePassage { start, end },
                 other => NameAction::Recategorize {
                     start,
                     end,
@@ -133,13 +139,13 @@ impl Store {
         }
         if !actions.is_empty() {
             let after = self.names_review(draft, &actions)?;
-            let covered = self::covered(&after.map, &after.standard);
+            let replaced = self::replaced(&after.map, &after.standard);
             // Never silently: a known value which stays readable blocks.
-            if message.must.iter().any(|&(span, _)| {
-                !covered
-                    .iter()
-                    .any(|s| s.start <= span.start && span.end <= s.end)
-            }) {
+            if message
+                .must
+                .iter()
+                .any(|&(span, _)| !inside(&replaced, span))
+            {
                 return Err(TxtError::UnmaskedSensitive.into());
             }
         }
@@ -167,8 +173,8 @@ impl Store {
     }
 }
 
-/// Everything the review replaces or asks about.
-fn covered(map: &NameMap, standard: &DetectionReport) -> Vec<ByteSpan> {
+/// Everything the review replaces, or asks about as a name.
+fn replaced(map: &NameMap, standard: &DetectionReport) -> Vec<ByteSpan> {
     map.names
         .iter()
         .flat_map(|name| name.occurrences.iter().copied())
@@ -178,7 +184,6 @@ fn covered(map: &NameMap, standard: &DetectionReport) -> Vec<ByteSpan> {
                 .flat_map(|value| value.occurrences.iter().copied()),
         )
         .chain(standard.entities.iter().map(|item| item.span()))
-        .chain(standard.identifier_reviews().iter().map(|item| item.span()))
         .collect()
 }
 

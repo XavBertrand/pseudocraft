@@ -1,14 +1,16 @@
 //! The words of a message, compared with what the case already replaces.
+use super::cues::{before, never_asked, pronoun_not_title, stands_as_a_name};
+use super::values::{Values, sealed};
 use super::*;
 
 /// One word of the text.
 #[derive(Clone, Copy)]
-struct Word {
-    start: usize,
-    end: usize,
+pub(super) struct Word {
+    pub start: usize,
+    pub end: usize,
 }
 
-fn words(text: &str) -> Vec<Word> {
+pub(super) fn words(text: &str) -> Vec<Word> {
     let mut found = Vec::new();
     let mut start = None;
     for (at, c) in text
@@ -32,7 +34,7 @@ fn words(text: &str) -> Vec<Word> {
 }
 
 /// Lowercase without accents: how two writings of one name are compared.
-fn fold(word: &str) -> String {
+pub(super) fn fold(word: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     word.nfd()
         .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
@@ -146,8 +148,8 @@ fn almost(a: &str, b: &str) -> bool {
 struct Known {
     /// Single words of people's names, with the writing to read them as.
     people: BTreeMap<String, String>,
-    /// Places, organizations and addresses, word by word.
-    values: Vec<(Vec<String>, String, Category)>,
+    /// Everything else the case replaces.
+    values: Values,
 }
 
 impl Known {
@@ -177,22 +179,10 @@ impl Known {
                         }
                     }
                 }
-                Category::Location | Category::Organization | Category::Address => {
-                    let parts: Vec<_> = words(&original)
-                        .iter()
-                        .map(|w| fold(&original[w.start..w.end]))
-                        .collect();
-                    if parts.iter().map(String::len).sum::<usize>() > 2 {
-                        known.values.push((parts, original, mapping.category));
-                    }
-                }
-                _ => {}
+                category => known.values.add(&original, category),
             }
         }
-        // The longest value first: "Saint Martin des Champs" before "Martin".
-        known
-            .values
-            .sort_by_key(|(parts, ..)| std::cmp::Reverse(parts.len()));
+        known.values.sort();
         known
     }
 }
@@ -216,12 +206,23 @@ struct Reading<'a> {
     known: Known,
     answers: BTreeMap<&'a str, bool>,
     edits: Vec<Edit>,
+    /// Mails, web addresses and file names.
+    sealed: Vec<ByteSpan>,
+    /// Stretches already asked about as a whole.
+    asked: Vec<ByteSpan>,
     questions: Vec<MessageQuestion>,
 }
 
 impl Reading<'_> {
     fn free(&self, start: usize, end: usize) -> bool {
         self.edits.iter().all(|e| end <= e.start || e.end <= start)
+    }
+
+    /// Inside a mail or a file name, and not the whole of it.
+    fn inside_sealed(&self, start: usize, end: usize) -> bool {
+        self.sealed
+            .iter()
+            .any(|s| s.start <= start && end <= s.end && end - start < s.end - s.start)
     }
 
     /// The answer to a question, or the question, asked once per writing.
@@ -257,11 +258,16 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
         known: Known::new(dictionary),
         answers: answers.iter().map(|a| (a.id.as_str(), a.yes)).collect(),
         edits: Vec::new(),
+        sealed: sealed(text),
+        asked: Vec::new(),
         questions: Vec::new(),
     };
     let kept = typed_replacements(dictionary, &mut reading);
     let all = words(text);
+    literal_values(&mut reading);
+    dates_and_numbers(&mut reading, &all);
     known_values(&mut reading, &all);
+    streets(&mut reading, &all);
     people_and_doubts(&mut reading, &all);
 
     let Reading {
@@ -293,6 +299,7 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
     let settled = questions
         .iter()
         .map(|q| q.typed.to_lowercase())
+        .chain(never_asked(text))
         .chain(
             answers
                 .iter()
@@ -334,6 +341,9 @@ fn typed_replacements(dictionary: &TxtSession, reading: &mut Reading) -> Vec<Str
     for (start, end, real, category) in found {
         let typed = &text[start..end];
         let category = category.unwrap_or(Category::SensitiveData);
+        if reading.inside_sealed(start, end) {
+            continue;
+        }
         // "Paul Aury", with a first name which is not of this case: maybe a
         // real person of that name.
         let other = category == Category::Person && {
@@ -366,18 +376,79 @@ fn typed_replacements(dictionary: &TxtSession, reading: &mut Reading) -> Vec<Str
     kept.into_iter().collect()
 }
 
-/// Places, organizations and addresses the case knows, however they are typed.
+/// Writes `original` where the user typed it otherwise.
+fn replace_known(
+    reading: &mut Reading,
+    start: usize,
+    end: usize,
+    original: &str,
+    category: Category,
+) {
+    let typed = &reading.text[start..end];
+    let written = if shouted_as(typed, original) {
+        typed.to_owned()
+    } else {
+        original.to_owned()
+    };
+    reading.keep(start, end, written, Some(category));
+}
+
+/// Mails and accounts, whatever their capitals.
+fn literal_values(reading: &mut Reading) {
+    let text = reading.text;
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for value in reading.known.values.literals() {
+        for (start, hit) in lower.match_indices(&value.original.to_ascii_lowercase()) {
+            let end = start + hit.len();
+            let word = |c: char| c.is_alphanumeric();
+            if !text[..start].ends_with(word) && !text[end..].starts_with(word) {
+                found.push((start, end, value.original.clone(), value.category));
+            }
+        }
+    }
+    for (start, end, original, category) in found {
+        if reading.free(start, end) {
+            reading.keep(start, end, original, Some(category));
+        }
+    }
+}
+
+fn dates_and_numbers(reading: &mut Reading, all: &[Word]) {
+    let text = reading.text;
+    let values = std::mem::take(&mut reading.known.values);
+    // A full year or a long number is sure; the rest is asked.
+    let dates = values.dates_in(text, all);
+    let numbers = values.numbers_in(text, all);
+    let found = dates
+        .into_iter()
+        .map(|(start, end, full, value)| (start, end, !full, value))
+        .chain(numbers);
+    for (start, end, doubt, value) in found {
+        if !reading.free(start, end) || reading.inside_sealed(start, end) {
+            continue;
+        }
+        if doubt && reading.ask("near", &text[start..end], Some(&value.original)) != Some(true) {
+            continue;
+        }
+        // The case's own writing gets the case's own replacement.
+        reading.keep(start, end, value.original.clone(), Some(value.category));
+    }
+    reading.known.values = values;
+}
+
+/// Places, organizations, addresses and hidden words, however they are typed.
 fn known_values(reading: &mut Reading, all: &[Word]) {
     let text = reading.text;
     let folded: Vec<String> = all.iter().map(|w| fold(&text[w.start..w.end])).collect();
     let values = std::mem::take(&mut reading.known.values);
-    for (parts, original, category) in &values {
+    for (parts, original, category) in &values.words {
         for at in 0..(all.len() + 1).saturating_sub(parts.len()) {
             if folded[at..at + parts.len()] != parts[..] {
                 continue;
             }
             let (start, end) = (all[at].start, all[at + parts.len() - 1].end);
-            if !reading.free(start, end) {
+            if !reading.free(start, end) || reading.inside_sealed(start, end) {
                 continue;
             }
             let typed = &text[start..end];
@@ -389,12 +460,25 @@ fn known_values(reading: &mut Reading, all: &[Word]) {
             {
                 continue;
             }
-            let written = if shouted_as(typed, original) {
-                typed.to_owned()
-            } else {
-                original.to_string()
-            };
-            reading.keep(start, end, written, Some(*category));
+            replace_known(reading, start, end, original, *category);
+        }
+    }
+    reading.known.values = values;
+}
+
+/// The street of a known address, without its number: the user tells.
+fn streets(reading: &mut Reading, all: &[Word]) {
+    let text = reading.text;
+    let values = std::mem::take(&mut reading.known.values);
+    for (start, end, original) in values.streets_in(text, all) {
+        if !reading.free(start, end) || reading.inside_sealed(start, end) {
+            continue;
+        }
+        let typed = &text[start..end];
+        // Asked as a street: its words are not asked about again.
+        reading.asked.push(ByteSpan { start, end });
+        if reading.ask("near", typed, Some(original)) == Some(true) {
+            reading.keep(start, end, typed.to_owned(), Some(Category::Address));
         }
     }
     reading.known.values = values;
@@ -405,13 +489,17 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
     for (at, word) in all.iter().enumerate() {
         let (start, end) = (word.start, word.end);
         let typed = &text[start..end];
-        if !reading.free(start, end) || typed.chars().count() < 2 || ordinary_particle(typed) {
+        if !reading.free(start, end)
+            || reading.inside_sealed(start, end)
+            || typed.chars().count() < 2
+            || ordinary_particle(typed)
+        {
             continue;
         }
         let folded = fold(typed);
         let titled = at > 0 && {
             let before = &text[all[at - 1].start..all[at - 1].end];
-            civil_title(before)
+            civil_title(before) && !pronoun_not_title(text, all, at)
         };
         if let Some(known) = reading.known.people.get(&folded).cloned() {
             if lower_initial(typed)
@@ -433,7 +521,28 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
         }
         // "julien" is also a way to cut vegetables: a given name is asked.
         let named = lower_initial(typed) && given_name(typed);
-        if typed.chars().any(|c| c.is_ascii_digit()) || ordinary(typed) && !titled && !named {
+        // "Contre Boulanger", "face à Meunier": the engine may read a word.
+        let shouted = !typed.chars().any(char::is_lowercase);
+        // "Julien Aury": beside a word already read, the engine sees both.
+        let beside = given_name(typed)
+            && all
+                .get(at + 1)
+                .is_some_and(|w| !reading.free(w.start, w.end));
+        let cued = !titled
+            && !beside
+            && (ordinary(typed) || shouted)
+            && !reading
+                .asked
+                .iter()
+                .any(|s| s.start <= start && end <= s.end)
+            && stands_as_a_name(text, all, at);
+        // "tanguy delorme": the family name after a first name.
+        let follows = lower_initial(typed)
+            && !ordinary(typed)
+            && before(text, all, at).is_some_and(|w| given_name(w) && !ordinary(w));
+        if typed.chars().any(|c| c.is_ascii_digit())
+            || ordinary(typed) && !titled && !named && !cued
+        {
             continue;
         }
         let near = (folded.chars().count() >= 4)
@@ -448,6 +557,7 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
                         reading
                             .known
                             .values
+                            .words
                             .iter()
                             .find(|(parts, ..)| parts.len() == 1 && almost(&parts[0], &folded))
                             .map(|(_, original, _)| (original.clone(), Category::Location))
@@ -457,6 +567,7 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
                         reading
                             .known
                             .values
+                            .words
                             .iter()
                             .find(|(parts, _, category)| {
                                 *category == Category::Organization
@@ -479,11 +590,14 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
             }
         }
         // A name written in small letters, which the engine could miss.
-        if lower_initial(typed)
-            && (titled || named)
-            && reading.ask("lower", typed, None) == Some(true)
-        {
-            reading.keep(start, end, title_case(typed), Some(Category::Person));
+        let small = lower_initial(typed) && (titled || named || follows);
+        if (small || cued) && reading.ask("lower", typed, None) == Some(true) {
+            let written = if small {
+                title_case(typed)
+            } else {
+                typed.to_owned()
+            };
+            reading.keep(start, end, written, Some(Category::Person));
         }
     }
 }

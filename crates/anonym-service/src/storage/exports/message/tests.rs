@@ -564,3 +564,171 @@ fn a_word_is_asked_once_and_grammar_never() {
         "{suspects:?}"
     );
 }
+
+// Every value the case replaces, whatever its category and however typed.
+const PIECE: &str = "Mme Claire Kerdraon, née le 12/03/1981 à Zorvany, demeurant \
+14 rue des Tilleuls 29000 Quimper.\nTéléphone : 06 12 34 56 78. Courriel : \
+claire.kerdraon@exemple.fr.\nM. Paul Petit, matricule AX-4471, est salarié de la société \
+Brumelle Conseil.\nN° RG 24/01234. Contrat signé le 5 mai 2019.\nLa Grangette est fermée.\n\
+IBAN FR76 3000 6000 0112 3456 7890 189, NIR 2 81 03 29 019 123 45, SIRET 552 100 554 00013.\n";
+
+fn whole_piece() -> Case {
+    let mut case = Case::new();
+    let source = case.temp.path().join("piece.txt");
+    fs::write(&source, PIECE).unwrap();
+    let crate::document::Loaded::Review(input) = crate::document::load(&source).unwrap() else {
+        panic!("a text file")
+    };
+    let seen = [
+        ("person", "Claire Kerdraon"),
+        ("person", "Paul Petit"),
+        ("city", "Zorvany"),
+        ("company_name", "Brumelle Conseil"),
+    ];
+    let mut draft = case
+        .store
+        .txt_inspection(&case.id, &head(&case))
+        .unwrap()
+        .inspect_loaded_names(
+            input,
+            &mut c11_replay_engine(PIECE.as_bytes(), &capture(PIECE, &seen)).unwrap(),
+        )
+        .unwrap();
+    let hide = |word: &str| {
+        let start = PIECE.find(word).unwrap();
+        NameAction::HidePassage {
+            start,
+            end: start + word.len(),
+        }
+    };
+    approve(&case, &mut draft, &[hide("Grangette"), hide("5 mai 2019")]);
+    let revision = head(&case);
+    case.store
+        .export_txt(
+            &case.id,
+            &revision,
+            draft,
+            &case.temp.path().join("piece.anon.txt"),
+        )
+        .unwrap();
+    case
+}
+
+#[test]
+fn every_value_of_the_case_takes_its_replacement() {
+    let mut case = whole_piece();
+    for (typed, value) in [
+        ("12/03/1981", "12/03/1981"),
+        ("12 mars 1981", "12/03/1981"),
+        ("5 mai 2019", "5 mai 2019"),
+        ("05/05/2019", "5 mai 2019"),
+        ("0612345678", "06 12 34 56 78"),
+        ("+33 6 12 34 56 78", "06 12 34 56 78"),
+        ("grangette", "Grangette"),
+        ("AX-4471", "AX-4471"),
+        ("ax 4471", "AX-4471"),
+        ("24/01234", "24/01234"),
+        ("29000", "29000"),
+        (
+            "FR7630006000011234567890189",
+            "FR76 3000 6000 0112 3456 7890 189",
+        ),
+        ("281032901912345", "2 81 03 29 019 123 45"),
+        ("55210055400013", "552 100 554 00013"),
+        ("CLAIRE.KERDRAON@EXEMPLE.FR", "claire.kerdraon@exemple.fr"),
+        ("claire.kerdraon@exemple.fr", "claire.kerdraon@exemple.fr"),
+    ] {
+        let written = case.pseudonym(value);
+        let out = case.send(&format!("Voir : {typed} ."), &[], &[]);
+        assert_eq!(out, format!("Voir : {written} ."), "{typed}");
+    }
+    // The possessive of a known name keeps its replacement.
+    let family = case.pseudonym("Kerdraon");
+    let out = case.send("Kerdraon's", &[], &[]);
+    assert_eq!(out, format!("{family}'s"));
+    assert_eq!(case.restore(&out), "Kerdraon's");
+}
+
+#[test]
+fn a_part_of_an_address_or_an_unsure_date_is_asked() {
+    let mut case = whole_piece();
+    for (typed, id) in [
+        ("rue des Tilleuls", "near:rue des tilleuls"),
+        ("12/03/81", "near:12/03/81"),
+    ] {
+        let asked = case.read(&format!("Voir : {typed} ."), &[]);
+        let ids: Vec<_> = asked.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids, [id]);
+        let kept = case.send(&format!("Voir : {typed} ."), &[(id, false)], &[]);
+        assert!(kept.contains(typed), "{kept}");
+        // Once "yes", the case knows the writing too.
+        let out = case.send(&format!("Voir : {typed} ."), &[(id, true)], &[]);
+        assert!(!out.contains(typed), "{out}");
+    }
+}
+
+#[test]
+fn nothing_is_rewritten_inside_a_mail_an_address_or_a_file_name() {
+    let case = whole_piece();
+    let typed = "Voir kerdraon.pdf, https://exemple.fr/petit et paul.petit@exemple.fr.";
+    let message = case.read(typed, &[]);
+    assert_eq!(message.text.as_str(), typed);
+    assert!(message.questions.is_empty(), "{:?}", message.questions);
+    let draft = case.inspect(&message, &[]);
+    let map = case.store.names_review(&draft, &[]).unwrap().map;
+    assert_eq!(
+        message_suspects(&map, &message.settled),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_ordinary_request_asks_nothing() {
+    let case = filled();
+    for typed in [
+        "Parle-moi du dossier.",
+        "Peux-tu résumer les pièces ?",
+        "Il me faut un plan, tu peux me rappeler la règle ?",
+        "Pouvez-vous m'expliquer la procédure ?",
+        "Synthétise les arguments.\n- Reformule la conclusion.",
+        "Que dit le Code du travail, article L1234-9 ?",
+        "ChatGPT, Claude ou Gemini : lequel choisir ?",
+        "Le RPVA et le SMIC changent-ils ? Réponds au format Markdown.",
+    ] {
+        let message = case.read(typed, &[]);
+        let draft = case.inspect(&message, &[]);
+        let map = case.store.names_review(&draft, &[]).unwrap().map;
+        assert!(
+            message.questions.is_empty(),
+            "{typed} {:?}",
+            message.questions
+        );
+        assert_eq!(
+            message_suspects(&map, &message.settled),
+            Vec::<String>::new(),
+            "{typed}"
+        );
+    }
+}
+
+#[test]
+fn a_surname_which_is_also_a_word_is_asked_where_a_name_stands() {
+    let case = filled();
+    for (typed, names) in [
+        (
+            "Boulanger contre Vasseur : quels risques ?",
+            &["Boulanger"][..],
+        ),
+        ("L'affaire Berger revient mardi.", &["Berger"]),
+        ("Charpentier, mon voisin, a signé.", &["Charpentier"]),
+        ("Couvreur n'a rien signé.", &["Couvreur"]),
+        ("Pourquoi Forestier a-t-il été licencié ?", &["Forestier"]),
+        ("tanguy delorme m'a appelé", &["tanguy", "delorme"]),
+    ] {
+        let asked = case.read(typed, &[]);
+        let found: Vec<_> = asked.questions.iter().map(|q| q.typed.as_str()).collect();
+        for name in names {
+            assert!(found.contains(name), "{typed} {found:?}");
+        }
+    }
+}

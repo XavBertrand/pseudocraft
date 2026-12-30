@@ -1079,13 +1079,16 @@ impl Store {
         draft: &TxtDraft,
     ) -> Result<TxtSession, ExportError> {
         draft.check_scope(case_id, expected)?;
-        let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        let mut dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
         if let Some(pdf) = &draft.pdf
             && <[u8; 32]>::from(Sha256::digest(draft.input.as_slice())) != pdf.projection_sha256
         {
             return Err(TxtError::IntegrityAt(Origin::CopyProjection).into());
         }
         dictionary.check_inspection(&draft.report)?;
+        if draft.message {
+            dictionary.read_as_message(draft.text());
+        }
         Ok(dictionary)
     }
 }
