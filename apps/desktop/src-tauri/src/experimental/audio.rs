@@ -456,10 +456,11 @@ pub(super) async fn audio_transcript(app: AppHandle, case_id: String) -> Result<
     super::worker(app, move |state| {
         here(state, &case_id)?;
         let (id, session) = waiting_session(state, &case_id)?;
+        let known = state.workspace()?.known_names();
         Ok(View {
             id,
             duration_ms: session.duration_ms(),
-            paragraphs: session.paragraphs(),
+            paragraphs: session.paragraphs(&known),
         })
     })
     .await

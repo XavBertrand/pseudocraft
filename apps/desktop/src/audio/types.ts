@@ -28,6 +28,8 @@ export type Paragraph = {
   uncertain: boolean;
   /** When each word starts, to cut the paragraph where the user says. */
   words: { startMs: number; text: string }[];
+  /** Words which look like an expected name written otherwise. */
+  spellings?: { start: number; end: number; name: string; certain: boolean }[];
 };
 
 export type Transcript = { id: number; durationMs: number; paragraphs: Paragraph[] };

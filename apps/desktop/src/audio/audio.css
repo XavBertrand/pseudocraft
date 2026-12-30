@@ -54,3 +54,7 @@ li[data-listening] .audio-text { background: var(--survol); }
 .audio-undo { margin-inline-end: auto; }
 .audio-footer { position: sticky; bottom: -20px; background: var(--carte); border-top: 1px solid var(--trait); margin-top: 14px; padding-block: 10px 20px; }
 .audio-footer p { margin: 0 0 8px; }
+
+.audio-name { text-decoration-style: dotted; text-underline-offset: 0.2em; }
+.audio-names ul { margin: 0.25rem 0; padding: 0; list-style: none; max-height: 9rem; overflow: auto; }
+.audio-names li { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }

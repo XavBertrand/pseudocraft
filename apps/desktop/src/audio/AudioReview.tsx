@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { canMerge, type Block, type Change, type Draft } from "./draft";
+import { NameSpellings } from "./NameSpellings";
 import { ParagraphEditor, type VoiceOption } from "./ParagraphEditor";
 import { ParagraphRow } from "./ParagraphRow";
+import { occurrences, renamed } from "./spelling";
 import type { AudioText } from "./texts";
 
 /** What the user may want to look at; nothing waits for it. */
@@ -26,6 +28,26 @@ export function AudioReview({ t, draft, change, listening, accepting, error, onL
   /** The text to give the keyboard back to once its editor is gone. */
   const back = useRef<number | null>(null);
   const visited = useRef(-1);
+
+  /** A name the user wrote otherwise in one place, offered once for the others. */
+  const [offer, setOffer] = useState<[string, string] | null>(null);
+  const offered = useRef(new Set<string>());
+  const asRead = useRef<{ key: number; text: string } | null>(null);
+  useEffect(() => {
+    const before = asRead.current;
+    const now = draft.blocks.find((block) => block.key === editing);
+    asRead.current = now ? { key: now.key, text: now.text } : null;
+    if (!before) return;
+    const after = draft.blocks.find((block) => block.key === before.key);
+    const pair = after && renamed(before.text, after.text);
+    if (!pair || offered.current.has(pair.join("\n"))) return;
+    if (!draft.blocks.some((block) => occurrences(block.text, pair[0]))) return;
+    offered.current.add(pair.join("\n"));
+    setOffer(pair);
+    // Only when a correction is closed, never while it is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+  const left = offer ? draft.blocks.reduce((sum, block) => sum + occurrences(block.text, offer[0]), 0) : 0;
 
   const textOf = (key: number) => list.current?.querySelector<HTMLButtonElement>(`.audio-text[data-key="${key}"]`);
   useEffect(() => {
@@ -65,6 +87,18 @@ export function AudioReview({ t, draft, change, listening, accepting, error, onL
     {doubts.length > 0 && <div className="audio-doubts">
       <span>{t.toCheck(doubts.length)}</span>
       <button type="button" className="button" onClick={(event) => { event.stopPropagation(); next(); }}>{t.next}</button>
+    </div>}
+    <NameSpellings t={t} blocks={draft.blocks} change={change} onShow={(key) => {
+      textOf(key)?.scrollIntoView?.({ block: "center" });
+      onListen(key);
+    }} />
+    {offer && left > 0 && <div className="audio-doubts">
+      <span>{t.everywhere(offer[0], offer[1])}</span>
+      <button type="button" className="button" onClick={() => {
+        change({ type: "everywhere", from: offer[0], to: offer[1] });
+        setOffer(null);
+      }}>{t.writeEverywhere(left)}</button>
+      <button type="button" className="text-button" onClick={() => setOffer(null)}>{t.ignore}</button>
     </div>}
     <ol ref={list} className="audio-paragraphs">
       {draft.blocks.map((block, index) => {

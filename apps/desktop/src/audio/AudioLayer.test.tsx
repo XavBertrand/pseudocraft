@@ -122,6 +122,27 @@ describe("recording screens", () => {
     expect(dialog.querySelectorAll(".audio-listen")).toHaveLength(5);
   });
 
+  it("says which names it wrote, lets them be undone, and offers a correction everywhere", async () => {
+    const line = (text: string, spellings: { start: number; end: number; name: string; certain: boolean }[] = []) =>
+      ({ startMs: 0, endMs: 1000, voice: 1, text, uncertain: false, words: [], spellings });
+    const transcript = { id: 1, durationMs: 2000, paragraphs: [
+      line("Ici Vauselin.", [{ start: 4, end: 12, name: "Vauzelin", certain: true }]),
+      line("Chez Kerven."), line("Merci Kerven."),
+    ] };
+    render(<AudioLayer backend={demoAudio(() => ready, [], transcript)} every={5} />);
+    await screen.findByText("Noms corrigés d’après votre liste");
+    expect(document.querySelector("u.audio-name")?.textContent).toBe("Vauzelin");
+    fireEvent.click(screen.getByText("Annuler", { selector: ".audio-names button" }));
+    expect(screen.queryByText("Noms corrigés d’après votre liste")).toBeNull();
+    expect(screen.getByText("Ici Vauselin.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Chez Kerven."));
+    const field = document.querySelector("textarea")!;
+    fireEvent.change(field, { target: { value: "Chez Kervan." } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    fireEvent.click(await screen.findByText("Corriger partout (1)"));
+    expect(screen.getByText("Merci Kervan.")).toBeTruthy();
+  });
+
   it("hands what is accepted to the usual review, and waits behind it", async () => {
     const opened = vi.fn();
     window.addEventListener(REVIEW_OPENED, opened);

@@ -86,6 +86,42 @@ pub struct Paragraph {
     pub uncertain: bool,
     /// When each word starts, to cut the paragraph where the user says.
     pub words: Vec<Spoken>,
+    /// Words which look like an expected name written otherwise.
+    pub spellings: Vec<Spelled>,
+}
+
+/// One of them, in UTF-16 units of the text as the window counts them.
+#[derive(Clone, Debug, Serialize)]
+pub struct Spelled {
+    pub start: usize,
+    pub end: usize,
+    pub name: String,
+    /// No doubt: written so unless the user undoes it.
+    pub certain: bool,
+}
+
+/// The expected names against the text of one paragraph.
+fn spelled(text: &str, expected: &[String], known: &[String]) -> Vec<Spelled> {
+    #[cfg(feature = "nominal-dictionary")]
+    let (common, given) = {
+        use anonym_core::txt::nominal_dictionary::lexicon;
+        (lexicon::is_common_word, |word: &str| {
+            lexicon::female_share(word).is_some()
+        })
+    };
+    // Without the lists, nothing is certain.
+    #[cfg(not(feature = "nominal-dictionary"))]
+    let (common, given) = (|_: &str| true, |_: &str| true);
+    let at = |byte: usize| text[..byte].encode_utf16().count();
+    anonym_core::txt::spoken::spellings(text, expected, known, common, given)
+        .into_iter()
+        .map(|found| Spelled {
+            start: at(found.span.start),
+            end: at(found.span.end),
+            name: found.name,
+            certain: found.certain,
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -222,8 +258,9 @@ impl AudioSession {
         self.duration_ms
     }
 
-    /// The paragraphs to read, correct and listen to.
-    pub fn paragraphs(&self) -> Vec<Paragraph> {
+    /// The paragraphs to read, correct and listen to, held against the names
+    /// expected and those the dossier `known`s.
+    pub fn paragraphs(&self, known: &[String]) -> Vec<Paragraph> {
         let paragraphs = &self.transcript.paragraphs;
         paragraphs
             .iter()
@@ -259,6 +296,9 @@ impl AudioSession {
                     Content::NotTranscribed { .. } => Vec::new(),
                 };
                 Paragraph {
+                    spellings: text
+                        .as_deref()
+                        .map_or_else(Vec::new, |text| spelled(text, &self.expected, known)),
                     words,
                     start_ms: paragraph.start_ms,
                     end_ms: end_ms.or(next).unwrap_or(self.duration_ms),

@@ -3,6 +3,7 @@
  * tested and undone. Blocks are never mutated, which lets the screen redraw
  * only the one which changed.
  */
+import { answered, everywhere, marked, retyped, within, type Mark } from "./spelling";
 import type { Paragraph, Transcript } from "./types";
 
 export type Block = {
@@ -15,6 +16,8 @@ export type Block = {
   gap: boolean;
   uncertain: boolean;
   words: Paragraph["words"];
+  /** Expected names written or proposed in `text`. */
+  marks: Mark[];
 };
 
 type State = { blocks: Block[]; names: Record<number, string>; voices: number[] };
@@ -32,6 +35,8 @@ export type Change =
   | { type: "voice"; key: number; voice: number | null | "new" }
   | { type: "split"; key: number; at: number }
   | { type: "merge"; key: number }
+  | { type: "spelling"; heard: string; name: string; answer: "undo" | "write" | "leave" }
+  | { type: "everywhere"; from: string; to: string }
   | { type: "undo" };
 
 const BURST_MS = 1500;
@@ -43,7 +48,7 @@ export function draftOf(transcript: Transcript): Draft {
     voice: paragraph.voice,
     startMs: paragraph.startMs,
     endMs: paragraph.endMs,
-    text: paragraph.text ?? "",
+    ...marked(paragraph.text ?? "", paragraph.spellings ?? []),
     gap: paragraph.text === null,
     uncertain: paragraph.uncertain,
     words: paragraph.words,
@@ -84,9 +89,11 @@ function split(draft: Draft, key: number, at: number): Draft {
   const word = wordAtCut(block, left, right);
   // The time of the word when it is known, the paragraph's otherwise.
   const cut = word === null ? null : block.words[word].startMs;
-  const first: Block = { ...block, text: left, endMs: cut ?? block.endMs,
+  const from = block.text.indexOf(left);
+  const then = block.text.indexOf(right, at);
+  const first: Block = { ...block, text: left, marks: within(block.marks, from, from + left.length), endMs: cut ?? block.endMs,
     words: word === null ? block.words : block.words.slice(0, word) };
-  const second: Block = { ...block, key: draft.nextKey, text: right, startMs: cut ?? block.startMs, gap: false,
+  const second: Block = { ...block, key: draft.nextKey, text: right, marks: within(block.marks, then, then + right.length), startMs: cut ?? block.startMs, gap: false,
     words: word === null ? [] : block.words.slice(word) };
   const blocks = draft.blocks.slice();
   blocks.splice(index, 1, first, second);
@@ -102,6 +109,11 @@ function merge(draft: Draft, key: number): Draft {
   blocks.splice(index - 1, 2, {
     ...previous,
     text: `${previous.text.trim()} ${block.text.trim()}`,
+    marks: [
+      ...within(previous.marks, previous.text.indexOf(previous.text.trim()), previous.text.length),
+      ...within(block.marks, block.text.indexOf(block.text.trim()), block.text.length)
+        .map((mark) => ({ ...mark, start: mark.start + previous.text.trim().length + 1, end: mark.end + previous.text.trim().length + 1 })),
+    ],
     startMs: Math.min(previous.startMs, block.startMs),
     endMs: Math.max(previous.endMs, block.endMs),
     gap: false,
@@ -116,7 +128,12 @@ const update = (blocks: Block[], key: number, patch: Partial<Block>) =>
 
 function apply(draft: Draft, change: Exclude<Change, { type: "undo" }>): Draft {
   switch (change.type) {
-    case "text": return { ...draft, blocks: update(draft.blocks, change.key, { text: change.text }) };
+    case "text": return { ...draft, blocks: draft.blocks.map((block) =>
+      block.key === change.key ? { ...block, ...retyped(block, change.text) } : block) };
+    case "spelling": return { ...draft, blocks: draft.blocks.map((block) =>
+      ({ ...block, ...answered(block, change.heard, change.name, change.answer) })) };
+    case "everywhere": return { ...draft, blocks: draft.blocks.map((block) =>
+      ({ ...block, ...everywhere(block, change.from, change.to) })) };
     case "name": return { ...draft, names: { ...draft.names, [change.voice]: change.name } };
     case "voice": {
       const voice = change.voice === "new" ? Math.max(0, ...draft.voices) + 1 : change.voice;
