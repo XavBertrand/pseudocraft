@@ -3,6 +3,7 @@ mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
+mod message;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
@@ -203,6 +204,8 @@ struct State {
     installation_cancelled: std::sync::atomic::AtomicBool,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
+    /// A typed message was not copied: closing says so.
+    message_unsaved: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
@@ -1151,7 +1154,8 @@ fn request_close(window: &Window) {
             .try_lock()
             .map(|session| session.is_some())
             .unwrap_or(true);
-    if !confirm {
+    let message = state.message_unsaved.load(Ordering::Acquire);
+    if !confirm && !message {
         let _ = window.destroy();
         return;
     }
@@ -1159,7 +1163,11 @@ fn request_close(window: &Window) {
     std::mem::forget(operation);
     let handle = window.clone();
     window.dialog()
-        .message("La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés.")
+        .message(if confirm {
+            "La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés."
+        } else {
+            "Votre message n’est pas enregistré : il sera perdu."
+        })
         .title("Fermer PseudoCraft ?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Fermer".into(), "Rester".into()))
@@ -1238,6 +1246,9 @@ pub fn run() {
             reveal_in_folder,
             copy_file_to_clipboard,
             copy_text_to_clipboard,
+            message::prepare_message,
+            message::copy_message,
+            message::set_message_unsaved,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
