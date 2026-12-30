@@ -128,7 +128,10 @@ fn name_from(text: &str, words: &[ByteSpan], from: usize) -> Option<ByteSpan> {
             break;
         }
         let written = &text[next.start..next.end];
-        if proper(written) {
+        // "N°" is the sign of a number, no word of a name.
+        if text[next.end..].starts_with('°') {
+            break;
+        } else if proper(written) {
             end = Some(next.end);
         } else if !PARTICLES.contains(&lexical_canonical(written).as_str()) {
             break;
