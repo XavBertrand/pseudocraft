@@ -10,12 +10,12 @@ use zeroize::Zeroizing;
 /// What the screen needs besides the review itself. Holds text: never logged.
 #[derive(Serialize)]
 pub(in crate::experimental) struct Prepared {
-    review: Review,
-    questions: Vec<MessageQuestion>,
+    pub(super) review: Review,
+    pub(super) questions: Vec<MessageQuestion>,
     /// Words left readable which the user must still decide about.
-    suspects: Vec<String>,
+    pub(super) suspects: Vec<String>,
     /// Replacement names of the case which were typed, and are kept.
-    kept: Vec<String>,
+    pub(super) kept: Vec<String>,
 }
 
 pub(super) struct Session {
