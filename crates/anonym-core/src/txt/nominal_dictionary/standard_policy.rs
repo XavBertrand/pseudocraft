@@ -2028,9 +2028,19 @@ pub(super) fn apply(
         .chain(blocked.iter().copied())
         .collect();
     cuts.sort_unstable();
+    // What is left of one around what is already decided, when it names nobody.
+    let mut fillers = Vec::new();
     for (span, key) in &organizations.found {
         for part in around(text, *span, &cuts) {
-            if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
+            // The short name of a unit says its arm, not which unit.
+            if super::report::establishments::is_unit_acronym(
+                text,
+                part.start,
+                &text[part.start..part.end],
+            ) || part != *span && super::clear::never_a_name(text, part.start, part.end)
+            {
+                fillers.push(part);
+            } else if part == *span || tokens::upper_initial(&text[part.start..part.end]) {
                 let key = if part == *span {
                     key.clone()
                 } else {
@@ -2101,6 +2111,10 @@ pub(super) fn apply(
             .filter(|&span| slots.free(span))
             .collect(),
         slots: slots.taken.values().cloned().collect(),
+        kept: fillers
+            .into_iter()
+            .map(|span| (span, ClearReason::OrdinaryWords))
+            .collect(),
         ..Policy::default()
     };
     // A kept value is cut out of the other rows like a replaced one.

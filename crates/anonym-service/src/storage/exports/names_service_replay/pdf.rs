@@ -650,6 +650,181 @@ fn an_address_parted_by_notes_is_hidden_whole() {
     }
 }
 
+/// An invented line, what the model proposes there, what the review asks and
+/// what the copy must hide or keep.
+#[cfg(feature = "ocr-preview")]
+struct Line {
+    text: &'static str,
+    proposed: &'static [(&'static str, &'static str, &'static str)],
+    asked: &'static [&'static str],
+    hidden: &'static [&'static str],
+    kept: &'static [&'static str],
+}
+
+/// The false names of a list of exhibits and of a parent's submissions: the
+/// words which say what something is stay readable without a question, and the
+/// name or the town beside them stays hidden.
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn words_which_say_what_something_is_are_neither_asked_nor_hidden() {
+    const LINES: [Line; 15] = [
+        // A capital without its accent, on the line after a name.
+        Line {
+            text: "Courrier de Me Ollivrin\n4. Echanges de courriels",
+            proposed: &[
+                ("Ollivrin", "last_name", "last_name"),
+                ("Echanges de courriels", "email", ""),
+            ],
+            asked: &[],
+            hidden: &["Ollivrin"],
+            kept: &["4. Echanges de courriels"],
+        },
+        Line {
+            text: "Les enfants étaient inscrits au Lycée de Vesoul.",
+            proposed: &[("Lycée de Vesoul", "organization_name", "")],
+            asked: &[],
+            hidden: &["Vesoul"],
+            kept: &["au Lycée de "],
+        },
+        Line {
+            text: "Elle a été suivie au CHU de\nDole.",
+            proposed: &[("CHU de\nDole", "organization_name", "")],
+            asked: &[],
+            hidden: &["Dole"],
+            kept: &["au CHU de\n"],
+        },
+        Line {
+            text: "Pièce 4 : Echanges de courriels Collège de Dole",
+            proposed: &[("Echanges de courriels Collège de Dole", "email", "")],
+            asked: &[],
+            hidden: &["Dole"],
+            kept: &["Echanges de courriels Collège de "],
+        },
+        Line {
+            text: "Pièce 5 : Courrier de Me\nOllivrin",
+            proposed: &[("Courrier de Me\nOllivrin", "email", "")],
+            asked: &[],
+            hidden: &["Ollivrin"],
+            kept: &["Courrier de Me\n"],
+        },
+        Line {
+            text: "Pièce 3 : Lettre au Procureur",
+            proposed: &[("Lettre au Procureur", "email", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["Lettre au Procureur"],
+        },
+        Line {
+            text: "Pièce 8 : Lettre simple",
+            proposed: &[("Lettre simple", "email", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["Lettre simple"],
+        },
+        Line {
+            text: "Pièce 9 : lettre simple avril 2021",
+            proposed: &[("lettre simple avril 2021", "email", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["lettre simple avril 2021"],
+        },
+        Line {
+            text: "Pôle du Tribunal – Greffe 2",
+            proposed: &[("Pôle du Tribunal – Greffe", "organization_name", "")],
+            asked: &[],
+            hidden: &[],
+            kept: &["Pôle du Tribunal – Greffe 2"],
+        },
+        Line {
+            text: "Il est parti au mois de Mars, sans prévenir.",
+            proposed: &[],
+            asked: &[],
+            hidden: &[],
+            kept: &["au mois de Mars"],
+        },
+        Line {
+            text: "Il est sergent au 41e RBX de Dole.",
+            proposed: &[("41e RBX de Dole", "organization_name", "")],
+            asked: &["41e"],
+            hidden: &["Dole"],
+            kept: &[" RBX de "],
+        },
+        Line {
+            text: "Il est sergent au 57ème du BQT.",
+            proposed: &[("57ème du BQT", "organization_name", "")],
+            asked: &["57ème"],
+            hidden: &[],
+            kept: &[" du BQT."],
+        },
+        // No unit after these ranks: "BC" is asked as any unknown capitals.
+        Line {
+            text: "Voir les numéros 3e RG et 2e BC.",
+            proposed: &[],
+            asked: &["BC"],
+            hidden: &[],
+            kept: &["3e RG et 2e BC"],
+        },
+        Line {
+            text: "Il est affecté au 132e régiment, à sa demande.",
+            proposed: &[("132e régiment", "organization_name", "")],
+            asked: &["132e"],
+            hidden: &[],
+            kept: &[" régiment,"],
+        },
+        Line {
+            text: "Affaire suivie.\nCabinet B\nN° RG 23/01234",
+            proposed: &[],
+            asked: &[],
+            hidden: &["23/01234"],
+            kept: &["Cabinet B\nN° RG"],
+        },
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    for (number, line) in LINES.into_iter().enumerate() {
+        let case = store
+            .create_case(&format!("synthetique {number}"))
+            .unwrap()
+            .id;
+        // One person in every text, so that a copy has something to replace.
+        let text = format!("Mme Zyrelle Vorzan signe.\n{}", line.text);
+        let mut proposed = vec![("Zyrelle Vorzan", "person", "person")];
+        proposed.extend_from_slice(line.proposed);
+        let mut draft = scanned(
+            &store,
+            &case,
+            &temp.path().join("scan.pdf"),
+            vec![OcrReviewedPage::Transcribed(text)],
+            &mut Injected(proposed.leak(), None),
+        );
+        let review = store.names_review(&draft, &[]).unwrap();
+        let shown = draft.text().to_owned();
+        let asked: Vec<&str> = review
+            .map
+            .candidates
+            .iter()
+            .flat_map(|c| &c.occurrences)
+            .copied()
+            .chain(
+                review
+                    .standard
+                    .identifier_reviews()
+                    .iter()
+                    .map(|d| d.span()),
+            )
+            .map(|span| &shown[span.start..span.end])
+            .collect();
+        assert_eq!(asked, line.asked, "{:?}", line.text);
+        let copy = prepared(&store, &mut draft);
+        for hidden in line.hidden {
+            assert!(!copy.contains(hidden), "{hidden:?} in {copy:?}");
+        }
+        for kept in line.kept {
+            assert!(copy.contains(kept), "{kept:?} not in {copy:?}");
+        }
+    }
+}
+
 /// A word of a note which is also taken for a name: the note is not rewritten,
 /// and the last control, which reads the whole copy, refuses it.
 #[cfg(feature = "ocr-preview")]

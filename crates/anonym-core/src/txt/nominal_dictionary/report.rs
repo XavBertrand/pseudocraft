@@ -19,7 +19,7 @@ use super::{
     tokens, variants, wrapped, wraps,
 };
 use crate::txt::Origin;
-mod establishments;
+pub(super) mod establishments;
 mod second_reading;
 
 use crate::txt::case_memory::CaseMemory;
@@ -485,6 +485,77 @@ fn part_names_from_dates(text: &str, standard: &mut DetectionReport) {
     }
 }
 
+/// The labels of a proposal which names a person or a company.
+const NAMES: [&str; 10] = [
+    "person",
+    "person_name",
+    "full_name",
+    "first_name",
+    "middle_name",
+    "last_name",
+    "name",
+    "organization_name",
+    "organization",
+    "company_name",
+];
+
+/// The labels whose values have a written form: digits, an "@", an address.
+const SHAPED: [&str; 28] = [
+    "email",
+    "phone_number",
+    "government_id",
+    "national_id_number",
+    "passport_number",
+    "drivers_license_number",
+    "license_number",
+    "tax_id",
+    "tax_number",
+    "bank_account",
+    "account_number",
+    "routing_number",
+    "iban",
+    "payment_card",
+    "card_number",
+    "card_expiry",
+    "card_cvv",
+    "ip_address",
+    "account_id",
+    "sensitive_account_id",
+    "employee_id",
+    "license_plate",
+    "swift_bic",
+    "url",
+    "mac_address",
+    "medical_record_number",
+    "health_plan_beneficiary_number",
+    "postal_code",
+];
+
+/// Any sign of such a form, however badly it was read: a digit, what stands for
+/// an "@", a dot inside a word, an underscore or a web prefix. The year of a
+/// month is a date, no such sign. Without one the proposal is not a value of its
+/// label, and is read as words.
+fn has_a_shape(seen: &str) -> bool {
+    static MONTH_YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)\b(?:janvier|f[eé]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre",
+            r"|octobre|novembre|d[eé]cembre)[\p{Zs}\r\n]+(?:19|20)[0-9]{2}\b",
+        ))
+        .expect("static month and year")
+    });
+    let chars: Vec<char> = MONTH_YEAR.replace_all(seen, " ").chars().collect();
+    let lower = seen.to_lowercase();
+    chars
+        .iter()
+        .any(|c| c.is_ascii_digit() || matches!(c, '@' | '(' | '[' | '{' | '_'))
+        || chars
+            .windows(3)
+            .any(|w| w[1] == '.' && w[0].is_alphanumeric() && w[2].is_alphanumeric())
+        || ["arobase", "www", "http"]
+            .iter()
+            .any(|mark| lower.contains(mark))
+}
+
 /// A proposal of a name or a company which names nobody is neither asked nor
 /// replaced: it is listed with what stays in clear, where the user may hide it.
 /// A proposal under any other label, as a health or a religion, is unchanged.
@@ -494,24 +565,17 @@ fn set_non_names_aside(
     standard: &mut DetectionReport,
     policy: &mut standard_policy::Policy,
 ) {
-    const NAMES: [&str; 8] = [
-        "person",
-        "first_name",
-        "last_name",
-        "full_name",
-        "name",
-        "organization_name",
-        "organization",
-        "company_name",
-    ];
     let named = |span: ByteSpan| {
         let mut labels = report
             .nemo_product_observations()
             .iter()
             .filter(|row| row.raw.start < span.end && span.start < row.raw.end)
-            .map(|row| row.raw.label.as_str())
+            .map(|row| (row.raw.label.as_str(), &text[row.raw.start..row.raw.end]))
             .peekable();
-        labels.peek().is_some() && labels.all(|label| NAMES.contains(&label))
+        labels.peek().is_some()
+            && labels.all(|(label, seen)| {
+                NAMES.contains(&label) || SHAPED.contains(&label) && !has_a_shape(seen)
+            })
     };
     let mut aside = Vec::new();
     for list in [&mut standard.entities, &mut standard.identifier_reviews] {
@@ -983,7 +1047,7 @@ fn remember(text: &str, memory: &CaseMemory, keys: &mut BTreeMap<String, Status>
         if super::lexicon::is_hagiographic(&key) && !super::admission::titled_alone(text, &key) {
             return;
         }
-        let status = if super::lexicon::is_common_word(&key) {
+        let status = if super::lexicon::is_common_word_as_written(&key) {
             Status::Ask
         } else {
             Status::Auto
@@ -1543,16 +1607,29 @@ pub(super) fn compute(
         .into_iter()
         .chain(standard.identifier_reviews.iter().map(Detection::span))
         .collect();
-    let named = establishments::named(text, &covered);
-    // A proposal which only reads the type of an establishment is answered by
-    // the question on its name.
+    // A proposal which only reads the type of an establishment, or words of
+    // that kind after it, is answered by the question on its name.
+    let only_the_kind = |d: &Detection, n: &establishments::Named| {
+        let read = n.name.start.max(n.type_words.end);
+        d.source == DetectionSource::Nemo
+            && n.type_words.start <= d.span.start
+            && d.span.start <= n.name.start
+            && (d.span.end <= read || super::clear::never_a_name(text, read, d.span.end))
+    };
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
+    let proposed: Vec<ByteSpan> = rows()
+        .filter(|d| d.source == DetectionSource::Nemo)
+        .map(Detection::span)
+        .collect();
+    let settled: Vec<ByteSpan> = covered
+        .iter()
+        .copied()
+        .filter(|span| !proposed.contains(span))
+        .collect();
+    let mut named = establishments::named(text, &settled);
+    named.retain(|n| rows().all(|d| !overlaps(n.name, d.span) || only_the_kind(d, n)));
     for list in [&mut standard.entities, &mut standard.identifier_reviews] {
-        list.retain(|d| {
-            d.source != DetectionSource::Nemo
-                || !named
-                    .iter()
-                    .any(|n| n.type_words.start <= d.span.start && d.span.end <= n.name.start)
-        });
+        list.retain(|d| !named.iter().any(|n| only_the_kind(d, n)));
     }
     for span in named.iter().map(|n| n.name) {
         policy.kept.retain(|k| !overlaps(k.0, span));
@@ -2587,5 +2664,47 @@ mod tests {
         let result = session.rewrite(TEXT.as_bytes(), report).map(|_| ());
         crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(false);
         assert_eq!(result, Err(TxtError::NameResidual));
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{NAMES, SHAPED, has_a_shape};
+
+    /// Every label asked of the model is known here when it names someone, and
+    /// no shaped label is one it is never asked.
+    #[test]
+    fn every_label_which_names_is_a_name() {
+        let labels: Vec<String> =
+            serde_json::from_str(include_str!("../../nemo_s2_labels.json")).unwrap();
+        for label in &labels {
+            let names = label == "person" || label.ends_with("_name") && label != "court_name";
+            if names && label != "username" {
+                assert!(NAMES.contains(&label.as_str()), "{label}");
+            }
+        }
+        for label in SHAPED {
+            assert!(labels.iter().any(|l| l == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_shape_is_kept_even_badly_read() {
+        for shaped in [
+            "jean.dupont(a)orange",
+            "jean dupont[at]orange",
+            "jean.dupont orange",
+            "06 12",
+            "www orange",
+        ] {
+            assert!(has_a_shape(shaped), "{shaped}");
+        }
+        for words in [
+            "Lettre simple",
+            "Lettre au Procureur.",
+            "Courrier de Me\nVorzan",
+        ] {
+            assert!(!has_a_shape(words), "{words}");
+        }
     }
 }

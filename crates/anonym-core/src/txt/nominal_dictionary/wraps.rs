@@ -114,7 +114,7 @@ fn ask(text: &str, keys: &mut BTreeMap<String, Status>, word: ByteSpan, why: Ann
             // After a surname, a common word or a town opens the next line
             // of a signature or a heading.
             || why == Announce::Name
-                && (lexicon::is_common_word(&key)
+                && (lexicon::is_common_word_as_written(&key)
                     || places::known(&places::key(surface)).is_some());
         if !ordinary {
             keys.entry(key).or_insert(Status::Ask);

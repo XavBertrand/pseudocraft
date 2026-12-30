@@ -39,6 +39,14 @@ pub fn female_share(key: &str) -> Option<f32> {
 pub fn is_common_word(key: &str) -> bool {
     COMMON.contains(key)
 }
+/// A common word, also when its first letter lost the accent a capital often
+/// goes without: "Echanges".
+pub fn is_common_word_as_written(key: &str) -> bool {
+    is_common_word(key)
+        || key
+            .strip_prefix('e')
+            .is_some_and(|rest| is_common_word(&format!("é{rest}")))
+}
 /// A closed grammatical class word: never a given name or a surname here.
 pub fn is_function_word(key: &str) -> bool {
     FUNCTION.contains(key)

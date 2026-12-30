@@ -159,7 +159,7 @@ fn classify(
             }
             continue;
         }
-        let status = match (lexicon::is_common_word(&key), proven || added) {
+        let status = match (lexicon::is_common_word_as_written(&key), proven || added) {
             (false, _) => Status::Auto,
             // The user's own addition answers the question it would raise.
             (true, true) => Status::AutoHomograph,

@@ -536,8 +536,15 @@ pub(super) fn hidden(
         .map(|d| d.span)
         .chain(policy.slots.iter().map(|s| s.span))
         .chain(names.iter().flat_map(|o| &o.parts).map(|p| p.span))
-        // What was deliberately left in clear stays so.
-        .chain(policy.kept.iter().map(|k| k.0))
+        // What was deliberately left in clear stays so. Words which only name
+        // nobody were not: a line of an address still hides them.
+        .chain(
+            policy
+                .kept
+                .iter()
+                .filter(|k| k.1 != super::clear::ClearReason::OrdinaryWords)
+                .map(|k| k.0),
+        )
         .collect();
     covered.sort_unstable();
     // The longest reading first: a part of it is then already covered.

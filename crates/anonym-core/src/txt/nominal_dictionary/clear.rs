@@ -233,9 +233,9 @@ fn temporal(surface: &str) -> bool {
 }
 
 fn listed(folded: &str) -> bool {
-    folded
-        .split(crate::txt::surface::name_hyphen)
-        .all(|p| super::lexicon::is_common_word(p) || super::lexicon::is_function_word(p))
+    folded.split(crate::txt::surface::name_hyphen).all(|p| {
+        super::lexicon::is_common_word_as_written(p) || super::lexicon::is_function_word(p)
+    })
 }
 
 fn correspondence(folded: &str) -> bool {
@@ -282,13 +282,70 @@ const GENERIC: [&str; 17] = [
     "youtube",
 ];
 
+/// Kinds of establishments and courts, and offices: what something or someone
+/// is, never which one.
+const KINDS: [&str; 47] = [
+    "collège",
+    "lycée",
+    "école",
+    "hôpital",
+    "chu",
+    "chru",
+    "clinique",
+    "ehpad",
+    "crèche",
+    "régiment",
+    "bataillon",
+    "escadron",
+    "caserne",
+    "cabinet",
+    "chambre",
+    "famille",
+    "pôle",
+    "greffe",
+    "parquet",
+    "cour",
+    "tribunal",
+    "procureur",
+    "procureure",
+    "juge",
+    "greffier",
+    "greffière",
+    "bâtonnier",
+    "bâtonnière",
+    "avocat",
+    "avocate",
+    "huissier",
+    "commissaire",
+    "notaire",
+    "médiateur",
+    "médiatrice",
+    "expert",
+    "experte",
+    "président",
+    "présidente",
+    "directeur",
+    "directrice",
+    "proviseur",
+    "maire",
+    "préfet",
+    "docteur",
+    "maître",
+    "substitut",
+];
+
+/// The year of a date written without its day.
+static YEAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:19|20)[0-9]{2}\b").expect("static year"));
+
 /// A proposal of a name made only of functions, titles, legal forms, months,
 /// general institutions, sites and lowercase ordinary words, with nothing
 /// beside it which says a name: no civil title before it, no given name in it
 /// or beside it. Any other capitalised word may be a name.
 pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
-    let words = tokens::words(&text[start..end]);
-    let all = every_word(&text[start..end], |_, written, folded| {
+    // A year says when, never who.
+    let undated = YEAR.replace_all(&text[start..end], "    ");
+    let all = every_word(&undated, |at, written, folded| {
         let key = tokens::key(written);
         super::lexicon::is_function_word(&key)
             || super::lexicon::is_particle(&key)
@@ -297,6 +354,9 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
             || super::standard_policy::MONTHS.contains(&super::places::key(written).as_str())
             || GENERAL.contains(folded)
             || GENERIC.contains(&folded)
+            || folded.starts_with('e') && GENERIC.contains(&format!("é{}", &folded[1..]).as_str())
+            || KINDS.contains(&folded)
+            || super::report::establishments::is_unit_acronym(text, start + at, written)
             || correspondence(folded)
             || !tokens::upper_initial(written) && listed(folded)
     });
@@ -311,7 +371,9 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
         tokens::title_end(text, w)
             .is_some_and(|after| after <= start && tokens::only_horizontal(&text[after..start]))
     });
-    let next = all_words.get(first + words.len()).filter(|w| {
+    // The words written in the range, the year left aside above included.
+    let past = all_words.partition_point(|w| w.start < end);
+    let next = all_words.get(past).filter(|w| {
         tokens::name_gap(&text[end..w.start]) && tokens::upper_initial(&text[w.start..w.end])
     });
     !titled
@@ -321,7 +383,7 @@ pub(super) fn never_a_name(text: &str, start: usize, end: usize) -> bool {
                 && beside(&w)
         })
         && !next.is_some_and(beside)
-        && !all_words[first..first + words.len()]
+        && !all_words[first..past]
             .iter()
             .any(|w| tokens::upper_initial(&text[w.start..w.end]) && beside(w))
 }
