@@ -22,6 +22,8 @@ const MAX_VOICE: u8 = 99;
 
 /// What the user accepted: the only text the review, the dossier and the copy
 /// ever hold.
+// Read by the review by name alone.
+#[cfg_attr(not(feature = "nominal-dictionary"), allow(dead_code))]
 pub struct AudioReview {
     pub(crate) source: Source,
     pub(crate) digest: [u8; 32],

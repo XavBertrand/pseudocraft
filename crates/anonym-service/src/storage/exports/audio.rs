@@ -1,7 +1,9 @@
 //! What only an accepted transcript needs: its inspection, and the recording a
 //! correction may do without.
 use super::*;
-use crate::audio::{AudioReview, Recording, check_recording};
+#[cfg(feature = "nominal-dictionary")]
+use crate::audio::AudioReview;
+use crate::audio::{Recording, check_recording};
 
 /// The recording behind a draft.
 #[derive(Clone, Copy)]

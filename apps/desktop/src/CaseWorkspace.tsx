@@ -1,3 +1,4 @@
+import { REVIEW_OPENED } from "./audio/events";
 import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -231,6 +232,17 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setReviewConflict(null);
     setReviewRaster(raster?.image ? { token: review.token, image: raster.image, page: raster.page } : null);
   }
+
+  const showRecordingReview = useEffectEvent((event: Event) => {
+    setPage("case");
+    showReview((event as CustomEvent<CaseReview>).detail);
+  });
+  useEffect(() => {
+    if (import.meta.env.VITE_AUDIO !== "1") return;
+    const listener = (event: Event) => showRecordingReview(event);
+    window.addEventListener(REVIEW_OPENED, listener);
+    return () => window.removeEventListener(REVIEW_OPENED, listener);
+  }, []);
 
   function finishImportProgress() {
     completedImportId.current = latestImportProgress.current?.importId ?? completedImportId.current;

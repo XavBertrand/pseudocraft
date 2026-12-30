@@ -283,7 +283,7 @@ impl AudioSession {
 }
 
 /// A transcribed recording without the process which transcribes, for tests.
-#[cfg(test)]
+#[cfg(all(test, feature = "nominal-dictionary"))]
 pub(crate) fn transcribed(path: &Path, duration_ms: u64) -> AudioSession {
     let input = AudioInput::open(path).unwrap();
     let output = Output {

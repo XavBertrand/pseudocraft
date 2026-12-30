@@ -1,3 +1,5 @@
+import type { CaseReview } from "../types/workspace";
+
 export type AudioStage = "decoding" | "voices" | "words";
 
 export type AudioStatus = {
@@ -8,7 +10,12 @@ export type AudioStatus = {
     doneMs: number; totalMs: number; elapsedMs: number; stageElapsedMs: number;
   } | null;
   readyElsewhere: string[];
+  /** A review is open: the transcript waits behind it. */
+  reviewing?: boolean;
 };
+
+/** One paragraph as the user left it. */
+export type AcceptedParagraph = { startMs: number; voice: number | null; text: string | null };
 
 export type Paragraph = {
   startMs: number; endMs: number;
@@ -38,5 +45,7 @@ export interface AudioBackend {
   closeListening(): Promise<void>;
   cancel(): Promise<void>;
   discard(caseId: string): Promise<void>;
+  /** The single action: the usual review by name opens on what is accepted. */
+  accept(caseId: string, id: number, paragraphs: AcceptedParagraph[], names: Record<number, string>): Promise<CaseReview>;
   onChange(handler: () => void): Promise<() => void>;
 }

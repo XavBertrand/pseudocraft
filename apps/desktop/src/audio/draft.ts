@@ -143,3 +143,10 @@ export function change(draft: Draft, action: Change): Draft {
     : [...draft.past.slice(1 - HISTORY), { blocks: draft.blocks, names: draft.names, voices: draft.voices }];
   return { ...next, past, typing };
 }
+
+/** What the draft says, as accepted: a gap left empty keeps its mark. */
+export const accepted = (draft: Draft) => ({
+  paragraphs: draft.blocks.map(({ startMs, voice, text, gap }) =>
+    ({ startMs, voice, text: gap && !text.trim() ? null : text })),
+  names: Object.fromEntries(Object.entries(draft.names).filter(([, name]) => name.trim())),
+});

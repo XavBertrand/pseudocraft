@@ -216,7 +216,7 @@ fn time_before_a_paragraph_is_heard() {
             words: Vec::new(),
             spans: Vec::new(),
         };
-        let session = AudioSession::new(input.source, input.digest, &output);
+        let session = AudioSession::new(input, Vec::new(), &output);
         let extension = recording
             .extension()
             .unwrap()

@@ -2,7 +2,7 @@ import "./names-review.css";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { messageFor } from "../../lib/backend";
 import type { Language } from "../../lib/textes";
-import { textesRevue } from "../../lib/textesRevue";
+import { textesRevue, textesEnregistrement } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { positions } from "../../review/positions";
 import { marks as layMarks, type Mark } from "../../review/view";
@@ -282,6 +282,10 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           {gaps > 0 && <strong>{texts.pdfGaps(gaps)}</strong>}
           {checks > 0 && <strong>{texts.pdfCheck(checks)}</strong>}
           {!!draft.wrappedTablePages?.length && <span>{texts.pdfWrapped(draft.wrappedTablePages.join(", "))}</span>}
+        </div>}
+        {import.meta.env.VITE_AUDIO === "1" && draft.format === "audio" && <div className="names-banner" role="note">
+          <span>{textesEnregistrement(language).copy}</span>
+          {draft.recordingLost && <strong>{textesEnregistrement(language)[draft.recordingLost]}</strong>}
         </div>}
         {draft.format === "docx" && <div className="names-banner" role="note">
           <span>{texts.wordCopy}</span>

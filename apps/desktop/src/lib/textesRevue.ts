@@ -231,3 +231,14 @@ const en: typeof fr = {
 
 export const textesRevue: Record<Language, typeof fr> = { fr, en };
 export type TextesRevue = typeof fr;
+
+/** Said only by a build with recordings, so that another carries none of it. */
+export const textesEnregistrement = (language: "fr" | "en") => language === "en" ? {
+  copy: "The copy will be a Markdown or text file, made from the accepted transcript shown here. The recording is not copied.",
+  missing: "The recording is no longer where it was. This correction uses the transcript you accepted; listening is not available.",
+  changed: "The recording has changed since then. This correction uses the transcript you accepted, never the new file; listening is not available.",
+} : {
+  copy: "La copie sera un fichier Markdown ou texte, fait à partir de la transcription acceptée, affichée ici. L’enregistrement n’est pas repris.",
+  missing: "L’enregistrement n’est plus à sa place. Cette correction se fait sur la transcription que vous aviez acceptée ; l’écoute n’est pas disponible.",
+  changed: "L’enregistrement a changé depuis. Cette correction se fait sur la transcription que vous aviez acceptée, jamais sur le nouveau fichier ; l’écoute n’est pas disponible.",
+};

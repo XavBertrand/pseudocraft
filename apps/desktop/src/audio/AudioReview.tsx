@@ -8,17 +8,17 @@ import type { AudioText } from "./texts";
 /** What the user may want to look at; nothing waits for it. */
 const doubtful = (block: Block) => block.uncertain || (block.gap && !block.text.trim());
 
-export function AudioReview({ t, draft, change, listening, error, onListen, onLater, onDiscard, onAccept }: {
+export function AudioReview({ t, draft, change, listening, accepting, error, onListen, onLater, onDiscard, onAccept }: {
   t: AudioText;
   draft: Draft;
   change: (action: Change) => void;
   listening: { key: number; waiting: boolean } | null;
+  accepting: boolean;
   error: string | null;
   onListen: (key: number | null) => void;
   onLater: () => void;
   onDiscard: () => void;
-  /** Absent while the names review of a transcript does not exist. */
-  onAccept?: (draft: Draft) => void;
+  onAccept: (draft: Draft) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
@@ -86,15 +86,13 @@ export function AudioReview({ t, draft, change, listening, error, onListen, onLa
     </ol>
     <div className="audio-footer">
       {error && <p className="feedback error" role="alert">{error}</p>}
-      {!onAccept && <p className="audio-hint" id="audio-accept-note">{t.acceptLater}</p>}
       <div className="audio-actions">
         {draft.past.length > 0 && <button type="button" className="button audio-undo"
           onClick={() => change({ type: "undo" })}>{t.undo}</button>}
         <button type="button" className="button" onClick={() => setConfirming(true)}>{t.discard}</button>
         <button type="button" className="button" onClick={onLater}>{t.later}</button>
-        <button type="button" className="button primary" disabled={!onAccept}
-          aria-describedby={onAccept ? undefined : "audio-accept-note"}
-          onClick={() => onAccept?.(draft)}>{t.accept}</button>
+        <button type="button" className="button primary" disabled={accepting}
+          onClick={() => onAccept(draft)}>{t.accept}</button>
       </div>
     </div>
     {confirming && <ConfirmDiscard t={t} onKeep={() => setConfirming(false)} onDiscard={onDiscard} />}

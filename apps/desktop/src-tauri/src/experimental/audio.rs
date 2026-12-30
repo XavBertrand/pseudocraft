@@ -11,13 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anonym_service::audio::{
-    self, AudioInput, AudioSession, Failure, Listening, Paragraph, Progress, Settings, Stage,
+    self, AudioInput, AudioSession, Failure, Listening, Paragraph, Progress, Settings, Stage, Turn,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State as Tauri, Window, async_runtime, ipc::Response};
 
-use super::workspace::Selection;
-use super::{Error, State, binary_assets, model_cache};
+use super::import_document::{Job, Stage as ImportStage};
+use super::workspace::{Review, Selection};
+use super::{Error, State, binary_assets, model_cache, nemo_engine};
 
 const WORKER: &str = "pseudocraft-audio-worker.exe";
 /// The threads measured for one hour under ten minutes on six cores.
@@ -248,6 +249,8 @@ pub(super) struct Status {
     running: Option<RunningStatus>,
     /// Other dossiers where a transcription waits, by name.
     ready_elsewhere: Vec<String>,
+    /// A review is open: the transcript waits behind it.
+    reviewing: bool,
 }
 
 #[derive(Serialize)]
@@ -293,6 +296,7 @@ fn status_of(audio: &Audio, open: Option<&Dossier>) -> Status {
         })
     });
     Status {
+        reviewing: false,
         case_id: id.map(str::to_owned),
         here,
         running: audio.running.as_ref().map(|running| {
@@ -322,7 +326,10 @@ fn status_of(audio: &Audio, open: Option<&Dossier>) -> Status {
 pub(super) async fn audio_status(app: AppHandle) -> Result<Status, Error> {
     super::worker(app, |state| {
         let open = open_dossier(state)?;
-        Ok(status_of(&*locked(state)?, open.as_ref()))
+        let reviewing = state.workspace()?.is_reviewing();
+        let mut status = status_of(&*locked(state)?, open.as_ref());
+        status.reviewing = reviewing;
+        Ok(status)
     })
     .await
 }
@@ -523,6 +530,86 @@ pub(super) async fn discard_audio(app: AppHandle, case_id: String) -> Result<(),
         listening.release();
         changed(&handle);
         Ok(())
+    })
+    .await
+}
+
+/// One paragraph as the user left it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Accepted {
+    start_ms: u64,
+    voice: Option<u8>,
+    text: Option<String>,
+}
+
+/// The single action which accepts the transcript and the corrections made to
+/// it: the usual review by name opens on it. The transcript stays in its
+/// dossier until a copy is saved.
+#[tauri::command]
+pub(super) async fn accept_audio(
+    window: Window,
+    case_id: String,
+    id: u32,
+    paragraphs: Vec<Accepted>,
+    names: std::collections::HashMap<u8, String>,
+) -> Result<Review, Error> {
+    let app = window.app_handle().clone();
+    super::exclusive(app, move |state| {
+        here(state, &case_id)?;
+        let (waiting, session) = waiting_session(state, &case_id)?;
+        if waiting != id {
+            return Err(Error::ReviewExpired);
+        }
+        // Refused before any model is loaded for nothing.
+        if !state.model_preferences().uses_names() {
+            return Err(Error::TranscriptNeedsNames);
+        }
+        let turns: Vec<Turn> = paragraphs
+            .into_iter()
+            .map(|p| Turn {
+                start_ms: p.start_ms,
+                voice: p.voice,
+                text: p.text,
+            })
+            .collect();
+        let reviewed = session
+            .accept(&turns, &names)
+            .map_err(|_| Error::TranscriptInvalid)?;
+        let (selection, inspection) = {
+            let workspace = state.workspace()?;
+            let selection = workspace.open_selection().ok_or(Error::StaleSelection)?;
+            let inspection = workspace.import_revision(&selection)?;
+            (selection, inspection)
+        };
+        let revision = inspection.revision_id().to_owned();
+        let mut job = Job::start(state, &selection)?;
+        job.stage(&window, ImportStage::Review)?;
+        let draft =
+            nemo_engine::inspect(
+                state,
+                &window,
+                Some(&job),
+                &revision,
+                |model, route| match route {
+                    nemo_engine::InspectRoute::Names => {
+                        #[cfg(feature = "names-dictionary")]
+                        return inspection.inspect_audio(reviewed, model);
+                        #[cfg(not(feature = "names-dictionary"))]
+                        {
+                            let _ = (model, reviewed);
+                            Err(anonym_service::ExportError::InterventionRequired)
+                        }
+                    }
+                    nemo_engine::InspectRoute::Standard => {
+                        Err(anonym_service::ExportError::InterventionRequired)
+                    }
+                },
+            )?;
+        job.finish()?;
+        let review = state.workspace()?.begin(&selection, revision, draft)?;
+        listening(state)?.release();
+        Ok(review)
     })
     .await
 }

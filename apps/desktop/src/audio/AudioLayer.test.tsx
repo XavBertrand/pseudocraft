@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { REVIEW_OPENED } from "./events";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoAudio, demoTranscript, idle } from "../../dev/audioDemo";
@@ -79,8 +80,19 @@ describe("recording screens", () => {
     expect(dialog.querySelectorAll(".audio-text")).toHaveLength(5);
     // Every paragraph can be heard without a mouse.
     expect(dialog.querySelectorAll(".audio-listen")).toHaveLength(5);
-    // The names review does not exist yet.
-    expect((screen.getByText("Continuer vers la revue des noms") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("hands what is accepted to the usual review, and waits behind it", async () => {
+    const opened = vi.fn();
+    window.addEventListener(REVIEW_OPENED, opened);
+    const { calls, become } = start(ready);
+    const button = await screen.findByText("Continuer vers la revue des noms");
+    become({ ...ready, reviewing: true });
+    fireEvent.click(button);
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+    expect(calls).toContain("accept a 1 5 ");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    window.removeEventListener(REVIEW_OPENED, opened);
   });
 
   it("asks before giving a transcript up", async () => {

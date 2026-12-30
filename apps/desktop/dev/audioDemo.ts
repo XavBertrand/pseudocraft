@@ -51,6 +51,8 @@ export function demoAudio(status: () => AudioStatus, calls: string[] = [], trans
     closeListening: () => call("closeListening", undefined),
     cancel: () => call("cancel", undefined),
     discard: (caseId) => call(`discard ${caseId}`, undefined),
+    accept: (caseId, id, paragraphs, names) => call(`accept ${caseId} ${id} ${paragraphs.length} ${Object.values(names).join("|")}`,
+      { token: "t", filename: "entretien.m4a", format: "audio" as const, text: "", entities: [], selection: { caseId, generation: 1 }, revisionId: "r", outputDirectory: null }) as never,
     onChange: () => Promise.resolve(() => {}),
   };
 }

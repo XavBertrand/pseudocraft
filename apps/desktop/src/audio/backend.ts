@@ -13,5 +13,6 @@ export const nativeAudio: AudioBackend = {
   closeListening: () => invoke("close_listening"),
   cancel: () => invoke("cancel_audio_transcription"),
   discard: (caseId) => invoke("discard_audio", { caseId }),
+  accept: (caseId, id, paragraphs, names) => invoke("accept_audio", { caseId, id, paragraphs, names }),
   onChange: (handler) => listen("audio-changed", () => handler()),
 };

@@ -60,6 +60,10 @@ enum Error {
     TranscriptionWaiting,
     #[cfg(feature = "audio")]
     PlaybackFailed,
+    #[cfg(feature = "audio")]
+    TranscriptNeedsNames,
+    #[cfg(feature = "audio")]
+    TranscriptInvalid,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -989,14 +993,22 @@ async fn export_txt(
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
         let mut workspace = state.workspace()?;
+        #[cfg(feature = "audio")]
+        let transcript = workspace.is_reviewing_audio();
         // The Windows save dialog returns an existing name only after the user
         // confirmed, by name, that it is to be replaced.
-        if cfg!(windows) && directory.join(filename).exists() {
+        let written = if cfg!(windows) && directory.join(filename).exists() {
             workspace.export_replacing(&selection, &token, directory, filename)
         } else {
             workspace.export(&selection, &token, directory, filename)
+        }?;
+        drop(workspace);
+        // The copy is saved: its dossier holds what was accepted.
+        #[cfg(feature = "audio")]
+        if transcript {
+            audio::forget(state, &selection.case_id);
         }
-        .map(Some)
+        Ok(Some(written))
     })
     .await
 }
@@ -1283,6 +1295,8 @@ pub fn run() {
             audio::cancel_audio_transcription,
             #[cfg(feature = "audio")]
             audio::discard_audio,
+            #[cfg(feature = "audio")]
+            audio::accept_audio,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

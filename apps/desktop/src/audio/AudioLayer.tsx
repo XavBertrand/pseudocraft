@@ -3,7 +3,8 @@ import { messageFor } from "../lib/backend";
 import { AudioReview } from "./AudioReview";
 import { AudioSetup } from "./AudioSetup";
 import { nativeAudio } from "./backend";
-import { change, draftOf, type Change, type Draft } from "./draft";
+import { REVIEW_OPENED } from "./events";
+import { accepted, change, draftOf, type Change, type Draft } from "./draft";
 import { audioTexts, type AudioLanguage } from "./texts";
 import { minutesLeft } from "./time";
 import type { AudioBackend, AudioStatus, Transcript } from "./types";
@@ -30,6 +31,7 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, initia
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [listening, setListening] = useState<{ key: number; waiting: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [accepting, setAccepting] = useState(false);
   const sound = useRef<{ context: AudioContext; source: AudioBufferSourceNode | null } | null>(null);
   const request = useRef(0);
   const t = audioTexts[language];
@@ -199,6 +201,25 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, initia
       setError(messageFor(failure, t.playFailed, true));
     }
   }, [backend, silence, report]);
+  async function accept() {
+    const { draft, shown, caseId, t } = current.current;
+    if (!draft || !shown || !caseId) return;
+    silence();
+    setError(null);
+    setAccepting(true);
+    const { paragraphs, names } = accepted(draft);
+    try {
+      const review = await backend.accept(caseId, shown.id, paragraphs, names);
+      // The transcript and its corrections wait behind the review.
+      setOpen(false);
+      window.dispatchEvent(new CustomEvent(REVIEW_OPENED, { detail: review }));
+      await refresh();
+    } catch (failure) {
+      setError(messageFor(failure, t.failed, true, language));
+    } finally {
+      setAccepting(false);
+    }
+  }
   const onListen = useCallback((paragraph: number | null) => void listen(paragraph), [listen]);
 
   const trouble = problem === null ? null : messageFor(problem, t.unavailable, true, language);
@@ -214,11 +235,12 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, initia
   };
   const running = status.running;
   const left = running ? minutesLeft(running) : null;
+  const reviewing = Boolean(status.reviewing);
   const card = running || here?.kind === "ready" || here?.kind === "refused" || status.readyElsewhere.length > 0
     || trouble || error;
 
   return <>
-    {card && !(shown && open) && <aside className="audio-card" aria-label={t.recording}>
+    {card && !reviewing && !(shown && open) && <aside className="audio-card" aria-label={t.recording}>
       {running && <section>
         <p role="status"><strong>{running.here ? t.running : t.runningFor(running.caseName)}</strong></p>
         <p>{t.stages[running.stage ?? "preparing"]}{left !== null && ` · ${t.remaining(left)}`}</p>
@@ -246,7 +268,8 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, initia
     </aside>}
     {chosen && <AudioSetup key={chosen} t={t} known={known?.caseId === chosen ? known.names : null} error={error ?? trouble}
       onStart={(names) => act(backend.start(chosen, names))} onCancel={() => act(backend.discard(chosen))} />}
-    {draft && open && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
+    {draft && open && !reviewing && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
+      accepting={accepting} onAccept={() => void accept()}
       onListen={onListen} onLater={() => setOpen(false)}
       onDiscard={() => { silence(); act(backend.discard(caseId!)); }} />}
   </>;
