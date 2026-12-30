@@ -630,7 +630,8 @@ fn spanned(action: &NameAction) -> Option<ByteSpan> {
         | A::DeclareOrganization { start, end }
         | A::HidePassage { start, end }
         | A::LeaveSensitive { start, end }
-        | A::Recategorize { start, end, .. } => Some(ByteSpan { start, end }),
+        | A::Recategorize { start, end, .. }
+        | A::HideAs { start, end, .. } => Some(ByteSpan { start, end }),
         A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => None,
     }
 }
@@ -647,19 +648,22 @@ fn placed(action: &NameAction) -> (ByteSpan, bool) {
     )
 }
 
+/// `action` at its new place. Every gesture is named: one which keeps its old
+/// position would act on another word.
 fn moved(action: &NameAction, to: ByteSpan) -> NameAction {
     use NameAction as A;
     let mut moved = action.clone();
-    if let A::AddName { start, end }
-    | A::KeepValue { start, end }
-    | A::ReplaceKept { start, end }
-    | A::DeclarePlace { start, end }
-    | A::DeclareOrganization { start, end }
-    | A::HidePassage { start, end }
-    | A::LeaveSensitive { start, end }
-    | A::Recategorize { start, end, .. } = &mut moved
-    {
-        (*start, *end) = (to.start, to.end);
+    match &mut moved {
+        A::AddName { start, end }
+        | A::KeepValue { start, end }
+        | A::ReplaceKept { start, end }
+        | A::DeclarePlace { start, end }
+        | A::DeclareOrganization { start, end }
+        | A::HidePassage { start, end }
+        | A::LeaveSensitive { start, end }
+        | A::Recategorize { start, end, .. }
+        | A::HideAs { start, end, .. } => (*start, *end) = (to.start, to.end),
+        A::IsName { .. } | A::NotAName { .. } | A::Attach { .. } | A::Detach { .. } => {}
     }
     moved
 }

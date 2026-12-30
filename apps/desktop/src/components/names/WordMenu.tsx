@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TextesRevue } from "../../lib/textesRevue";
 import { isNeutralLabel, wordKinds } from "../../review/categories";
+import type { WordKind } from "../../types/workspace";
 import type { Gesture, Word } from "../../review/model";
 
 interface Props {
@@ -16,6 +17,37 @@ export function Categories({ word, texts, busy, onGesture }: Props) {
     {wordKinds.map(category => <button key={category} type="button" className="button" aria-pressed={word.kind === category}
       aria-disabled={busy} onClick={() => { if (!busy && word.kind !== category) onGesture({ kind: "category", category }); }}>
       {texts.sort[category]}</button>)}
+  </div>;
+}
+
+const firstKinds: readonly WordKind[] = ["person", "place", "organization", "other"];
+
+/**
+ * Hides what nothing gives a category to, in one click. It is then the only list
+ * of categories on screen: the others are added to it. "Other" says nothing of
+ * the word, which takes the neutral label.
+ */
+export function HideAs({ texts, busy, more, onMore, onHide }: {
+  texts: TextesRevue;
+  busy: boolean;
+  more: boolean;
+  onMore(): void;
+  onHide(category?: WordKind): void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    // The button which had the focus is gone: go on to what it added.
+    if (more && asked.current) list.current?.querySelector<HTMLElement>('[data-kind="address"]')?.focus();
+  }, [more]);
+  const offered = more ? wordKinds : firstKinds;
+  return <div ref={list} className="names-sorts names-hide-as" role="group" aria-label={texts.hideAs}>
+    <span>{texts.hideAs} :</span>
+    {offered.map(category => <button key={category} type="button" className="button" data-kind={category}
+      aria-disabled={busy} onClick={() => { if (!busy) onHide(category === "other" ? undefined : category); }}>
+      {texts.sort[category]}</button>)}
+    {!more && <button type="button" className="text-button"
+      onClick={() => { asked.current = true; onMore(); }}>{texts.moreChoices}</button>}
   </div>;
 }
 
@@ -46,13 +78,16 @@ export function WordNotes({ word, texts, replacement }: { word: Word; texts: Tex
     {word.near !== undefined && <p className="names-note">{texts.alike(word.near)}</p>}
     {word.compound.length > 0 && <p className="names-note">{texts.compound(word.compound.join(", "))}</p>}
     {word.confirmed && <p className="names-note names-flag">{texts.leftFlag}</p>}
-    {word.chosen && word.chosen !== "other" && replacement !== undefined && isNeutralLabel(replacement)
-      && <p className="names-note">{texts.neutral}</p>}
+    {replacement !== undefined && isNeutralLabel(replacement) && <p className="names-note">
+      {word.chosen && word.chosen !== "other" ? texts.neutral : texts.neutralOther}</p>}
   </>;
 }
 
 /** The same menu wherever a word is opened: hide, leave visible, category, undo. */
-export function WordMenu({ canLeave, ...props }: Props & {
+export function WordMenu({ canLeave, more, onMore, ...props }: Props & {
+  /** Whether the whole list is shown, where the word has no category yet. */
+  more: boolean;
+  onMore(): void;
   /** Whether a sensitive value can be shown before it is left. */
   canLeave: boolean;
 }) {
@@ -67,12 +102,16 @@ export function WordMenu({ canLeave, ...props }: Props & {
       onClick={() => { if (!busy && !pressed) onGesture(gesture!); }}>{label}</button>;
 
   return <>
+    {word.choose && <HideAs texts={texts} busy={busy} more={more} onMore={onMore}
+      onHide={category => onGesture(category ? { kind: "category", category } : { kind: "hide" })} />}
     <div className="names-sorts">
-      {state(hidden, many ? texts.hideEverywhere : texts.hide, hide ? { kind: "hide" } : null)}
+      {!word.choose && state(hidden, many ? texts.hideEverywhere : texts.hide, hide ? { kind: "hide" } : null)}
       {state(visible, many ? texts.keepEverywhere : texts.keepVisible, visible ? null : left)}
     </div>
-    <p className="names-note">{texts.category}</p>
-    <Categories {...props} />
+    {!word.choose && <>
+      <p className="names-note">{texts.category}</p>
+      <Categories {...props} />
+    </>}
     <NameChoices {...props} />
     {reopen && <button type="button" className="text-button" aria-disabled={busy}
       onClick={() => onGesture({ kind: "reopen" })}>{texts.reopen}</button>}

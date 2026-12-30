@@ -421,7 +421,13 @@ pub(super) fn apply(
     applied: &Applied,
     known: Option<&Computed>,
 ) -> Result<Computed, TxtError> {
-    match offered(input, report, applied, known) {
+    // The corrections the review offers give no other writing than theirs.
+    let first = if applied.aliased.is_empty() {
+        offered(input, report, applied, known)
+    } else {
+        Err(TxtError::InvalidSpan)
+    };
+    match first {
         Err(TxtError::InvalidSpan) if !applied.recategorized.is_empty() => {
             let mut computed = any_passage::apply(input, report, applied, known)?;
             computed.newer = true;

@@ -7,7 +7,7 @@ import { textesRevue, textesEnregistrement } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { positions } from "../../review/positions";
 import { marks as layMarks, type Mark } from "../../review/view";
-import type { ApprovedReview, ReviewConflict, ReviewDraft } from "../../types/workspace";
+import type { ApprovedReview, ReviewConflict, ReviewDraft, WordKind } from "../../types/workspace";
 import { ConfirmAbandon } from "./ConfirmAbandon";
 import { ConfirmLeave, type Leaving } from "./ConfirmLeave";
 import { DiagnosticExport } from "./DiagnosticExport";
@@ -160,12 +160,12 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     }
   }
   useEffect(() => { if (!pending) setWorking(new Set()); }, [pending]);
-  async function hidePassage(span: { start: number; end: number }, written: string) {
+  async function hidePassage(span: { start: number; end: number }, written: string, category?: WordKind) {
     if (pending || locked) return;
     resolved();
     setPassage(null);
     window.getSelection()?.removeAllRanges();
-    await review.hidePassage(span, written);
+    await review.hidePassage(span, written, category);
   }
   useEffect(() => {
     const wanted = follow.current;
@@ -369,8 +369,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
       }}
       onClose={closeBubble} />}
     {passage && !approved && <PassageBubble key={passage.key} text={text} words={words} selected={passage.selected}
-      anchor={passage.anchor} texts={texts} busy={pending || busy} onPreview={review.preview}
-      onHide={(span, written) => void hidePassage(span, written)} onClose={() => setPassage(null)} />}
+      anchor={passage.anchor} texts={texts} busy={pending || busy} onPreview={review.preview} suggestedAt={review.model.suggestedAt}
+      onHide={(span, written, category) => void hidePassage(span, written, category)} onClose={() => setPassage(null)} />}
     {leaving && <ConfirmLeave leaving={leaving} texts={texts} busy={busy || pending} onStay={() => setLeaving(null)}
       onLeave={() => { setLeaving(null); void act(leaving.word, { kind: "leave" }, leaving.fromBubble, true); }} />}
     {abandoning && <ConfirmAbandon texts={texts} busy={busy || pending} onStay={() => setAbandoning(false)}

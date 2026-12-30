@@ -222,7 +222,8 @@ export type NameAction =
   | { action: "attach"; variant: string; base: string }
   | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
   | { action: "recategorize"; start: number; end: number; category: WordKind }
-  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number };
+  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number }
+  | { action: "hide_as"; start: number; end: number; category: WordKind };
 
 /** What the user may say a word is. */
 export type WordKind = "person" | "place" | "organization" | "address" | "date" | "phone" | "email" | "reference"
@@ -263,7 +264,8 @@ export interface NameCandidate {
 /** An information other than a name which the export replaces. */
 export interface ReplacedValue {
   kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
-    | "department" | "department_code" | "organization" | "cedex" | "address_line" | "masked";
+    | "department" | "department_code" | "organization" | "cedex" | "address_line" | "masked"
+    | "person" | "address";
   original: string;
   replacement: string;
   occurrences: { start: number; end: number }[];
@@ -301,6 +303,8 @@ export interface NameMap {
   questionGroups?: number[][];
   /** The category the user chose, where the review did not offer it. */
   chosen?: { span: { start: number; end: number }; category: WordKind }[];
+  /** What the model took a word for where the review names no category. */
+  suggested?: { span: { start: number; end: number }; category: WordKind }[];
   /** Sensitive values the user confirmed as visible; `by`: the start of every
    * confirmation which shows it, one covering every writing of a value. */
   confirmed?: { start: number; end: number; by: number[] }[];

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { excerpt } from "../../review/view";
-import { Categories, NameChoices, WordNotes } from "./WordMenu";
+import { Categories, HideAs, NameChoices, WordNotes } from "./WordMenu";
 
 export type Tab = "questions" | "hidden" | "visible";
 /** A word to bring into view in the panel. `seq` asks again for the same one. */
@@ -103,17 +103,19 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
       <strong>{question}</strong>
       {quote && <button type="button" className="names-quote" data-opens="" title={texts.showPassage}
         onClick={() => onShow(word)}>{quote.before}<mark>{quote.value}</mark>{quote.after}</button>}
+      {!locked && word.choose && <HideAs texts={texts} busy={busy} more={folded} onMore={() => setCorrecting(word.id)}
+        onHide={category => onGesture(word, category ? { kind: "category", category } : { kind: "hide" })} />}
       <div className="names-card-actions">
-        {!locked && word.actions.hide && <button type="button" className="button primary" aria-disabled={busy}
+        {!locked && word.actions.hide && !word.choose && <button type="button" className="button primary" aria-disabled={busy}
           onClick={() => onGesture(word, { kind: "hide" })}>{texts.hide}</button>}
         {!locked && left && <button type="button" className="button" aria-disabled={busy}
           onClick={() => onGesture(word, left)}>{texts.keep}</button>}
-        {!locked && <button type="button" className="text-button" aria-expanded={folded}
+        {!locked && !word.choose && <button type="button" className="text-button" aria-expanded={folded}
           onClick={() => setCorrecting(folded ? null : word.id)}>{texts.changeCategory}</button>}
       </div>
       <WordNotes word={word} texts={texts} />
       {folded && !locked && <>
-        <Categories word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
+        {!word.choose && <Categories word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />}
         <NameChoices word={word} texts={texts} busy={busy} onGesture={gesture => onGesture(word, gesture)} />
       </>}
     </li>;
