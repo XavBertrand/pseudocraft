@@ -163,6 +163,7 @@ fn a_transcript_is_reviewed_copied_restored_and_corrected_without_its_recording(
         assert_eq!(again.text(), projection);
         let (corrected, record) = case.save(again, "piece.anon.md").unwrap();
         assert_eq!(corrected, copy);
+        assert_eq!(record.document.statistics.get("audio_model_set"), Some(&1));
         assert_eq!(
             record.document.statistics.contains_key("recording_lost"),
             state.is_some()

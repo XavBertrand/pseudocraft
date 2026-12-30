@@ -33,6 +33,10 @@ pub const NEMOTRON: Pinned = Pinned {
 
 pub const MODELS: [Pinned; 2] = [PARAKEET, NEMOTRON];
 
+/// Which models wrote a transcript, as its dossier records it: change it with
+/// any of the pinned files above. 1 is the pair above.
+pub const SET: u64 = 1;
+
 /// Copies `model` from `source` into `stage`, hashing what is written, and
 /// returns the staged file open. Keep it open until the process has loaded it:
 /// on Windows nothing can then write to it or remove it. `cancelled` is read

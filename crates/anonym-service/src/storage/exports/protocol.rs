@@ -282,6 +282,10 @@ impl Store {
         if draft.is_recording_lost() {
             statistics.insert(RECORDING_LOST.into(), 1);
         }
+        #[cfg(feature = "audio")]
+        if let Some(recorded) = &draft.audio {
+            statistics.insert(AUDIO_MODELS.into(), recorded.models);
+        }
         if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
@@ -1230,6 +1234,9 @@ mod tests;
 
 /// The statistic of a correction published without its recording.
 const RECORDING_LOST: &str = "recording_lost";
+/// Which audio models wrote the transcript: `anonym_audio::models::SET`.
+#[cfg(feature = "audio")]
+const AUDIO_MODELS: &str = "audio_model_set";
 
 #[cfg_attr(not(feature = "audio"), allow(unused_variables))]
 fn transcript_markdown(approved: &str) -> Result<Vec<u8>, ExportError> {

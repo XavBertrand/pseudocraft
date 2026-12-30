@@ -467,7 +467,13 @@ impl Store {
         };
         #[cfg(feature = "audio")]
         if document.format == "audio" {
-            draft.audio = Some(audio::Recorded::reopened(&draft, document.source_size));
+            // A correction keeps the models which wrote the transcript.
+            let models = document.statistics.get("audio_model_set").copied();
+            draft.audio = Some(audio::Recorded::reopened(
+                &draft,
+                document.source_size,
+                models.unwrap_or(anonym_audio::models::SET),
+            ));
         }
         if document.format == "docx" {
             // Without its source a Word review has no passage and no warning;

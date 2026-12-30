@@ -208,10 +208,16 @@ fn renders_turns_overlaps_and_markers() {
     );
 }
 
+/// A transcriber can write words over silence: with no voice near they are
+/// never dropped unseen, and are shown as a passage to check.
 #[test]
 fn words_without_any_voice_are_kept() {
     let words = [word("seul", 0, 400)];
     let transcript = assemble(&words, &[], Assembly::default());
+    assert!(matches!(
+        &transcript.paragraphs[0].content,
+        Content::Words(words) if words[0].uncertain
+    ));
     assert_eq!(
         render(&transcript, &HashMap::new(), Format::Text).text,
         "[00:00:00] Intervenant inconnu : seul\n"

@@ -14,14 +14,17 @@ pub(super) struct Recorded {
     pub correction: bool,
     /// As found when the correction was opened.
     pub recording: Recording,
+    /// The models which wrote the transcript.
+    pub models: u64,
 }
 
 impl Recorded {
     #[cfg(any(windows, all(test, target_os = "linux")))]
-    pub(super) fn reopened(draft: &TxtDraft, size: u64) -> Self {
+    pub(super) fn reopened(draft: &TxtDraft, size: u64, models: u64) -> Self {
         Self {
             size,
             correction: true,
+            models,
             recording: match check_recording(&draft.source.path, draft.digest) {
                 Ok(_) => Recording::Present,
                 Err(found) => found,
@@ -109,6 +112,7 @@ impl TxtInspection {
         draft.audio = Some(Recorded {
             size,
             correction: false,
+            models: anonym_audio::models::SET,
             recording: Recording::Present,
         });
         Ok(draft)
