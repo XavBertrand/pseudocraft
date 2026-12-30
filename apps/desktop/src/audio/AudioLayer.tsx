@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messageFor } from "../lib/backend";
+import { AudioInstall } from "./AudioInstall";
 import { AudioReview } from "./AudioReview";
 import { AudioSetup } from "./AudioSetup";
 import { nativeAudio } from "./backend";
-import { REVIEW_OPENED } from "./events";
+import { MODELS_CHANGED, REVIEW_OPENED } from "./events";
 import { accepted, change, draftOf, type Change, type Draft } from "./draft";
 import { audioTexts, type AudioLanguage } from "./texts";
 import { minutesLeft } from "./time";
@@ -32,6 +33,8 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const [listening, setListening] = useState<{ key: number; waiting: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
+  /** Asked here, until the native side reports how far it is. */
+  const [installAsked, setInstallAsked] = useState(false);
   const sound = useRef<{ context: AudioContext; source: AudioBufferSourceNode | null } | null>(null);
   const request = useRef(0);
   const t = audioTexts[language];
@@ -91,6 +94,7 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const here = status?.here ?? null;
   const chosen = here?.kind === "chosen" ? caseId : null;
   const ready = here?.kind === "ready" ? here.id : null;
+  const missing = here?.kind === "chosen" ? here.install ?? null : null;
 
   // A newly chosen recording asks for its names.
   useEffect(() => {
@@ -220,6 +224,22 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       setAccepting(false);
     }
   }
+  async function install() {
+    const { t } = current.current;
+    setError(null);
+    setInstallAsked(true);
+    window.dispatchEvent(new CustomEvent(MODELS_CHANGED));
+    try {
+      await backend.install();
+    } catch (failure) {
+      // Stopped by the user: nothing went wrong.
+      if (failure !== "model_install_cancelled") setError(messageFor(failure, t.installFailed, true, language));
+    } finally {
+      await refresh();
+      setInstallAsked(false);
+      window.dispatchEvent(new CustomEvent(MODELS_CHANGED));
+    }
+  }
   const onListen = useCallback((paragraph: number | null) => void listen(paragraph), [listen]);
 
   const trouble = problem === null ? null : messageFor(problem, t.unavailable, true, language);
@@ -261,7 +281,11 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       {trouble && <p className="feedback error" role="alert">{trouble}</p>}
       {error && !open && <p className="feedback error" role="alert">{error}</p>}
     </aside>}
-    {chosen && <AudioSetup key={chosen} t={t} known={known?.caseId === chosen ? known.names : null} error={error ?? trouble}
+    {chosen && missing !== null && <AudioInstall t={t} bytes={missing} error={error ?? trouble}
+      progress={status.installing ?? (installAsked ? { received: 0, total: 0 } : null)}
+      onInstall={() => void install()} onStop={() => void backend.cancelInstall().catch(report)}
+      onCancel={() => act(backend.discard(chosen))} />}
+    {chosen && missing === null && <AudioSetup key={chosen} t={t} known={known?.caseId === chosen ? known.names : null} error={error ?? trouble}
       onStart={(names) => act(backend.start(chosen, names))} onCancel={() => act(backend.discard(chosen))} />}
     {draft && open && !reviewing && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
       accepting={accepting} onAccept={() => void accept()}

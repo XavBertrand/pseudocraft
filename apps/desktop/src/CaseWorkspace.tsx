@@ -1,4 +1,4 @@
-import { REVIEW_OPENED } from "./audio/events";
+import { MODELS_CHANGED, REVIEW_OPENED } from "./audio/events";
 import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -325,6 +325,13 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
     }
   }
 
+  // The recording screens install too, outside this one.
+  const [modelsChanged, setModelsChanged] = useState(0);
+  useEffect(() => {
+    const read = () => setModelsChanged((count) => count + 1);
+    window.addEventListener(MODELS_CHANGED, read);
+    return () => window.removeEventListener(MODELS_CHANGED, read);
+  }, []);
   const modelWorking = installing || work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
   useEffect(() => {
     if (!storageReady) return;
@@ -335,7 +342,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache, status.contextual?.qwen3_cache, status.nemo]
+        if (modelWorking || status.installation || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache, status.contextual?.qwen3_cache, status.nemo, status.transcription]
           .some((pack) => pack?.state === "loading" || pack?.state === "downloading")) {
           timer = setTimeout(readModel, 200);
         }
@@ -348,7 +355,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm, model.contextual?.nemo_llm_enabled]);
+  }, [backend, modelWorking, modelsChanged, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm, model.contextual?.nemo_llm_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;

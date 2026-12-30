@@ -13,6 +13,7 @@ mod review;
 pub(crate) use review::check_recording;
 pub use review::{AcceptRefusal, AudioReview, Recording};
 
+pub use anonym_audio::Refusal;
 pub use anonym_audio::Turn;
 pub use anonym_audio::protocol::{Failure, Stage};
 
@@ -39,6 +40,11 @@ pub struct AudioInput {
 }
 
 impl AudioInput {
+    /// Whether the recording is still there, as it was when it was chosen.
+    pub fn unchanged(&self) -> bool {
+        Self::open(&self.source.path).is_ok_and(|now| now.digest == self.digest)
+    }
+
     pub(crate) fn open(path: &Path) -> Result<Self, files::Error> {
         let limit = Limits::default().max_bytes;
         let (source, mut file) = files::open_recording(path, &EXTENSIONS, limit)?;

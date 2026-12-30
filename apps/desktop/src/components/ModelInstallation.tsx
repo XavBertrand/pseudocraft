@@ -37,6 +37,8 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   }, [running, sizes, verified]);
 
   const written = (bytes: number) => {
+    // Licences alone weigh a few kilobytes: never "0".
+    if (bytes < 1e6) return labels.units.under;
     const [unit, value, digits] = bytes >= 1e9 ? [labels.units.giga, bytes / 1e9, 2] as const : [labels.units.mega, bytes / 1e6, 0] as const;
     return `${value.toLocaleString(language, { minimumFractionDigits: digits, maximumFractionDigits: digits })}\u00a0${unit}`;
   };
@@ -56,18 +58,20 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
       : damaged ? "damaged"
       : step.interrupted ? "interrupted"
       : "absent";
-    return { step: step.step, state, missing };
+    // Read again and nothing fetched: "in progress" would pass for a download.
+    const verifying = state === "working" && !running && pack?.state === "loading";
+    return { step: step.step, state: verifying ? "verifying" : state, missing };
   });
   const wanting = rows.filter((row) => row.state !== "ready");
   const ready = rows.length > 0 && wanting.length === 0;
-  const checking = wanting.some((row) => row.state === "working");
+  const checking = wanting.some((row) => row.state === "working" || row.state === "verifying");
   const missing = wanting.reduce((sum, row) => sum + row.missing, 0);
   const full = info !== null && info.free !== null && info.free < missing;
   const action = wanting.some((row) => row.state === "interrupted") ? labels.resume
     : wanting.length === rows.length && !wanting.some((row) => row.state === "damaged") ? labels.installAll(written(info?.total ?? 0))
     : labels.installMissing(written(missing));
   const stateLabel = (row: (typeof rows)[number]) => row.state === "absent" ? labels.states.absent(written(row.missing))
-    : labels.states[row.state as "ready" | "working" | "damaged" | "interrupted"];
+    : labels.states[row.state as "ready" | "working" | "verifying" | "damaged" | "interrupted"];
 
   return <section className="model-installation" aria-label={labels.title}>
     <h2>{labels.title}</h2>

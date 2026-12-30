@@ -42,6 +42,8 @@ export function demoAudio(status: () => AudioStatus, calls: string[] = [], trans
   const call = <T,>(name: string, value: T) => { calls.push(name); return Promise.resolve(value); };
   return {
     status: () => Promise.resolve(status()),
+    install: () => call("install", undefined),
+    cancelInstall: () => call("cancelInstall", undefined),
     knownNames: () => call("knownNames", ["Aubrac", "Delorme"]),
     start: (caseId, names) => call(`start ${caseId} ${names.join("|")}`, undefined),
     transcript: (caseId) => call(`transcript ${caseId}`, transcript),

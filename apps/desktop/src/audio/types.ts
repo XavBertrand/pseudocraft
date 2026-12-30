@@ -4,12 +4,14 @@ export type AudioStage = "decoding" | "voices" | "words";
 
 export type AudioStatus = {
   caseId: string | null;
-  here: { kind: "chosen" } | { kind: "ready"; id: number } | { kind: "refused"; code: string; message: string } | null;
+  here: { kind: "chosen"; install?: number } | { kind: "ready"; id: number } | { kind: "refused"; code: string; message: string } | null;
   running: {
     here: boolean; caseName: string; stage: AudioStage | null;
     doneMs: number; totalMs: number; elapsedMs: number; stageElapsedMs: number;
   } | null;
   readyElsewhere: string[];
+  /** The installation of models in progress. */
+  installing?: { received: number; total: number };
   /** A review is open: the transcript waits behind it. */
   reviewing?: boolean;
 };
@@ -32,6 +34,9 @@ export type Transcript = { id: number; durationMs: number; paragraphs: Paragraph
 
 export interface AudioBackend {
   status(): Promise<AudioStatus>;
+  /** The one installation of the application: everything which is missing. */
+  install(): Promise<void>;
+  cancelInstall(): Promise<void>;
   knownNames(caseId: string): Promise<string[]>;
   start(caseId: string, names: string[]): Promise<void>;
   transcript(caseId: string): Promise<Transcript>;

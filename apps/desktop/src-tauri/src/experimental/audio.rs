@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use anonym_service::audio::Refusal;
 use anonym_service::audio::{
     self, AudioInput, AudioSession, Failure, Listening, Paragraph, Progress, Settings, Stage, Turn,
 };
@@ -18,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State as Tauri, Window, async_runtime, 
 
 use super::import_document::{Job, Stage as ImportStage};
 use super::workspace::{Review, Selection};
-use super::{Error, State, binary_assets, model_cache, nemo_engine};
+use super::{Error, State, binary_assets, model_cache, model_commands, nemo_engine};
 
 const WORKER: &str = "pseudocraft-audio-worker.exe";
 /// The threads measured for one hour under ten minutes on six cores.
@@ -251,12 +252,19 @@ pub(super) struct Status {
     ready_elsewhere: Vec<String>,
     /// A review is open: the transcript waits behind it.
     reviewing: bool,
+    /// The installation of models in progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installing: Option<model_commands::InstallProgress>,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Here {
-    Chosen,
+    Chosen {
+        /// Bytes to install before this recording can be transcribed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        install: Option<u64>,
+    },
     Ready {
         id: u32,
     },
@@ -285,7 +293,7 @@ fn status_of(audio: &Audio, open: Option<&Dossier>) -> Status {
         .chosen
         .as_ref()
         .filter(|chosen| Some(chosen.dossier.id.as_str()) == id)
-        .map(|_| Here::Chosen);
+        .map(|_| Here::Chosen { install: None });
     let here = chosen.or_else(|| {
         Some(match audio.waiting.get(id?)? {
             Waiting::Ready { id, .. } => Here::Ready { id: *id },
@@ -297,6 +305,7 @@ fn status_of(audio: &Audio, open: Option<&Dossier>) -> Status {
     });
     Status {
         reviewing: false,
+        installing: None,
         case_id: id.map(str::to_owned),
         here,
         running: audio.running.as_ref().map(|running| {
@@ -329,6 +338,10 @@ pub(super) async fn audio_status(app: AppHandle) -> Result<Status, Error> {
         let reviewing = state.workspace()?.is_reviewing();
         let mut status = status_of(&*locked(state)?, open.as_ref());
         status.reviewing = reviewing;
+        status.installing = state.installation_progress();
+        if let Some(Here::Chosen { install }) = &mut status.here {
+            *install = state.transcription_missing();
+        }
         Ok(status)
     })
     .await
@@ -404,6 +417,10 @@ fn run(
     cancelled: &AtomicBool,
 ) -> Result<AudioSession, Failure> {
     let settings = settings(names)?;
+    // Installing may have taken a while since the recording was chosen.
+    if !input.unchanged() {
+        return Err(Failure::Recording(Refusal::Changed));
+    }
     audio::transcribe(input, &settings, cancelled, |progress| {
         if let Ok(mut audio) = state.audio.lock()
             && let Some(running) = audio.running.as_mut().filter(|running| running.id == id)

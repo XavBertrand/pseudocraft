@@ -22,9 +22,9 @@ export const textes = {
     trial: "Version d’essai — utilisez uniquement des documents inventés, sans données client.",
     functions: "Fonctions installées", technical: "Afficher les détails techniques",
     models: {
-      title: "Modèles", units: { giga: "Go", mega: "Mo" }, feature: "Fonction", state: "État",
+      title: "Modèles", units: { giga: "Go", mega: "Mo", under: "moins de 1\u00a0Mo" }, feature: "Fonction", state: "État",
       steps: { detection: "Détection des noms et données (GLiNER2.5)", reading: "Lecture des documents numérisés", orientation: "Orientation des pages", tables: "Lecture des tableaux" },
-      states: { ready: "Installé", absent: (size: string) => `À installer (${size})`, working: "En cours…", interrupted: "Incomplet : à reprendre", damaged: "Abîmé : à réinstaller" },
+      states: { ready: "Installé", absent: (size: string) => `À installer (${size})`, working: "En cours…", verifying: "Vérification…", interrupted: "Incomplet : à reprendre", damaged: "Abîmé : à réinstaller" },
       installAll: (size: string) => `Tout installer (${size})`,
       installMissing: (size: string) => `Installer ce qui manque (${size})`, resume: "Reprendre",
       free: (size: string) => `Place libre : ${size}.`,
@@ -61,9 +61,9 @@ export const textes = {
     trial: "Trial version — use only made-up documents, with no client data.",
     functions: "Installed features", technical: "Show technical details",
     models: {
-      title: "Models", units: { giga: "GB", mega: "MB" }, feature: "Feature", state: "State",
+      title: "Models", units: { giga: "GB", mega: "MB", under: "less than 1\u00a0MB" }, feature: "Feature", state: "State",
       steps: { detection: "Detection of names and data (GLiNER2.5)", reading: "Reading of scanned documents", orientation: "Page orientation", tables: "Reading of tables" },
-      states: { ready: "Installed", absent: (size: string) => `To install (${size})`, working: "In progress…", interrupted: "Incomplete: to resume", damaged: "Damaged: to reinstall" },
+      states: { ready: "Installed", absent: (size: string) => `To install (${size})`, working: "In progress…", verifying: "Checking…", interrupted: "Incomplete: to resume", damaged: "Damaged: to reinstall" },
       installAll: (size: string) => `Install everything (${size})`,
       installMissing: (size: string) => `Install what is missing (${size})`, resume: "Resume",
       free: (size: string) => `Free space: ${size}.`,

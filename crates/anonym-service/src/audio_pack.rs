@@ -30,6 +30,15 @@ macro_rules! nemotron {
     };
 }
 
+/// Whether both models are on disk, sizes only: the licences beside them are
+/// installed with them but not read to transcribe.
+pub fn models_present(dir: &Path) -> bool {
+    [PARAKEET, NEMOTRON].iter().all(|model| {
+        std::fs::metadata(dir.join(model.file))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == model.bytes)
+    })
+}
+
 pub const FILES: [Asset<'static>; 6] = [
     Asset {
         name: "parakeet-ultra.LICENSE",

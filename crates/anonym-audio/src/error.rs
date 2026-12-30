@@ -26,11 +26,13 @@ pub enum Refusal {
     Truncated,
     NoAudio,
     Unreadable,
+    /// Not the file which was chosen any more.
+    Changed,
     Cancelled,
 }
 
 impl Refusal {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Empty,
         Self::TooLarge,
         Self::TooLong,
@@ -53,6 +55,7 @@ impl Refusal {
         Self::Truncated,
         Self::NoAudio,
         Self::Unreadable,
+        Self::Changed,
         Self::Cancelled,
     ];
 
@@ -80,6 +83,7 @@ impl Refusal {
             Self::Truncated => "audio_truncated",
             Self::NoAudio => "audio_no_sound",
             Self::Unreadable => "audio_unreadable",
+            Self::Changed => "audio_changed",
             Self::Cancelled => "audio_cancelled",
         }
     }
@@ -116,6 +120,9 @@ impl Refusal {
             }
             Self::NoAudio => "Ce fichier ne contient aucun son.",
             Self::Unreadable => "Ce fichier ne peut pas être lu.",
+            Self::Changed => {
+                "Cet enregistrement a été déplacé ou modifié. Choisissez-le de nouveau."
+            }
             Self::Cancelled => "Traitement annulé.",
         }
     }

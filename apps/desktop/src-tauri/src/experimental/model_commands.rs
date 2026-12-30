@@ -600,6 +600,39 @@ impl State {
             .expect("transcription status mutex")
     }
 
+    /// The bytes to install before a recording can be transcribed; `None` once
+    /// both models are there and none was found damaged.
+    pub(super) fn transcription_missing(&self) -> Option<u64> {
+        let damaged = matches!(
+            self.transcription_status(),
+            ModelStatus::Failed {
+                error: Error::ModelInvalid
+            }
+        );
+        let present = model_cache::directory("audio")
+            .is_ok_and(|dir| anonym_service::audio_pack::models_present(&dir));
+        if present && !damaged {
+            return None;
+        }
+        // Every absent pack comes with the same click.
+        let missing = Places::read().ok().map_or(0, |places| {
+            let steps = model_install::steps(&places.folders());
+            steps
+                .iter()
+                .map(|step| step.bytes.saturating_sub(step.received))
+                .sum()
+        });
+        Some(if missing == 0 {
+            anonym_service::audio_pack::bytes()
+        } else {
+            missing
+        })
+    }
+
+    pub(super) fn installation_progress(&self) -> Option<InstallProgress> {
+        self.installation.lock().ok().and_then(|progress| *progress)
+    }
+
     /// Verifies the transcription models, without fetching anything.
     fn verify_transcription(&self) {
         let set = |status| {

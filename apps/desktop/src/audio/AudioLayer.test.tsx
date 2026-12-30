@@ -55,6 +55,46 @@ describe("recording screens", () => {
     await waitFor(() => expect(calls).toContain("start a Aubrac|Kervran"));
   });
 
+  const absent: AudioStatus = { ...idle, here: { kind: "chosen", install: 849_000_000 } };
+
+  it("asks to install before anything else when the models are absent", async () => {
+    const { calls, become } = start(absent);
+    await screen.findByText("Pour transcrire un enregistrement, il faut installer la transcription (849\u00a0Mo, une seule fois).",
+      { normalizer: (text) => text });
+    expect(screen.queryByText("Transcrire")).toBeNull();
+    expect(calls).not.toContain("install");
+    fireEvent.click(screen.getByText("Installer"));
+    await waitFor(() => expect(calls).toContain("install"));
+    // Done: the recording chosen goes on, without being chosen again.
+    become({ ...idle, here: { kind: "chosen" } });
+    await screen.findByLabelText("Noms attendus (facultatif)");
+    expect(calls.filter((call) => call.startsWith("discard"))).toEqual([]);
+  });
+
+  it("announces what is left of an incomplete installation", async () => {
+    start({ ...idle, here: { kind: "chosen", install: 120_000_000 } }, "en");
+    await screen.findByText(/transcription has to be installed \(120\sMB, once\)/);
+  });
+
+  it("shows an installation already running, and can stop it", async () => {
+    const { calls, become } = start({ ...absent, installing: { received: 300_000_000, total: 849_000_000 } });
+    await screen.findByText("Installation de la transcription");
+    expect(screen.queryByText("Installer")).toBeNull();
+    fireEvent.click(screen.getByText("Annuler"));
+    await waitFor(() => expect(calls).toContain("cancelInstall"));
+    // Stopped: the question comes back, with what is left.
+    become({ ...idle, here: { kind: "chosen", install: 549_000_000 } });
+    await screen.findByText("Installer");
+    expect(calls.filter((call) => call.startsWith("discard"))).toEqual([]);
+  });
+
+  it("gives the recording up when the installation is declined", async () => {
+    const { calls } = start(absent);
+    fireEvent.click(await screen.findByText("Annuler"));
+    await waitFor(() => expect(calls).toContain("discard a"));
+    expect(calls).not.toContain("install");
+  });
+
   it("follows a transcription of another dossier without showing it, and can cancel it", async () => {
     const { calls } = start({ ...idle, running: { ...running, here: false } });
     await screen.findByText("Transcription en cours — dossier « Aubrac »");
