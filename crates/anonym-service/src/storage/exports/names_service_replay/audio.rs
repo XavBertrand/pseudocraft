@@ -1184,15 +1184,23 @@ fn copied_on_screen(
     *draft.report_mut() = prepared;
     let (id, revision) = (case.id.clone(), case.active());
     let preview = case.store.preview_txt(&id, &revision, draft).unwrap();
+    // One number per replacement, capitals aside, in order of appearance.
+    let mut written: Vec<String> = Vec::new();
     let replacements: Vec<_> = preview
         .replacement_spans
         .iter()
         .map(|item| {
+            let value = preview.text[item.output.start..item.output.end].to_lowercase();
+            let at = written.iter().position(|w| *w == value);
+            let at = at.unwrap_or_else(|| {
+                written.push(value);
+                written.len() - 1
+            });
             serde_json::json!({
                 "start": item.source.start,
                 "end": item.source.end,
                 "category": "person",
-                "replacement": "X",
+                "replacement": format!("R{at}"),
             })
         })
         .collect();
@@ -1312,14 +1320,20 @@ fn what_the_screen_is_given_about_voice_names_is_up_to_date() {
             }
         }
     }
+    kept_file(SCREEN_CASES, &lines);
+}
+
+/// Fails if `path` no longer holds these cases, one per line.
+/// `PC_UPDATE_FIXTURES=1` writes it again.
+fn kept_file(path: &str, lines: &[String]) {
     let written = format!("[\n{}\n]\n", lines.join(",\n"));
     if std::env::var_os("PC_UPDATE_FIXTURES").is_some() {
-        std::fs::write(SCREEN_CASES, &written).unwrap();
+        std::fs::write(path, &written).unwrap();
     }
-    let kept = std::fs::read_to_string(SCREEN_CASES).unwrap_or_default();
+    let kept = std::fs::read_to_string(path).unwrap_or_default();
     assert!(
         kept.replace("\r\n", "\n") == written,
-        "run again with PC_UPDATE_FIXTURES=1 and check the difference"
+        "{path}: run again with PC_UPDATE_FIXTURES=1 and check the difference"
     );
 }
 
@@ -1425,5 +1439,162 @@ fn no_voice_name_is_refused_or_left_readable() {
             text,
             "{name}"
         );
+    }
+}
+
+const SAME_WORD_CASES: &str = "../../apps/desktop/src/review/same-word.cases.json";
+
+/// A trade written wrong in one place and right in the others.
+fn trade() -> Vec<Turn> {
+    turns(&[
+        Some("Il travaille dans l'apicolture depuis dix ans."),
+        Some("L'apiculture, c'est son métier."),
+        Some("Oui, apiculture et vente. Apiculture surtout."),
+        Some("Une apiculture propre, des apicultures."),
+    ])
+}
+
+fn put_right() -> impl FnOnce(&mut Vec<Turn>) {
+    rewrite("apicolture", "apiculture")
+}
+
+/// Hides the first writing of `word` as `how` says.
+fn hide_how(draft: &TxtDraft, word: &str, how: &str) -> NameAction {
+    let category = match how {
+        "person" => WordKind::Person,
+        "place" => WordKind::Place,
+        "organization" => WordKind::Organization,
+        "address" => WordKind::Address,
+        _ => return hide(draft, word),
+    };
+    hide_as(draft, word, category)
+}
+
+/// Every writing of the word, its plural aside, takes one replacement, capitals
+/// aside; a neutral label alone tells capitals apart, as in any document.
+fn one_replacement(text: &str, replacements: &serde_json::Value, how: &str) {
+    let lower = text.to_ascii_lowercase();
+    let mut taken = std::collections::BTreeSet::new();
+    for (at, _) in lower.match_indices("apiculture") {
+        if lower[at + "apiculture".len()..].starts_with('s')
+            || (how == "other" && text[at..].starts_with('A'))
+        {
+            continue;
+        }
+        let found = replacements.as_array().unwrap().iter().find(|item| {
+            item["start"].as_u64().unwrap() <= at as u64
+                && (at as u64) < item["end"].as_u64().unwrap()
+        });
+        let found = found.unwrap_or_else(|| panic!("{how}: left at {at}"));
+        taken.insert(found["replacement"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(taken.len(), 1, "{how}: {taken:?}");
+}
+
+/// Hidden before or after it is corrected, or on a copy opened again, the word
+/// has one replacement, and the copy gives the transcript back. What the screen
+/// receives is kept in a file its own tests read.
+#[test]
+fn a_corrected_word_takes_the_replacement_of_its_other_writings() {
+    let mut lines = Vec::new();
+    for how in ["other", "person", "place", "organization", "address"] {
+        for flow in ["corrected-then-hidden", "hidden-then-corrected", "reopened"] {
+            let mut case = Case::new();
+            let draft = case.draft(&trade(), &[]);
+            let both = || {
+                vec![
+                    hide_how(&draft, "apicolture", how),
+                    hide_how(&draft, "apiculture", how),
+                ]
+            };
+            let (mut next, actions, answers) = match flow {
+                "corrected-then-hidden" => {
+                    let (next, _) = corrected(&mut case, &draft, &[], &[], put_right());
+                    let actions = vec![hide_how(&next, "apiculture", how)];
+                    (next, actions, Vec::new())
+                }
+                "hidden-then-corrected" => {
+                    let actions = both();
+                    let (next, carried) = corrected(&mut case, &draft, &actions, &[], put_right());
+                    (next, carried.actions, carried.answers)
+                }
+                _ => {
+                    let actions = both();
+                    let first = case.draft(&trade(), &[]);
+                    let (_, record) = case.save_under(first, &actions, "un.txt").unwrap();
+                    let expected = case.active();
+                    let (again, ..) = case
+                        .store
+                        .reopen_review(&case.id, &expected, &record.id)
+                        .unwrap();
+                    let (next, carried) = corrected(&mut case, &again, &actions, &[], put_right());
+                    (next, carried.actions, carried.answers)
+                }
+            };
+            drop(answers);
+            let text = next.text().to_owned();
+            assert!(!text.contains("apicolture"));
+            let (shown, replacements, defaults) = copied_on_screen(&mut case, &mut next, &actions);
+            one_replacement(&text, &replacements, how);
+            lines.push(
+                serde_json::json!({
+                    "how": how, "flow": flow, "text": text,
+                    "after": shown, "replacements": replacements,
+                })
+                .to_string(),
+            );
+            let (copy, _) = case
+                .save_answered(next, &actions, &defaults, "deux.txt")
+                .unwrap();
+            assert!(!copy.contains("apiculture "), "{how}: {copy}");
+            assert!(
+                how == "other" || !copy.contains("Apiculture "),
+                "{how}: {copy}"
+            );
+            assert_eq!(
+                case.store
+                    .restore_pasted(&case.id, &copy)
+                    .unwrap()
+                    .plain_text,
+                text
+            );
+        }
+    }
+    kept_file(SAME_WORD_CASES, &lines);
+}
+
+/// Two spellings hidden as two things, made one by the correction: one category
+/// for every writing, and the word is named to be looked at again.
+#[test]
+fn two_spellings_hidden_otherwise_and_made_one_are_said_to_be_looked_at_again() {
+    for (first, second) in [
+        ("place", "person"),
+        ("person", "place"),
+        ("organization", "other"),
+        ("other", "address"),
+    ] {
+        let mut case = Case::new();
+        let draft = case.draft(&trade(), &[]);
+        let actions = vec![
+            hide_how(&draft, "apicolture", first),
+            hide_how(&draft, "apiculture", second),
+        ];
+        let (mut next, carried) = corrected(&mut case, &draft, &actions, &[], put_right());
+        assert_eq!(carried.actions.len(), 1, "{first} {second}");
+        assert!(
+            carried.again.iter().any(|w| w == "apiculture"),
+            "{first} {second}: {:?}",
+            carried.again
+        );
+        // The choice made on the word which was right stands.
+        let expected = hide_how(&next, "apiculture", second);
+        let kind = |action: &NameAction| match action {
+            NameAction::HideAs { category, .. } => Some(*category),
+            _ => None,
+        };
+        assert_eq!(kind(&carried.actions[0]), kind(&expected));
+        let text = next.text().to_owned();
+        let (_, replacements, _) = copied_on_screen(&mut case, &mut next, &carried.actions);
+        one_replacement(&text, &replacements, second);
     }
 }

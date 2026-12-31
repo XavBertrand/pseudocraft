@@ -3,7 +3,7 @@
 //! longer is comes back as a question; an answer which leaves a word visible
 //! never reaches a new one.
 
-use super::super::names::NameAction;
+use super::super::names::{NameAction, WordKind};
 use super::*;
 use anonym_core::txt::nominal_dictionary::{analyze_names, lexicon};
 use anonym_core::txt::{Category, ReviewDecision, spoken};
@@ -383,6 +383,8 @@ impl Store {
                 .map(|(key, _)| key.clone())
         };
         let mut actions: Vec<NameAction> = Vec::new();
+        // Choices placed where another spelling was put right.
+        let mut brought: Vec<NameAction> = Vec::new();
         for action in &old.actions {
             use NameAction as A;
             let mut made = Vec::new();
@@ -399,6 +401,7 @@ impl Store {
                     let (span, hides) = placed(action);
                     let target = moves.kept(span).or_else(|| moves.elsewhere(span));
                     made.extend(target.map(|to| moved(action, to)));
+                    let stood = made.len();
                     if hides && let [only] = &moves.old[inside(&moves.old, span)] {
                         made.extend(
                             moves
@@ -407,6 +410,7 @@ impl Store {
                                 .map(|to| moved(action, to)),
                         );
                     }
+                    brought.extend_from_slice(&made[stood..]);
                 }
             }
             if made.is_empty() {
@@ -427,6 +431,7 @@ impl Store {
                 }
             }
         }
+        let actions = one_per_word(actions, &brought, &new_text, &mut again);
         let mut actions = self.taken(draft, actions, &new_text, &mut again);
 
         self.ask_the_uncovered(old, draft, &moves, &new_text, &actions, &mut again)?;
@@ -610,6 +615,58 @@ impl Store {
         draft.analysis = Default::default();
         Ok(())
     }
+}
+
+/// One word is one thing. Where a correction brings together choices which said
+/// otherwise, the one made on the word as it was already written stands, and the
+/// word is to be looked at again.
+fn one_per_word(
+    actions: Vec<NameAction>,
+    brought: &[NameAction],
+    new_text: &str,
+    again: &mut BTreeSet<String>,
+) -> Vec<NameAction> {
+    // What an action says the word is, and the word.
+    let said = |action: &NameAction| {
+        use NameAction as A;
+        let category = match *action {
+            A::HideAs { category, .. } | A::Recategorize { category, .. } => Some(category),
+            A::HidePassage { .. } => None,
+            A::DeclarePlace { .. } => Some(WordKind::Place),
+            A::DeclareOrganization { .. } => Some(WordKind::Organization),
+            _ => return None,
+        };
+        let span = spanned(action)?;
+        Some((category, new_text.get(span.start..span.end)?.to_lowercase()))
+    };
+    let mut kept: Vec<NameAction> = actions;
+    let mut dropped = Vec::new();
+    for (at, action) in kept.iter().enumerate() {
+        let Some((category, word)) = said(action) else {
+            continue;
+        };
+        let outdone = kept.iter().enumerate().any(|(other_at, other)| {
+            let Some((other_category, other_word)) = said(other) else {
+                return false;
+            };
+            // The one which stood, then the earlier one.
+            let (mine, theirs) = (brought.contains(action), brought.contains(other));
+            other_word == word
+                && other_category != category
+                && (mine || theirs)
+                && (theirs, other_at) < (mine, at)
+        });
+        if outdone {
+            dropped.push(at);
+            if let Some(span) = spanned(action) {
+                again.extend(new_text.get(span.start..span.end).map(str::to_owned));
+            }
+        }
+    }
+    for at in dropped.into_iter().rev() {
+        kept.remove(at);
+    }
+    kept
 }
 
 /// Whether an answer lets the words be read.
