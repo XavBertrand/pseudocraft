@@ -1,20 +1,39 @@
-PseudoCraft — License scope notice
+PseudoCraft — conditions d'utilisation / terms of use
+Copyright (c) 2026 XavBertrand
 
-PseudoCraft's own source code:
-No license grant for the first-party code is stated in this repository at
-the audited revision. Public access to the repository is not an open-source
-license. This notice does not grant, choose, or change a software license.
-Existing third-party code and bundled dependencies retain their own terms.
+FRANÇAIS
 
-Separately distributed third-party models:
-- Ocrs text-detection.onnx: CC BY-SA 4.0.
-- RapidOCR ONNX export of PP-OCRv5 Latin and PaddlePaddle PP-LCNet
-  document orientation ONNX: Apache License 2.0.
-- PseudoCraft M2 GLiNER pack: GLiNER checkpoint/export under Apache
-  License 2.0; Microsoft mDeBERTa-v3-base materials retain the MIT license
-  and Microsoft copyright notice.
+Ces conditions portent sur le code propre à PseudoCraft et sur l'application
+qui en est construite.
 
-The licenses and notices supplied with those assets govern their use.
-Nothing in this notice, or in the application's model integrity checks,
-adds restrictions on exercise of the rights granted by those licenses.
-See docs/model-license-audit.md for provenance, notices, and scope.
+1. Vous pouvez utiliser PseudoCraft gratuitement, y compris dans votre activité
+   professionnelle.
+2. Vous ne pouvez pas le modifier, le redistribuer ni le vendre. Pour le faire
+   connaître, renvoyez vers la page officielle du projet :
+   https://github.com/XavBertrand/pseudocraft
+3. PseudoCraft est fourni « en l'état », sans aucune garantie. La détection peut
+   laisser passer un nom ou une autre information personnelle, et la
+   transcription comme la lecture de documents numérisés peuvent se tromper.
+   Une relecture humaine est nécessaire avant tout partage. Dans les limites
+   permises par la loi, l'auteur ne répond pas des conséquences de son
+   utilisation.
+4. Les composants et les modèles de tiers, qu'ils soient inclus dans
+   l'application ou téléchargés par elle, gardent leurs propres licences. Pour
+   eux, ces licences priment : rien ici ne limite les droits qu'elles donnent.
+
+ENGLISH
+
+These terms cover PseudoCraft's own code and the application built from it.
+
+1. You may use PseudoCraft free of charge, including in your professional work.
+2. You may not modify, redistribute or sell it. To tell others about it, link to
+   the official page of the project:
+   https://github.com/XavBertrand/pseudocraft
+3. PseudoCraft is provided "as is", without any warranty. Detection can miss a
+   name or other personal information, and both transcription and the reading
+   of scanned documents can be wrong. A person must check the result before
+   sharing it. To the extent permitted by law, the author is not liable for the
+   consequences of its use.
+4. Third-party components and models, whether included in the application or
+   downloaded by it, keep their own licences. Those licences prevail for them:
+   nothing here limits the rights they grant.
