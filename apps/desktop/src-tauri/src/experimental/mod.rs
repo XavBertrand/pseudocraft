@@ -5,6 +5,7 @@ mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
+mod message;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
@@ -220,6 +221,8 @@ struct State {
     transcription_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
+    /// A typed message was not copied: closing says so.
+    message_unsaved: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
@@ -1201,7 +1204,8 @@ fn request_close(window: &Window) {
         .unwrap_or(true);
     #[cfg(not(feature = "audio"))]
     let transcription = false;
-    if !confirm && !transcription {
+    let message = state.message_unsaved.load(Ordering::Acquire);
+    if !confirm && !transcription && !message {
         let _ = window.destroy();
         return;
     }
@@ -1211,8 +1215,10 @@ fn request_close(window: &Window) {
     window.dialog()
         .message(if transcription {
             "Le travail en cours, dont la transcription non acceptée, sera perdu. Vos dossiers et vos exports enregistrés seront conservés."
-        } else {
+        } else if confirm {
             "La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés."
+        } else {
+            "Votre message n’est pas enregistré : il sera perdu."
         })
         .title("Fermer PseudoCraft ?")
         .kind(MessageDialogKind::Warning)
@@ -1292,6 +1298,9 @@ pub fn run() {
             reveal_in_folder,
             copy_file_to_clipboard,
             copy_text_to_clipboard,
+            message::prepare_message,
+            message::copy_message,
+            message::set_message_unsaved,
             #[cfg(feature = "audio")]
             audio::audio_status,
             #[cfg(feature = "audio")]

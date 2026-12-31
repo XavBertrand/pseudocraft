@@ -2,6 +2,8 @@ use super::Error;
 use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
 #[cfg(feature = "names-dictionary")]
+pub(super) mod message;
+#[cfg(feature = "names-dictionary")]
 pub(super) mod names;
 pub(super) mod review_diagnostic;
 pub(super) mod word_restore;
@@ -627,6 +629,8 @@ pub struct Workspace {
     word: Option<word_restore::Session>,
     word_token: u32,
     word_drop: bool,
+    #[cfg(feature = "names-dictionary")]
+    message: Option<message::Session>,
 }
 
 impl Workspace {
@@ -727,6 +731,10 @@ impl Workspace {
         self.operation = None;
         self.word = None;
         self.word_drop = false;
+        #[cfg(feature = "names-dictionary")]
+        {
+            self.message = None;
+        }
     }
 
     pub fn rename(&mut self, selection: &Selection, name: &str) -> Result<Case, Error> {
@@ -1170,7 +1178,9 @@ impl Workspace {
         let pending = self
             .operation
             .as_ref()
-            .filter(|operation| operation.approved.is_none());
+            .filter(|operation| operation.approved.is_none())
+            // A message is never offered as a document to review again.
+            .filter(|operation| token.is_some() || !operation.draft.is_message());
         match (pending, token) {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
@@ -2007,7 +2017,10 @@ impl Workspace {
     }
 
     pub fn needs_close_confirmation(&self) -> bool {
-        self.operation.is_some()
+        // A message says so itself, and only while it is not copied.
+        self.operation
+            .as_ref()
+            .is_some_and(|operation| !operation.draft.is_message())
     }
 }
 

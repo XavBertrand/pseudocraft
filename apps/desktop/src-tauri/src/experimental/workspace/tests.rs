@@ -2281,6 +2281,7 @@ mod names_dictionary {
     };
     use anonym_service::NameAction;
     use sha2::{Digest, Sha256};
+    use std::collections::BTreeSet;
 
     /// Stands in for the native C11 engine: every `(surface, label, role)` is one
     /// final row, a role marking the person evidence. The service tests run the same
@@ -2333,6 +2334,137 @@ mod names_dictionary {
         fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
             self.1.take().unwrap()
         }
+    }
+
+    /// "Écrire à l'IA" as the commands run it, up to the clipboard.
+    fn prepare(
+        workspace: &mut Workspace,
+        selection: &Selection,
+        typed: &str,
+        engine: &mut Injected,
+    ) -> super::super::message::Prepared {
+        workspace.discard_message(selection).unwrap();
+        let inspection = workspace.import_revision(selection).unwrap();
+        let revision = inspection.revision_id().to_owned();
+        let message = workspace
+            .message_text(selection, &revision, typed, &[])
+            .unwrap();
+        let draft = inspection.inspect_message(&message, engine).unwrap();
+        workspace
+            .begin_message(selection, revision, draft, message)
+            .unwrap()
+    }
+
+    /// What the screen sends with a copy: its choices and the stamp it showed.
+    fn shown(
+        workspace: &mut Workspace,
+        selection: &Selection,
+        review: &Review,
+    ) -> (ReviewEdits, String) {
+        let edits = || ReviewEdits {
+            name_decisions: review.name_decisions.clone(),
+            ..Default::default()
+        };
+        let Approval::Prepared { prepared } = workspace
+            .approve_review(selection, &review.token, edits(), true, None)
+            .unwrap()
+        else {
+            panic!("a preparation writes nothing")
+        };
+        (edits(), prepared.stamp)
+    }
+
+    #[test]
+    fn a_message_is_saved_in_the_case_before_its_text_is_handed_out() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let head = |workspace: &Workspace| {
+            let store = workspace.store().unwrap();
+            store.case(&selection.case_id).unwrap().active_revision
+        };
+        let typed = "Que veut M. Armand Solvaret ?";
+        let mut engine = Injected(&[("Armand Solvaret", "person_name", "full_name")], None);
+        let prepared = prepare(&mut workspace, &selection, typed, &mut engine);
+        // A message is not a document to close, resume or export.
+        assert!(!workspace.needs_close_confirmation());
+        assert!(workspace.review(&selection, None).unwrap().is_none());
+        assert!(
+            workspace
+                .export(&selection, &prepared.review.token, root.path(), "safe.txt")
+                .is_err()
+        );
+        let before = head(&workspace);
+        let token = prepared.review.token.clone();
+        let (edits, stamp) = shown(&mut workspace, &selection, &prepared.review);
+        let nothing = BTreeSet::new();
+        // Another copy than the one shown: nothing saved, nothing handed out.
+        assert!(
+            workspace
+                .copy_message(&selection, &token, edits, &nothing, &"0".repeat(64))
+                .is_err()
+        );
+        assert_eq!(head(&workspace), before);
+
+        let (edits, stamp_again) = shown(&mut workspace, &selection, &prepared.review);
+        assert_eq!(stamp, stamp_again);
+        let text = workspace
+            .copy_message(&selection, &token, edits, &nothing, &stamp)
+            .unwrap();
+        assert!(!text.contains("Solvaret") && !text.contains("Armand"));
+        assert_ne!(head(&workspace), before);
+        let restored = workspace
+            .store()
+            .unwrap()
+            .restore_pasted(&selection.case_id, &text)
+            .unwrap();
+        assert_eq!(restored.plain_text, typed);
+        // A second click gives the same text and saves nothing more.
+        let saved = head(&workspace);
+        let again = workspace
+            .copy_message(&selection, &token, ReviewEdits::default(), &nothing, &stamp)
+            .unwrap();
+        assert_eq!((again.as_str(), head(&workspace)), (text.as_str(), saved));
+    }
+
+    #[test]
+    fn a_message_is_not_copied_while_a_doubt_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = open(&root.path().join("cases.sqlite3"));
+        let selection = workspace.create("Dossier fictif").unwrap().selection;
+        let mut engine = Injected(&[], None);
+        // A word the lists do not know: asked, not silently left readable.
+        let prepared = prepare(&mut workspace, &selection, "Vu avec Zorglub.", &mut engine);
+        assert_eq!(prepared.suspects, ["Zorglub"]);
+        let token = prepared.review.token.clone();
+        let (edits, stamp) = shown(&mut workspace, &selection, &prepared.review);
+        assert!(matches!(
+            workspace.copy_message(&selection, &token, edits, &BTreeSet::new(), &stamp),
+            Err(Error::ReviewPending)
+        ));
+        // The user leaves it: their choice.
+        let (edits, stamp) = shown(&mut workspace, &selection, &prepared.review);
+        let left = BTreeSet::from(["Zorglub".to_owned()]);
+        let text = workspace
+            .copy_message(&selection, &token, edits, &left, &stamp)
+            .unwrap();
+        assert_eq!(text.as_str(), "Vu avec Zorglub.");
+
+        // A question about the typed text blocks too.
+        let prepared = prepare(&mut workspace, &selection, "julien est venu", &mut engine);
+        assert_eq!(prepared.questions.len(), 1);
+        let token = prepared.review.token.clone();
+        let (edits, stamp) = shown(&mut workspace, &selection, &prepared.review);
+        assert!(matches!(
+            workspace.copy_message(&selection, &token, edits, &left, &stamp),
+            Err(Error::ReviewPending)
+        ));
+        // The token of a replaced message copies nothing.
+        prepare(&mut workspace, &selection, "Bonjour.", &mut engine);
+        assert!(matches!(
+            workspace.copy_message(&selection, &token, ReviewEdits::default(), &left, &stamp),
+            Err(Error::ReviewExpired)
+        ));
     }
 
     const NAMES_DOSSIER: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n\

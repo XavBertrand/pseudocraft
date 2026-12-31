@@ -32,6 +32,8 @@ pub(crate) fn markdown_shape_for_research(
 }
 
 #[cfg(feature = "nominal-dictionary")]
+pub(crate) mod message;
+#[cfg(feature = "nominal-dictionary")]
 pub(crate) mod names;
 #[cfg(all(
     test,
@@ -236,9 +238,16 @@ pub struct TxtDraft {
     replacing: Option<Arc<files::Destination>>,
     /// The destination of the copy being corrected, only to suggest it again.
     corrects: Option<PathBuf>,
+    /// Typed by the user and held in memory only: see `message`.
+    message: bool,
 }
 
 impl TxtDraft {
+    /// A message typed by the user: it can be copied, never exported.
+    pub fn is_message(&self) -> bool {
+        self.message
+    }
+
     #[cfg(feature = "c11-review-evidence")]
     pub fn set_c11_review_evidence(&mut self, evidence: anonym_core::c11_trace::C11NominalLedger) {
         self.c11_review_evidence = Some(Arc::new(evidence));
@@ -895,6 +904,7 @@ impl TxtInspection {
             review_snapshot: None,
             replacing: None,
             corrects: None,
+            message: false,
         })
     }
 }
@@ -1133,13 +1143,21 @@ impl Store {
         draft: &TxtDraft,
     ) -> Result<TxtSession, ExportError> {
         draft.check_scope(case_id, expected)?;
-        let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        let mut dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
         if let Some(pdf) = &draft.pdf
             && <[u8; 32]>::from(Sha256::digest(draft.input.as_slice())) != pdf.projection_sha256
         {
             return Err(TxtError::IntegrityAt(Origin::CopyProjection).into());
         }
         dictionary.check_inspection(&draft.report)?;
+        if draft.message {
+            let text = draft.text();
+            let read = draft.report.entities.iter();
+            dictionary.read_as_message(
+                read.filter_map(|item| text.get(item.span().start..item.span().end)),
+                text,
+            );
+        }
         Ok(dictionary)
     }
 }
@@ -1182,7 +1200,8 @@ impl TxtDraft {
                 return Err(TxtError::IntegrityAt(Origin::CopyNote).into());
             }
         }
-        if output.substitution_count == 0 {
+        // A message with nothing to hide may still be copied.
+        if output.substitution_count == 0 && !self.message {
             return Err(ExportError::NoSubstitutions);
         }
         Ok((dictionary, output))
@@ -1196,6 +1215,10 @@ impl TxtDraft {
     }
 
     fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
+        // A typed message has no file to check.
+        if self.message {
+            return Ok((self.source.clone(), self.input.len() as u64));
+        }
         #[cfg(feature = "audio")]
         if let Some(recorded) = &self.audio {
             // Read again each time: a copy is only as good as its recording.

@@ -164,3 +164,85 @@ fn every_choice_on_a_word_document() {
 fn every_choice_on_a_pdf_document() {
     every_choice_writes_a_copy_which_restores("note.pdf", PDF, IN_PDF);
 }
+
+// What a message adds to the dossier leaves the copies already saved as they
+// were: each still restores, and its review reopens.
+#[test]
+fn a_message_leaves_saved_copies_to_restore_and_correct() {
+    let body: String = LINES.iter().map(|line| paragraph(line)).collect();
+    let word = docx(&body);
+    let text = LINES.join("\n");
+    for (file, bytes, seen) in [
+        ("note.txt", text.as_bytes(), SEEN),
+        ("note.docx", word.as_slice(), SEEN),
+        ("note.pdf", PDF, IN_PDF),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join(file);
+        fs::write(&source, bytes).unwrap();
+        let mut store = open(&temp.path().join("cases.db"));
+        let case = store.create_case("synthetique").unwrap().id;
+        let draft = load(&store, &case, &source, seen);
+        let target = temp.path().join(if file == "note.txt" {
+            "note.anon.txt"
+        } else {
+            "note.anon.md"
+        });
+        let written = if file == "note.txt" {
+            String::from_utf8(save(&mut store, draft, Vec::new(), &target).bytes).unwrap()
+        } else {
+            pdf::keep(&mut store, draft, &[], &target);
+            fs::read_to_string(&target).unwrap()
+        };
+        let before = store.restore_pasted(&case, &written).unwrap().plain_text;
+        let exports = store.list_exports(&case).unwrap();
+
+        let typed = "Écris à Mme Tessier pour Vorzan, Brumelle et Éloïse Brumelle.";
+        let expected = store.case(&case).unwrap().active_revision;
+        let mut answers: Vec<crate::MessageAnswer> = Vec::new();
+        let message = loop {
+            let message = store
+                .message_text(&case, &expected, typed, &answers)
+                .unwrap();
+            if message.questions.is_empty() {
+                break message;
+            }
+            answers.extend(message.questions.iter().map(|q| crate::MessageAnswer {
+                id: q.id.clone(),
+                yes: true,
+            }));
+        };
+        let mut draft = store
+            .txt_inspection(&case, &expected)
+            .unwrap()
+            .inspect_message(&message, &mut Injected(&[], None))
+            .unwrap();
+        let actions = store.message_actions(&draft, &message).unwrap();
+        let review = store.names_review(&draft, &actions).unwrap();
+        let answers: Vec<_> = review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|item| match item.category() {
+                Category::Person | Category::Organization => ReviewDecision::Mask,
+                _ => ReviewDecision::Substitute,
+            })
+            .collect();
+        *draft.report_mut() = store
+            .prepare_names_actions(&draft, &actions, &answers)
+            .unwrap();
+        store.preview_txt(&case, &expected, &mut draft).unwrap();
+        store.commit_message(&case, &expected, &draft).unwrap();
+        let now = store.case(&case).unwrap().active_revision;
+        assert_ne!(now, expected, "{file}: the message saved nothing");
+
+        assert_eq!(
+            store.restore_pasted(&case, &written).unwrap().plain_text,
+            before,
+            "{file}"
+        );
+        store
+            .reopen_review(&case, &now, &exports[0])
+            .unwrap_or_else(|error| panic!("{file}: {error:?}"));
+    }
+}

@@ -15,6 +15,9 @@ import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
 import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
+import { ConfirmLeaveMessage } from "./components/message/ConfirmLeaveMessage";
+import { MessageWorkspace, newMessage } from "./components/message/MessageWorkspace";
+import { textesMessage } from "./lib/textesMessage";
 import { WordRestore, type WordActions } from "./components/WordRestore";
 import { useRestoration } from "./hooks/useRestoration";
 import { textes } from "./lib/textes";
@@ -30,7 +33,7 @@ import type {
 type Notice = { text: string; error?: boolean; correct?: string; install?: string };
 /** A file which is absent or wrong: installing puts it back. */
 const MODEL_ERRORS = ["model_missing", "nemo_model_missing", "ocr_model_missing", "model_invalid", "ocr_model_invalid"];
-type Page = "case" | "restore" | "settings";
+type Page = "case" | "message" | "restore" | "settings";
 type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "ocrApprove" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
@@ -114,6 +117,15 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
   const caseNavigationBlocked = caseSelectionBlocked || Boolean(draft || ocr);
   const selection = active?.selection;
   const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
+  // A message written and not copied is lost with its case.
+  const unsavedMessage = useRef(false);
+  const message = useRef(newMessage());
+  const [leaveMessage, setLeaveMessage] = useState<(() => void) | null>(null);
+  function markMessage(unsaved: boolean) {
+    if (unsavedMessage.current === unsaved) return;
+    unsavedMessage.current = unsaved;
+    void backend.setMessageUnsaved?.(unsaved).catch(() => {});
+  }
 
   // The names version installs all of its models at once and offers no choice.
   const namesVersion = model.contextual?.s2_portable === true && model.contextual.namesDictionaryAvailable === true;
@@ -157,6 +169,8 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
   function setCase(view: CaseView | null) {
     selectionRef.current = view?.selection;
     setActive(view);
+    message.current = newMessage();
+    markMessage(false);
     setDraft(null);
     setOcr(null);
     setWord(null);
@@ -359,6 +373,10 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
+    if (unsavedMessage.current) {
+      setLeaveMessage(() => () => { markMessage(false); setPage("case"); void open(id); });
+      return;
+    }
     if (draft || ocr) {
       const target = id === null ? null : startup?.cases.find((item) => item.id === id);
       if (id !== null && !target) return;
@@ -841,6 +859,9 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
   const firstStart = storageReady && !active && !welcomeSkipped && startup?.cases.length === 0 && startup.issues.length === 0
     && (required?.state === "failed" || required?.state === "downloading");
   const published = active ? publishedDocuments(active.documents) : [];
+  const canWrite = namesVersion && Boolean(backend.prepareMessage);
+  const messageTexts = textesMessage[reviewLanguage];
+  const step = (number: number, title: string) => canWrite ? messageTexts.step(number, title) : title;
   const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
   // The names version installs everything with one click.
   const oneClick = namesVersion && backend.installModels
@@ -867,7 +888,12 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
         id: item.id, name: item.name, date: item.lastUsedAt, kind: "folder",
       }))} selectedId={active?.case.id ?? ""} info={info} language={reviewLanguage}
         disabled={caseSelectionBlocked} mutationsDisabled={caseNavigationBlocked} pinSelected
-        onSelect={(id) => { if (!blocked && !draft && !ocr) setPage("case"); void open(id); }} onDelete={(id) => {
+        onSelect={(id) => {
+          // Another case asks first when a message would be lost.
+          const losing = unsavedMessage.current && id !== selectionRef.current?.caseId;
+          if (!blocked && !draft && !ocr && !losing) setPage("case");
+          void open(id);
+        }} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
         }} canCreate={storageReady} onCreate={() => { setPage("case"); setWelcomeSkipped(true); setNameForm({ mode: "create", value: "" }); }}
@@ -957,7 +983,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
                   <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
               </div>
               {active && <div className="result-actions">
-                {page === "restore" && <button className="button" onClick={() => setPage("case")}>{labels.back}</button>}
+                {(page === "restore" || page === "message") && <button className="button" onClick={() => setPage("case")}>{labels.back}</button>}
                 <button className="button" disabled={caseNavigationBlocked} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
                 <button className="button" disabled={caseSelectionBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
               </div>}</div>
@@ -997,9 +1023,9 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
               Anonymiser comme un nouveau document
             </button>
           </section>}
-          <div id="section-protect" hidden={page !== "case"}>
+          <div id="section-protect" className={canWrite ? "steps" : undefined} hidden={page !== "case"}>
             <section className="protect-panel" aria-label="Nouveau document à pseudonymiser">
-              {!ocr && <h2>{labels.anonymize}</h2>}
+              {!ocr && <h2>{step(1, labels.anonymize)}</h2>}
               {!ocr && <div className="depot">
                 <strong>{labels.drop}</strong>
                 <p id="drop-note">{labels.dropNote}</p>
@@ -1023,10 +1049,22 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
                 onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope, ocr.sessionId); return null; })} />}
             </section>
           </div>
+          <div className={canWrite ? "steps" : undefined}>
+          {canWrite && <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
+            <div><h2>{step(2, messageTexts.title)}</h2><p>{messageTexts.card}</p></div>
+            <button className="button primary" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("message")}>{messageTexts.open}</button>
+          </section>}
           <section className="answer-card" hidden={page !== "case" || Boolean(ocr)}>
-            <div><h2>{published.length > 0 ? labels.answerTitle : labels.realNames}</h2><p>{published.length > 0 ? labels.answerNote : labels.restoreNote}</p></div>
+            <div><h2>{canWrite ? step(3, labels.realNames) : published.length > 0 ? labels.answerTitle : labels.realNames}</h2><p>{published.length > 0 ? labels.answerNote : labels.restoreNote}</p></div>
             <button className="button primary" disabled={Boolean(work || dropping || deleting || ocr)} onClick={() => setPage("restore")}>{labels.realNames}</button>
           </section>
+          </div>
+          {canWrite && <MessageWorkspace key={active.selection.generation} memory={message.current} backend={backend} active={active} language={reviewLanguage}
+            shown={page === "message"} disabled={!storageReady || blocked || Boolean(draft || ocr || deleting)}
+            onBusy={(action) => guarded("review", async () => {
+              try { return await action(); } finally { finishImportProgress(); }
+            })} onInstall={() => setPage("settings")}
+            onRestore={() => setPage("restore")} onCopied={() => void refreshAfter(active.selection)} onUnsaved={markMessage} />}
           <div id="section-history" hidden={page !== "case" || Boolean(ocr)}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)}
@@ -1047,6 +1085,8 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
       </main>}
       {caseSwitch && <ConfirmCaseSwitch name={caseSwitch.name} busy={blocked} error={caseSwitchError}
         onStay={() => setCaseSwitch(null)} onDiscard={() => void discardAndSwitch()} />}
+      {leaveMessage && <ConfirmLeaveMessage language={reviewLanguage} onStay={() => setLeaveMessage(null)}
+        onLeave={() => { const leave = leaveMessage; setLeaveMessage(null); leave(); }} />}
       {deleting && <ConfirmDelete name={deleting.name} durable busy={blocked} error={deleteError}
         onClose={() => setDeleting(null)} onConfirm={() => void deleteConfirmed(deleting)} />}
     </div>
