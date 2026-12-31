@@ -105,3 +105,57 @@ fn an_earlier_copy_still_comes_back() {
     assert_eq!(restored(&mut store, &case, &second), TEXT);
     assert_eq!(restored(&mut store, &case, &first), earlier);
 }
+
+#[test]
+fn the_plural_of_a_hidden_word_is_asked_and_never_replaced_alone() {
+    const PLURALS: &str = "Il parle d’apiculture. Les apicultures voisines, l’APICULTURES.\r\n";
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let draft = names_draft(&mut store, &case, temp.path(), "un.txt", PLURALS, &[]);
+    let start = PLURALS.find("apiculture").unwrap();
+    let end = start + "apiculture".len();
+    let span = anonym_core::txt::ByteSpan { start, end };
+    for action in [
+        NameAction::HidePassage { start, end },
+        NameAction::Recategorize {
+            start,
+            end,
+            category: WordKind::Other,
+        },
+        NameAction::HideAs {
+            start,
+            end,
+            category: WordKind::Place,
+        },
+        NameAction::Recategorize {
+            start: span.start,
+            end: span.end,
+            category: WordKind::Organization,
+        },
+    ] {
+        let review = store
+            .names_review(&draft, std::slice::from_ref(&action))
+            .unwrap();
+        let asked: Vec<_> = review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|item| &PLURALS[item.span().start..item.span().end])
+            .collect();
+        assert_eq!(asked, ["apicultures", "APICULTURES"], "{action:?}");
+    }
+    // Said to be a person: nothing more is asked.
+    let person = [NameAction::HideAs {
+        start,
+        end,
+        category: WordKind::Person,
+    }];
+    let review = store.names_review(&draft, &person).unwrap();
+    assert!(review.standard.identifier_reviews().is_empty());
+    // Hidden or left, as answered.
+    let hide = [NameAction::HidePassage { start, end }];
+    let output = names_export(&mut store, &case, temp.path(), draft, &hide);
+    assert!(!output.to_lowercase().contains("apiculture"), "{output}");
+    assert_eq!(restored(&mut store, &case, &output), PLURALS);
+}

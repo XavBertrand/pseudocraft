@@ -95,7 +95,7 @@ export function SidePanel({ text, words, asked, chosen, tab, target, replacement
     }
     const at = word.occurrences.find(item => item.state === "question") ?? word.occurrences[0];
     const quote = at && excerpt(text, at.from, at.to);
-    const question = texts.question(word.text, word.category ?? "autre");
+    const question = word.plural ? texts.alsoHide(word.text) : texts.question(word.text, word.category ?? "autre");
     const left: Gesture | null = word.actions.keep ? { kind: "keep" }
       : word.actions.leave && canLeave ? { kind: "leave" } : null;
     const folded = correcting === word.id;

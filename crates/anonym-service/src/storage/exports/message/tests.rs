@@ -1202,3 +1202,17 @@ fn a_word_hidden_as_other_is_hidden_however_it_is_capitalized() {
         }
     }
 }
+
+// The plural of a word the case hides is asked, never hidden on its own.
+#[test]
+fn the_plural_of_a_hidden_word_is_asked_in_a_message() {
+    let mut case = whole_piece();
+    let typed = "Voir les grangettes.";
+    let message = case.read(typed, &[]);
+    let asked: Vec<_> = message.questions.iter().map(|q| q.typed.as_str()).collect();
+    assert_eq!(asked, ["grangettes"]);
+    let id = message.questions[0].id.clone();
+    let out = case.send(typed, &[(id.as_str(), true)], &[]);
+    assert!(!out.contains("grangettes"), "{out}");
+    assert_eq!(case.restore(&out), typed);
+}

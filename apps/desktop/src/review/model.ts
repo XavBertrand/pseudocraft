@@ -63,6 +63,8 @@ export interface Word {
   folded: boolean;
   attachedTo?: string;
   /** The admitted name this spelling resembles. */
+  /** The plural of a word which is hidden. */
+  plural?: boolean;
   near?: string;
   /** What it is: the chosen category, or what the review takes it for. */
   kind: WordKind | null;
@@ -507,6 +509,13 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   }
   const words = [...built.values()].map(({ word }) => word).sort((a, b) =>
     (a.occurrences[0]?.start ?? Infinity) - (b.occurrences[0]?.start ?? Infinity) || a.text.localeCompare(b.text));
+  // The plural of a hidden word: the question says it is one more.
+  const singulars = new Set(words.filter(word => word.state === "hidden" && word.kind !== "person")
+    .map(word => word.text.toLocaleLowerCase("fr")));
+  for (const word of words) {
+    const lower = word.text.toLocaleLowerCase("fr");
+    word.plural = word.state === "question" && /[sx]$/u.test(lower) && singulars.has(lower.slice(0, -1));
+  }
 
   const begin = (): Edit => ({ actions: snapshot.actions,
     answers: new Map(snapshot.answers.map(answer => [questionKey(answer), answer])) });

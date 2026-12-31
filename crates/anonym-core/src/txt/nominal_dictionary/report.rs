@@ -2279,6 +2279,8 @@ impl NamesAnalysis {
                 computed.newer = true;
                 computed
             };
+            let mut computed = computed;
+            super::plurals::ask(text, &mut computed, &applied);
             Cow::Owned(computed)
         };
         Ok(NamesState {
