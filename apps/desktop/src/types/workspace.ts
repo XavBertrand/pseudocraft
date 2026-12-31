@@ -665,6 +665,13 @@ export interface CaseBackend {
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
+  /** "Write to the AI", only in the names version. Nothing is written. */
+  prepareMessage?(selection: CaseSelection, text: string, answers: MessageAnswer[]): Promise<PreparedMessage>;
+  /** Saves the new correspondences, then writes the clipboard. */
+  copyMessage?(selection: CaseSelection, token: string, edits: ReviewEdits, left: string[], stamp: string,
+    header: "fr" | "en" | null): Promise<void>;
+  /** While on, closing the window says that the message is lost. */
+  setMessageUnsaved?(unsaved: boolean): Promise<void>;
   saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
@@ -682,3 +689,25 @@ export interface CaseBackend {
 }
 
 export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };
+
+/** What the message screen asks before the names review can settle it. */
+export interface MessageQuestion {
+  id: string;
+  /** `near`: almost a known name. `taken`: a replacement of the case which may
+   * be someone's real name. `lower`: a name written without its capital. */
+  kind: "near" | "taken" | "lower" | "file";
+  typed: string;
+  known?: string;
+}
+
+/** A message prepared by the native side. Never stored. */
+export interface PreparedMessage {
+  review: CaseReview;
+  questions: MessageQuestion[];
+  /** Words the review leaves visible which the user must still decide about. */
+  suspects: string[];
+  /** Replacement names of the case which were typed, and are kept. */
+  kept: string[];
+}
+
+export type MessageAnswer = { id: string; yes: boolean };

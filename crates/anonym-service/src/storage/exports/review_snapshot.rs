@@ -462,6 +462,7 @@ impl Store {
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,
             review_snapshot: None,
+            message: false,
             replacing: None,
             corrects: Some(document.destination_path.clone()),
         };

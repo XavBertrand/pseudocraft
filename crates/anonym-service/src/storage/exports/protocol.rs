@@ -165,6 +165,10 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
+        // A typed message is copied, never written to a file.
+        if draft.message {
+            return Err(files::Error::UnsupportedFile.into());
+        }
         // Never its plain text as a .txt: the Word copy has its own writer.
         if draft.is_word() && format != OutputFormat::Markdown {
             return Err(files::Error::UnsupportedFile.into());

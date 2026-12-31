@@ -256,6 +256,10 @@ export async function connectBackend(): Promise<BackendConnection> {
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),
           cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
           onDrop: (handler) => listen<CaseDropEvent>("document-file-dropped", ({ payload }) => handler(payload)),
+          prepareMessage: (selection, text, answers) => invoke("prepare_message", { selection, text, answers }),
+          copyMessage: (selection, token, edits, left, stamp, header) =>
+            invoke("copy_message", { selection, token, edits, left, stamp, header }),
+          setMessageUnsaved: (unsaved) => invoke("set_message_unsaved", { unsaved }),
           saveReviewDiagnostic: (selection, token, advanced, clientProjection) =>
             invoke("save_txt_review_diagnostic", { selection, token, advanced, clientProjection }),
           exportFile: (selection, token, filename) => invoke("export_txt", { selection, token, filename }),
