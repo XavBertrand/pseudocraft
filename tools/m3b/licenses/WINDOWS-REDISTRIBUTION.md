@@ -38,5 +38,19 @@ disclaimers supplied with the respective component. No endorsement is implied.
 - Model weights are not enclosed. Their releases have separate licenses and
   notices; a build with names lists them in `MODELS.md`.
 
+## Owner decision of 31 December 2026: static MSVC CRT, portable ZIP only
+
+The project owner decided to publish the portable ZIP with the MSVC CRT
+statically linked into the PDF process, built with Visual Studio Community
+2026, and accepts the risk. This is the owner's decision: it is not a
+confirmation by Microsoft, nor legal advice.
+
+For the record: in a build with recordings, the transcription process
+(`pseudocraft-audio-worker.exe`) also links the CRT statically. The decision
+as recorded names the PDF process only.
+
+The Setup is not published. Its status stays blocked, for this question and
+for NSIS.
+
 Read `windows-redistribution.json` for the release status. A candidate built
 for an internal check is not an approval to distribute it.
