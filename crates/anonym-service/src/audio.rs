@@ -129,6 +129,9 @@ fn spelled(text: &str, expected: &[String], known: &[String]) -> Vec<Spelled> {
 pub struct Spoken {
     pub start_ms: u64,
     pub text: String,
+    /// The voices a doubtful word hesitates between: see [`Paragraph`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub between: Vec<u8>,
 }
 
 /// The sound of the transcript being read, decoded once and kept in memory
@@ -290,6 +293,7 @@ impl AudioSession {
                                 end_ms,
                             },
                             uncertain: false,
+                            between: Vec::new(),
                         }]),
                         None => Content::NotTranscribed { end_ms },
                     },
@@ -340,6 +344,7 @@ impl AudioSession {
                         .map(|w| Spoken {
                             start_ms: w.word.start_ms,
                             text: w.word.text.trim().to_owned(),
+                            between: w.between.clone(),
                         })
                         .collect(),
                     Content::NotTranscribed { .. } => Vec::new(),
