@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { messageFor } from "../lib/backend";
 import { AudioInstall } from "./AudioInstall";
 import { AudioReview } from "./AudioReview";
 import { AudioSetup } from "./AudioSetup";
+import { Dialog } from "./Dialog";
 import { nativeAudio } from "./backend";
 import { EDIT_TRANSCRIPT, MODELS_CHANGED, REVIEW_OPENED, type EditTranscript } from "./events";
 import { accepted, change, draftOf, type Change, type Draft } from "./draft";
@@ -10,6 +11,9 @@ import { audioTexts, type AudioLanguage } from "./texts";
 import { minutesLeft } from "./time";
 import type { AudioBackend, AudioStatus, Transcript } from "./types";
 import "./audio.css";
+
+/** What a draft says, to tell whether it differs. */
+const written = (draft: Draft) => JSON.stringify(accepted(draft));
 
 /** A busy workspace answers again within a few seconds, or something is wrong. */
 const BUSY_TRIES = 10;
@@ -35,8 +39,11 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const [accepting, setAccepting] = useState(false);
   /** The transcript is open again, over its names review. */
   const [editing, setEditing] = useState<(EditTranscript & { recording: "present" | "missing" | "changed" }) | null>(null);
-  /** What was accepted last, by transcript: unchanged, the review stands. */
-  const sent = useRef<Record<string, string>>({});
+  /** The draft the open review was made from, by transcript. */
+  const applied = useRef<Record<string, Draft>>({});
+  const applying = useRef(false);
+  /** Corrections which could not be kept: their text, unless its dossier is gone. */
+  const [gone, setGone] = useState<{ caseId: string; text: string } | null>(null);
   /** Asked here, until the native side reports how far it is. */
   const [installAsked, setInstallAsked] = useState(false);
   const sound = useRef<{ context: AudioContext; source: AudioBufferSourceNode | null } | null>(null);
@@ -133,9 +140,7 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
     return () => { current = false; };
   }, [backend, caseId, ready, silence, report]);
 
-  // The review which asked is gone: so is what was opened over it.
   const reviewingNow = Boolean(status?.reviewing);
-  useEffect(() => { if (!reviewingNow) setEditing(null); }, [reviewingNow]);
 
   useEffect(() => {
     const listener = (event: Event) => {
@@ -176,6 +181,31 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
   const shown = loaded && loaded.caseId === caseId && loaded.transcript.id === ready ? loaded.transcript : null;
   const key = shown ? `${caseId}:${shown.id}` : "";
   const draft = shown ? drafts[key] ?? draftOf(shown) : null;
+  const changed = useMemo(() => Boolean(editing && shown && draft)
+    && written(draft!) !== written(applied.current[key] ?? draftOf(shown!)), [editing, shown, draft, key]);
+
+  // The review which asked is gone, or the transcript itself: so is what was
+  // opened over it, and never without a word about what was typed.
+  const typed = useRef<{ caseId: string; text: string } | null>(null);
+  const onScreen = Boolean(editing && shown && open);
+  if (onScreen) {
+    typed.current = changed
+      ? { caseId: caseId!, text: accepted(draft!).paragraphs.map(({ text }) => text ?? "").join("\n\n") } : null;
+  }
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!editing) {
+      opened.current = false;
+      typed.current = null;
+      return;
+    }
+    if (accepting) return;
+    if (onScreen) opened.current = true;
+    if (reviewingNow && (onScreen || !opened.current)) return;
+    if (typed.current) setGone(typed.current);
+    setEditing(null);
+    setOpen(false);
+  }, [editing, reviewingNow, onScreen, accepting]);
 
   // Stable, so that only the paragraph which changes is drawn again.
   const current = useRef({ key, shown, draft, caseId, t, editing });
@@ -229,28 +259,31 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       setError(messageFor(failure, t.playFailed, true));
     }
   }, [backend, silence, report]);
-  /** Leaves the reopened transcript; what was typed stays in its draft. */
+  /** Leaves the reading; what was typed stays in its draft. */
   function comeBack() {
     setOpen(false);
     setEditing(null);
   }
+  /** Back to the names, the transcript as the review has it. */
+  function discardChanges() {
+    const { shown, key } = current.current;
+    if (!shown) return;
+    setDrafts((all) => ({ ...all, [key]: applied.current[key] ?? draftOf(shown) }));
+    comeBack();
+  }
   async function accept() {
     const { draft, shown, caseId, key, t, editing } = current.current;
-    if (!draft || !shown || !caseId) return;
+    // A second click while the first is at work does nothing.
+    if (!draft || !shown || !caseId || applying.current) return;
+    applying.current = true;
     silence();
     setError(null);
     setAccepting(true);
     const { paragraphs, names } = accepted(draft);
-    const written = JSON.stringify({ paragraphs, names });
-    if (editing && written === (sent.current[key] ?? JSON.stringify(accepted(draftOf(shown))))) {
-      comeBack();
-      setAccepting(false);
-      return;
-    }
     try {
       const review = await backend.accept(caseId, shown.id, paragraphs, names,
         editing ? { token: editing.token, decisions: editing.decisions } : undefined);
-      sent.current[key] = written;
+      applied.current[key] = { ...draft, past: [], typing: null };
       setEditing(null);
       // The transcript and its corrections wait behind the review.
       setOpen(false);
@@ -259,6 +292,7 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
     } catch (failure) {
       setError(messageFor(failure, t.failed, true, language));
     } finally {
+      applying.current = false;
       setAccepting(false);
     }
   }
@@ -327,7 +361,14 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
       onStart={(names) => act(backend.start(chosen, names))} onCancel={() => act(backend.discard(chosen))} />}
     {draft && open && (!reviewing || editing) && <AudioReview key={key} t={t} draft={draft} change={edit} listening={listening} error={error}
       accepting={accepting} onAccept={() => void accept()} editing={editing}
-      onListen={onListen} onLater={comeBack}
+      changed={changed} onDiscardChanges={discardChanges} onListen={onListen} onLater={comeBack}
       onDiscard={() => { silence(); act(backend.discard(caseId!)); }} />}
+    {gone && <Dialog title={t.goneTitle} onClose={() => setGone(null)}>
+      <p role="alert">{gone.caseId === caseId ? t.goneNote : t.goneElsewhere}</p>
+      {gone.caseId === caseId && <textarea className="audio-gone" readOnly aria-label={t.goneText} value={gone.text} />}
+      <div className="audio-actions">
+        <button type="button" className="button primary" onClick={() => setGone(null)}>{t.close}</button>
+      </div>
+    </Dialog>}
   </>;
 }

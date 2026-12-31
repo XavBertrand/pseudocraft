@@ -109,7 +109,7 @@ describe("recording screens", () => {
     await screen.findByText("Relire la transcription");
     const dialog = document.querySelector("dialog")!;
     expect(dialog.querySelectorAll("input, textarea, select, fieldset")).toHaveLength(0);
-    for (const tool of ["Couper au curseur", "Réunir au précédent", "Annuler la modification", "C’est la bonne voix"]) {
+    for (const tool of ["Couper au curseur", "Réunir au précédent", "Annuler la dernière action", "C’est la bonne voix"]) {
       expect(screen.queryByText(tool)).toBeNull();
     }
     expect(screen.getByText("Cliquez sur un paragraphe ou sur un nom pour corriger.")).toBeTruthy();
@@ -146,27 +146,210 @@ describe("recording screens", () => {
   const reviewing: AudioStatus = { ...ready, reviewing: true };
   const ask = () => window.dispatchEvent(new CustomEvent(EDIT_TRANSCRIPT, { detail: { token: "r1", decisions: [] } }));
 
-  it("opens the transcript again over its review, and leaves it unchanged without a new analysis", async () => {
-    const { calls } = start(reviewing);
+  /** The transcript open again over its review. */
+  async function again(more: Partial<AudioBackend> = {}, language: "fr" | "en" = "fr") {
+    const calls: string[] = [];
+    const backend = { ...demoAudio(() => reviewing, calls), ...more };
+    const view = render(<AudioLayer backend={backend} every={5} language={language} />);
     await waitFor(() => expect(calls).toContain("transcript a"));
-    expect(screen.queryByText("Relire la transcription")).toBeNull();
     ask();
-    await screen.findByText("Revenir à la revue");
+    await screen.findByText(language === "fr" ? "Relire la transcription" : "Read the transcript");
+    const accepted = () => calls.filter((call) => call.startsWith("accept")).length;
+    return { ...view, calls, accepted, backend };
+  }
+  const first = () => document.querySelector<HTMLButtonElement>(".audio-text")!;
+  /** Rewrites the first paragraph and leaves it open. */
+  function type(text: string) {
+    if (!document.querySelector("textarea")) fireEvent.click(first());
+    fireEvent.change(document.querySelector("textarea")!, { target: { value: text } });
+  }
+  const press = (label: string) => fireEvent.click(screen.getByRole("button", { name: label, hidden: true }));
+  const none = (label: string) => expect(screen.queryByRole("button", { name: label, hidden: true })).toBeNull();
+  const escape = () => fireEvent(document.querySelector("dialog")!, new Event("cancel", { cancelable: true }));
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+
+  it("opens the transcript again over its review, and offers only to go back while nothing changed", async () => {
+    const { calls, accepted } = await again();
     expect(calls).toContain("edit a r1");
-    expect(screen.queryByText("Abandonner")).toBeNull();
-    fireEvent.click(screen.getByText("Continuer vers la revue des noms"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(calls.some((call) => call.startsWith("accept"))).toBe(false);
+    for (const label of ["Abandonner", "Plus tard", "Continuer vers la revue des noms", "Appliquer les modifications", "Annuler les modifications"]) none(label);
+    // Typed, then put back as it was: no change.
+    fireEvent.click(first());
+    const whole = document.querySelector("textarea")!.value;
+    type("Autre chose.");
+    type(whole);
+    none("Appliquer les modifications");
+    press("Revenir aux noms");
+    await closed();
+    expect(accepted()).toBe(0);
   });
 
-  it("replaces the review by that of the corrected transcript", async () => {
-    const { calls } = start(reviewing);
+  it("replaces the review by that of the corrected transcript, once, however often asked", async () => {
+    let done = () => {};
+    const waiting = new Promise<void>((resolve) => { done = resolve; });
+    const sent: string[] = [];
+    const { backend } = await again();
+    const accept = backend.accept;
+    backend.accept = async (...args) => { sent.push(args[2][0]!.text!); await waiting; return accept(...args); };
+    type("Autre chose.");
+    none("Revenir aux noms");
+    press("Appliquer les modifications");
+    expect(screen.getByText("Mise à jour des noms…").getAttribute("role")).toBe("status");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.querySelector("[inert]")).toBeTruthy();
+    press("Appliquer les modifications");
+    escape();
+    expect(screen.queryByText("Appliquer vos corrections ?")).toBeNull();
+    done();
+    await closed();
+    expect(sent).toEqual(["Autre chose."]);
+  });
+
+  it("stays on the screen, loses nothing and says why when applying fails", async () => {
+    await again({ accept: () => Promise.reject("something broke") });
+    type("Autre chose.");
+    press("Appliquer les modifications");
+    expect((await screen.findByRole("alert", { hidden: true })).textContent).toBe("L’action n’a pas abouti.");
+    expect(first().textContent).toBe("Autre chose.");
+    press("Appliquer les modifications");
+  });
+
+  it("drops the changes only once confirmed, and shows the review's text the next time", async () => {
+    const { calls, accepted } = await again();
+    const before = first().textContent;
+    type("Autre chose.");
+    const button = screen.getByRole("button", { name: "Annuler les modifications", hidden: true });
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByText("Vos corrections depuis la dernière mise à jour seront perdues.")).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe("Continuer à modifier");
+    press("Continuer à modifier");
+    expect(screen.queryByText("Vos corrections depuis la dernière mise à jour seront perdues.")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(first().textContent).toBe("Autre chose.");
+    fireEvent.click(button);
+    fireEvent.click(screen.getAllByText("Annuler les modifications").at(-1)!);
+    await closed();
+    ask();
+    await screen.findByText("Relire la transcription");
+    expect(first().textContent).toBe(before);
+    expect(accepted()).toBe(0);
+    expect(calls.filter((call) => call.startsWith("discard"))).toEqual([]);
+  });
+
+  it("keeps what was applied when a later change is dropped", async () => {
+    const { accepted } = await again();
+    type("Première correction.");
+    press("Appliquer les modifications");
+    await closed();
+    ask();
+    await screen.findByText("Relire la transcription");
+    none("Appliquer les modifications");
+    type("Seconde correction.");
+    press("Annuler les modifications");
+    fireEvent.click(screen.getAllByText("Annuler les modifications").at(-1)!);
+    await closed();
+    ask();
+    await screen.findByText("Relire la transcription");
+    expect(first().textContent).toBe("Première correction.");
+    expect(accepted()).toBe(1);
+  });
+
+  it("asks on Escape and on the cross only when something changed", async () => {
+    for (const leave of [escape, () => press("Fermer")]) {
+      const { accepted, unmount } = await again();
+      leave();
+      await closed();
+      ask();
+      await screen.findByText("Relire la transcription");
+      type("Autre chose.");
+      // In an open paragraph, Escape closes the paragraph only.
+      fireEvent.keyDown(document.querySelector("textarea")!, { key: "Escape" });
+      expect(screen.queryByText("Appliquer vos corrections ?")).toBeNull();
+      leave();
+      expect(screen.getByText("Appliquer vos corrections ?")).toBeTruthy();
+      for (const label of ["Appliquer", "Ne pas appliquer", "Continuer à modifier"]) screen.getByRole("button", { name: label, hidden: true });
+      press("Continuer à modifier");
+      expect(first().textContent).toBe("Autre chose.");
+      leave();
+      press("Ne pas appliquer");
+      await closed();
+      expect(accepted()).toBe(0);
+      ask();
+      await screen.findByText("Relire la transcription");
+      type("Autre chose.");
+      fireEvent.keyDown(document.querySelector("textarea")!, { key: "Escape" });
+      leave();
+      press("Appliquer");
+      await closed();
+      expect(accepted()).toBe(1);
+      unmount();
+    }
+  });
+
+  it("asks on the cross even while a paragraph is open", async () => {
+    await again();
+    type("Autre chose.");
+    press("Fermer");
+    expect(screen.getByText("Appliquer vos corrections ?")).toBeTruthy();
+  });
+
+  it("counts a voice name alone as a change", async () => {
+    const { calls } = await again();
+    fireEvent.click(screen.getAllByLabelText("Renommer Intervenant 2")[0]!);
+    const name = screen.getByLabelText("Nom de l’intervenant 2");
+    fireEvent.change(name, { target: { value: "Mme Aubrac" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    press("Appliquer les modifications");
+    await closed();
+    expect(calls.find((call) => call.startsWith("accept"))).toContain("replacing r1");
+  });
+
+  it("offers a fault put right once everywhere else it is, before applying", async () => {
+    const line = (text: string) => ({ startMs: 0, endMs: 1000, voice: 1, text, uncertain: false, words: [] });
+    const transcript = { id: 1, durationMs: 2000, paragraphs: [line("Une apicolture."), line("Son apicolture aussi.")] };
+    const sent: string[][] = [];
+    const calls: string[] = [];
+    const demo = demoAudio(() => reviewing, calls, transcript);
+    render(<AudioLayer backend={{ ...demo, accept: (...args) => {
+      sent.push(args[2].map((paragraph) => paragraph.text!));
+      return demo.accept(...args);
+    } }} every={5} />);
     await waitFor(() => expect(calls).toContain("transcript a"));
     ask();
-    fireEvent.click(await screen.findByText(/Nous allons reprendre/));
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: "Autre chose." } });
-    fireEvent.click(screen.getByText("Continuer vers la revue des noms"));
-    await waitFor(() => expect(calls.find((call) => call.startsWith("accept"))).toContain("replacing r1"));
+    await screen.findByText("Relire la transcription");
+    type("Une apiculture.");
+    // The paragraph still open: the question comes before the names do.
+    press("Appliquer les modifications");
+    expect(sent).toEqual([]);
+    press("Corriger partout (1)");
+    press("Appliquer les modifications");
+    await closed();
+    expect(sent).toEqual([["Une apiculture.", "Son apiculture aussi."]]);
+  });
+
+  it("says so when the review closes under typed corrections, and keeps their text", async () => {
+    let status = reviewing;
+    const calls: string[] = [];
+    render(<AudioLayer backend={demoAudio(() => status, calls)} every={5} />);
+    await waitFor(() => expect(calls).toContain("transcript a"));
+    ask();
+    await screen.findByText("Relire la transcription");
+    type("Autre chose.");
+    status = { ...idle };
+    await screen.findByText("La revue des noms n’est plus ouverte");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Texte non appliqué").value).toContain("Autre chose.");
+    press("Fermer");
+    await closed();
+  });
+
+  it("speaks English on the reopened transcript", async () => {
+    await again({}, "en");
+    screen.getByRole("button", { name: "Back to the names", hidden: true });
+    type("Something else.");
+    for (const label of ["Discard the changes", "Apply the changes", "Undo the last action"]) screen.getByRole("button", { name: label, hidden: true });
+    fireEvent.keyDown(document.querySelector("textarea")!, { key: "Escape" });
+    escape();
+    for (const label of ["Apply", "Don’t apply", "Keep editing"]) screen.getByRole("button", { name: label, hidden: true });
   });
 
   it("says why a reopened transcript cannot be heard, and still lets it be corrected", async () => {
@@ -266,12 +449,12 @@ describe("correcting on screen", () => {
 
   it("offers undoing only once something was changed", async () => {
     await opened();
-    expect(screen.queryByText("Annuler la modification")).toBeNull();
+    expect(screen.queryByText("Annuler la dernière action")).toBeNull();
     fireEvent.click(texts()[0]);
     fireEvent.change(field(), { target: { value: "Autre." } });
-    fireEvent.click(screen.getByText("Annuler la modification"));
+    fireEvent.click(screen.getByText("Annuler la dernière action"));
     expect(texts()[0].textContent).toContain("Bonjour Madame Aubrac");
-    expect(screen.queryByText("Annuler la modification")).toBeNull();
+    expect(screen.queryByText("Annuler la dernière action")).toBeNull();
   });
 
   it("writes what was not transcribed", async () => {

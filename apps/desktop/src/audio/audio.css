@@ -59,3 +59,6 @@ li[data-listening] .audio-text { background: var(--survol); }
 .audio-names ul { margin: 0.25rem 0; padding: 0; list-style: none; max-height: 9rem; overflow: auto; }
 .audio-names li { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
 .audio-mute .audio-listen { visibility: hidden; }
+.audio-cross { float: inline-end; width: 30px; height: 30px; font-size: 20px; line-height: 1; color: var(--doux); background: none; border: 1px solid transparent; border-radius: 6px; }
+.audio-cross:hover { border-color: var(--bord); }
+.audio-gone { width: 100%; min-height: 12rem; font: inherit; color: var(--encre); background: var(--champ); border: 1px solid var(--bord); border-radius: 8px; padding: 7px 9px; }

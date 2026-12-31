@@ -83,13 +83,14 @@ export function everywhere(block: Marked, from: string, to: string): Marked {
   return found.reduce((now, at) => replaced(now, at, at + from.length, to), block);
 }
 
-/** The one capitalized word the user wrote otherwise between two texts. */
-export function renamed(before: string, after: string): [string, string] | null {
+/** The one word the user wrote otherwise between two texts: a capitalized one,
+ * or with `any` a word of four letters or more. */
+export function renamed(before: string, after: string, any = false): [string, string] | null {
   const words = (text: string) => text.match(/[\p{L}\p{N}-]+/gu) ?? [];
   const [was, is] = [words(before), words(after)];
   if (was.length !== is.length) return null;
   const changed = was.flatMap((old, at) => old === is[at] ? [] : [[old, is[at]] as [string, string]]);
   const [first] = changed;
   if (!first || changed.some(([old, now]) => old !== first[0] || now !== first[1])) return null;
-  return first.every((name) => /^\p{Lu}/u.test(name)) ? first : null;
+  return first.every((name) => /^\p{Lu}/u.test(name)) || (any && first[0].length >= 4) ? first : null;
 }

@@ -10,7 +10,8 @@ import type { AudioText } from "./texts";
 /** What the user may want to look at; nothing waits for it. */
 const doubtful = (block: Block) => block.uncertain || (block.gap && !block.text.trim());
 
-export function AudioReview({ t, draft, change, listening, accepting, error, editing: reopened, onListen, onLater, onDiscard, onAccept }: {
+export function AudioReview({ t, draft, change, listening, accepting, error, editing: reopened, changed = false,
+  onListen, onLater, onDiscard, onDiscardChanges, onAccept }: {
   t: AudioText;
   draft: Draft;
   change: (action: Change) => void;
@@ -19,12 +20,18 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
   error: string | null;
   /** Reopened from the names review: nothing to give up, and maybe no sound. */
   editing?: { recording: "present" | "missing" | "changed"; focus?: { paragraph: number; word: string } } | null;
+  /** The reopened transcript differs from the one of the review. */
+  changed?: boolean;
   onListen: (key: number | null) => void;
   onLater: () => void;
   onDiscard: () => void;
+  /** Forget what changed since the review was made, and go back to it. */
+  onDiscardChanges?: () => void;
   onAccept: (draft: Draft) => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  /** What is asked: to give the transcript up, to drop the changes, or what
+   * to do with changes on leaving. */
+  const [confirming, setConfirming] = useState<"all" | "changes" | "leaving" | null>(null);
   // The paragraph asked for, counted as the accepted text holds them.
   const [focus] = useState(() => {
     const asked = reopened?.focus;
@@ -49,14 +56,34 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
     asRead.current = now ? { key: now.key, text: now.text } : null;
     if (!before) return;
     const after = draft.blocks.find((block) => block.key === before.key);
-    const pair = after && renamed(before.text, after.text);
-    if (!pair || offered.current.has(pair.join("\n"))) return;
-    if (!draft.blocks.some((block) => occurrences(block.text, pair[0]))) return;
-    offered.current.add(pair.join("\n"));
-    setOffer(pair);
+    if (after) propose(before.text, after.text);
     // Only when a correction is closed, never while it is typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
+  /** Offers, once, to write the same correction wherever else the fault is. */
+  function propose(before: string, after: string) {
+    const pair = renamed(before, after, Boolean(reopened));
+    if (!pair || offered.current.has(pair.join("\n"))) return false;
+    if (!draft.blocks.some((block) => occurrences(block.text, pair[0]))) return false;
+    offered.current.add(pair.join("\n"));
+    setOffer(pair);
+    return true;
+  }
+
+  function apply() {
+    setConfirming(null);
+    const open = draft.blocks.find((block) => block.key === editing);
+    setEditing(null);
+    // A correction still open may be wanted elsewhere: that is asked first.
+    if (open && asRead.current?.key === open.key && propose(asRead.current.text, open.text)) return;
+    onAccept(draft);
+  }
+  /** Leaving the screen: a change is applied or dropped, never left waiting. */
+  function leave() {
+    setEditing(null);
+    if (!reopened || !changed) onLater();
+    else if (!accepting) setConfirming("leaving");
+  }
   const left = offer ? draft.blocks.reduce((sum, block) => sum + occurrences(block.text, offer[0]), 0) : 0;
 
   const textOf = (key: number) => list.current?.querySelector<HTMLButtonElement>(`.audio-text[data-key="${key}"]`);
@@ -92,7 +119,10 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
     }
   }
 
-  return <Dialog title={t.title} className={silent ? "audio-review audio-mute" : "audio-review"} onClose={() => editing === null ? onLater() : setEditing(null)}>
+  return <Dialog title={t.title} className={silent ? "audio-review audio-mute" : "audio-review"}
+    cross={reopened ? { label: t.cross, leave } : undefined}
+    onClose={() => editing === null ? leave() : setEditing(null)}>
+    <div inert={accepting}>
     <p className="audio-hint">{t.clickToCorrect}</p>
     {silent && <p className="feedback error" role="status">{t.silent[silent]}</p>}
     {doubts.length > 0 && <div className="audio-doubts">
@@ -130,28 +160,56 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
           listening={heard} onOpen={open} onListen={onListen} onRename={rename} />;
       })}
     </ol>
+    </div>
     <div className="audio-footer">
       {error && <p className="feedback error" role="alert">{error}</p>}
+      {reopened && accepting && <p className="audio-hint" role="status">{t.updating}</p>}
       <div className="audio-actions">
-        {draft.past.length > 0 && <button type="button" className="button audio-undo"
+        {draft.past.length > 0 && <button type="button" className="button audio-undo" disabled={accepting}
           onClick={() => change({ type: "undo" })}>{t.undo}</button>}
-        {!reopened && <button type="button" className="button" onClick={() => setConfirming(true)}>{t.discard}</button>}
-        <button type="button" className="button" onClick={onLater}>{reopened ? t.back : t.later}</button>
-        <button type="button" className="button primary" disabled={accepting}
-          onClick={() => onAccept(draft)}>{t.accept}</button>
+        {!reopened && <>
+          <button type="button" className="button" onClick={() => setConfirming("all")}>{t.discard}</button>
+          <button type="button" className="button" onClick={onLater}>{t.later}</button>
+          <button type="button" className="button primary" disabled={accepting}
+            onClick={() => onAccept(draft)}>{t.accept}</button>
+        </>}
+        {reopened && !changed && <button type="button" className="button primary" onClick={onLater}>{t.back}</button>}
+        {reopened && changed && <>
+          <button type="button" className="button" disabled={accepting}
+            onClick={() => setConfirming("changes")}>{t.discardChanges}</button>
+          <button type="button" className="button primary" disabled={accepting} onClick={apply}>{t.applyChanges}</button>
+        </>}
       </div>
     </div>
-    {confirming && <ConfirmDiscard t={t} onKeep={() => setConfirming(false)} onDiscard={onDiscard} />}
+    {confirming === "all" && <Question title={t.discardTitle} note={t.discardNote} onClose={() => setConfirming(null)}
+      answers={[[t.keep, () => setConfirming(null)], [t.discard, onDiscard, "danger"]]} />}
+    {confirming === "changes" && <Question title={t.discardChangesTitle} note={t.discardChangesNote}
+      onClose={() => setConfirming(null)}
+      answers={[[t.goOn, () => setConfirming(null)], [t.discardChanges, () => onDiscardChanges?.(), "danger"]]} />}
+    {confirming === "leaving" && <Question title={t.pendingTitle} onClose={() => setConfirming(null)}
+      answers={[[t.goOn, () => setConfirming(null)], [t.dontApply, () => onDiscardChanges?.()], [t.apply, apply, "primary"]]} />}
   </Dialog>;
 }
 
-function ConfirmDiscard({ t, onKeep, onDiscard }: { t: AudioText; onKeep: () => void; onDiscard: () => void }) {
-  useEffect(() => { document.getElementById("audio-keep")?.focus(); }, []);
-  return <Dialog title={t.discardTitle} onClose={onKeep}>
-    <p>{t.discardNote}</p>
+/** A question over the reading. The first answer, the safe one, has the
+ * keyboard; it goes back where it was once the question is gone. */
+function Question({ title, note, answers, onClose }: {
+  title: string;
+  note?: string;
+  answers: [label: string, chosen: () => void, look?: "primary" | "danger"][];
+  onClose: () => void;
+}) {
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    first.current?.focus();
+    return () => { if (before?.isConnected) before.focus(); };
+  }, []);
+  return <Dialog title={title} onClose={onClose}>
+    {note && <p>{note}</p>}
     <div className="audio-actions">
-      <button id="audio-keep" type="button" className="button" onClick={onKeep}>{t.keep}</button>
-      <button type="button" className="button danger" onClick={onDiscard}>{t.discard}</button>
+      {answers.map(([label, chosen, look], index) => <button key={label} ref={index ? undefined : first} type="button"
+        className={look ? `button ${look}` : "button"} onClick={(event) => { event.stopPropagation(); chosen(); }}>{label}</button>)}
     </div>
   </Dialog>;
 }
