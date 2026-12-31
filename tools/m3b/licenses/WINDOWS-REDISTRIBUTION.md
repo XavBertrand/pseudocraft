@@ -45,9 +45,10 @@ statically linked into the PDF process, built with Visual Studio Community
 2026, and accepts the risk. This is the owner's decision: it is not a
 confirmation by Microsoft, nor legal advice.
 
-For the record: in a build with recordings, the transcription process
-(`pseudocraft-audio-worker.exe`) also links the CRT statically. The decision
-as recorded names the PDF process only.
+The owner confirmed that this decision covers both processes shipped in the
+ZIP which link the CRT statically: the PDF process
+(`pseudocraft-pdfium-worker.exe`) and the transcription process
+(`pseudocraft-audio-worker.exe`).
 
 The Setup is not published. Its status stays blocked, for this question and
 for NSIS.

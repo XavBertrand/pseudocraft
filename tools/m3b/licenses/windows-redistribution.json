@@ -9,7 +9,7 @@
       "date": "2026-12-31",
       "by": "project owner",
       "scope": "portable ZIP only, not the Setup",
-      "decision": "Publish the ZIP with the MSVC CRT statically linked into the PDF process, built with Visual Studio Community 2026. The owner accepts the risk. This is not a confirmation by Microsoft, nor legal advice."
+      "decision": "Publish the ZIP with the MSVC CRT statically linked into the PDF process (pseudocraft-pdfium-worker.exe) and the transcription process (pseudocraft-audio-worker.exe), built with Visual Studio Community 2026. The owner accepts the risk. This is not a confirmation by Microsoft, nor legal advice."
     }
   ]
 }
