@@ -504,13 +504,19 @@ fn replaced_values(
             })
         })
         .collect::<Result<Vec<_>, ExportError>>()?;
-    let mut masked = BTreeMap::<&str, Vec<ByteSpan>>::new();
+    // One entry for every capitalization of a word: a choice about it is one.
+    let mut masked = BTreeMap::<String, (&str, Vec<ByteSpan>)>::new();
     for &span in &plan.masked {
-        masked.entry(written(text, span)?).or_default().push(span);
+        let original = written(text, span)?;
+        masked
+            .entry(original.to_lowercase())
+            .or_insert_with(|| (original, Vec::new()))
+            .1
+            .push(span);
     }
     values.extend(
         masked
-            .into_iter()
+            .into_values()
             .map(|(original, occurrences)| ReplacedValue {
                 kind: "masked",
                 original: original.to_owned(),

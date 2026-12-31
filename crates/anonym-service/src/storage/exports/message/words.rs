@@ -476,15 +476,24 @@ fn known_values(reading: &mut Reading, all: &[Word]) {
                 continue;
             }
             let typed = &text[start..end];
-            // "tours", "rue": only the user can tell.
-            if lower_initial(typed)
+            // "tours", "rue": only the user can tell. A word the user hid
+            // is hidden however it is capitalized.
+            let hidden = *category == Category::SensitiveData
+                && typed.to_lowercase() == original.to_lowercase();
+            if !hidden
+                && lower_initial(typed)
                 && parts.len() == 1
                 && ordinary(typed)
                 && reading.ask("near", typed, Some(original)) != Some(true)
             {
                 continue;
             }
-            replace_known(reading, start, end, original, *category);
+            // The case may hold this very writing under its own replacement.
+            let exact = values.words.iter().find(|(_, known, _)| known == typed);
+            match exact {
+                Some((_, known, category)) => replace_known(reading, start, end, known, *category),
+                None => replace_known(reading, start, end, original, *category),
+            }
         }
     }
     reading.known.values = values;

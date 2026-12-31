@@ -1470,9 +1470,7 @@ fn one_replacement(text: &str, replacements: &serde_json::Value, how: &str) {
     let lower = text.to_ascii_lowercase();
     let mut taken = std::collections::BTreeSet::new();
     for (at, _) in lower.match_indices("apiculture") {
-        if lower[at + "apiculture".len()..].starts_with('s')
-            || (how == "other" && text[at..].starts_with('A'))
-        {
+        if lower[at + "apiculture".len()..].starts_with('s') {
             continue;
         }
         let found = replacements.as_array().unwrap().iter().find(|item| {
@@ -1480,9 +1478,16 @@ fn one_replacement(text: &str, replacements: &serde_json::Value, how: &str) {
                 && (at as u64) < item["end"].as_u64().unwrap()
         });
         let found = found.unwrap_or_else(|| panic!("{how}: left at {at}"));
-        taken.insert(found["replacement"].as_str().unwrap().to_owned());
+        // "Autre" gives each capitalization its own, so that each comes back.
+        let writing = if how == "other" {
+            &text[at..at + "apiculture".len()]
+        } else {
+            ""
+        };
+        taken.insert((writing, found["replacement"].as_str().unwrap().to_owned()));
     }
-    assert_eq!(taken.len(), 1, "{how}: {taken:?}");
+    let writings: std::collections::BTreeSet<_> = taken.iter().map(|t| t.0).collect();
+    assert_eq!(taken.len(), writings.len(), "{how}: {taken:?}");
 }
 
 /// Hidden before or after it is corrected, or on a copy opened again, the word
@@ -1541,10 +1546,7 @@ fn a_corrected_word_takes_the_replacement_of_its_other_writings() {
                 .save_answered(next, &actions, &defaults, "deux.txt")
                 .unwrap();
             assert!(!copy.contains("apiculture "), "{how}: {copy}");
-            assert!(
-                how == "other" || !copy.contains("Apiculture "),
-                "{how}: {copy}"
-            );
+            assert!(!copy.contains("Apiculture "), "{how}: {copy}");
             assert_eq!(
                 case.store
                     .restore_pasted(&case.id, &copy)
@@ -1716,4 +1718,30 @@ fn a_message_leaves_a_saved_transcript_to_correct() {
     };
     assert_eq!(restored(&copy), text);
     assert_eq!(restored(&first), spoken);
+}
+
+#[test]
+fn a_hidden_word_stays_hidden_when_a_correction_capitalizes_it() {
+    let mut case = Case::new();
+    let said = [Some("Il parle d’apiculture."), Some("Nous verrons demain.")];
+    let draft = case.draft(&turns(&said), &[]);
+    let actions = vec![hide(&draft, "apiculture")];
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &actions,
+        &[],
+        rewrite("Nous verrons", "Apiculture : nous verrons"),
+    );
+    let copy = copy_of(&mut case, next, &carried, "majuscule.txt");
+    assert!(!copy.to_lowercase().contains("apiculture"), "{copy}");
+    let restored = case
+        .store
+        .restore_pasted(&case.id, &copy)
+        .unwrap()
+        .plain_text;
+    assert!(
+        restored.contains("d’apiculture") && restored.contains("Apiculture :"),
+        "{restored}"
+    );
 }
