@@ -1598,3 +1598,128 @@ fn two_spellings_hidden_otherwise_and_made_one_are_said_to_be_looked_at_again() 
         one_replacement(&text, &replacements, second);
     }
 }
+
+/// A message of the dossier as the user would approve it, every question
+/// answered yes.
+fn typed_message(case: &mut Case, typed: &str) -> (String, Vec<String>) {
+    let mut answers: Vec<crate::MessageAnswer> = Vec::new();
+    let mut asked = Vec::new();
+    let message = loop {
+        let message = case
+            .store
+            .message_text(&case.id, &case.active(), typed, &answers)
+            .unwrap();
+        if message.questions.is_empty() {
+            break message;
+        }
+        for question in &message.questions {
+            asked.push(question.id.clone());
+            answers.push(crate::MessageAnswer {
+                id: question.id.clone(),
+                yes: true,
+            });
+        }
+    };
+    let mut draft = case
+        .store
+        .txt_inspection(&case.id, &case.active())
+        .unwrap()
+        .inspect_message(&message, &mut Injected(&[], None))
+        .unwrap();
+    let actions = case.store.message_actions(&draft, &message).unwrap();
+    let actions = asked_names(case, &draft, &actions);
+    let review = case.store.names_review(&draft, &actions).unwrap();
+    let decisions: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect();
+    let prepared = case
+        .store
+        .prepare_names_actions(&draft, &actions, &decisions)
+        .unwrap();
+    *draft.report_mut() = prepared;
+    let (id, revision) = (case.id.clone(), case.active());
+    let out = case
+        .store
+        .preview_txt(&id, &revision, &mut draft)
+        .unwrap()
+        .text;
+    case.store.commit_message(&id, &revision, &draft).unwrap();
+    (out, asked)
+}
+
+/// A voice name hidden in a transcription, typed in a message, takes the same
+/// replacement, and the saved transcription still restores.
+#[test]
+fn a_hidden_voice_name_takes_the_same_replacement_in_a_message() {
+    for name in ["Kermadec", "Mme Kermadec", "Mme D.", "Témoin 2", "Bo Ek"] {
+        let mut case = Case::new();
+        let draft = case.draft(&turns(&[Some("Bonjour."), Some("Oui.")]), &[(1, name)]);
+        let source = draft.text().to_owned();
+        let actions = asked_names(&case, &draft, &[]);
+        let (copy, _) = case.save_under(draft, &actions, "piece.anon.txt").unwrap();
+        let label = copy
+            .lines()
+            .find_map(|line| line.split_once("] ")?.1.split_once(" : "))
+            .unwrap()
+            .0
+            .to_owned();
+        assert_ne!(label, name, "{copy}");
+        let typed = format!("Relance {name} demain.");
+        let (out, asked) = typed_message(&mut case, &typed);
+        assert_eq!(out, format!("Relance {label} demain."), "{name} {asked:?}");
+        let restored = |text: &str| {
+            case.store
+                .restore_pasted(&case.id, text)
+                .unwrap()
+                .plain_text
+        };
+        assert_eq!(restored(&out), typed, "{name}");
+        assert_eq!(restored(&copy), source, "{name}");
+    }
+}
+
+#[test]
+fn a_message_leaves_a_saved_transcript_to_correct() {
+    let mut case = Case::new();
+    let said = [Some("Le dossier Vauselin est prêt, rendez-vous lundi.")];
+    let draft = case.draft(&turns(&said), &[(1, "Camille Aubrac")]);
+    let actions = vec![hide(&draft, "Vauselin")];
+    let spoken = draft.text().to_owned();
+    let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+    typed_message(
+        &mut case,
+        "Écris à Camille Aubrac et Mme Tessier pour Vauselin.",
+    );
+    let expected = case.active();
+    let (draft, ..) = case
+        .store
+        .reopen_review(&case.id, &expected, &record.id)
+        .unwrap();
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &actions,
+        &[],
+        rewrite("Vauselin", "Vauzelin"),
+    );
+    let text = next.text().to_owned();
+    let copy = copy_of(&mut case, next, &carried, "nouveau.txt");
+    assert!(
+        !copy.contains("Vauzelin") && !copy.contains("Aubrac"),
+        "{copy}"
+    );
+    let restored = |copy: &str| {
+        case.store
+            .restore_pasted(&case.id, copy)
+            .unwrap()
+            .plain_text
+    };
+    assert_eq!(restored(&copy), text);
+    assert_eq!(restored(&first), spoken);
+}

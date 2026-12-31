@@ -233,3 +233,22 @@ it("asks about a file name as a whole, and keeps it only on request", async () =
   await click(button("Cacher"));
   expect(prepareMessage.mock.lastCall![2]).toEqual([{ id: asked.id, yes: true }]);
 });
+
+it("offers the categories of the names review for a word which has none", async () => {
+  const prepareMessage = vi.fn(async (_s: unknown, text: string) => ({
+    questions: [], kept: [], suspects: ["Quillon"],
+    review: { ...draft(text, { revision: "n0", candidates: [candidate(text, "Quillon", { reason: "capitalized_unknown" })] }),
+      token: "u", selection: view.selection, revisionId: "r" },
+  }) as PreparedMessage);
+  const decideNames = vi.fn(async (...args: Parameters<NonNullable<CaseBackend["decideNames"]>>) => new Promise<never>(() => void args));
+  show({ prepareMessage, decideNames });
+  await prepare("Que veut Quillon ?");
+  const offered = within(card().getByRole("group", { name: "Cacher comme" }));
+  expect(offered.getAllByRole("button").map(item => item.textContent))
+    .toEqual(["Personne", "Lieu", "Organisme", "Autre", "Plus de choix"]);
+  expect(card().queryByRole("button", { name: "Cacher" })).toBeNull();
+  expect(card().getByRole("button", { name: "Laisser" })).toBeTruthy();
+  await click(offered.getByRole("button", { name: "Organisme" }));
+  // As in the review of a document: its own gesture where it has one.
+  expect(decideNames.mock.lastCall![3]).toEqual([{ action: "declare_organization", ...spans("Que veut Quillon ?", "Quillon")[0] }]);
+});

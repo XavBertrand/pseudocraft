@@ -13,7 +13,7 @@ import type { CaseBackend, CaseSelection, MessageAnswer, PreparedMessage, Review
 import { ConfirmLeave, type Leaving } from "../names/ConfirmLeave";
 import { useNamesReview } from "../names/useNamesReview";
 import { WordBubble } from "../names/WordBubble";
-import { Categories, NameChoices, WordNotes } from "../names/WordMenu";
+import { Categories, HideAs, NameChoices, WordNotes } from "../names/WordMenu";
 
 /** What the user chose, kept when the same message is prepared again. */
 export interface Choices {
@@ -161,19 +161,22 @@ export function MessageResult({ backend, selection, language, message, stale, bu
     const gesture: Gesture | null = word.actions.keep ? { kind: "keep" } : word.actions.leave ? { kind: "leave" } : null;
     return <li key={word.id} className="names-card" aria-label={question}>
       <strong>{question}</strong>
+      {/* The one list of categories of the names review, where nothing gives one. */}
+      {word.choose && <HideAs texts={shared} busy={pending || busy} more={folded} onMore={() => setCorrecting(word.id)}
+        onHide={category => void act(word, category ? { kind: "category", category } : { kind: "hide" })} />}
       <div className="names-card-actions">
-        <button type="button" className="button primary" aria-disabled={pending || busy}
+        {!word.choose && <button type="button" className="button primary" aria-disabled={pending || busy}
           onClick={() => void act(word, suspect(word) && word.kind === null
             // What the question asks: a person.
-            ? { kind: "category", category: "person" } : { kind: "hide" })}>{shared.hide}</button>
+            ? { kind: "category", category: "person" } : { kind: "hide" })}>{shared.hide}</button>}
         {(suspect(word) || gesture) && <button type="button" className="button" aria-disabled={pending || busy}
           onClick={() => { if (suspect(word)) leave(word); else void act(word, gesture!); }}>{shared.keep}</button>}
-        <button type="button" className="text-button" aria-expanded={folded}
-          onClick={() => setCorrecting(folded ? null : word.id)}>{shared.changeCategory}</button>
+        {!word.choose && <button type="button" className="text-button" aria-expanded={folded}
+          onClick={() => setCorrecting(folded ? null : word.id)}>{shared.changeCategory}</button>}
       </div>
       <WordNotes word={word} texts={shared} />
       {folded && <>
-        <Categories word={word} texts={shared} busy={pending || busy} onGesture={next => void act(word, next)} />
+        {!word.choose && <Categories word={word} texts={shared} busy={pending || busy} onGesture={next => void act(word, next)} />}
         <NameChoices word={word} texts={shared} busy={pending || busy} onGesture={next => void act(word, next)} />
       </>}
     </li>;

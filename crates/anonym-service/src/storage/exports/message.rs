@@ -216,9 +216,13 @@ impl Store {
         let ByteSpan { start, end } = span;
         actions.push(match category {
             Category::SensitiveData => return self.hide_passage(draft, actions, span),
-            Category::Person => NameAction::AddName { start, end },
-            Category::Location => NameAction::DeclarePlace { start, end },
-            Category::Organization => NameAction::DeclareOrganization { start, end },
+            Category::Person | Category::Location | Category::Organization | Category::Address => {
+                NameAction::HideAs {
+                    start,
+                    end,
+                    category: category_kind(category),
+                }
+            }
             other => NameAction::Recategorize {
                 start,
                 end,

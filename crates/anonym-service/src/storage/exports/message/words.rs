@@ -149,6 +149,8 @@ fn almost(a: &str, b: &str) -> bool {
 struct Known {
     /// Single words of people's names, with the writing to read them as.
     people: BTreeMap<String, String>,
+    /// The names of one letter, as in "Mme D.": read after a title only.
+    initials: BTreeSet<String>,
     /// Everything else the case replaces.
     values: Values,
 }
@@ -162,7 +164,13 @@ impl Known {
                 Category::Person => {
                     for word in words(&original) {
                         let written = &original[word.start..word.end];
-                        if written.chars().count() < 2 || ordinary_particle(written) {
+                        if written.chars().count() < 2 {
+                            if written.chars().all(char::is_uppercase) {
+                                known.initials.insert(written.to_owned());
+                            }
+                            continue;
+                        }
+                        if ordinary_particle(written) {
                             continue;
                         }
                         // "DUPONT" and "dupont" are read as "Dupont".
@@ -552,11 +560,19 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
     for (at, word) in all.iter().enumerate() {
         let (start, end) = (word.start, word.end);
         let typed = &text[start..end];
-        if !reading.free(start, end)
-            || reading.inside_sealed(start, end)
-            || typed.chars().count() < 2
-            || ordinary_particle(typed)
+        if !reading.free(start, end) || reading.inside_sealed(start, end) {
+            continue;
+        }
+        if reading.known.initials.contains(typed)
+            && text[end..].starts_with('.')
+            && at
+                .checked_sub(1)
+                .is_some_and(|w| civil_title(&text[all[w].start..all[w].end]))
         {
+            reading.keep(start, end, typed.to_owned(), Some(Category::Person));
+            continue;
+        }
+        if typed.chars().count() < 2 || ordinary_particle(typed) {
             continue;
         }
         let folded = fold(typed);
@@ -565,8 +581,22 @@ fn people_and_doubts(reading: &mut Reading, all: &[Word]) {
             civil_title(before) && !pronoun_not_title(text, all, at)
         };
         if let Some(known) = reading.known.people.get(&folded).cloned() {
+            // "pré colvert": two names of the case side by side say a name,
+            // even where one is also a word.
+            let paired = [at.checked_sub(1), Some(at + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|other| all.get(other))
+                .any(|other| {
+                    let beside = &text[other.start..other.end];
+                    let between = &text[end.min(other.end)..start.max(other.start)];
+                    between.chars().all(|c| c == ' ')
+                        && lower_initial(beside)
+                        && reading.known.people.contains_key(&fold(beside))
+                });
             if lower_initial(typed)
                 && !titled
+                && !paired
                 && ordinary(typed)
                 && reading.ask("near", typed, Some(&known)) != Some(true)
             {

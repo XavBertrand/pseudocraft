@@ -1,6 +1,6 @@
 //! Messages against a case filled by invented documents, without inference: the
 //! model is a capture which names what the test says.
-use super::super::names::NameAction;
+use super::super::names::{NameAction, WordKind};
 use super::*;
 use crate::storage::tests::open;
 use anonym_core::{nemo_replay::c11_archive::c11_replay_engine, txt::ReviewDecision};
@@ -1066,5 +1066,86 @@ fn values_placed_at_random_are_never_readable_nor_refused() {
             assert!(readable(&out).is_empty(), "{round} {typed:?} -> {out:?}");
         }
         assert_eq!(case.restore(&out), text, "{round} {typed:?} -> {out:?}");
+    }
+}
+
+// A word hidden in a document with "Cacher comme" takes the same replacement in
+// a message, however it is typed, and nothing is asked.
+#[test]
+fn a_word_hidden_as_a_category_takes_its_replacement_in_a_message() {
+    for category in [
+        WordKind::Person,
+        WordKind::Place,
+        WordKind::Organization,
+        WordKind::Address,
+    ] {
+        for word in ["Mazelin", "Zorvany", "Pré Colvert"] {
+            let mut case = Case::new();
+            let text = format!("Il faut voir {word} avant jeudi.\n");
+            let source = case.temp.path().join("comme.txt");
+            fs::write(&source, &text).unwrap();
+            let crate::document::Loaded::Review(input) = crate::document::load(&source).unwrap()
+            else {
+                panic!("a text file")
+            };
+            let mut draft = case
+                .store
+                .txt_inspection(&case.id, &head(&case))
+                .unwrap()
+                .inspect_loaded_names(
+                    input,
+                    &mut c11_replay_engine(text.as_bytes(), &capture(&text, &[])).unwrap(),
+                )
+                .unwrap();
+            let start = text.find(word).unwrap();
+            let end = start + word.len();
+            let copy = approve(
+                &case,
+                &mut draft,
+                &[NameAction::HideAs {
+                    start,
+                    end,
+                    category,
+                }],
+            );
+            // What the copy of the document wrote for the word.
+            let replacement = copy
+                .strip_prefix("Il faut voir ")
+                .and_then(|rest| rest.strip_suffix(" avant jeudi.\n"))
+                .unwrap()
+                .to_owned();
+            let revision = head(&case);
+            case.store
+                .export_txt(
+                    &case.id,
+                    &revision,
+                    draft,
+                    &case.temp.path().join("comme.anon.txt"),
+                )
+                .unwrap();
+            for written in [word.to_owned(), word.to_lowercase(), word.to_uppercase()] {
+                let typed = format!("Merci pour {written} demain.");
+                let message = case.read(&typed, &[]);
+                assert!(
+                    message.questions.is_empty(),
+                    "{category:?} {written}: {:?}",
+                    message.questions
+                );
+                let draft = case.inspect(&message, &[]);
+                let actions = case.store.message_actions(&draft, &message).unwrap();
+                let map = case.store.names_review(&draft, &actions).unwrap().map;
+                assert_eq!(
+                    message_suspects(&map, &message.settled),
+                    Vec::<String>::new(),
+                    "{category:?} {written}"
+                );
+                let out = case.send(&typed, &[], &[]);
+                assert!(
+                    out.to_lowercase().contains(&replacement.to_lowercase()),
+                    "{category:?} {written}: {replacement} -> {out}"
+                );
+                assert_eq!(case.restore(&out), message.text.as_str());
+            }
+        }
     }
 }
