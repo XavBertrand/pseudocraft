@@ -40,6 +40,8 @@ const noop = () => undefined;
 const backend = demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : undefined);
 if (screen === "reopened") {
   backend.edit = async () => ({ id: 1, recording: "missing" });
+  if (query.get("do") === "applying") backend.accept = () => new Promise(() => {});
+  if (query.get("do") === "failed") backend.accept = () => Promise.reject("failed");
   setTimeout(() => window.dispatchEvent(new CustomEvent(EDIT_TRANSCRIPT, { detail: { token: "r", decisions: [] } })), 600);
 }
 
@@ -63,4 +65,30 @@ if (opened !== null) {
     else setTimeout(click, 100);
   };
   setTimeout(click, 300);
+}
+
+// `?screen=reopened&do=…` goes on to one state of the reopened transcript.
+const wanted = query.get("do");
+if (screen === "reopened" && wanted) {
+  const en = query.get("lang") === "en";
+  const button = (label: string) => [...document.querySelectorAll("button")]
+    .reverse().find((found) => found.textContent === label || found.getAttribute("aria-label") === label);
+  const press = (french: string, english: string) => () => button(en ? english : french)?.click();
+  const open = () => document.querySelector<HTMLButtonElement>(".audio-text")?.click();
+  const type = () => {
+    const field = document.querySelector("textarea");
+    if (!field) return;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+      .call(field, field.value.replace("Delorme", "Delorne"));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const apply = press("Appliquer les modifications", "Apply the changes");
+  const steps: Record<string, (() => void)[]> = {
+    changed: [open, type, () => (document.activeElement as HTMLElement).blur()],
+    applying: [open, type, apply],
+    failed: [open, type, apply],
+    drop: [open, type, press("Annuler les modifications", "Discard the changes")],
+    leaving: [open, type, press("Fermer", "Close")],
+  };
+  (steps[wanted] ?? []).forEach((step, at) => setTimeout(step, 1200 + at * 400));
 }
