@@ -370,7 +370,7 @@ fn a_hidden_voice_name_takes_a_fictitious_name_of_a_person() {
                     Vec::new()
                 };
                 actions = asked_names(&case, &draft, &actions);
-                let (written, record) = case
+                let (written, _) = case
                     .save_under(draft, &actions, copy)
                     .unwrap_or_else(|e| panic!("{name} {chosen} {copy}: {e:?}"));
                 assert!(!written.contains(name), "{written}");
@@ -722,7 +722,7 @@ fn a_saved_copy_is_reopened_corrected_and_both_copies_restore() {
 
 #[test]
 fn a_text_file_has_no_transcript_to_correct() {
-    let mut case = Case::new();
+    let case = Case::new();
     let path = case.temp.path().join("note.txt");
     std::fs::write(&path, "Le dossier est prêt.").unwrap();
     let expected = case.active();
@@ -1296,13 +1296,7 @@ fn what_the_screen_is_given_about_voice_names_is_up_to_date() {
                     rewrite("Merci.", "Merci bien."),
                 );
                 let edited = copied_on_screen(&mut case, &mut next, &carried.actions);
-                line(
-                    "edited",
-                    before.clone(),
-                    edited.0,
-                    edited.1,
-                    &next.text().to_owned(),
-                );
+                line("edited", before.clone(), edited.0, edited.1, next.text());
                 let (_, record) = case
                     .save_answered(draft, &actions, &answers, "un.txt")
                     .unwrap();
