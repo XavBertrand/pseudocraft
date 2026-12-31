@@ -105,7 +105,7 @@ const messages: Record<Exclude<ServiceError, RecordingError>, string> = {
   replacement_unavailable: "Le moteur local ne peut pas produire un remplacement réversible pour une mention.",
   pseudonym_collision: "Le texte contient déjà un pseudonyme de ce dossier. Annulez la revue et vérifiez le texte source avant de le rouvrir.",
   read_failed: "Impossible de lire le fichier ou son dossier. Vérifiez son emplacement et vos droits d’accès.",
-  file_too_large: "Le fichier dépasse la limite expérimentale de 1 Mio.",
+  file_too_large: "Le fichier dépasse la limite de 1 Mio.",
   text_too_large: "La réponse dépasse la limite de 1 Mio.",
   local_path_required: "Choisissez un fichier sur un disque local, hors du réseau et des dossiers redirigés.",
   stale_selection: "Le dossier actif a changé. Reprenez l’action depuis le dossier sélectionné.",

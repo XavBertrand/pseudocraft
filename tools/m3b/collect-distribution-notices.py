@@ -164,6 +164,40 @@ def install_mpl_source(out, audio=False):
     (out / "SOURCES.txt").write_text(text, encoding="utf-8")
 
 
+def model_pins(audio):
+    """The notice and licence files of the models, from the pins the application
+    itself installs them with: a changed pack cannot keep an old notice."""
+    service = ROOT / "crates/anonym-service/src"
+    base = json.loads((service / "base_pack.json").read_text(encoding="utf-8"))
+    url = f"https://huggingface.co/{base['repository']}/resolve/{base['revision']}"
+    pins = [("gliner25", f["name"], f"{url}/{f['name']}", f["sha256"])
+            for f in base["files"] if f["name"] in ("LICENSE", "LICENSE.mDeBERTa", "NOTICE")]
+    expected = 3
+    if audio:
+        source = (service / "audio_pack.rs").read_text(encoding="utf-8")
+        urls = {macro: address + revision for macro, address, revision in re.findall(
+            r'macro_rules! (\w+) \{.*?"(https://[^"]+)",\s*"([0-9a-f]{40})/"', source, re.S)}
+        for folder, kind, sha, macro, file in re.findall(
+                r'name: "(parakeet-ultra|nemotron-diarization)\.(LICENSE|NOTICE)",\s*bytes: [0-9_]+,\s*'
+                r'sha256: "([0-9a-f]{64})",\s*url: (\w+)!\("(\w+)"\)', source):
+            pins.append((folder, kind, f"{urls[macro]}/{file}", sha))
+        expected += 4
+    if len(pins) != expected:
+        raise RuntimeError("A model notice is no longer pinned where it was")
+    return pins
+
+
+def install_model_notices(out, audio):
+    for folder, name, url, sha in model_pins(audio):
+        (out / "models" / folder).mkdir(parents=True, exist_ok=True)
+        (out / "models" / folder / name).write_bytes(pinned_bytes(url, sha, 64 * 1024))
+    (out / "models/ocr").mkdir(parents=True)
+    for name in ("OCR-MODEL-NOTICE.md", "ocr-model-release.json"):
+        source = ROOT / "tools/m3b" / ("licenses" if name.endswith(".md") else "") / name
+        shutil.copyfile(source, out / "models/ocr" / name)
+    shutil.copyfile(ROOT / "tools/m3b/licenses/MODELS.md", out / "MODELS.md")
+
+
 def install_webview_loader_notices(out):
     # The Microsoft SDK loader is linked into the app by webview2-com-sys.
     # Only the two original SDK notices, never the runtime or a DLL, are staged.
@@ -181,6 +215,7 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("--cuda-worker", action="store_true")
     parser.add_argument("--audio-worker", action="store_true")
+    parser.add_argument("--models", action="store_true")
     args = parser.parse_args()
     out = args.destination
     out.mkdir(parents=True)
@@ -242,6 +277,8 @@ def main():
             raise RuntimeError(f"No installer notice pinned for {name}")
     install_mpl_source(out / "sources", args.audio_worker)
     install_webview_loader_notices(out / "native" / "webview2-sdk-1.0.3650.58")
+    if args.models:
+        install_model_notices(out, args.audio_worker)
     for name in ("WINDOWS-REDISTRIBUTION.md", "windows-redistribution.json", "HAYRO-ASSET-ATTRIBUTION.txt",
                  "WINDOWS-NATIVE-SOURCES.md", "NSIS-System-x86-MIT.txt"):
         shutil.copyfile(ROOT / "tools/m3b/licenses" / name, out / name)

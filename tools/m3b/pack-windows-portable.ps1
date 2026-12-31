@@ -1,6 +1,10 @@
 param(
     [Parameter(Mandatory = $true)][string] $Stage,
-    [Parameter(Mandatory = $true)][string] $Portable
+    [Parameter(Mandatory = $true)][string] $Portable,
+    [string] $ReadMe = (Join-Path $PSScriptRoot '../../docs/windows-light-validation.md'),
+    [string] $ReadMeName = 'LISEZ-MOI-READ-ME.md',
+    # A release names the commit it was built from.
+    [string] $Commit
 )
 $ErrorActionPreference = 'Stop'
 $layout = Join-Path ([IO.Path]::GetTempPath()) "pseudocraft-portable-$([guid]::NewGuid().ToString('N'))"
@@ -12,7 +16,8 @@ try {
     foreach ($entry in Get-ChildItem -LiteralPath $Stage) {
         Copy-Item -LiteralPath $entry.FullName -Recurse -Destination $app
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../docs/windows-light-validation.md') -Destination (Join-Path $layout 'LISEZ-MOI-READ-ME.md')
+    Copy-Item -LiteralPath $ReadMe -Destination (Join-Path $layout $ReadMeName)
+    if ($Commit) { Set-Content -LiteralPath (Join-Path $layout 'VERSION.txt') -Value $Commit -Encoding Ascii }
     Compress-Archive -Path (Join-Path $layout '*') -DestinationPath $Portable
 } finally {
     if (Test-Path -LiteralPath $layout) { Remove-Item -LiteralPath $layout -Recurse -Force }

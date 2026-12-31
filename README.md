@@ -6,70 +6,66 @@
 
 ## PseudoCraft en 2 minutes
 
-Les documents juridiques contiennent souvent des noms, coordonnées et autres informations confidentielles. Avant de transmettre leur texte à une IA, PseudoCraft vous aide à remplacer ces données par des pseudonymes cohérents, puis à retrouver les valeurs d’origine dans la réponse.
+Les documents juridiques contiennent des noms, des coordonnées et d’autres informations confidentielles. Avant de confier leur texte à une IA, PseudoCraft les remplace par des noms de remplacement, puis remet les vrais dans la réponse. L’application Windows fait ce travail sur votre ordinateur.
 
-PseudoCraft est une application Windows qui traite les documents localement. Vous gardez la main sur la revue des données détectées et sur le partage du texte pseudonymisé. Les correspondances nécessaires à la restauration sont conservées sur votre ordinateur et protégées par Windows.
+**Relisez toujours la copie avant de la partager : PseudoCraft peut laisser passer un nom.**
 
-<!-- À insérer : GIF ou vidéo de présentation de PseudoCraft. -->
+### Télécharger et lancer
 
-### 1. Télécharger et lancer l’application
+1. Ouvrez la [page des releases](https://github.com/XavBertrand/pseudocraft/releases) et téléchargez le ZIP Windows x64.
+2. Extrayez **tout son contenu**, puis ouvrez `PseudoCraft.exe`. Le programme n’est pas signé : le fichier `LISEZ-MOI.txt` du ZIP explique l’avertissement de Windows et la vérification de l’empreinte.
+3. Au premier démarrage, cliquez sur **Tout installer** : environ 2 Go de modèles, téléchargés une seule fois puis utilisés hors ligne.
 
-1. Ouvrez la [page des releases PseudoCraft](https://github.com/XavBertrand/pseudocraft/releases).
-2. Lorsqu’une version Windows sera publiée, téléchargez son archive ZIP et extrayez **tout son contenu** dans un dossier local.
-3. Lancez l’exécutable PseudoCraft depuis ce dossier. Le programme cible Windows 11 64 bits ; consultez les notes de la release pour ses éventuels prérequis et instructions.
-4. Si l’application vous le propose, installez explicitement les modèles nécessaires. Une connexion peut être requise pour cette étape ; les modèles vérifiés sont ensuite réutilisés hors ligne.
+Il faut Windows 11 64 bits, le runtime Visual C++ x64 et WebView2.
 
-<!-- À insérer : capture du lancement et de l’installation des modèles. -->
+### Les trois étapes
 
-### 2. Pseudonymiser un document
+1. **Anonymiser** un document, après avoir vérifié les propositions.
+2. **Écrire à l’IA** avec les vrais noms : ils sont remplacés avant la copie.
+3. **Retrouver les vrais noms** dans la réponse, collée ou au format Word.
 
-1. Ouvrez ou créez un dossier de travail, puis importez votre document.
-2. PseudoCraft extrait le texte et propose les données à pseudonymiser. Pour les pages numérisées prises en charge, une reconnaissance locale du texte (OCR) peut intervenir.
-3. Vérifiez les propositions, traitez les éventuelles ambiguïtés et contrôlez l’aperçu. Les pseudonymes sont attribués de manière cohérente au sein du dossier.
-4. Exportez le résultat, puis relisez-le avant de le partager avec une IA ou un autre destinataire. Le document original est conservé.
+| Format | Limites |
+| --- | --- |
+| TXT | UTF-8, 1 Mio au plus. |
+| Word (.docx) | 20 Mio au plus, sans macros ni mot de passe ; copie en Markdown. |
+| PDF | 32 pages et 16 Mio au plus ; copie en Markdown ; la lecture des pages numérisées peut se tromper. |
+| Enregistrements (M4A, MP3, WAV, AAC) | 3 heures et 2 Gio au plus ; transcription à relire, surtout les noms. |
 
-<!-- À insérer : capture de l’import et de la revue. -->
-<!-- À insérer : capture de l’aperçu et de l’export. -->
-
-Le parcours prend en charge les fichiers texte TXT. Les travaux sur les PDF et les documents Word DOCX sont en cours d’intégration : leur disponibilité et les types de documents acceptés dépendront de la version publiée. Les mises en page, images et structures complexes ne sont pas nécessairement conservées ou prises en charge.
-
-### 3. Restaurer une réponse d’IA
-
-Copiez le texte pseudonymisé dans l’outil d’IA de votre choix. Une fois la réponse obtenue, revenez dans PseudoCraft, sélectionnez le dossier correspondant au document, puis collez la réponse dans l’espace de restauration. L’application utilise les correspondances locales pour remplacer les pseudonymes reconnus par leurs valeurs d’origine. Vérifiez le texte restauré avant de l’utiliser ou de le partager.
-
-La restauration dépend des correspondances du dossier et des pseudonymes effectivement présents dans la réponse : une IA peut les modifier ou en inventer, auquel cas ils peuvent ne pas être reconnus. Conservez l’accès à votre compte Windows et à vos données locales pour retrouver vos correspondances.
-
-<!-- À insérer : capture du collage de la réponse et de sa restauration. -->
-
-### Le parcours en un schéma
+La mise en page et les images ne sont pas reprises dans les copies Markdown.
 
 ```mermaid
 flowchart TD
-    A[Document local] --> B[Extraction du texte et OCR si nécessaire]
-    B --> C[Détection des données sensibles]
-    C --> D[Revue par l’utilisateur]
-    D --> E[Pseudonymes cohérents]
-    E --> F[Contrôles et export]
-    E --> G[Correspondances locales protégées]
-    F --> H[Envoi du texte pseudonymisé à une IA]
-    H --> I[Collage de la réponse dans PseudoCraft]
-    I --> J[Restitution des valeurs d’origine]
+    A[Document ou enregistrement] --> B[Texte : lecture, OCR ou transcription]
+    B --> C[Détection des noms et données]
+    C --> D[Revue par vous]
+    D --> E[Copie avec noms de remplacement]
+    D --> G[Correspondances locales protégées]
+    E --> H[IA de votre choix]
+    H --> I[Réponse rapportée dans PseudoCraft]
+    I --> J[Vrais noms remis]
     G --> J
 ```
 
-## Téléchargement
+### Modèles utilisés
 
-Les exécutables et les instructions propres à chaque version seront disponibles sur la [page des releases](https://github.com/XavBertrand/pseudocraft/releases). La distribution prévue est une archive ZIP à extraire, contenant l’exécutable et les fichiers nécessaires à son fonctionnement. Consultez les notes de la version pour connaître les formats disponibles et les prérequis.
+| Rôle | Modèle | Licence |
+| --- | --- | --- |
+| Noms et données | GLiNER2.5 Multi (Base), Fastino, converti en ONNX | Apache-2.0 (encodeur MIT) |
+| Transcription | Parakeet Ultra, Moondream (base NVIDIA) | CC-BY-4.0 |
+| Qui parle | Nemotron 3 Diarization, NVIDIA | OpenMDW-1.1 |
+| Pages numérisées et tableaux | Ocrs, PP-OCRv5, PP-LCNet, SLANet+ | CC-BY-SA-4.0 (détecteur Ocrs), Apache-2.0 |
+
+Détails et attributions : [MODELS.md](tools/m3b/licenses/MODELS.md).
 
 ## Limites et confidentialité
 
-La détection automatique peut manquer des informations personnelles, et l’OCR peut commettre des erreurs. **Une revue humaine reste nécessaire avant tout partage.** Les contrôles techniques vérifient le traitement et l’export, mais ne garantissent pas l’absence de données sensibles. Les documents hors des profils acceptés ou les opérations dont les ressources ou contrôles obligatoires échouent sont refusés.
+La détection peut manquer une information personnelle ; l’OCR et la transcription commettent des erreurs. Les contrôles techniques vérifient le traitement et l’export, pas l’absence de données sensibles. Les documents hors des limites sont refusés.
 
-L’application fonctionne localement sur CPU, sans serveur applicatif ni télémétrie. Les modèles sont vérifiés et réutilisés hors ligne après installation ; leur téléchargement n’a lieu qu’à la suite d’une action explicite. Le texte envoyé à une IA extérieure est ensuite soumis aux conditions et aux pratiques de ce service.
+L’application fonctionne sur le processeur, sans serveur ni télémétrie. Le réseau ne sert qu’à l’installation des modèles, à votre demande. Les correspondances restent sur l’ordinateur, protégées par votre compte Windows : une copie ne se restaure que sur ce compte, et supprimer un dossier efface ses correspondances. Le texte envoyé à une IA extérieure est soumis aux pratiques de ce service.
 
 ## Licences
 
-Le code propre à PseudoCraft ne dispose pas actuellement d’une licence accordant des droits d’utilisation ou de redistribution : son accès public ne constitue pas une licence open source. Voir le fichier [LICENSE](LICENSE). Les composants et modèles tiers conservent leurs licences respectives ; leurs notices et leur provenance sont détaillées dans l’[audit des licences](docs/model-license-audit.md).
+L’utilisation est gratuite, y compris professionnelle ; la modification, la redistribution et la revente ne sont pas autorisées, et le logiciel est fourni sans garantie : voir [LICENSE](LICENSE). Ce n’est pas une licence open source. Les composants et modèles tiers gardent leurs propres licences, qui priment pour eux ; voir aussi l’[audit des licences](docs/model-license-audit.md).
 
 ## Développer et contribuer
 
@@ -78,7 +74,7 @@ Le moteur est écrit en Rust ; l’interface utilise Tauri, React, TypeScript et
 Depuis la racine du dépôt, après installation des prérequis décrits dans le [guide de développement](docs/development.md#construire-le-zip-portable-windows-x64-depuis-wsl) :
 
 ```bash
-./scripts/build-portable-windows-from-wsl.sh --backend cpu
+./scripts/build-portable-windows-from-wsl.sh --names
 ```
 
-Le script produit un ZIP de développement sous `target/portable-windows/`. Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).
+Le script produit un ZIP de développement sous `target/portable-windows/`. Avec `--release` en plus, il exige un arbre Git propre et produit le ZIP publié, nommé d’après la version, avec son empreinte SHA-256. Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).

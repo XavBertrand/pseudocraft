@@ -2,6 +2,7 @@ import type { FrontendGroupProjection } from "../types/workspace";
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
+import { NAMES_BUILD } from "../lib/build";
 import { eligibleReviewEffort } from "./reviewEffort";
 import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGroupBlock } from "./groupEligibility";
 import { ReviewSplit } from "./ReviewSplit";
@@ -1459,7 +1460,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? (previewRequested ? copy.preview : copy.readyToExport) : draft.filename}</h1>
               {(context || approved) && <p className="review-path">{context}
                 {approved && <>{context && <span aria-hidden="true"> / </span>}{draft.filename}</>}</p>}
-              {draft.detectionEngine === "nemo" && <p className="review-path">
+              {!NAMES_BUILD && draft.detectionEngine === "nemo" && <p className="review-path">
                 {tr("Moteur NeMo-compatible", "NeMo-compatible engine")}
                 {draft.nemoLlmEnabled === false && tr(" · Sans Qwen", " · Without Qwen")}
                 {draft.nemoLlmEnabled === true && tr(" · Avec Qwen", " · With Qwen")}
@@ -1908,7 +1909,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             </button>}
           </div>
           <div className="review-controls">
-            <p className="review-meta">{copy.experimental}</p>
+            {!NAMES_BUILD && <p className="review-meta">{copy.experimental}</p>}
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
               {exporting ? copy.exporting : markdownOutput
                 ? copy.exportMarkdown : pdfOutput ? copy.exportPdf : copy.export}
