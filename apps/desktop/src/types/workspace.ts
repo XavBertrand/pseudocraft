@@ -683,7 +683,7 @@ export interface MessageQuestion {
   id: string;
   /** `near`: almost a known name. `taken`: a replacement of the case which may
    * be someone's real name. `lower`: a name written without its capital. */
-  kind: "near" | "taken" | "lower";
+  kind: "near" | "taken" | "lower" | "file";
   typed: string;
   known?: string;
 }

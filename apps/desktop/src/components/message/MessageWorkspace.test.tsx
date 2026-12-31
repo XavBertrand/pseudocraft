@@ -221,3 +221,15 @@ it("stops a preparation on demand, without reporting an error", async () => {
   expect(field().value).toBe("Bonjour Zorvane");
   expect(button(texts.prepare).disabled).toBe(false);
 });
+
+it("asks about a file name as a whole, and keeps it only on request", async () => {
+  const asked = { id: "file:zorvane.pdf", kind: "file" as const, typed: "zorvane.pdf", known: "Zorvane" };
+  const prepareMessage = vi.fn(async (_s: unknown, text: string, answers: MessageAnswer[]) =>
+    native(text, [], { questions: answers.length ? [] : [asked] }));
+  show({ prepareMessage });
+  await prepare("Lis zorvane.pdf");
+  expect(screen.getByText(texts.file("zorvane.pdf", "Zorvane"))).toBeTruthy();
+  expect(button(texts.copy).disabled).toBe(true);
+  await click(button("Cacher"));
+  expect(prepareMessage.mock.lastCall![2]).toEqual([{ id: asked.id, yes: true }]);
+});

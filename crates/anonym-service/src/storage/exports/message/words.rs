@@ -1,5 +1,6 @@
 //! The words of a message, compared with what the case already replaces.
 use super::cues::{before, never_asked, pronoun_not_title, stands_as_a_name};
+use super::inside::{Held, address, held};
 use super::values::{Values, sealed};
 use super::*;
 
@@ -269,9 +270,11 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
     known_values(&mut reading, &all);
     streets(&mut reading, &all);
     people_and_doubts(&mut reading, &all);
+    let mut inside = held_inside(&mut reading);
 
     let Reading {
         mut edits,
+        sealed,
         questions,
         ..
     } = reading;
@@ -279,6 +282,17 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
     let mut out = Zeroizing::new(String::with_capacity(text.len()));
     let mut must = Vec::new();
     let mut end = 0;
+    // Where the sealed stretches stand once rewritten: nothing is inside them.
+    for held in &mut inside {
+        let shift: isize = edits
+            .iter()
+            .filter(|e| e.end <= held.span.start)
+            .map(|e| e.written.len() as isize - (e.end - e.start) as isize)
+            .sum();
+        let length = held.span.end - held.span.start;
+        held.span.start = held.span.start.saturating_add_signed(shift);
+        held.span.end = held.span.start + length;
+    }
     for edit in edits {
         out.push_str(&text[end..edit.start]);
         let start = out.len();
@@ -300,6 +314,7 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
         .iter()
         .map(|q| q.typed.to_lowercase())
         .chain(never_asked(text))
+        .chain(only_sealed(text, &sealed))
         .chain(
             answers
                 .iter()
@@ -313,6 +328,7 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
         questions,
         kept,
         must,
+        held: inside,
     }
 }
 
@@ -482,6 +498,53 @@ fn streets(reading: &mut Reading, all: &[Word]) {
         }
     }
     reading.known.values = values;
+}
+
+/// The file names, web addresses and mails which hold a value of the case. A
+/// file name is asked about: the engine reads none.
+fn held_inside(reading: &mut Reading) -> Vec<Held> {
+    let text = reading.text;
+    let mut found = Vec::new();
+    for span in reading.sealed.clone() {
+        // Already rewritten as a whole, or in part.
+        if !reading.free(span.start, span.end) {
+            continue;
+        }
+        let token = &text[span.start..span.end];
+        let known = held(token, &reading.known.people, &reading.known.values);
+        if known.is_empty() {
+            continue;
+        }
+        let file = !address(token);
+        let answer = if file {
+            reading.ask("file", token, Some(&known.join(", ")))
+        } else {
+            None
+        };
+        found.push(Held { span, file, answer });
+    }
+    found
+}
+
+/// The words written nowhere but in file names and addresses: asked there as a
+/// whole, or not at all.
+fn only_sealed(text: &str, sealed: &[ByteSpan]) -> Vec<String> {
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    let mut start = 0;
+    let breaks = |c: char| !(c.is_alphanumeric() || "-'’".contains(c));
+    for piece in text.split_inclusive(breaks) {
+        let word = piece.trim_end_matches(breaks);
+        let end = start + word.len();
+        if !word.is_empty() {
+            let inside = sealed.iter().any(|s| s.start <= start && end <= s.end);
+            *found.entry(word.to_lowercase()).or_insert(true) &= inside;
+        }
+        start += piece.len();
+    }
+    found
+        .into_iter()
+        .filter_map(|(word, inside)| inside.then_some(word))
+        .collect()
 }
 
 fn people_and_doubts(reading: &mut Reading, all: &[Word]) {

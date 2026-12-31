@@ -673,7 +673,9 @@ fn nothing_is_rewritten_inside_a_mail_an_address_or_a_file_name() {
     let typed = "Voir kerdraon.pdf, https://exemple.fr/petit et paul.petit@exemple.fr.";
     let message = case.read(typed, &[]);
     assert_eq!(message.text.as_str(), typed);
-    assert!(message.questions.is_empty(), "{:?}", message.questions);
+    // Only the file name is asked about, as a whole.
+    let asked: Vec<_> = message.questions.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(asked, ["file:kerdraon.pdf"]);
     let draft = case.inspect(&message, &[]);
     let map = case.store.names_review(&draft, &[]).unwrap().map;
     assert_eq!(
@@ -730,5 +732,339 @@ fn a_surname_which_is_also_a_word_is_asked_where_a_name_stands() {
         for name in names {
             assert!(found.contains(name), "{typed} {found:?}");
         }
+    }
+}
+
+// A file name which holds a value is asked about as a whole; a name the case
+// does not know, a common word or a short number are not.
+#[test]
+fn a_file_name_which_holds_a_value_is_asked() {
+    for typed in [
+        "kerdraon.pdf",
+        "contrat_Kerdraon.pdf",
+        "contratKerdraon2.docx",
+        "claire-kerdraon.pdf",
+        "lettre%20Kerdraon.pdf",
+        "AX-4471.pdf",
+        "ax_4471.pdf",
+        "1981-03-12.pdf",
+        "scan-12.03.1981.jpg",
+        "19810312.pdf",
+        "0612345678.txt",
+        "grangette.pdf",
+        "brumelle.xlsx",
+    ] {
+        let mut case = whole_piece();
+        let message = format!("Lis {typed} .");
+        let asked = case.read(&message, &[]);
+        let id = format!("file:{}", typed.to_lowercase());
+        let found: Vec<_> = asked.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(found, [id.as_str()], "{typed}");
+        let draft = case.inspect(&asked, &[]);
+        let map = case.store.names_review(&draft, &[]).unwrap().map;
+        // Asked once, as a whole.
+        assert_eq!(
+            message_suspects(&map, &asked.settled),
+            Vec::<String>::new(),
+            "{typed}"
+        );
+        let kept = case.send(&message, &[(&id, false)], &[]);
+        assert!(kept.contains(typed), "{typed} -> {kept}");
+        let out = case.send(&message, &[(&id, true)], &[]);
+        assert!(!out.contains(typed), "{typed} -> {out}");
+        assert_eq!(case.restore(&out), message);
+    }
+    // In capitals the engine reads the name by itself: asked all the same.
+    let mut case = whole_piece();
+    let asked = case.read("Lis KERDRAON.PDF .", &[]);
+    assert_eq!(asked.questions[0].id, "file:kerdraon.pdf");
+    let out = case.send("Lis KERDRAON.PDF .", &[("file:kerdraon.pdf", true)], &[]);
+    assert!(readable(&out).is_empty(), "{out}");
+    for typed in [
+        "contrat-petit-dejeuner.pdf",
+        "annexe-12.pdf",
+        "conclusions_zorglub.pdf",
+        "note de synthèse.docx",
+    ] {
+        let case = whole_piece();
+        let message = case.read(&format!("Lis {typed} ."), &[]);
+        assert!(
+            message.questions.is_empty(),
+            "{typed} {:?}",
+            message.questions
+        );
+    }
+    // Spaces: every part the case knows is hidden or asked.
+    for typed in [
+        "Claire Kerdraon.pdf",
+        "contrat Kerdraon.pdf",
+        "14 rue des Tilleuls.pdf",
+        "12 mars 1981.pdf",
+        "06 12 34 56 78.pdf",
+        "La Grangette.pdf",
+    ] {
+        let mut case = whole_piece();
+        let mut answers = Vec::new();
+        for question in case.read(typed, &[]).questions {
+            answers.push((question.id, true));
+        }
+        let answers: Vec<_> = answers
+            .iter()
+            .map(|(id, yes)| (id.as_str(), *yes))
+            .collect();
+        let out = case.send(typed, &answers, &[]);
+        assert!(readable(&out).is_empty(), "{typed} -> {out}");
+    }
+}
+
+// An address is replaced by the engine: nothing more is asked.
+#[test]
+fn an_address_or_a_mail_is_replaced_without_a_question() {
+    let mut case = whole_piece();
+    for typed in [
+        "https://exemple.fr/kerdraon",
+        "www.exemple.fr/kerdraon",
+        "x.kerdraon@exemple.fr",
+    ] {
+        let message = format!("Voir {typed} .");
+        assert!(case.read(&message, &[]).questions.is_empty(), "{typed}");
+        let out = case.send(&message, &[], &[]);
+        assert!(readable(&out).is_empty(), "{typed} -> {out}");
+    }
+}
+
+// The English possessive takes the name's replacement, beside any other
+// writing of it, and what is saved never blocks a later copy.
+#[test]
+fn a_possessive_never_makes_a_copy_impossible() {
+    let mut case = whole_piece();
+    let family = case.pseudonym("Kerdraon");
+    for typed in [
+        "KERDRAON réclame ; Kerdraon's contract.",
+        "KERDRAON'S",
+        "Kerdraon’s",
+        "Claire's et Kerdraon's",
+        "CLAIRE KERDRAON's",
+        "Kerdraon's et KERDRAON'S",
+        "kerdraon’s, Kerdraon's",
+        "KERDRAON réclame ; Kerdraon's contract.",
+        "CLAIRE's, Claire's, KERDRAON's et Kerdraon",
+    ] {
+        let message = case.read(typed, &[]).text.to_string();
+        let out = case.send(typed, &[], &[]);
+        assert!(readable(&out).is_empty(), "{typed} -> {out}");
+        assert!(
+            out.to_lowercase().contains(&family.to_lowercase()),
+            "{typed} -> {out}"
+        );
+        assert_eq!(case.restore(&out), message);
+    }
+    let copy = case.document(
+        "apres",
+        "Kerdraon's file. KERDRAON signe Kerdraon's.\n",
+        &[],
+    );
+    assert!(readable(&copy).is_empty(), "{copy}");
+}
+
+#[test]
+fn a_hidden_word_written_twice_is_hidden_twice() {
+    let mut case = whole_piece();
+    let typed = "La grangette, puis Grangette et GRANGETTE ; lis Kerdraon.pdf et kerdraon.pdf.";
+    let message = case.read(typed, &[]);
+    let answers: Vec<_> = message
+        .questions
+        .iter()
+        .map(|q| (q.id.as_str(), true))
+        .collect();
+    let text = case.read(typed, &answers).text.to_string();
+    let out = case.send(typed, &answers, &[]);
+    assert!(readable(&out).is_empty(), "{out}");
+    assert_eq!(case.restore(&out), text);
+}
+
+// A hidden passage which holds a known first name does not keep that name,
+// written elsewhere, from being hidden.
+#[test]
+fn a_known_name_beside_a_hidden_passage_holding_it_is_hidden() {
+    for typed in [
+        "CLAIRE'S contre contrat_CLAIRE .",
+        "CLAIRE contre contrat_CLAIRE",
+        "Claire's et contrat_CLAIRE",
+    ] {
+        let mut case = whole_piece();
+        let document = "Voir contrat_CLAIRE ici.\n";
+        let source = case.temp.path().join("deux.txt");
+        fs::write(&source, document).unwrap();
+        let crate::document::Loaded::Review(input) = crate::document::load(&source).unwrap() else {
+            panic!("a text file")
+        };
+        let mut draft = case
+            .store
+            .txt_inspection(&case.id, &head(&case))
+            .unwrap()
+            .inspect_loaded_names(
+                input,
+                &mut c11_replay_engine(document.as_bytes(), &capture(document, &[])).unwrap(),
+            )
+            .unwrap();
+        let start = document.find("contrat_CLAIRE").unwrap();
+        let end = start + "contrat_CLAIRE".len();
+        approve(&case, &mut draft, &[NameAction::HidePassage { start, end }]);
+        let revision = head(&case);
+        case.store
+            .export_txt(
+                &case.id,
+                &revision,
+                draft,
+                &case.temp.path().join("deux.anon.txt"),
+            )
+            .unwrap();
+        let hidden = case.pseudonym("contrat_CLAIRE");
+        let out = case.send(typed, &[], &[]);
+        assert!(readable(&out).is_empty(), "{typed} -> {out}");
+        assert!(out.contains(&hidden), "{typed} -> {out}");
+        assert_eq!(case.restore(&out), typed);
+    }
+}
+
+// "No" to a file name never makes the copy impossible: where the engine may not
+// leave the value readable, the file name is hidden as a block.
+#[test]
+fn a_refused_file_name_never_blocks_the_copy() {
+    for typed in [
+        "Le 12/03/1981, voir 1981-03-12-signé.pdf .",
+        "Le 12/03/1981, voir scan_12.03.1981.pdf .",
+        "Le 12/03/1981, voir 12-mars-1981.pdf .",
+        "Kerdraon : voir contrat_Kerdraon.pdf .",
+        "Matricule AX-4471 : voir AX-4471.pdf .",
+        // With a question about a name still open beside it.
+        "12-03-1981.pdf : Merci pour Kerdraon \n- 12/03/1981",
+    ] {
+        let mut case = whole_piece();
+        let answers: Vec<_> = case
+            .read(typed, &[])
+            .questions
+            .iter()
+            .map(|q| (q.id.clone(), q.kind != "file"))
+            .collect();
+        let answers: Vec<_> = answers
+            .iter()
+            .map(|(id, yes)| (id.as_str(), *yes))
+            .collect();
+        let text = case.read(typed, &answers).text.to_string();
+        let out = case.send(typed, &answers, &[]);
+        assert_eq!(case.restore(&out), text, "{typed} -> {out}");
+    }
+}
+
+/// The values of `whole_piece` still written in `text`, however separated.
+fn readable(text: &str) -> Vec<&'static str> {
+    let compact: String = text
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    [
+        "kerdraon",
+        "claire",
+        "12031981",
+        "19810312",
+        "12mars1981",
+        "0612345678",
+        "ax4471",
+        "grangette",
+        "tilleuls",
+    ]
+    .into_iter()
+    .filter(|value| compact.contains(value))
+    .collect()
+}
+
+// Values of the case thrown into sentences, file names and possessives: none is
+// left readable once every question is answered "yes", no copy is refused, and
+// the copy restores exactly.
+#[test]
+fn values_placed_at_random_are_never_readable_nor_refused() {
+    let mut case = whole_piece();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut draw = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let filler = [
+        "Voir",
+        "le dossier de",
+        "Merci pour",
+        "et",
+        "contre",
+        "La pièce",
+        "demain",
+        ";",
+        ":",
+        ".",
+        "\n-",
+    ];
+    for round in 0..400 {
+        let mut words = Vec::new();
+        for _ in 0..1 + draw(6) {
+            words.push(filler[draw(filler.len())].to_owned());
+            let name = ["Kerdraon", "Claire", "KERDRAON", "CLAIRE", "kerdraon"][draw(5)];
+            let other = [
+                "12/03/1981",
+                "12 mars 1981",
+                "1981-03-12",
+                "0612345678",
+                "06.12.34.56.78",
+                "AX-4471",
+                "ax 4471",
+            ][draw(7)];
+            let value = if draw(3) == 0 { other } else { name };
+            let joined = value.replace([' ', '/'], "-");
+            words.push(match draw(9) {
+                0 => format!("{joined}.pdf"),
+                1 => format!("contrat_{joined}.docx"),
+                2 => format!("{joined}-signé.pdf"),
+                3 => format!("contrat {value}.pdf"),
+                4 if value == name => format!("{name}'s"),
+                5 if value == name => format!("{name}’s"),
+                6 if value == name => format!("{}'S", name.to_uppercase()),
+                _ => value.to_owned(),
+            });
+        }
+        let typed = words.join(" ");
+        let mut answers: Vec<(String, bool)> = Vec::new();
+        let message = loop {
+            let given: Vec<_> = answers
+                .iter()
+                .map(|(id, yes)| (id.as_str(), *yes))
+                .collect();
+            let message = case.read(&typed, &given);
+            if message.questions.is_empty() {
+                break message;
+            }
+            // Every other round, a file name is sometimes left as it is.
+            answers.extend(message.questions.iter().map(|q| {
+                let yes = q.kind != "file" || round % 2 == 0 || draw(2) == 0;
+                (q.id.clone(), yes)
+            }));
+        };
+        let mut draft = case.inspect(&message, &[]);
+        let actions = case
+            .store
+            .message_actions(&draft, &message)
+            .unwrap_or_else(|error| panic!("{round} {typed:?}: {error:?}"));
+        let text = message.text.to_string();
+        let out = approve(&case, &mut draft, &actions);
+        let revision = head(&case);
+        case.store
+            .commit_message(&case.id, &revision, &draft)
+            .unwrap_or_else(|error| panic!("{round} {typed:?}: {error:?}"));
+        if answers.iter().all(|&(_, yes)| yes) {
+            assert!(readable(&out).is_empty(), "{round} {typed:?} -> {out:?}");
+        }
+        assert_eq!(case.restore(&out), text, "{round} {typed:?} -> {out:?}");
     }
 }

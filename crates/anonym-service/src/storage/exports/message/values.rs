@@ -3,6 +3,7 @@
 //! its house number.
 use super::words::{Word, fold, words};
 use super::*;
+use anonym_core::txt::nominal_dictionary::lexicon;
 
 const MONTHS: [[&str; 12]; 2] = [
     [
@@ -200,6 +201,53 @@ impl Values {
             .sort_by_key(|(key, _)| std::cmp::Reverse(key.len()));
     }
 
+    /// The value which `joined`, letters and digits only, writes.
+    pub fn compact_match(&self, joined: &str) -> Option<&str> {
+        let whole = |value: &str| compact(&fold(value), false);
+        let number = self.numbers.iter().find(|(key, value)| {
+            let phone = value.category == Category::PhoneNumber;
+            key == joined || phone && *key == compact(joined, true)
+        });
+        if let Some((_, value)) = number {
+            return Some(&value.original);
+        }
+        // A date written without separators.
+        let date = self.dates.iter().find(|((day, month, year), _)| {
+            joined == format!("{year}{month:02}{day:02}")
+                || joined == format!("{day:02}{month:02}{year}")
+        });
+        if let Some((_, value)) = date {
+            return Some(&value.original);
+        }
+        if let Some(value) = self.literal.iter().find(|v| whole(&v.original) == joined) {
+            return Some(&value.original);
+        }
+        let worded = self.words.iter().find(|(parts, _, category)| {
+            parts.concat() == joined
+                // "zorvany" for "Zorvany Services".
+                || *category == Category::Organization
+                    && parts.len() > 1
+                    && joined.len() > 3
+                    && parts.iter().any(|p| p == joined && !lexicon::is_common_word(p))
+        });
+        if let Some((_, original, _)) = worded {
+            return Some(original);
+        }
+        self.streets
+            .iter()
+            .find(|(parts, _)| parts.concat() == joined)
+            .map(|(_, original)| original.as_str())
+    }
+
+    /// The date of the case which these three words write.
+    pub fn date_of(&self, a: &str, b: &str, c: &str) -> Option<&str> {
+        let (day, month, year) = date(a, b, c)?;
+        self.dates
+            .iter()
+            .find(|((d, m, y), _)| (*d, *m, *y) == (day, month, year))
+            .map(|(_, value)| value.original.as_str())
+    }
+
     pub fn literals(&self) -> impl Iterator<Item = &Value> {
         self.literal.iter()
     }
@@ -282,8 +330,6 @@ impl Values {
 /// The mails, web addresses and file names of a text: one word each, which is
 /// never rewritten nor asked about from the inside.
 pub(super) fn sealed(text: &str) -> Vec<ByteSpan> {
-    const EXTENSIONS: &str = "pdf doc docx odt rtf txt md xls xlsx ods csv ppt pptx jpg jpeg png gif tif tiff \
-         zip rar 7z eml msg mp3 mp4 m4a wav";
     let mut found = Vec::new();
     let mut from = 0;
     for piece in text.split_inclusive(char::is_whitespace) {
@@ -293,9 +339,9 @@ pub(super) fn sealed(text: &str) -> Vec<ByteSpan> {
         let token =
             head.trim_end_matches(|c: char| c.is_whitespace() || ".,;:!?)]>»\"'…".contains(c));
         let lower = token.to_ascii_lowercase();
-        let file = lower.rsplit_once('.').is_some_and(|(stem, extension)| {
-            !stem.is_empty() && EXTENSIONS.split_whitespace().any(|e| e == extension)
-        });
+        let file = lower
+            .rsplit_once('.')
+            .is_some_and(|(stem, ending)| !stem.is_empty() && super::inside::extension(ending));
         let mail = lower
             .split_once('@')
             .is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.'));

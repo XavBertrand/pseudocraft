@@ -189,7 +189,8 @@ export function MessageResult({ backend, selection, language, message, stale, bu
       <ul className="names-cards">
         {message.questions.map(question => <li key={question.id} className="names-card">
           <strong>{question.kind === "near" ? texts.near(question.typed, question.known!)
-            : question.kind === "taken" ? texts.taken(question.typed, question.known!) : texts.lower(question.typed)}</strong>
+            : question.kind === "taken" ? texts.taken(question.typed, question.known!)
+            : question.kind === "file" ? texts.file(question.typed, question.known!) : texts.lower(question.typed)}</strong>
           <div className="names-card-actions">
             <button type="button" className="button primary" disabled={locked || pending}
               onClick={() => onAnswer({ id: question.id, yes: true })}>

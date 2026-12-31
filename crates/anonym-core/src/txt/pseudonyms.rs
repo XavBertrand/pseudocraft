@@ -72,6 +72,18 @@ pub(super) struct Dictionary {
     date_shift: Option<i64>,
     /// Set for a typed message only, and never saved: see `mask_known_values`.
     mask_known: bool,
+    /// The possessives lent to one message, never saved.
+    lent: Vec<Lent>,
+}
+
+/// "Dupont's" written as the replacement of "Dupont" followed by "'s".
+#[derive(Clone)]
+struct Lent {
+    whole: Key,
+    stem: Key,
+    written: String,
+    /// The word it is made from, when lent with it.
+    lexical: Option<String>,
 }
 
 #[derive(Default)]
@@ -281,43 +293,75 @@ impl TxtSession {
     ///
     /// A value which nothing around it says what it is, masked, takes the
     /// replacement the dictionary already has for these very characters: a
-    /// message writes a number or a postcode without its context. And the
-    /// English possessive of a known name takes that name's replacement
-    /// ("Dupont's"), where it would be read as another word.
-    pub fn read_as_message(&mut self, text: &str) {
+    /// message writes a number or a postcode without its context. And where
+    /// the review replaces the English possessive of a known name as one word
+    /// (`read`), it takes that name's replacement followed by the same "'s".
+    pub fn read_as_message<'a>(&mut self, read: impl Iterator<Item = &'a str> + Clone, text: &str) {
         let Some(revision) = Arc::get_mut(&mut self.revision) else {
             return;
         };
         let dictionary = &mut revision.dictionary;
         dictionary.mask_known = true;
         let mut added = false;
-        for word in text.split(|c: char| !(c.is_alphanumeric() || "-'’".contains(c))) {
-            let Some(name) = word.strip_suffix("'s").or_else(|| word.strip_suffix("’s")) else {
+        for word in read.clone() {
+            let Some((name, suffix)) = possessive(word) else {
                 continue;
             };
-            let Some(known) = dictionary.forward.get(&(Category::Person, name.to_owned())) else {
+            // Read apart elsewhere, "Dupont" then "'s": lending the whole
+            // would make that place restore as something else.
+            let apart = read.clone().any(|other| {
+                canonical(other) == canonical(name) && text.contains(&format!("{other}{suffix}"))
+            });
+            let person = Category::Person;
+            let exact = dictionary.forward.get_key_value(&(person, name.to_owned()));
+            let known = exact.or_else(|| {
+                dictionary.forward.iter().find(|((category, original), _)| {
+                    *category == person && canonical(original) == canonical(name)
+                })
+            });
+            let Some(((_, original), known)) = known else {
                 continue;
             };
-            let written = format!("{known}{}", &word[name.len()..]);
-            let key = (Category::Person, word.to_owned());
-            if !dictionary.forward.contains_key(&key) && !dictionary.reverse.contains_key(&written)
+            let shouted = |word: &str| !word.chars().any(char::is_lowercase);
+            // "KERDRAON" for a case which wrote "Kerdraon".
+            let known = if shouted(name) && !shouted(original) {
+                known.to_uppercase()
+            } else {
+                known.clone()
+            };
+            let written = format!("{known}{suffix}");
+            let whole = (person, word.to_owned());
+            if apart
+                || dictionary.forward.contains_key(&whole)
+                || dictionary.reverse.contains_key(&written)
             {
-                // The names route also wants the word it is made from.
-                #[cfg(feature = "nominal-dictionary")]
-                if let Some(base) = dictionary
-                    .lexical_bases
-                    .get(&super::surface::lexical_canonical(name))
-                {
-                    let base = format!("{base}{}", &word[name.len()..]);
-                    dictionary
-                        .lexical_bases
-                        .entry(super::surface::lexical_canonical(word))
-                        .or_insert(base);
-                }
-                dictionary.reverse.insert(written.clone(), key.clone());
-                dictionary.forward.insert(key, written);
-                added = true;
+                continue;
             }
+            // The names route also wants the word it is made from.
+            #[cfg(not(feature = "nominal-dictionary"))]
+            let lexical = None::<String>;
+            #[cfg(feature = "nominal-dictionary")]
+            let lexical = {
+                let of = super::surface::lexical_canonical;
+                let base = dictionary.lexical_bases.get(&of(name)).cloned();
+                let key = of(word);
+                base.filter(|_| !dictionary.lexical_bases.contains_key(&key))
+                    .map(|base| {
+                        dictionary
+                            .lexical_bases
+                            .insert(key.clone(), format!("{base}{suffix}"));
+                        key
+                    })
+            };
+            dictionary.reverse.insert(written.clone(), whole.clone());
+            dictionary.forward.insert(whole.clone(), written);
+            dictionary.lent.push(Lent {
+                whole,
+                stem: (person, name.to_owned()),
+                written: known,
+                lexical,
+            });
+            added = true;
         }
         if added {
             // Without a matcher nothing is restored: keep the saved one if
@@ -326,6 +370,37 @@ impl TxtSession {
                 revision.matcher = Some(matcher);
             }
         }
+    }
+
+    /// Before a message is saved: the possessives lent to it are not kept. The
+    /// name and its replacement are, so an answer restores "'s" by itself.
+    pub fn return_lent_forms(&mut self) -> Result<(), TxtError> {
+        if self.revision.dictionary.lent.is_empty() {
+            return Ok(());
+        }
+        let mut dictionary = self.revision.dictionary.clone();
+        for lent in std::mem::take(&mut dictionary.lent) {
+            if let Some(written) = dictionary.forward.remove(&lent.whole) {
+                dictionary.reverse.remove(&written);
+            }
+            if let Some(key) = lent.lexical {
+                dictionary.lexical_bases.remove(&key);
+            }
+            if !dictionary.reverse.contains_key(&lent.written) {
+                dictionary
+                    .forward
+                    .entry(lent.stem.clone())
+                    .or_insert_with(|| lent.written.clone());
+                dictionary.reverse.insert(lent.written, lent.stem);
+            }
+        }
+        let matcher = matcher(dictionary.reverse.keys()).map_err(|_| TxtError::Integrity)?;
+        self.revision = Arc::new(Revision {
+            dictionary,
+            matcher: Some(matcher),
+            digest: OnceLock::new(),
+        });
+        Ok(())
     }
 
     pub fn mappings(&self) -> impl Iterator<Item = PseudonymMapping> + '_ {
@@ -797,6 +872,14 @@ impl TxtSession {
             markdown,
         )
     }
+}
+
+/// "Dupont's": the name and its ending.
+fn possessive(word: &str) -> Option<(&str, &str)> {
+    ["'s", "’s", "'S", "’S"].iter().find_map(|ending| {
+        let name = word.strip_suffix(ending)?;
+        (!name.is_empty()).then(|| (name, &word[name.len()..]))
+    })
 }
 
 /// Adds to `staged` the person replacements of this document written side by

@@ -25,6 +25,7 @@ const fr = {
   taken: (typed: string, known: string) => `« ${typed} » remplace déjà ${known} dans ce dossier. Parlez-vous de ${known} ?`,
   takenNo: "Non, c’est quelqu’un d’autre",
   lower: (typed: string) => `« ${typed} » : est-ce un nom ?`,
+  file: (typed: string, known: string) => `« ${typed} » contient ${known}, que ce dossier cache. Cacher ce nom de fichier ?`,
   nothing: "Aucun nom à cacher dans ce message.",
   kept: (words: string[]) => words.length > 1
     ? `${words.map(word => `« ${word} »`).join(", ")} sont des noms de remplacement de ce dossier : ils sont gardés tels quels.`
@@ -70,6 +71,7 @@ const en: typeof fr = {
   taken: (typed, known) => `“${typed}” already stands for ${known} in this case. Do you mean ${known}?`,
   takenNo: "No, someone else",
   lower: typed => `“${typed}”: is it a name?`,
+  file: (typed, known) => `“${typed}” holds ${known}, which this case hides. Hide this file name?`,
   nothing: "No name to hide in this message.",
   kept: words => words.length > 1
     ? `${words.map(word => `“${word}”`).join(", ")} are replacement names of this case: they are kept as written.`

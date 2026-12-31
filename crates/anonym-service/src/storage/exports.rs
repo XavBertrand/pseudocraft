@@ -1087,7 +1087,12 @@ impl Store {
         }
         dictionary.check_inspection(&draft.report)?;
         if draft.message {
-            dictionary.read_as_message(draft.text());
+            let text = draft.text();
+            let read = draft.report.entities.iter();
+            dictionary.read_as_message(
+                read.filter_map(|item| text.get(item.span().start..item.span().end)),
+                text,
+            );
         }
         Ok(dictionary)
     }
