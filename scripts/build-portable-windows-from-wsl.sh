@@ -44,6 +44,8 @@ if "$names"; then
     [[ $backend == cpu ]] || fail "Le dictionnaire des noms nécessite le backend CPU."
     profile_args=(-S2 -Names)
 fi
+# The version with names transcribes recordings, as the Windows script says.
+"$names" && audio=true
 if "$audio"; then
     "$names" || fail "La transcription nécessite --names."
     profile_args+=(-Audio)

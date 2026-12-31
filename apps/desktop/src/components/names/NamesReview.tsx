@@ -1,8 +1,9 @@
 import "./names-review.css";
+import { EDIT_TRANSCRIPT, type EditTranscript } from "../../audio/events";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { messageFor } from "../../lib/backend";
 import type { Language } from "../../lib/textes";
-import { textesRevue } from "../../lib/textesRevue";
+import { textesRevue, textesEnregistrement } from "../../lib/textesRevue";
 import type { Gesture, Word, WordCategory } from "../../review/model";
 import { positions } from "../../review/positions";
 import { marks as layMarks, type Mark } from "../../review/view";
@@ -238,6 +239,21 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
   const shownWord = bubble && byId.get(bubble.id);
   const otherKind = words.some(word => word.state !== "visible" && word.state !== "oubli" && (word.category ?? "autre") === "autre");
 
+  const spoken = import.meta.env.VITE_AUDIO === "1" && draft.format === "audio";
+  /** Opens the transcript again, on a word of it when one is given. */
+  function editTranscript(span?: { start: number; end: number }) {
+    const { units } = positions(text);
+    const focus = span && {
+      paragraph: text.slice(0, units[span.start]).split("\n\n").length - 1,
+      word: text.slice(units[span.start], units[span.end]),
+    };
+    setBubble(null);
+    setPassage(null);
+    window.dispatchEvent(new CustomEvent<EditTranscript>(EDIT_TRANSCRIPT, {
+      detail: { token: review.review.token, decisions: review.edits.decisions ?? [], focus },
+    }));
+  }
+
   return <main ref={root} className="names-review" lang={language} aria-labelledby="names-title"
     onDragOver={event => event.preventDefault()} onDrop={event => event.preventDefault()}>
     <header className="names-head">
@@ -245,6 +261,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
         <h1 id="names-title" ref={title} tabIndex={-1}>{draft.filename}</h1>
         <p>{context && <span>{context} · </span>}<span role="status">{status}</span></p>
       </div>
+      {spoken && !approved && <button type="button" className="button" disabled={busy || pending}
+        onClick={() => editTranscript()}>{textesEnregistrement(language).edit}</button>}
       {approved ? <>
         <button type="button" className="button" disabled={busy || exporting} onClick={onBack}>{texts.back}</button>
         <button type="button" className="button primary" disabled={busy || exporting} onClick={onExport}>{texts.save}</button>
@@ -283,6 +301,12 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
           {checks > 0 && <strong>{texts.pdfCheck(checks)}</strong>}
           {!!draft.wrappedTablePages?.length && <span>{texts.pdfWrapped(draft.wrappedTablePages.join(", "))}</span>}
         </div>}
+        {import.meta.env.VITE_AUDIO === "1" && draft.format === "audio" && <div className="names-banner" role="note">
+          <span>{textesEnregistrement(language).copy}</span>
+          {draft.recordingLost && <strong>{textesEnregistrement(language)[draft.recordingLost]}</strong>}
+        </div>}
+        {spoken && !!draft.checkAgain?.length && <p className="names-banner ask" role="status">
+          <strong>{textesEnregistrement(language).again}</strong> {draft.checkAgain.join(" · ")}</p>}
         {draft.format === "docx" && <div className="names-banner" role="note">
           <span>{texts.wordCopy}</span>
           {!!draft.wordWarnings?.length && <strong>{texts.wordLeftOut(draft.wordWarnings
@@ -336,6 +360,8 @@ export function NamesReview({ draft, approved, busy, exporting, exportCancelled,
     {bubble && shownWord && <WordBubble key={bubble.key} word={shownWord} occurrence={bubble.occurrence}
       replacement={replacements.get(shownWord.id)} anchor={() => anchorAt(shownWord, bubble.occurrence)} texts={texts}
       busy={pending || busy} locked={approved !== null} canLeave={review.canLeave} onGesture={gesture => void act(shownWord, gesture, true)}
+      spell={spoken ? { label: textesEnregistrement(language).spell,
+        open: () => editTranscript(shownWord.occurrences[bubble.occurrence]) } : undefined}
       onStep={by => {
         const occurrence = (bubble.occurrence + by + shownWord.occurrences.length) % shownWord.occurrences.length;
         point(shownWord, occurrence);

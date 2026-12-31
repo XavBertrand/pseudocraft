@@ -208,10 +208,16 @@ fn renders_turns_overlaps_and_markers() {
     );
 }
 
+/// A transcriber can write words over silence: with no voice near they are
+/// never dropped unseen, and are shown as a passage to check.
 #[test]
 fn words_without_any_voice_are_kept() {
     let words = [word("seul", 0, 400)];
     let transcript = assemble(&words, &[], Assembly::default());
+    assert!(matches!(
+        &transcript.paragraphs[0].content,
+        Content::Words(words) if words[0].uncertain
+    ));
     assert_eq!(
         render(&transcript, &HashMap::new(), Format::Text).text,
         "[00:00:00] Intervenant inconnu : seul\n"
@@ -248,4 +254,49 @@ fn a_word_at_the_edge_of_one_voice_is_certain() {
         .collect();
     // Near one voice only; between two voices; far from any.
     assert_eq!(uncertain, [false, true, true]);
+}
+
+#[test]
+fn the_markdown_of_the_plain_text_is_the_markdown_of_the_transcript() {
+    let turn = |start_ms, voice, text: Option<&str>| anonym_audio::Turn {
+        start_ms,
+        voice,
+        text: text.map(str::to_owned),
+    };
+    let names = HashMap::from([(2, "Me Sorel_A".to_owned())]);
+    let turns = [
+        turn(0, Some(1), Some("Bonjour [ici] : 2*3 <ok>")),
+        turn(61_000, Some(2), Some("Oui.\n\nNon.")),
+        turn(70_000, None, None),
+        turn(80_000, Some(1), Some("   ")),
+    ];
+    let plain = anonym_audio::render_turns(&turns, &names);
+    let written = anonym_audio::markdown(&plain.text).unwrap();
+    assert_eq!(
+        written,
+        "**[00:00:00] Intervenant 1** : Bonjour \\[ici\\] : 2\\*3 \\<ok\\>\n\n\
+         **[00:01:01] Me Sorel\\_A** : Oui. Non.\n\n\
+         **[00:01:10] Intervenant inconnu** : \\[passage non transcrit\\]\n"
+            .replace("\\[passage non transcrit\\]", "\\[passage non transcrit]")
+    );
+    // Passages are what was said and the typed name, in order, apart from
+    // every protected range.
+    let shown: Vec<&str> = plain
+        .passages
+        .iter()
+        .map(|p| &plain.text[p.clone()])
+        .collect();
+    assert_eq!(
+        shown,
+        ["Bonjour [ici] : 2*3 <ok>", "Me Sorel_A", "Oui. Non."]
+    );
+    for passage in &plain.passages {
+        assert!(
+            plain
+                .protected
+                .iter()
+                .all(|p| p.end <= passage.start || passage.end <= p.start)
+        );
+    }
+    assert_eq!(anonym_audio::markdown("sans libellé"), None);
 }

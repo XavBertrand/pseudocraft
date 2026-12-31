@@ -79,14 +79,15 @@ fn a_session_holds_the_assembled_words_of_one_recording() {
             end_ms: 2_000,
         }],
     };
-    let session = AudioSession::new(source.source, source.digest, &output);
+    let digest = source.digest;
+    let session = AudioSession::new(source, Vec::new(), &output);
     assert_eq!(session.duration_ms(), 2_000);
-    let paragraphs = session.paragraphs();
+    let paragraphs = session.paragraphs(&[]);
     assert_eq!(paragraphs.len(), 1);
     assert_eq!(paragraphs[0].text.as_deref(), Some("bonjour maître"));
     assert_eq!((paragraphs[0].start_ms, paragraphs[0].end_ms), (100, 800));
     assert_eq!(paragraphs[0].voice, Some(1));
-    assert_eq!(session.source().1, source.digest);
+    assert_eq!(session.source().1, digest);
 }
 
 #[test]
@@ -152,7 +153,7 @@ fn a_real_recording_is_transcribed_confined_and_cancelled() {
     })
     .unwrap();
     assert_eq!(last, Some(Stage::Words));
-    assert!(!session.paragraphs().is_empty());
+    assert!(!session.paragraphs(&[]).is_empty());
     println!("duration_ms={}", session.duration_ms());
     let listening = Listening::default();
     let sound = listening
@@ -215,7 +216,7 @@ fn time_before_a_paragraph_is_heard() {
             words: Vec::new(),
             spans: Vec::new(),
         };
-        let session = AudioSession::new(input.source, input.digest, &output);
+        let session = AudioSession::new(input, Vec::new(), &output);
         let extension = recording
             .extension()
             .unwrap()
@@ -302,4 +303,20 @@ fn a_stop_ends_the_decoding_and_keeps_nothing_of_it() {
     // Stopping leaves sound already held.
     listening.stop();
     assert!(listening.holds_sound());
+}
+
+#[test]
+fn a_name_written_otherwise_is_placed_as_the_window_counts() {
+    let text = "été 🎙 chez Vauselin";
+    let found = spelled(text, &["Vauzelin".into()], &[]);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let [one] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        String::from_utf16_lossy(&units[one.start..one.end]),
+        "Vauselin"
+    );
+    assert_eq!(one.name, "Vauzelin");
+    assert_eq!(one.certain, cfg!(feature = "nominal-dictionary"));
 }

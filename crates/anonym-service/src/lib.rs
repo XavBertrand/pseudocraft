@@ -15,6 +15,9 @@ mod word;
 
 #[cfg(feature = "audio")]
 pub mod audio;
+// Installed as the other packs, which come with the reading of scans.
+#[cfg(all(feature = "audio", feature = "ocr-preview"))]
+pub mod audio_pack;
 
 pub use anonym_docx::DocxError;
 pub use anonym_docx::{Doubt, Leftover, Untreated};
@@ -26,8 +29,10 @@ mod storage;
 #[cfg(feature = "nominal-dictionary")]
 pub use storage::exports::names::{
     ChosenCategory, KeptValue, LeftValue, NameAction, NameCandidate, NameEntry, NameMap,
-    NamesReview, RejectedName, ReplacedValue, WordKind, carry_decisions,
+    NamesReview, RejectedName, ReplacedValue, VoiceName, WordKind, carry_decisions,
 };
+#[cfg(all(feature = "audio", feature = "nominal-dictionary"))]
+pub use storage::exports::{Carried, Choices};
 pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,

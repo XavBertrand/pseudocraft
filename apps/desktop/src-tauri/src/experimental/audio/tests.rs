@@ -94,3 +94,19 @@ fn sound_is_handed_out_by_bounded_stretches() {
         assert!(stretch(&sound, start, end).is_empty(), "{start} {end}");
     }
 }
+
+/// What the screen sends to `accept_audio`. The command itself takes a window
+/// and the detection model, which no test here has.
+#[test]
+fn the_paragraphs_the_screen_accepts_are_read_as_it_writes_them() {
+    let sent = serde_json::json!([
+        { "startMs": 1200, "voice": 2, "text": "Bonjour." },
+        { "startMs": 3400, "voice": null, "text": null },
+    ]);
+    let read: Vec<Accepted> = serde_json::from_value(sent).unwrap();
+    assert_eq!((read[0].start_ms, read[0].voice), (1200, Some(2)));
+    assert_eq!(read[0].text.as_deref(), Some("Bonjour."));
+    assert!(read[1].voice.is_none() && read[1].text.is_none());
+    let unknown = serde_json::json!({ "startMs": 0, "voice": 1, "text": "a", "path": "x" });
+    assert!(serde_json::from_value::<Accepted>(unknown).is_err());
+}

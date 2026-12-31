@@ -4,7 +4,7 @@ import type { Gesture, Word } from "../../review/model";
 import { WordMenu, WordNotes } from "./WordMenu";
 
 /** What can be done with a word, next to it. */
-export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, canLeave, onGesture, onStep, onClose }: {
+export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, canLeave, onGesture, onStep, onClose, spell }: {
   word: Word;
   /** Index of the occurrence the bubble points at. */
   occurrence: number;
@@ -17,6 +17,8 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
   onGesture(gesture: Gesture): void;
   onStep(by: 1 | -1): void;
   onClose(restoreFocus: boolean): void;
+  /** Only for a transcript: opens it on this word. */
+  spell?: { label: string; open(): void };
 }) {
   const box = useRef<HTMLDivElement>(null);
   const count = word.occurrences.length;
@@ -60,6 +62,8 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
     <WordNotes word={word} texts={texts} replacement={replacement} />
     {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture}
       more={more} onMore={() => setMore(true)} />}
+    {!locked && spell && <button type="button" className="text-button" aria-disabled={busy}
+      onClick={() => { if (!busy) spell.open(); }}>{spell.label}</button>}
     <div className="names-steps">
       {count > 1 ? <>
         <button type="button" className="text-button" onClick={() => onStep(-1)}>{texts.previous}</button>

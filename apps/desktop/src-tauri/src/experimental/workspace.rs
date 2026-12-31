@@ -146,6 +146,15 @@ pub struct Review {
     format: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     word_warnings: Vec<anonym_service::WordWarning>,
+    /// A correction made without the recording: "missing" or "changed".
+    #[cfg(feature = "audio")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording_lost: Option<&'static str>,
+    /// After the transcript was corrected: the words whose choice did not
+    /// follow, to be looked at again.
+    #[cfg(feature = "audio")]
+    #[serde(rename = "checkAgain", skip_serializing_if = "Vec::is_empty")]
+    check_again: Vec<String>,
     ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
@@ -826,6 +835,24 @@ impl Workspace {
         let id = &self.active.as_ref()?.case_id;
         let case = self.store().ok()?.case(id).ok()?;
         Some((case.id, case.details.name))
+    }
+
+    /// The dossier and revision which are open.
+    #[cfg(feature = "audio")]
+    pub(super) fn open_selection(&self) -> Option<Selection> {
+        self.active.clone()
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn is_reviewing(&self) -> bool {
+        self.operation.is_some()
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn is_reviewing_audio(&self) -> bool {
+        self.operation
+            .as_ref()
+            .is_some_and(|operation| operation.draft.is_audio())
     }
 
     /// The names the open dossier already replaces; none when they cannot be read.
@@ -2101,7 +2128,9 @@ fn review_view_with_report(
             grouped_review(draft, plan)?
         },
         filename,
-        format: if draft.is_word() {
+        format: if draft.is_audio() {
+            "audio"
+        } else if draft.is_word() {
             "docx"
         } else if page_starts.is_some() {
             "pdf"
@@ -2109,6 +2138,13 @@ fn review_view_with_report(
             "txt"
         },
         word_warnings: draft.word_warnings().to_vec(),
+        #[cfg(feature = "audio")]
+        recording_lost: draft.recording_lost().map(|found| match found {
+            anonym_service::audio::Recording::Changed => "changed",
+            _ => "missing",
+        }),
+        #[cfg(feature = "audio")]
+        check_again: Vec::new(),
         ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,
@@ -2184,7 +2220,9 @@ fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Er
 
 /// A Word review has Markdown only.
 fn draft_formats(draft: &TxtDraft) -> &'static [&'static str] {
-    if draft.is_word() {
+    if draft.is_audio() {
+        &["md", "txt"]
+    } else if draft.is_word() {
         &["md"]
     } else {
         output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())

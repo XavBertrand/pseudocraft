@@ -2048,6 +2048,8 @@ pub(super) fn integrate(
         identifier_reviews: pending,
         homonym_reviews,
         keepable_remainders: Default::default(),
+        #[cfg(feature = "spoken")]
+        voiced: Default::default(),
         passages: Vec::new(),
         reviewed_aliases: Vec::new(),
         identity_claims: Default::default(),

@@ -4,6 +4,7 @@
 //! No file system, network, database or interface, and no dependency on the
 //! transcription engine.
 
+mod aac;
 mod cpu;
 mod decode;
 mod error;
@@ -19,7 +20,7 @@ pub use cpu::cpu_supported;
 pub use decode::{Decoded, Limits, SAMPLE_RATE, decode};
 pub use error::Refusal;
 pub use receive::{Output, Progress, receive, receive_sound};
-pub use render::{Format, Rendered, render};
+pub use render::{Format, Rendered, Turn, markdown, parse_turns, render, render_turns};
 /// What `decode` reads from.
 pub use symphonia::core::io::MediaSource;
 pub use transcript::{

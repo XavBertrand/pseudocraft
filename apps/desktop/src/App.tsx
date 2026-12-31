@@ -24,6 +24,7 @@ function Feedback({ notice }: { notice: Notice | null }) {
 
 export function App({ connect = connectBackend }: { connect?: () => Promise<BackendConnection> }) {
   const [connection, setConnection] = useState<BackendConnection | null>(null);
+  const [language, setLanguage] = useState<"fr" | "en">("fr");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -42,8 +43,8 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
     </div>
   </main>;
   if ("cases" in connection) return <>
-    <CaseWorkspace backend={connection.cases} info={connection.info} />
-    {AudioLayer && isTauri() && <Suspense fallback={null}><AudioLayer /></Suspense>}
+    <CaseWorkspace backend={connection.cases} info={connection.info} onLanguage={setLanguage} />
+    {AudioLayer && isTauri() && <Suspense fallback={null}><AudioLayer language={language} /></Suspense>}
   </>;
   return <DemoWorkspace connection={connection} />;
 }

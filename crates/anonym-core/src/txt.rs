@@ -253,6 +253,11 @@ pub struct DetectionReport {
     /// Ordinary words left of a cut line, which the user may keep in clear.
     #[serde(skip)]
     keepable_remainders: std::collections::BTreeSet<ByteSpan>,
+    /// Where the names a user typed for the voices of a recording are asked:
+    /// hiding one of those hides a person.
+    #[cfg(feature = "spoken")]
+    #[serde(skip)]
+    voiced: std::collections::BTreeSet<ByteSpan>,
     /// The paragraphs, cells and labels of a Word text, as ranges of it. Empty
     /// for any other source. Sealed with the report and saved with its review.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -344,6 +349,13 @@ impl DetectionReport {
 
     pub fn recovery_budget(&self) -> RecoveryBudget {
         self.recovery_budget
+    }
+
+    /// Where a name was typed for a voice and is asked about: hiding it gives
+    /// a fictitious name of a person.
+    #[cfg(feature = "spoken")]
+    pub fn voiced(&self) -> impl Iterator<Item = ByteSpan> + '_ {
+        self.voiced.iter().copied()
     }
 
     pub fn identifier_reviews(&self) -> &[Detection] {

@@ -1,3 +1,4 @@
+import { MODELS_CHANGED, REVIEW_OPENED } from "./audio/events";
 import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -63,7 +64,12 @@ function sourceOffset(text: string, textareaOffset: number) {
   return index;
 }
 
-export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: BackendInfo }) {
+export function CaseWorkspace({ backend, info, onLanguage }: {
+  backend: CaseBackend;
+  info: BackendInfo;
+  /** For what is shown beside the workspace. */
+  onLanguage?: (language: ReviewLanguage) => void;
+}) {
   const [startup, setStartup] = useState<CaseStartup | null>(null);
   const [storageReady, setStorageReady] = useState(false);
   const [active, setActive] = useState<CaseView | null>(null);
@@ -82,6 +88,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [held, setHeld] = useState<number | null>(null);
   const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
   const [page, setPage] = useState<Page>("case");
+  const [installing, setInstalling] = useState(false);
   const [welcomeSkipped, setWelcomeSkipped] = useState(false);
   const main = useRef<HTMLElement>(null);
   const shownPage = useRef(page);
@@ -94,6 +101,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [draft, setDraft] = useState<CaseReview | null>(null);
   const [reviewError, setReviewError] = useState<unknown>(null);
   const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
+  useEffect(() => onLanguage?.(reviewLanguage), [onLanguage, reviewLanguage]);
   const [reviewConflict, setReviewConflict] = useState<ReviewConflict | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
   const [previewRequested, setPreviewRequested] = useState(true);
@@ -232,6 +240,17 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setReviewRaster(raster?.image ? { token: review.token, image: raster.image, page: raster.page } : null);
   }
 
+  const showRecordingReview = useEffectEvent((event: Event) => {
+    setPage("case");
+    showReview((event as CustomEvent<CaseReview>).detail);
+  });
+  useEffect(() => {
+    if (import.meta.env.VITE_AUDIO !== "1") return;
+    const listener = (event: Event) => showRecordingReview(event);
+    window.addEventListener(REVIEW_OPENED, listener);
+    return () => window.removeEventListener(REVIEW_OPENED, listener);
+  }, []);
+
   function finishImportProgress() {
     completedImportId.current = latestImportProgress.current?.importId ?? completedImportId.current;
     latestImportProgress.current = null;
@@ -306,7 +325,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
   }
 
-  const modelWorking = work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
+  // The recording screens install too, outside this one.
+  const [modelsChanged, setModelsChanged] = useState(0);
+  useEffect(() => {
+    const read = () => setModelsChanged((count) => count + 1);
+    window.addEventListener(MODELS_CHANGED, read);
+    return () => window.removeEventListener(MODELS_CHANGED, read);
+  }, []);
+  const modelWorking = installing || work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
   useEffect(() => {
     if (!storageReady) return;
     let watching = true;
@@ -316,7 +342,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache, status.contextual?.qwen3_cache, status.nemo]
+        if (modelWorking || status.installation || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache, status.contextual?.qwen3_cache, status.nemo, status.transcription]
           .some((pack) => pack?.state === "loading" || pack?.state === "downloading")) {
           timer = setTimeout(readModel, 200);
         }
@@ -329,7 +355,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm, model.contextual?.nemo_llm_enabled]);
+  }, [backend, modelWorking, modelsChanged, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm, model.contextual?.nemo_llm_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
@@ -735,12 +761,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  const [installing, setInstalling] = useState(false);
   const [installFailure, setInstallFailure] = useState<unknown>(null);
   const modelSizes = useCallback(() => backend.modelInstallation!(), [backend]);
 
-  async function installModels(method: "download" | "folder") {
-    await run("model", async () => {
+  async function installModels(method: "download" | "folder", alongside = false) {
+    const install = async () => {
       setInstallFailure(null);
       setInstalling(method === "download");
       try {
@@ -752,7 +777,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setInstalling(false);
         setModel(await backend.modelStatus());
       }
-    });
+    };
+    await (alongside ? install() : run("model", install));
   }
 
   async function saveModelPreferences(preferences: ModelPreferences) {
@@ -818,8 +844,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const namesMode = model.contextual?.detection_engine === "nemo" && model.contextual.nemo_detector === "gliner25_c11_names";
   // The names version installs everything with one click.
   const oneClick = namesVersion && backend.installModels
-    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked}
-        language={reviewLanguage} onInstall={() => void installModels("download")} onImport={() => void installModels("folder")}
+    ? <ModelInstallation model={model} sizes={modelSizes} running={installing} failure={installFailure} disabled={blocked || installing}
+        language={reviewLanguage} onInstall={(alongside) => void installModels("download", alongside)} onImport={() => void installModels("folder")}
         onCancel={() => void backend.cancelModelInstallation!()} />
     : null;
   const tools = { model, disabled: blocked, language: reviewLanguage,

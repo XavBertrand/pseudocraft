@@ -43,7 +43,7 @@ pub(super) enum Imported {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Stage {
+pub(super) enum Stage {
     Identify,
     Review,
     Ocr,
@@ -156,7 +156,7 @@ impl<'a> Job<'a> {
         result
     }
 
-    fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
+    pub(super) fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
         self.progress(window, stage, None)
     }
 

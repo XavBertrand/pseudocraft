@@ -7,6 +7,17 @@ import { VoiceName } from "./VoiceName";
 
 export type Listening = "waiting" | "playing" | null;
 
+/** The text with the names written for the user lightly underlined. */
+function underlined({ text, marks }: Block) {
+  let from = 0;
+  const parts = marks.filter((mark) => mark.state === "written").flatMap((mark) => {
+    const before = text.slice(from, mark.start);
+    from = mark.end;
+    return [before, <u key={mark.start} className="audio-name">{text.slice(mark.start, mark.end)}</u>];
+  });
+  return parts.length ? [...parts, text.slice(from)] : text;
+}
+
 /**
  * A paragraph as it is read: no field, no tool. Listening stays at hand, and a
  * click on the text opens its correction. Redrawn only when it changes.
@@ -35,7 +46,7 @@ export const ParagraphRow = memo(function ParagraphRow({ t, block, turn, listeni
         {listening ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
       </button>
       <button type="button" className="audio-text" data-key={block.key} onClick={() => onOpen(block.key)}>
-        {missing ? <mark>{t.missing}</mark> : block.text}
+        {missing ? <mark>{t.missing}</mark> : underlined(block)}
         {block.uncertain && <> <mark className="audio-uncertain">{t.uncertain}</mark></>}
       </button>
     </div>

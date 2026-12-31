@@ -2,7 +2,7 @@
  * What the names review shows of a document. Pure: ranges come from the model
  * and, for the exact copy, from the native preparation only.
  */
-import type { PreparedReview } from "../types/workspace";
+import type { NameMap, PreparedReview } from "../types/workspace";
 import { categoryOf, type Word, type WordCategory, type WordState } from "./model";
 import { positions } from "./positions";
 
@@ -21,6 +21,7 @@ export interface Mark {
 }
 
 export type Replacements = PreparedReview["replacements"];
+export type Voices = NonNullable<NameMap["voices"]>;
 
 /** Written in a provisional copy when the native side gives no pseudonym yet. */
 export const unknownReplacement = "[…]";
@@ -49,18 +50,22 @@ function separate(length: number, all: Mark[], taken = new Uint8Array(length)) {
 /**
  * The first hidden occurrence whose letters or digits the native replacements
  * do not all cover: the copy would show in clear what the screen calls hidden.
- * Spaces and punctuation may be left between them.
+ * Spaces and punctuation may be left between them, and, in a name typed for a
+ * voice, exactly the positions the native side says it keeps.
  */
-export function uncovered(text: string, words: Word[], replacements: Replacements) {
+export function uncovered(text: string, words: Word[], replacements: Replacements, voices: Voices = []) {
   const offsets = positions(text);
   const covered = new Uint8Array(text.length);
   for (const { start, end } of replacements) covered.fill(1, offsets.units[start], offsets.units[end]);
   for (const word of words) {
     for (const [occurrence, at] of word.occurrences.entries()) {
       if (at.state !== "hidden") continue;
+      const stays = voices.find(voice => voice.start === at.start && voice.end === at.end)?.stays ?? [];
+      const kept = (unit: number) => stays.some(({ start, end }) =>
+        offsets.units[start]! <= unit && unit < offsets.units[end]!);
       let unit = at.from;
       for (const character of text.slice(at.from, at.to)) {
-        if (!covered[unit] && /[\p{L}\p{M}\p{N}]/u.test(character)) return { word, occurrence };
+        if (!covered[unit] && /[\p{L}\p{M}\p{N}]/u.test(character) && !kept(unit)) return { word, occurrence };
         unit += character.length;
       }
     }
@@ -73,7 +78,8 @@ export function uncovered(text: string, words: Word[], replacements: Replacement
  * `null` when they do not fit it or leave a hidden word readable, so nothing is
  * shown as exact.
  */
-export function exactMarks(text: string, words: Word[], replacements: Replacements): Mark[] | null {
+export function exactMarks(text: string, words: Word[], replacements: Replacements,
+  voices: Voices = []): Mark[] | null {
   const offsets = positions(text);
   const unit = (byte: number) => {
     const at = offsets.units[byte];
@@ -102,7 +108,7 @@ export function exactMarks(text: string, words: Word[], replacements: Replacemen
     replaced.push({ from, to, word: owner?.word, occurrence: owner?.occurrence ?? 0, state: "hidden",
       category: owner?.word.category ?? categoryOf(item.category), replacement: item.replacement });
   }
-  if (uncovered(text, words, replacements)) return null;
+  if (uncovered(text, words, replacements, voices)) return null;
   // What stays in clear keeps its mark, and can still be hidden.
   const clear = marks(text, words).filter(mark => mark.state !== "hidden");
   return [...replaced, ...separate(text.length, clear, taken)].sort((a, b) => a.from - b.from);

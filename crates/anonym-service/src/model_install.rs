@@ -13,6 +13,8 @@ pub struct Folders<'a> {
     pub detection: &'a Path,
     /// The reading, orientation and table models share a folder.
     pub ocr: &'a Path,
+    #[cfg(feature = "audio")]
+    pub audio: &'a Path,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -22,13 +24,17 @@ pub enum Step {
     Reading,
     Orientation,
     Tables,
+    #[cfg(feature = "audio")]
+    Transcription,
 }
 
-const STEPS: [Step; 4] = [
+const STEPS: &[Step] = &[
     Step::Detection,
     Step::Reading,
     Step::Orientation,
     Step::Tables,
+    #[cfg(feature = "audio")]
+    Step::Transcription,
 ];
 
 fn ocr_pack(step: Step) -> Option<Pack> {
@@ -37,10 +43,16 @@ fn ocr_pack(step: Step) -> Option<Pack> {
         Step::Reading => Some(Pack::Base),
         Step::Orientation => Some(Pack::Orientation),
         Step::Tables => Some(Pack::Slanet),
+        #[cfg(feature = "audio")]
+        Step::Transcription => None,
     }
 }
 
 fn size(step: Step) -> u64 {
+    #[cfg(feature = "audio")]
+    if step == Step::Transcription {
+        return crate::audio_pack::bytes();
+    }
     ocr_pack(step).map_or_else(base_pack::bytes, |pack| {
         pack.assets().iter().map(|asset| asset.bytes).sum()
     })
@@ -48,10 +60,14 @@ fn size(step: Step) -> u64 {
 
 /// The bytes of everything one click installs.
 pub fn total() -> u64 {
-    STEPS.into_iter().map(size).sum()
+    STEPS.iter().copied().map(size).sum()
 }
 
 fn step_received(folders: &Folders, step: Step) -> u64 {
+    #[cfg(feature = "audio")]
+    if step == Step::Transcription {
+        return model_store::received(folders.audio, &crate::audio_pack::FILES);
+    }
     match ocr_pack(step) {
         Some(pack) => model_store::received(folders.ocr, pack.assets()),
         None => base_pack::received(folders.detection),
@@ -72,17 +88,25 @@ pub struct StepState {
 /// Every step of the one click, in the order they are installed.
 pub fn steps(folders: &Folders) -> Vec<StepState> {
     STEPS
-        .into_iter()
-        .map(|step| StepState {
+        .iter()
+        .map(|&step| StepState {
             step,
             bytes: size(step),
             received: step_received(folders, step),
-            interrupted: match ocr_pack(step) {
-                Some(pack) => model_store::interrupted(folders.ocr, pack.assets()),
-                None => base_pack::interrupted(folders.detection),
-            },
+            interrupted: step_interrupted(folders, step),
         })
         .collect()
+}
+
+fn step_interrupted(folders: &Folders, step: Step) -> bool {
+    #[cfg(feature = "audio")]
+    if step == Step::Transcription {
+        return model_store::interrupted(folders.audio, &crate::audio_pack::FILES);
+    }
+    match ocr_pack(step) {
+        Some(pack) => model_store::interrupted(folders.ocr, pack.assets()),
+        None => base_pack::interrupted(folders.detection),
+    }
 }
 
 fn ocr(
@@ -110,7 +134,7 @@ pub fn install(
 ) -> Result<(), Error> {
     let all = total();
     let mut before = 0;
-    for step in STEPS {
+    for &step in STEPS {
         if !allowed() {
             return Err(Error::Cancelled);
         }
@@ -121,6 +145,10 @@ pub fn install(
             |done: u64, absent: u64| progress(step, before + size - absent + done, all);
         match ocr_pack(step) {
             Some(pack) => ocr(folders, pack, None, &allowed, step_progress),
+            #[cfg(feature = "audio")]
+            None if step == Step::Transcription => {
+                crate::audio_pack::prepare(folders.audio, &allowed, step_progress)
+            }
             None => base_pack::prepare(folders.detection, &allowed, step_progress),
         }?;
         before += size;
@@ -132,9 +160,14 @@ pub fn install(
 /// folder which completes nothing is refused.
 pub fn import(folders: &Folders, source: &Path) -> Result<(), Error> {
     let (mut completed, mut wanting) = (false, false);
-    for step in STEPS {
+    for &step in STEPS {
         let present = |source| match ocr_pack(step) {
             Some(pack) => ocr(folders, pack, source, || false, |_, _| {}),
+            #[cfg(feature = "audio")]
+            None if step == Step::Transcription => match source {
+                Some(source) => crate::audio_pack::import(folders.audio, source),
+                None => crate::audio_pack::prepare(folders.audio, || false, |_, _| {}),
+            },
             None => match source {
                 Some(source) => base_pack::import(folders.detection, source, |_, _| {}),
                 None => base_pack::prepare(folders.detection, || false, |_, _| {}),
@@ -163,15 +196,18 @@ mod tests {
 
     #[test]
     fn the_one_click_is_about_the_size_shown_and_counts_what_is_held() {
-        assert!(
-            (1_150_000_000..1_200_000_000).contains(&total()),
-            "{}",
-            total()
-        );
+        let shown = if cfg!(feature = "audio") {
+            2_000_000_000..2_050_000_000
+        } else {
+            1_150_000_000..1_200_000_000
+        };
+        assert!(shown.contains(&total()), "{}", total());
         let (detection, ocr) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folders = Folders {
             detection: detection.path(),
             ocr: ocr.path(),
+            #[cfg(feature = "audio")]
+            audio: ocr.path(),
         };
         let received = || steps(&folders).iter().map(|s| s.received).sum::<u64>();
         assert_eq!(
@@ -192,6 +228,8 @@ mod tests {
         let folders = Folders {
             detection: detection.path(),
             ocr: ocr.path(),
+            #[cfg(feature = "audio")]
+            audio: ocr.path(),
         };
         assert_eq!(
             install(&folders, || false, |_, _, _| {}),

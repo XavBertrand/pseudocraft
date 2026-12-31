@@ -306,6 +306,7 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
   }
 
   const answers = new Map(snapshot.answers.map(answer => [questionKey(answer), answer]));
+  const voices = new Set((names?.voices ?? []).map(spanKey));
   for (const item of review.identifierReviews ?? []) {
     const key = questionKey(item);
     const answer = answers.get(key);
@@ -325,9 +326,13 @@ export function reviewModel(review: ReviewDraft, snapshot: Snapshot) {
     const found = entry(written(item), item.category === "organization"
       ? `organization ${written(item).replace(/\s+/g, " ").toLocaleLowerCase("fr")}` : undefined);
     found.links.push({ candidates: item.candidates, item });
-    found.parts.push({ holds: true, neutral: category === "sensitive_data", kind: kindOfCategory(category), state: !decision ? "question" : decision.action === "keep"
-      || decision.action === "exclude_false_positive" ? "visible" : "hidden",
-    category: fromNative[category] ?? "autre", occurrences: [item], ops });
+    // A name typed for a voice: hiding it gives a fictitious name of a person,
+    // so it is one, and no category is asked first.
+    const voice = category === "sensitive_data" && voices.has(spanKey(item));
+    found.parts.push({ holds: true, neutral: category === "sensitive_data" && !voice,
+      kind: voice ? "person" : kindOfCategory(category), state: !decision ? "question" : decision.action === "keep"
+        || decision.action === "exclude_false_positive" ? "visible" : "hidden",
+      category: voice ? "personne" : fromNative[category] ?? "autre", occurrences: [item], ops });
   }
 
   // Replaced by a rule without a question.

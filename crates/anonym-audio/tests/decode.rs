@@ -11,6 +11,7 @@ const FASTSTART: &[u8] = include_bytes!("fixtures/faststart.m4a");
 const MP3: &[u8] = include_bytes!("fixtures/tone.mp3");
 const PLAIN_MP3: &[u8] = include_bytes!("fixtures/plain.mp3");
 const AAC: &[u8] = include_bytes!("fixtures/tone.aac");
+const HE_CORE: &[u8] = include_bytes!("fixtures/core24.m4a");
 
 fn read(bytes: &[u8]) -> Result<(Decoded, Vec<f32>), Refusal> {
     read_within(bytes, Limits::default())
@@ -135,7 +136,7 @@ fn adts_refuses_foreign_bytes_and_changing_or_other_profiles() {
         }
         assert_eq!(
             read(&other).unwrap_err(),
-            Refusal::UnsupportedFormat,
+            Refusal::UnsupportedAac,
             "byte {byte}"
         );
     }
@@ -152,12 +153,21 @@ fn refusals_are_distinct_and_named() {
         read(include_bytes!("fixtures/video.mp4")).unwrap_err(),
         Refusal::Video
     );
-    for other in [
-        &include_bytes!("fixtures/tone.ogg")[..],
-        include_bytes!("fixtures/lossless.m4a"),
-        b"#!AMR\n\x3c\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    for (other, named) in [
+        (
+            &include_bytes!("fixtures/tone.ogg")[..],
+            Refusal::UnsupportedOpus,
+        ),
+        (
+            include_bytes!("fixtures/lossless.m4a"),
+            Refusal::UnsupportedAlac,
+        ),
+        (
+            b"#!AMR\n\x3c\x00\x00\x00\x00\x00\x00\x00\x00",
+            Refusal::UnsupportedAmr,
+        ),
     ] {
-        assert_eq!(read(other).unwrap_err(), Refusal::UnsupportedFormat);
+        assert_eq!(read(other).unwrap_err(), named);
     }
     let mut encrypted = M4A.to_vec();
     let at = encrypted.windows(4).rposition(|w| w == b"mp4a").unwrap();
@@ -206,6 +216,44 @@ fn limits_are_enforced() {
     assert_eq!(read_within(WAV, limits).unwrap_err(), Refusal::TooLarge);
 }
 
+/// `HE_CORE` is a two-second tone in AAC-LC at 24 kHz, mono. Its five bytes of
+/// configuration are rewritten as HE-AAC would declare them: these files hold
+/// no real SBR data, only what a reader is told.
+fn declared(config: [u8; 5]) -> Vec<u8> {
+    let mut bytes = HE_CORE.to_vec();
+    let at = bytes
+        .windows(5)
+        .position(|w| w == [0x13, 0x08, 0x56, 0xe5, 0x00])
+        .unwrap();
+    bytes[at..at + 5].copy_from_slice(&config);
+    bytes
+}
+
+#[test]
+fn he_aac_is_read_from_its_low_complexity_core() {
+    let (plain, sound) = read(HE_CORE).unwrap();
+    let seconds = plain.samples as f64 / f64::from(SAMPLE_RATE);
+    assert!((1.95..2.2).contains(&seconds), "{seconds}");
+    for (name, config) in [
+        ("SBR", [0x2b, 0x09, 0x88, 0x00, 0x00]),
+        ("SBR and PS", [0xeb, 0x09, 0x88, 0x00, 0x00]),
+        ("LC announcing SBR", [0x13, 0x08, 0x56, 0xe5, 0x98]),
+    ] {
+        let (decoded, samples) =
+            read(&declared(config)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(decoded, plain, "{name}");
+        assert_eq!(samples, sound, "{name}");
+    }
+    // AAC Main under SBR.
+    assert_eq!(
+        read(&declared([0x2b, 0x09, 0x84, 0x00, 0x00])).unwrap_err(),
+        Refusal::UnsupportedAac
+    );
+    for cut in 0..HE_CORE.len() {
+        assert!(read(&HE_CORE[..cut]).is_err(), "cut at {cut}");
+    }
+}
+
 #[test]
 fn the_caller_can_cancel() {
     let mut chunks = 0;
@@ -231,7 +279,7 @@ fn damaged_bytes_never_panic() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(300);
-    for bytes in [WAV, M4A, FASTSTART, MP3, PLAIN_MP3, AAC] {
+    for bytes in [WAV, M4A, FASTSTART, MP3, PLAIN_MP3, AAC, HE_CORE] {
         for _ in 0..rounds {
             let mut damaged = bytes.to_vec();
             for _ in 0..1 + next() % 8 {

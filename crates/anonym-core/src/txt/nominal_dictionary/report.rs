@@ -2291,6 +2291,159 @@ impl NamesAnalysis {
     }
 }
 
+/// What "hide" does with a name typed for a voice, in ranges of `written`. A
+/// title stays, and so does a number of one or two digits ("Témoin 2"); a word
+/// which mixes digits takes the neutral label. `None` where no word takes a
+/// fictitious name: it is then hidden as any other passage.
+#[cfg(feature = "spoken")]
+fn voice_words(written: &str) -> Option<(Vec<ByteSpan>, Vec<ByteSpan>)> {
+    let title =
+        |word: &ByteSpan| super::admission::title_key(&tokens::key(&written[word.start..word.end]));
+    let mut words = tokens::words(written);
+    // Alone, a title is the name.
+    if !words.iter().all(title) {
+        words.retain(|word| !title(word));
+    }
+    words.retain(|word| {
+        let said = &written[word.start..word.end];
+        let number = said.chars().count() <= 2 && said.chars().all(char::is_numeric);
+        // The sign of a number, "n°".
+        let sign = matches!(said, "n" | "N") && written[word.end..].starts_with(['°', 'º']);
+        !(number || sign || matches!(said, "nº" | "Nº"))
+    });
+    let (masked, names): (Vec<_>, Vec<_>) = words
+        .into_iter()
+        .partition(|word| written[word.start..word.end].contains(char::is_numeric));
+    (!names.is_empty()).then_some((names, masked))
+}
+
+/// The ranges of the voice name at `span` which stay written when it is hidden,
+/// or `None` where it is hidden whole, as any other passage.
+#[cfg(feature = "spoken")]
+pub fn voice_stays(text: &str, span: ByteSpan) -> Option<Vec<ByteSpan>> {
+    let written = span.slice(text).ok()?;
+    let (names, masked) = voice_words(written)?;
+    let mut stays: Vec<ByteSpan> = Vec::new();
+    for (at, c) in written.char_indices() {
+        let replaced = names
+            .iter()
+            .chain(&masked)
+            .any(|w| w.start <= at && at < w.end);
+        if replaced || !c.is_alphanumeric() {
+            continue;
+        }
+        let (start, end) = (span.start + at, span.start + at + c.len_utf8());
+        match stays.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => stays.push(ByteSpan { start, end }),
+        }
+    }
+    Some(stays)
+}
+
+/// A voice name the user hides, by answering its question or by saying it is a
+/// person, is a name of the dictionary like any other: it takes a fictitious
+/// name, which later documents of the dossier share. Returns what is left to
+/// answer with it.
+#[cfg(feature = "spoken")]
+fn voices<'a>(
+    text: &str,
+    report: &DetectionReport,
+    computed: &'a Computed,
+    answers: &[ReviewDecision],
+) -> (Cow<'a, Computed>, Vec<ReviewDecision>) {
+    let mut answers = answers.to_vec();
+    let rows = &computed.standard.identifier_reviews;
+    if report.voiced.is_empty() || answers.len() != rows.len() {
+        return (Cow::Borrowed(computed), answers);
+    }
+    let named = |span: ByteSpan| {
+        report.voiced.contains(&span) && span.slice(text).is_ok_and(|w| voice_words(w).is_some())
+    };
+    let mut hidden = BTreeSet::new();
+    let asked: Vec<bool> = rows
+        .iter()
+        .zip(&answers)
+        .map(|(row, answer)| {
+            let hide = named(row.span)
+                && !matches!(
+                    answer,
+                    ReviewDecision::Keep | ReviewDecision::ExcludeFalsePositive
+                );
+            if hide {
+                hidden.insert(row.span);
+            }
+            !hide
+        })
+        .collect();
+    hidden.extend(
+        computed
+            .chosen
+            .iter()
+            .filter(|&&(span, category)| category == Recategory::Person && named(span))
+            .map(|&(span, _)| span),
+    );
+    let mut voiced = computed.clone();
+    let mut kept = asked.iter();
+    answers.retain(|_| *kept.next().unwrap_or(&true));
+    for span in hidden {
+        // Word by word, as the dictionary reads a name.
+        let written = &text[span.start..span.end];
+        let Some((words, masked)) = voice_words(written) else {
+            continue;
+        };
+        let at = |word: ByteSpan| ByteSpan {
+            start: span.start + word.start,
+            end: span.start + word.end,
+        };
+        voiced
+            .standard
+            .identifier_reviews
+            .retain(|d| d.span != span);
+        voiced.standard.entities.retain(|d| d.span != span);
+        voiced.standard.keepable_remainders.remove(&span);
+        voiced.policy.masked.retain(|&masked| masked != span);
+        // "Hide as a person" may have written it as a value of its own: it is
+        // the same name as under "Hide".
+        voiced
+            .policy
+            .slots
+            .retain(|slot| !overlaps(slot.span, span));
+        for word in masked {
+            correction::mask(&mut voiced, at(word));
+        }
+        for word in words {
+            let mut parts = tokens::parts(written, word);
+            if parts.is_empty() {
+                parts.push(word);
+            }
+            let parts: Vec<occurrences::Part> = parts
+                .into_iter()
+                .map(|part| occurrences::Part {
+                    span: at(part),
+                    key: tokens::key(&written[part.start..part.end]),
+                })
+                .collect();
+            for part in &parts {
+                // What is said in small letters elsewhere is no residue of it.
+                voiced.questioned.insert(part.key.clone());
+                voiced
+                    .roles
+                    .entry(part.key.clone())
+                    .or_insert(Role::Surname);
+            }
+            voiced.occurrences.push(Occurrence {
+                span: at(word),
+                parts,
+                proven_compound: true,
+                initials: None,
+            });
+        }
+    }
+    voiced.occurrences.sort_by_key(|o| o.span);
+    (Cow::Owned(voiced), answers)
+}
+
 fn plan_of(input: &[u8], computed: &Computed, revision: [u8; 32]) -> Result<NamePlan, TxtError> {
     let spans = |pending: bool| {
         computed
@@ -2350,6 +2503,55 @@ impl NamesState<'_> {
         session.check_inspection(self.report)?;
         let (text, _) = decode(self.input)?;
         session.nominal_preview(text, &self.computed.staging(self.decisions))
+    }
+
+    /// What the copy will carry for each voice name the user said is a person:
+    /// the list of replaced values holds them as masked until then.
+    #[cfg(feature = "spoken")]
+    pub fn voiced_names(
+        &self,
+        session: &TxtSession,
+    ) -> Result<BTreeMap<ByteSpan, String>, TxtError> {
+        session.check_inspection(self.report)?;
+        let (text, _) = decode(self.input)?;
+        let keep = vec![ReviewDecision::Keep; self.computed.standard.identifier_reviews.len()];
+        let (voiced, _) = voices(text, self.report, &self.computed, &keep);
+        let mut found = BTreeMap::new();
+        if matches!(voiced, Cow::Borrowed(_)) {
+            return Ok(found);
+        }
+        let names = session.nominal_preview(text, &voiced.staging(self.decisions))?;
+        for &(span, category) in &self.computed.chosen {
+            if category != Recategory::Person || !self.report.voiced.contains(&span) {
+                continue;
+            }
+            let mut written = text[span.start..span.end].to_owned();
+            let Some((_, masked)) = voice_words(&written) else {
+                continue;
+            };
+            let mut changes: Vec<(ByteSpan, &str)> = voiced
+                .occurrences
+                .iter()
+                .filter(|o| span.start <= o.span.start && o.span.end <= span.end)
+                .flat_map(|o| &o.parts)
+                .filter_map(|part| {
+                    let name = names.get(&part.key)?;
+                    let at = ByteSpan {
+                        start: part.span.start - span.start,
+                        end: part.span.end - span.start,
+                    };
+                    Some((at, name.as_str()))
+                })
+                .chain(masked.into_iter().map(|at| (at, "[…]")))
+                .collect();
+            // From the end, so that what is left to write does not move.
+            changes.sort_unstable_by_key(|change| change.0);
+            for (at, name) in changes.into_iter().rev() {
+                written.replace_range(at.start..at.end, name);
+            }
+            found.insert(span, written);
+        }
+        Ok(found)
     }
 
     /// The pseudonym each replaced value would get now.
@@ -2492,6 +2694,10 @@ impl NamesState<'_> {
         if computed.occurrences.iter().any(|o| computed.pending(o)) {
             return Err(TxtError::ReviewRequired);
         }
+        #[cfg(feature = "spoken")]
+        let (voiced, other) = voices(text, report, computed, other);
+        #[cfg(feature = "spoken")]
+        let (computed, other): (&Computed, &[ReviewDecision]) = (&voiced, &other);
         let slot = |span| Detection {
             span,
             category: Category::Person,

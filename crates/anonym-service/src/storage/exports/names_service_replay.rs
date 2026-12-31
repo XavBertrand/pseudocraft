@@ -28,6 +28,8 @@ use std::{fs, path::Path};
 #[allow(dead_code)]
 mod metric;
 
+#[cfg(feature = "audio")]
+mod audio;
 mod categories;
 mod generated;
 mod hide_as;

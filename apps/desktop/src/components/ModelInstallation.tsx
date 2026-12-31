@@ -13,7 +13,8 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   failure: unknown;
   disabled: boolean;
   language: Language;
-  onInstall: () => void;
+  /** `alongside`: documents can be read already, so they go on meanwhile. */
+  onInstall: (alongside: boolean) => void;
   onCancel: () => void;
   onImport: () => void;
 }) {
@@ -24,6 +25,7 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   // transcription, adds its line here and in the texts.
   const packs: Record<InstallStep, ModelStatus["nemo"]> = {
     detection: model.nemo, reading: model.ocr, orientation: model.orientation, tables: model.slanet,
+    transcription: model.transcription,
   };
   const verified = Object.values(packs).map((pack) => pack?.state).join();
   useEffect(() => {
@@ -35,6 +37,8 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
   }, [running, sizes, verified]);
 
   const written = (bytes: number) => {
+    // Licences alone weigh a few kilobytes: never "0".
+    if (bytes < 1e6) return labels.units.under;
     const [unit, value, digits] = bytes >= 1e9 ? [labels.units.giga, bytes / 1e9, 2] as const : [labels.units.mega, bytes / 1e6, 0] as const;
     return `${value.toLocaleString(language, { minimumFractionDigits: digits, maximumFractionDigits: digits })}\u00a0${unit}`;
   };
@@ -54,25 +58,27 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
       : damaged ? "damaged"
       : step.interrupted ? "interrupted"
       : "absent";
-    return { step: step.step, state, missing };
+    // Read again and nothing fetched: "in progress" would pass for a download.
+    const verifying = state === "working" && !running && pack?.state === "loading";
+    return { step: step.step, state: verifying ? "verifying" : state, missing };
   });
   const wanting = rows.filter((row) => row.state !== "ready");
   const ready = rows.length > 0 && wanting.length === 0;
-  const checking = wanting.some((row) => row.state === "working");
+  const checking = wanting.some((row) => row.state === "working" || row.state === "verifying");
   const missing = wanting.reduce((sum, row) => sum + row.missing, 0);
   const full = info !== null && info.free !== null && info.free < missing;
   const action = wanting.some((row) => row.state === "interrupted") ? labels.resume
     : wanting.length === rows.length && !wanting.some((row) => row.state === "damaged") ? labels.installAll(written(info?.total ?? 0))
     : labels.installMissing(written(missing));
   const stateLabel = (row: (typeof rows)[number]) => row.state === "absent" ? labels.states.absent(written(row.missing))
-    : labels.states[row.state as "ready" | "working" | "damaged" | "interrupted"];
+    : labels.states[row.state as "ready" | "working" | "verifying" | "damaged" | "interrupted"];
 
   return <section className="model-installation" aria-label={labels.title}>
     <h2>{labels.title}</h2>
     {info && <table className="model-table">
       <thead><tr><th scope="col">{labels.feature}</th><th scope="col">{labels.state}</th></tr></thead>
       <tbody>
-        {rows.map((row) => <tr key={row.step}><th scope="row">{labels.steps[row.step]}</th><td>{stateLabel(row)}</td></tr>)}
+        {rows.map((row) => <tr key={row.step}><th scope="row">{(labels.steps as Record<InstallStep, string>)[row.step]}</th><td>{stateLabel(row)}</td></tr>)}
       </tbody>
     </table>}
     {copying ? <>
@@ -91,7 +97,7 @@ export function ModelInstallation({ model, sizes, running, failure, disabled, la
       {failure !== null && <p className="feedback error" role="alert">
         {failure === "model_download" ? labels.network : messageFor(failure, labels.network, true, language)}</p>}
       <div className="result-actions">
-        <button type="button" className="button primary" disabled={disabled || busy || full} onClick={onInstall}>{action}</button>
+        <button type="button" className="button primary" disabled={disabled || busy || full} onClick={() => onInstall(wanting.every((row) => row.step === "transcription"))}>{action}</button>
         <button type="button" className="text-button" disabled={disabled || busy} onClick={onImport}>{labels.folder}</button>
       </div>
     </>}

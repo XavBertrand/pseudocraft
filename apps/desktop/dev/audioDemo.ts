@@ -42,6 +42,8 @@ export function demoAudio(status: () => AudioStatus, calls: string[] = [], trans
   const call = <T,>(name: string, value: T) => { calls.push(name); return Promise.resolve(value); };
   return {
     status: () => Promise.resolve(status()),
+    install: () => call("install", undefined),
+    cancelInstall: () => call("cancelInstall", undefined),
     knownNames: () => call("knownNames", ["Aubrac", "Delorme"]),
     start: (caseId, names) => call(`start ${caseId} ${names.join("|")}`, undefined),
     transcript: (caseId) => call(`transcript ${caseId}`, transcript),
@@ -51,6 +53,9 @@ export function demoAudio(status: () => AudioStatus, calls: string[] = [], trans
     closeListening: () => call("closeListening", undefined),
     cancel: () => call("cancel", undefined),
     discard: (caseId) => call(`discard ${caseId}`, undefined),
+    edit: (caseId, token) => call(`edit ${caseId} ${token}`, { id: transcript.id, recording: "present" as const }),
+    accept: (caseId, id, paragraphs, names, previous) => call(`accept ${caseId} ${id} ${paragraphs.length} ${Object.values(names).join("|")}${previous ? ` replacing ${previous.token}` : ""}`,
+      { token: "t", filename: "entretien.m4a", format: "audio" as const, text: "", entities: [], selection: { caseId, generation: 1 }, revisionId: "r", outputDirectory: null }) as never,
     onChange: () => Promise.resolve(() => {}),
   };
 }

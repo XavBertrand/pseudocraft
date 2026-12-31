@@ -457,3 +457,20 @@ test.each([
   expect(word(review, "Brignoud", declared).actions.reopen).toBe(true);
   expect(model(review, declared).apply("Brignoud", { kind: "reopen" })).toEqual(none);
 });
+
+test("a name typed for a voice is hidden in one click, as a person", () => {
+  const source = "Intervenant Maman : bonjour.";
+  const asked = { ...spans(source, "Maman")[0]!, index: 0, category: "sensitive_data" as const,
+    canKeepInClear: true, reason: "identifier" as const };
+  const plain = draft(source, {}, { identifierReviews: [{ ...question(source, "Maman"), ...asked }] });
+  const voice = draft(source, { voices: spans(source, "Maman").map(span => ({ ...span, stays: [] })) },
+    { identifierReviews: [{ ...question(source, "Maman"), ...asked }] });
+  // Any other sensitive data still asks for its category first.
+  expect(word(plain, "Maman").choose).toBe(true);
+  expect(word(voice, "Maman")).toMatchObject({ choose: false, kind: "person", category: "personne" });
+  for (const next of [model(voice).apply("Maman", { kind: "hide" }), model(voice).hideAll()]) {
+    expect(next!.actions).toEqual([]);
+    expect(next!.answers).toHaveLength(1);
+    expect(next!.answers[0]).toMatchObject({ decision: { action: "substitute" } });
+  }
+});

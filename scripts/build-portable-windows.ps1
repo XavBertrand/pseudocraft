@@ -9,6 +9,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The version with names transcribes recordings. Removing this line takes
+# transcription out of it again.
+if ($Names) { $Audio = $true }
 if ($Audio -and !$Names) { throw 'La transcription nécessite -Names.' }
 if ($Names -and !$S2) { throw 'Le dictionnaire des noms nécessite -S2.' }
 if ($Names -and $Backend -ne 'cpu') { throw 'Le dictionnaire des noms nécessite le backend CPU.' }
@@ -261,6 +264,7 @@ try {
     $notices = Join-Path $out 'distribution-notices'
     $noticeArgs = $pythonPrefix + @('tools/m3b/collect-distribution-notices.py', $notices)
     if ($Backend -eq 'cuda') { $noticeArgs += '--cuda-worker' }
+    if ($Audio) { $noticeArgs += '--audio-worker' }
     Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand $noticeArgs
 
     $step = 'Assemblage et contrôle du ZIP portable léger'

@@ -198,12 +198,20 @@ enum Route {
     Names,
 }
 
+#[cfg(feature = "audio")]
+mod audio;
+#[cfg(all(feature = "audio", feature = "nominal-dictionary"))]
+pub use audio::{Carried, Choices};
+
 #[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
     pdf: Option<Arc<PdfEvidence>>,
     /// Set for a Word document, whose text `input` holds.
     word: Option<Arc<word::Layout>>,
+    /// Set for an accepted transcript, whose text `input` holds.
+    #[cfg(feature = "audio")]
+    audio: Option<audio::Recorded>,
     case_id: String,
     revision_id: String,
     operation_id: String,
@@ -319,6 +327,39 @@ impl TxtDraft {
     /// What the Word reader left out. Kinds and counts, never text.
     pub fn word_warnings(&self) -> &[crate::WordWarning] {
         self.word.as_deref().map_or(&[], |word| &word.warnings)
+    }
+
+    /// An accepted transcript of a recording.
+    pub fn is_audio(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.audio.is_some()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            false
+        }
+    }
+
+    /// The correction of a copy whose recording is no longer there, or is no
+    /// longer the one transcribed: the sealed transcript stands for it.
+    #[cfg(feature = "audio")]
+    pub fn recording_lost(&self) -> Option<crate::audio::Recording> {
+        let recorded = self.audio.as_ref()?;
+        (recorded.correction && recorded.recording != crate::audio::Recording::Present)
+            .then_some(recorded.recording)
+    }
+
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    fn is_recording_lost(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.recording_lost().is_some()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            false
+        }
     }
 
     pub fn is_names(&self) -> bool {
@@ -835,6 +876,8 @@ impl TxtInspection {
             source,
             pdf,
             word: None,
+            #[cfg(feature = "audio")]
+            audio: None,
             case_id: self.case_id,
             revision_id: self.revision.id,
             operation_id: random_id()?,
@@ -1153,6 +1196,17 @@ impl TxtDraft {
     }
 
     fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
+        #[cfg(feature = "audio")]
+        if let Some(recorded) = &self.audio {
+            // Read again each time: a copy is only as good as its recording.
+            return match crate::audio::check_recording(&self.source.path, self.digest) {
+                Ok((source, size)) if source.identity == self.source.identity => Ok((source, size)),
+                // Correcting a copy does not take the recording.
+                Ok((_, size)) if recorded.correction => Ok((self.source.clone(), size)),
+                _ if recorded.correction => Ok((self.source.clone(), recorded.size)),
+                _ => Err(ExportError::SourceChanged),
+            };
+        }
         #[cfg(feature = "ocr-preview")]
         if self.is_ocr() {
             return verify_snapshot(

@@ -26,10 +26,19 @@ const withRecordings: Partial<Record<ServiceError, { fr: string; en: string }>> 
     en: "This passage cannot be played. The recording may have been moved or changed.",
   },
 };
+withRecordings.transcript_needs_names = {
+  fr: "La revue d’une transcription se fait par noms. Choisissez ce détecteur dans Options, puis recommencez.",
+  en: "A transcript is reviewed by name. Choose that detector in Options, then try again.",
+};
+withRecordings.transcript_invalid = {
+  fr: "Cette transcription ne peut pas être revue telle quelle : vide, trop longue, ou un nom de voix contient « : ».",
+  en: "This transcript cannot be reviewed as it is: empty, too long, or a voice name contains “:”.",
+};
 withRecordings.unsupported_document = withRecordings.unsupported_file;
 
 /** Said only by a build with recordings, from `withRecordings`. */
-type RecordingError = "transcription_running" | "transcription_waiting" | "playback_failed";
+type RecordingError = "transcription_running" | "transcription_waiting" | "playback_failed"
+  | "transcript_needs_names" | "transcript_invalid";
 
 const messages: Record<Exclude<ServiceError, RecordingError>, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",

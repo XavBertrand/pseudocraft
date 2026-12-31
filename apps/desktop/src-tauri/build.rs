@@ -103,6 +103,8 @@ fn commands(base: &[&'static str]) -> &'static [&'static str] {
             "close_listening",
             "cancel_audio_transcription",
             "discard_audio",
+            "accept_audio",
+            "edit_transcript",
         ]);
     }
     all.leak()
