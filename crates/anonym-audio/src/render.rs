@@ -134,6 +134,7 @@ pub fn render_turns(turns: &[Turn], names: &HashMap<u8, String>) -> Rendered {
                         end_ms: turn.start_ms,
                     },
                     uncertain: false,
+                    between: Vec::new(),
                 }]),
                 None => Content::NotTranscribed {
                     end_ms: turn.start_ms,

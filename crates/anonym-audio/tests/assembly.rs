@@ -300,3 +300,108 @@ fn the_markdown_of_the_plain_text_is_the_markdown_of_the_transcript() {
     }
     assert_eq!(anonym_audio::markdown("sans libellé"), None);
 }
+
+/// The voice and doubt of every word, in order.
+fn attributed(transcript: &Transcript) -> Vec<(Speaker, bool, Vec<u8>)> {
+    let mut all = Vec::new();
+    for paragraph in &transcript.paragraphs {
+        if let Content::Words(words) = &paragraph.content {
+            all.extend(
+                words
+                    .iter()
+                    .map(|w| (paragraph.speaker, w.uncertain, w.between.clone())),
+            );
+        }
+    }
+    all
+}
+
+/// One voice speaks; a second is heard over one word in its middle, where the
+/// first is not.
+fn island(words: [&str; 3]) -> Transcript {
+    let words = [
+        word(words[0], 1_000, 1_400),
+        word(words[1], 1_500, 1_900),
+        word(words[2], 2_000, 2_400),
+    ];
+    // Between the two halves of the first voice, both voices are near.
+    let spans = [
+        span(0, 0, 1_450),
+        span(1, 1_650, 1_750),
+        span(2, 1_600, 1_800),
+        span(0, 1_950, 2_500),
+    ];
+    assemble(&words, &spans, Assembly::default())
+}
+
+#[test]
+fn a_short_doubtful_island_in_a_sentence_stays_with_the_speaker() {
+    let found = island(["je", "vous", "dis"]);
+    assert_eq!(found.paragraphs.len(), 1);
+    let (speaker, uncertain, between) = attributed(&found)[1].clone();
+    assert_eq!(speaker, Speaker::Voice(1));
+    assert!(uncertain);
+    // Still known as a hesitation, with the other voices no longer shown.
+    assert!(between.contains(&1) && between.len() > 1);
+}
+
+#[test]
+fn what_may_be_a_reply_is_never_taken_from_who_says_it() {
+    for words in [
+        ["êtes", "Oui.", "donc"],
+        ["êtes", "non", "donc"],
+        ["êtes", "D’accord,", "donc"],
+        ["d'accord ?", "vraiment", "donc"],
+        ["êtes", "sûrement.", "Donc"],
+    ] {
+        assert_eq!(island(words).paragraphs.len(), 3, "{words:?}");
+    }
+}
+
+#[test]
+fn a_certain_word_of_another_voice_is_never_moved() {
+    let words = [
+        word("je", 1_000, 1_400),
+        word("vous", 3_000, 3_400),
+        word("dis", 5_000, 5_400),
+    ];
+    let spans = [
+        span(0, 0, 2_000),
+        span(1, 2_500, 4_000),
+        span(0, 4_500, 6_000),
+    ];
+    assert_eq!(
+        assemble(&words, &spans, Assembly::default())
+            .paragraphs
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn settling_only_ever_moves_doubtful_words_and_keeps_their_doubts() {
+    let mut random = Random(5);
+    let kept = Assembly {
+        island_words: 0,
+        ..Assembly::default()
+    };
+    for _ in 0..3_000 {
+        let (words, spans) = meeting(&mut random);
+        let before = attributed(&assemble(&words, &spans, kept));
+        let after = assemble(&words, &spans, Assembly::default());
+        assert_eq!(written(&after), words);
+        let after = attributed(&after);
+        // Numbers follow appearance: they may shift, never two ways at once.
+        let mut numbers: HashMap<Speaker, Speaker> = HashMap::new();
+        for ((was, doubted, _), (is, doubt, between)) in before.iter().zip(&after) {
+            assert_eq!(doubted, doubt);
+            assert_eq!(*doubt, !between.is_empty());
+            if let (Speaker::Voice(number), true) = (is, doubt) {
+                assert!(between.contains(number));
+            }
+            if !doubted {
+                assert_eq!(numbers.entry(*was).or_insert(*is), is);
+            }
+        }
+    }
+}

@@ -283,7 +283,7 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
     try {
       const review = await backend.accept(caseId, shown.id, paragraphs, names,
         editing ? { token: editing.token, decisions: editing.decisions } : undefined);
-      applied.current[key] = { ...draft, past: [], typing: null };
+      applied.current[key] = { ...draft, past: [], typing: null, joined: null };
       setEditing(null);
       // The transcript and its corrections wait behind the review.
       setOpen(false);
