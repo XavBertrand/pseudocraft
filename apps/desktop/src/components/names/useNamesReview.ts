@@ -129,10 +129,10 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
 
   const current = preparation?.edits === edits ? preparation : undefined;
   const prepared = current?.result && "prepared" in current.result ? current.result.prepared : undefined;
-  const exact = useMemo(() => prepared ? exactMarks(review.text, model.words, prepared.replacements) : null,
+  const exact = useMemo(() => prepared ? exactMarks(review.text, model.words, prepared.replacements, review.names?.voices) : null,
     [review.text, model, prepared]);
 
-  const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements) : null,
+  const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements, review.names?.voices) : null,
     [review.text, model, prepared, exact]);
   /** A choice made here, or found in the review: abandoning would lose it. */
   const [chose, setChose] = useState(() => history.present.actions.length > 0 || history.present.answers.length > 0);

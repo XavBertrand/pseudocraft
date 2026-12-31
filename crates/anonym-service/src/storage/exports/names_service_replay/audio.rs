@@ -929,10 +929,12 @@ fn the_question_about_a_voice_name_is_named_as_one() {
     let review = case.store.names_review(&draft, &[]).unwrap();
     let rows = review.standard.identifier_reviews();
     assert!(!rows.is_empty());
-    assert_eq!(
-        review.map.voices,
-        rows.iter().map(|row| row.span()).collect::<Vec<_>>()
-    );
+    let asked: Vec<(usize, usize)> = rows
+        .iter()
+        .map(|row| (row.span().start, row.span().end))
+        .collect();
+    let voices: Vec<(usize, usize)> = review.map.voices.iter().map(|v| (v.start, v.end)).collect();
+    assert_eq!(voices, asked);
 }
 
 fn hide_as(draft: &TxtDraft, word: &str, category: WordKind) -> NameAction {
@@ -1064,6 +1066,364 @@ fn a_copy_saved_with_a_category_is_corrected_saved_again_and_both_restore() {
                 .unwrap()
                 .plain_text,
             original
+        );
+    }
+}
+// À ajouter à la fin de storage/exports/names_service_replay/audio.rs ; lancer avec « sonde_couverture --nocapture ».
+
+/// Names typed for voices, in the forms people write them.
+const VOICE_NAMES: [&str; 33] = [
+    "Vauzelin",
+    "Mme Vauzelin",
+    "M. Vauzelin",
+    "Monsieur Vauzelin",
+    "Me Vauzelin",
+    "Maître Vauzelin",
+    "Dr Vauzelin",
+    "Madame Odile Vauzelin",
+    "Mme D.",
+    "Mme de Brissac",
+    "Odile de Brissac",
+    "Odile Le Vauzelin",
+    "Jean-Paul Vauzelin",
+    "Témoin 2",
+    "Vauzelin 2",
+    "Mme Vauzelin (mère)",
+    "Odile V.",
+    "O. Vauzelin",
+    "L'expert",
+    "Mme la juge Vauzelin",
+    "Juge Vauzelin",
+    "Mme",
+    "VAUZELIN Odile",
+    "Mme VAUZELIN",
+    "Odile et Yann",
+    "D'Orbec",
+    "mère de Vauzelin",
+    "Expert n° 3",
+    "Voix A",
+    "Mme Vauzelin 2",
+    "T2",
+    "Témoin 2b",
+    "Lot 12345",
+];
+
+const SCREEN_CASES: &str = "../../apps/desktop/src/review/voices.cases.json";
+
+/// What the window receives of a review, and the answers a user gets by
+/// default. Fictitious writings are drawn at random: positions only are kept.
+fn shown_on_screen(
+    case: &Case,
+    draft: &TxtDraft,
+    actions: &[NameAction],
+) -> (serde_json::Value, Vec<ReviewDecision>) {
+    let review = case.store.names_review(draft, actions).unwrap();
+    let rows = review.standard.identifier_reviews();
+    let answers: Vec<_> = rows
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect();
+    let questions: Vec<_> = rows
+        .iter()
+        .zip(&review.plan.pending)
+        .enumerate()
+        .map(|(index, (row, pending))| {
+            let pending = serde_json::to_value(pending).unwrap();
+            serde_json::json!({
+                "index": index,
+                "start": row.span().start,
+                "end": row.span().end,
+                "category": row.category(),
+                "reason": pending["reason"],
+                "candidates": [],
+                "canKeepInClear": true,
+            })
+        })
+        .collect();
+    let entities: Vec<_> = review
+        .standard
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            serde_json::json!({
+                "index": index,
+                "start": row.span().start,
+                "end": row.span().end,
+                "category": row.category(),
+                "source": "rule",
+            })
+        })
+        .collect();
+    let mut names = serde_json::to_value(&review.map).unwrap();
+    fixed(&mut names);
+    let shown = serde_json::json!({
+        "entities": entities,
+        "identifierReviews": questions,
+        "names": names,
+    });
+    (shown, answers)
+}
+
+/// And what it receives of the copy under those answers.
+fn copied_on_screen(
+    case: &mut Case,
+    draft: &mut TxtDraft,
+    actions: &[NameAction],
+) -> (serde_json::Value, serde_json::Value, Vec<ReviewDecision>) {
+    let (shown, answers) = shown_on_screen(case, draft, actions);
+    let prepared = case
+        .store
+        .prepare_names_actions(draft, actions, &answers)
+        .unwrap();
+    let mut copy = draft.report().clone();
+    std::mem::swap(draft.report_mut(), &mut copy);
+    *draft.report_mut() = prepared;
+    let (id, revision) = (case.id.clone(), case.active());
+    let preview = case.store.preview_txt(&id, &revision, draft).unwrap();
+    let replacements: Vec<_> = preview
+        .replacement_spans
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "start": item.source.start,
+                "end": item.source.end,
+                "category": "person",
+                "replacement": "X",
+            })
+        })
+        .collect();
+    // Left as it was, for the copy to be saved from.
+    *draft.report_mut() = copy;
+    (shown, replacements.into(), answers)
+}
+
+fn fixed(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, value) in fields {
+                match key.as_str() {
+                    "pseudonym" | "replacement" => *value = "X".into(),
+                    "revision" => *value = "r".into(),
+                    _ => fixed(value),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(fixed),
+        _ => {}
+    }
+}
+
+/// The review and the replacements the screen receives for every form of voice
+/// name, kept in a file its own tests read: the two sides are checked together.
+/// `PC_UPDATE_FIXTURES=1` writes the file again.
+#[test]
+fn what_the_screen_is_given_about_voice_names_is_up_to_date() {
+    let mut lines = Vec::new();
+    for name in VOICE_NAMES {
+        for mode in ["hide", "person"] {
+            for known in [false, true] {
+                let mut case = Case::new();
+                if known {
+                    let first = case.draft(
+                        &turns(&[Some("Bonjour Madame Vauzelin."), Some("Oui.")]),
+                        &[(1, name)],
+                    );
+                    let actions = asked_names(&case, &first, &[]);
+                    case.save_under(first, &actions, "zero.txt").unwrap();
+                }
+                let mut draft = case.draft(
+                    &turns(&[Some("Bonjour."), Some("Oui."), Some("Merci.")]),
+                    &[(1, name)],
+                );
+                let text = draft.text().to_owned();
+                // The name as a label, after its timestamp.
+                let at = text.find(&format!("] {name} :")).unwrap() + 2;
+                let chosen: Vec<NameAction> = if mode == "person" {
+                    vec![NameAction::HideAs {
+                        start: at,
+                        end: at + name.len(),
+                        category: WordKind::Person,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                let actions = asked_names(&case, &draft, &chosen);
+                let mut line = |flow: &str,
+                                before: serde_json::Value,
+                                after: serde_json::Value,
+                                replacements: serde_json::Value,
+                                text: &str| {
+                    lines.push(
+                        serde_json::json!({
+                            "name": name, "mode": mode, "known": known, "flow": flow,
+                            "text": text, "at": [at, at + name.len()],
+                            "before": before, "after": after, "replacements": replacements,
+                        })
+                        .to_string(),
+                    );
+                };
+                let (before, ..) = shown_on_screen(&case, &draft, &[]);
+                let (after, replacements, answers) =
+                    copied_on_screen(&mut case, &mut draft, &actions);
+                line(
+                    "first",
+                    before.clone(),
+                    after.clone(),
+                    replacements.clone(),
+                    &text,
+                );
+                if known {
+                    continue;
+                }
+                // The transcript corrected, then the copy saved and corrected.
+                let (mut next, carried) = corrected(
+                    &mut case,
+                    &draft,
+                    &actions,
+                    &answers,
+                    rewrite("Merci.", "Merci bien."),
+                );
+                let edited = copied_on_screen(&mut case, &mut next, &carried.actions);
+                line(
+                    "edited",
+                    before.clone(),
+                    edited.0,
+                    edited.1,
+                    &next.text().to_owned(),
+                );
+                let (_, record) = case
+                    .save_answered(draft, &actions, &answers, "un.txt")
+                    .unwrap();
+                let expected = case.active();
+                let (mut again, ..) = case
+                    .store
+                    .reopen_review(&case.id, &expected, &record.id)
+                    .unwrap_or_else(|e| panic!("REOPEN {name} {mode}: {e:?}"));
+                let reopened = copied_on_screen(&mut case, &mut again, &actions);
+                assert_eq!(
+                    reopened.0["names"]["voices"], after["names"]["voices"],
+                    "{name} {mode}: a reopened review knows its voice names"
+                );
+                line("reopened", before, reopened.0, reopened.1, &text);
+            }
+        }
+    }
+    let written = format!("[\n{}\n]\n", lines.join(",\n"));
+    if std::env::var_os("PC_UPDATE_FIXTURES").is_some() {
+        std::fs::write(SCREEN_CASES, &written).unwrap();
+    }
+    let kept = std::fs::read_to_string(SCREEN_CASES).unwrap_or_default();
+    assert!(
+        kept.replace("\r\n", "\n") == written,
+        "run again with PC_UPDATE_FIXTURES=1 and check the difference"
+    );
+}
+
+/// Two hundred voice names made at random: never a refusal, never a letter of
+/// the name readable, and the copy gives the transcript back.
+#[test]
+fn no_voice_name_is_refused_or_left_readable() {
+    const TITLES: [&str; 8] = ["", "", "Mme", "M.", "Maître", "Dr", "Madame", "Me"];
+    const GIVEN: [&str; 6] = ["", "Odile", "Yann", "Jean-Paul", "O.", "Zélie"];
+    const PARTICLES: [&str; 6] = ["", "", "de", "Le", "d'", "Van der"];
+    const FAMILY: [&str; 6] = [
+        "Vauzelin",
+        "Brissac",
+        "Orbec",
+        "Quellec-Harzo",
+        "Mazelin",
+        "Zorvany",
+    ];
+    const TAILS: [&str; 8] = ["", "", "", "2", "12", "(Zélie)", "n° 3", "4x7"];
+    let mut seed = 11u64;
+    let mut pick = move |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % below
+    };
+    for round in 0..200 {
+        let title = TITLES[pick(8)];
+        let given = GIVEN[pick(6)];
+        let particle = PARTICLES[pick(6)];
+        let family = FAMILY[pick(6)];
+        let family = if pick(4) == 0 {
+            family.to_uppercase()
+        } else {
+            family.to_owned()
+        };
+        let tail = TAILS[pick(8)];
+        let glued = particle.ends_with('\'');
+        let name = [title, given, particle]
+            .iter()
+            .filter(|part| !part.is_empty())
+            .map(|part| (*part).to_owned())
+            .chain([family.clone()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut name = if glued {
+            name.replace("d' ", "d'")
+        } else {
+            name
+        };
+        if !tail.is_empty() {
+            name = format!("{name} {tail}");
+        }
+        let person = round % 2 == 1;
+        let mut case = Case::new();
+        let mut draft = case.draft(
+            &turns(&[Some("Bonjour."), Some("Oui."), Some("Merci.")]),
+            &[(1, &name)],
+        );
+        let text = draft.text().to_owned();
+        let at = text.find(&format!("] {name} :")).unwrap() + 2;
+        let chosen: Vec<NameAction> = if person {
+            vec![NameAction::HideAs {
+                start: at,
+                end: at + name.len(),
+                category: WordKind::Person,
+            }]
+        } else {
+            Vec::new()
+        };
+        let actions = asked_names(&case, &draft, &chosen);
+        let review = case.store.names_review(&draft, &actions).unwrap();
+        let (_, replacements, answers) = copied_on_screen(&mut case, &mut draft, &actions);
+        for voice in &review.map.voices {
+            for (offset, c) in text[voice.start..voice.end].char_indices() {
+                let position = voice.start + offset;
+                let replaced = replacements.as_array().unwrap().iter().any(|item| {
+                    item["start"].as_u64().unwrap() <= position as u64
+                        && (position as u64) < item["end"].as_u64().unwrap()
+                });
+                let kept = voice
+                    .stays
+                    .iter()
+                    .any(|s| s.start <= position && position < s.end);
+                assert!(
+                    !c.is_alphanumeric() || replaced || kept,
+                    "{name}: {c} at {position}"
+                );
+            }
+        }
+        let (copy, _) = case
+            .save_answered(draft, &actions, &answers, "un.txt")
+            .unwrap_or_else(|e| panic!("{name} {person}: {e:?}"));
+        for secret in [family.as_str(), "4x7"] {
+            assert!(
+                !name.contains(secret) || !copy.contains(secret),
+                "{name}: {copy}"
+            );
+        }
+        assert_eq!(
+            case.store
+                .restore_pasted(&case.id, &copy)
+                .unwrap()
+                .plain_text,
+            text,
+            "{name}"
         );
     }
 }

@@ -150,6 +150,10 @@ pub struct ReviewBasis {
     /// The passages of a Word text; none for any other source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passages: Vec<ByteSpan>,
+    /// The questions about a name typed for a voice. Read by every build, and
+    /// used by one which reads recordings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    voiced: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -219,6 +223,10 @@ impl ReviewBasis {
             c11_diagnostic_omitted: false,
             case_memory: (*report.case_memory).clone(),
             passages: report.passages.clone(),
+            #[cfg(feature = "spoken")]
+            voiced: report.voiced.iter().copied().collect(),
+            #[cfg(not(feature = "spoken"))]
+            voiced: Vec::new(),
             dictionary_digest: report.dictionary_digest.ok_or(TxtError::StaleReport)?,
             occurrence_scope: report
                 .historical_occurrence_scope
@@ -462,6 +470,9 @@ impl ReviewBasis {
         };
         let entities = restore_items(&self.entities, true)?;
         let identifier_reviews = restore_items(&self.pending, false)?;
+        if self.voiced.iter().any(|&span| span.slice(body).is_err()) {
+            return Err(TxtError::StaleReport);
+        }
         let homonym_reviews: BTreeSet<_> = self.homonym_reviews.iter().copied().collect();
         if homonym_reviews.len() != self.homonym_reviews.len()
             || (!homonym_reviews.is_empty()
@@ -513,7 +524,7 @@ impl ReviewBasis {
             homonym_reviews,
             keepable_remainders: Default::default(),
             #[cfg(feature = "spoken")]
-            voiced: Default::default(),
+            voiced: self.voiced.iter().copied().collect(),
             passages: self.passages.clone(),
             identity_claims,
             reviewed_aliases: Vec::new(),

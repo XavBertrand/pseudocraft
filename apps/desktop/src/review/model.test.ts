@@ -463,7 +463,7 @@ test("a name typed for a voice is hidden in one click, as a person", () => {
   const asked = { ...spans(source, "Maman")[0]!, index: 0, category: "sensitive_data" as const,
     canKeepInClear: true, reason: "identifier" as const };
   const plain = draft(source, {}, { identifierReviews: [{ ...question(source, "Maman"), ...asked }] });
-  const voice = draft(source, { voices: spans(source, "Maman") },
+  const voice = draft(source, { voices: spans(source, "Maman").map(span => ({ ...span, stays: [] })) },
     { identifierReviews: [{ ...question(source, "Maman"), ...asked }] });
   // Any other sensitive data still asks for its category first.
   expect(word(plain, "Maman").choose).toBe(true);

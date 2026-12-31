@@ -2,6 +2,8 @@
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
 use anonym_core::txt::Origin;
+#[cfg(feature = "audio")]
+use anonym_core::txt::nominal_dictionary::voice_stays;
 use anonym_core::txt::nominal_dictionary::{
     CandidateReason, ClearReason, Decision, KeyId, NameDecision, NamePlan, NamesAnalysis, PlanKey,
     Recategory, ValueKind, addable_occurrence, analyze_names, lexicon, name_key,
@@ -162,9 +164,10 @@ pub struct NameMap {
     pub rejected: Vec<RejectedName>,
     /// Indices of standard questions about one same value: one answer each.
     pub question_groups: Vec<Vec<usize>>,
-    /// Questions about a name typed for a voice: it is a person's.
+    /// The names typed for voices which are asked, or said to be a person:
+    /// each is a person's, and hiding it leaves what `stays` says.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub voices: Vec<ByteSpan>,
+    pub voices: Vec<VoiceName>,
     /// The category the user chose where the replacement does not say it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chosen: Vec<ChosenCategory>,
@@ -178,6 +181,14 @@ pub struct NameMap {
     pub confirmed: Vec<ConfirmedValue>,
     /// Changes with every accepted set of decisions.
     pub revision: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct VoiceName {
+    pub start: usize,
+    pub end: usize,
+    /// What the copy keeps written by construction: a title, a short number.
+    pub stays: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -806,22 +817,16 @@ impl Store {
                 }
             }
         }
-        #[cfg(feature = "audio")]
-        {
-            let typed: std::collections::BTreeSet<ByteSpan> = draft.report.voiced().collect();
-            names.voices = standard
-                .identifier_reviews()
-                .iter()
-                .map(|row| row.span())
-                .filter(|span| typed.contains(span))
-                .collect();
-        }
         names.question_groups = at(
             Origin::MapStep,
             question_groups(draft.text(), &standard, draft.is_audio()),
         )?;
         names.rejected = rejected_names(&keys, &plan, &standard, actions);
         names.suggested = suggested(&draft.report, &names.candidates, &standard);
+        #[cfg(feature = "audio")]
+        {
+            names.voices = voice_names(draft, &names.chosen, &standard);
+        }
         Ok(NamesReview {
             map: names,
             standard,
@@ -946,6 +951,41 @@ fn within_passages(draft: &TxtDraft, actions: &[NameAction]) -> Result<(), Expor
         Some(_) => Err(ExportError::AcrossPassages),
         None => Ok(()),
     }
+}
+
+/// Where a voice name is shown in the review: asked about, or said to be a
+/// person. Said to be anything else, it is replaced whole.
+#[cfg(feature = "audio")]
+fn voice_names(
+    draft: &TxtDraft,
+    chosen: &[ChosenCategory],
+    standard: &DetectionReport,
+) -> Vec<VoiceName> {
+    let typed: std::collections::BTreeSet<ByteSpan> = draft.report.voiced().collect();
+    let mut spans: Vec<ByteSpan> = standard
+        .identifier_reviews()
+        .iter()
+        .map(|row| row.span())
+        .chain(
+            chosen
+                .iter()
+                .filter(|choice| choice.category == WordKind::Person)
+                .map(|choice| choice.span),
+        )
+        .filter(|span| typed.contains(span))
+        .collect();
+    spans.sort_unstable();
+    spans.dedup();
+    spans
+        .into_iter()
+        .filter_map(|span| {
+            Some(VoiceName {
+                start: span.start,
+                end: span.end,
+                stays: voice_stays(draft.text(), span)?,
+            })
+        })
+        .collect()
 }
 
 /// Keep the standard answers whose question is unchanged in the new review.
