@@ -1470,9 +1470,7 @@ fn one_replacement(text: &str, replacements: &serde_json::Value, how: &str) {
     let lower = text.to_ascii_lowercase();
     let mut taken = std::collections::BTreeSet::new();
     for (at, _) in lower.match_indices("apiculture") {
-        if lower[at + "apiculture".len()..].starts_with('s')
-            || (how == "other" && text[at..].starts_with('A'))
-        {
+        if lower[at + "apiculture".len()..].starts_with('s') {
             continue;
         }
         let found = replacements.as_array().unwrap().iter().find(|item| {
@@ -1480,9 +1478,16 @@ fn one_replacement(text: &str, replacements: &serde_json::Value, how: &str) {
                 && (at as u64) < item["end"].as_u64().unwrap()
         });
         let found = found.unwrap_or_else(|| panic!("{how}: left at {at}"));
-        taken.insert(found["replacement"].as_str().unwrap().to_owned());
+        // "Autre" gives each capitalization its own, so that each comes back.
+        let writing = if how == "other" {
+            &text[at..at + "apiculture".len()]
+        } else {
+            ""
+        };
+        taken.insert((writing, found["replacement"].as_str().unwrap().to_owned()));
     }
-    assert_eq!(taken.len(), 1, "{how}: {taken:?}");
+    let writings: std::collections::BTreeSet<_> = taken.iter().map(|t| t.0).collect();
+    assert_eq!(taken.len(), writings.len(), "{how}: {taken:?}");
 }
 
 /// Hidden before or after it is corrected, or on a copy opened again, the word
@@ -1541,10 +1546,7 @@ fn a_corrected_word_takes_the_replacement_of_its_other_writings() {
                 .save_answered(next, &actions, &defaults, "deux.txt")
                 .unwrap();
             assert!(!copy.contains("apiculture "), "{how}: {copy}");
-            assert!(
-                how == "other" || !copy.contains("Apiculture "),
-                "{how}: {copy}"
-            );
+            assert!(!copy.contains("Apiculture "), "{how}: {copy}");
             assert_eq!(
                 case.store
                     .restore_pasted(&case.id, &copy)
@@ -1760,6 +1762,32 @@ fn a_message_leaves_a_saved_transcript_to_correct() {
     assert_eq!(restored(&first), spoken);
 }
 
+#[test]
+fn a_hidden_word_stays_hidden_when_a_correction_capitalizes_it() {
+    let mut case = Case::new();
+    let said = [Some("Il parle d’apiculture."), Some("Nous verrons demain.")];
+    let draft = case.draft(&turns(&said), &[]);
+    let actions = vec![hide(&draft, "apiculture")];
+    let (next, carried) = corrected(
+        &mut case,
+        &draft,
+        &actions,
+        &[],
+        rewrite("Nous verrons", "Apiculture : nous verrons"),
+    );
+    let copy = copy_of(&mut case, next, &carried, "majuscule.txt");
+    assert!(!copy.to_lowercase().contains("apiculture"), "{copy}");
+    let restored = case
+        .store
+        .restore_pasted(&case.id, &copy)
+        .unwrap()
+        .plain_text;
+    assert!(
+        restored.contains("d’apiculture") && restored.contains("Apiculture :"),
+        "{restored}"
+    );
+}
+
 /// Two voices named as one person, brought together in the saved transcription:
 /// a message citing that name takes the replacement of the copy and restores.
 #[test]
@@ -1813,4 +1841,50 @@ fn a_person_heard_as_two_voices_takes_one_replacement_in_a_message() {
             assert_eq!(&restored.plain_text, original, "{name}");
         }
     }
+}
+
+/// Two voices brought together in the saved transcription follow the rules of
+/// any text: a hidden word under every capitalization, its plural asked.
+#[test]
+fn a_transcript_with_two_voices_made_one_hides_a_word_however_written_and_asks_its_plural() {
+    let mut case = Case::new();
+    let turn = |start_ms, voice, text: &str| Turn {
+        start_ms,
+        voice: Some(voice),
+        text: Some(text.into()),
+    };
+    let said = [
+        turn(0, 1, "Il parle d’apiculture."),
+        turn(1_000, 2, "Apiculture, je disais,"),
+        turn(2_000, 3, "comme les apicultures voisines."),
+    ];
+    let draft = case.draft(&said, &[(2, "Kermadec"), (3, "Kermadec")]);
+    let actions = asked_names(&case, &draft, &[hide(&draft, "apiculture")]);
+    let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+    let expected = case.active();
+    let (draft, ..) = case
+        .store
+        .reopen_review(&case.id, &expected, &record.id)
+        .unwrap();
+    let (next, carried) = corrected(&mut case, &draft, &actions, &[], |turns| {
+        let rest = turns.remove(2).text.unwrap();
+        let text = turns[1].text.take().unwrap();
+        turns[1].text = Some(format!("{text} {rest}"));
+    });
+    let joined = next.text().to_owned();
+    let review = case.store.names_review(&next, &carried.actions).unwrap();
+    let asked: Vec<_> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| &joined[item.span().start..item.span().end])
+        .filter(|written| written.to_lowercase().starts_with("apiculture"))
+        .collect();
+    assert_eq!(asked, ["apicultures"]);
+    let second = copy_of(&mut case, next, &carried, "deux.txt");
+    for copy in [&first, &second] {
+        assert!(!copy.to_lowercase().contains("apiculture"), "{copy}");
+    }
+    let restored = case.store.restore_pasted(&case.id, &second).unwrap();
+    assert_eq!(restored.plain_text, joined);
 }

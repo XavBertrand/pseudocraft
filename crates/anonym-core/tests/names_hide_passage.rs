@@ -132,9 +132,13 @@ fn a_passage_is_hidden_wherever_it_is_written_the_same() {
             "porte bleue du fond",
             &["porte bleue du fond", "porte bleue du\r\nfond"][..],
         ),
-        ("porte bleue", &["porte bleue", "porte bleue"]),
+        // Every writing, however it is capitalized.
+        (
+            "porte bleue",
+            &["porte bleue", "porte bleue", "Porte Bleue"],
+        ),
         // A selection cutting words takes them whole.
-        ("orte bleu", &["porte bleue", "porte bleue"]),
+        ("orte bleu", &["porte bleue", "porte bleue", "Porte Bleue"]),
         ("fond\r\nle soir 🌙 avec", &["fond\r\nle soir 🌙 avec"]),
         ("chien Pollux. Appeler", &["chien Pollux. Appeler"]),
         // A compound is one word.
@@ -150,7 +154,6 @@ fn a_passage_is_hidden_wherever_it_is_written_the_same() {
         for passage in masked {
             assert!(!rest.contains(passage), "{}", outcome.output);
         }
-        assert!(outcome.output.contains("Porte Bleue"));
     }
 }
 
@@ -197,7 +200,11 @@ fn a_passage_absorbs_whole_the_replacements_it_touches() {
     let outcome = run.hide(&["porte bleue", "bleue du fond"]).unwrap();
     assert_eq!(
         run.masked(&outcome),
-        ["porte bleue du fond", "porte bleue du\r\nfond"]
+        [
+            "porte bleue du fond",
+            "porte bleue du\r\nfond",
+            "Porte Bleue"
+        ]
     );
 }
 

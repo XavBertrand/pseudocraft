@@ -73,9 +73,9 @@ fn meets(spans: &[ByteSpan], others: &[ByteSpan]) -> bool {
         .any(|&a| others.iter().any(|&b| overlaps(a, b)))
 }
 
-/// The other places where the same words are written: exactly so, or again
-/// with a capital, case and accents aside.
-fn writings(text: &str, seed: ByteSpan) -> Vec<ByteSpan> {
+/// The other places where the same words are written, capitals aside: exactly
+/// so, or again with a capital. With `any_capitals`, in small letters too.
+fn writings(text: &str, seed: ByteSpan, any_capitals: bool) -> Vec<ByteSpan> {
     let words = residual_words(text);
     let within: Vec<&(usize, usize, String)> = words
         .iter()
@@ -103,7 +103,7 @@ fn writings(text: &str, seed: ByteSpan) -> Vec<ByteSpan> {
         .filter(|&found| {
             let other = &text[found.start..found.end];
             whole_words(text, found) == found
-                && (other == written || other.starts_with(char::is_uppercase))
+                && (any_capitals || other == written || other.starts_with(char::is_uppercase))
         })
         .collect()
 }
@@ -113,6 +113,7 @@ fn target(
     before: &Computed,
     span: ByteSpan,
     category: Recategory,
+    left: &[ByteSpan],
 ) -> Result<Target, TxtError> {
     if !span.slice(text)?.chars().any(char::is_alphanumeric) {
         return Err(TxtError::InvalidSpan);
@@ -162,7 +163,18 @@ fn target(
     if !matches!(thing, Thing::Name(_)) {
         let others: Vec<ByteSpan> = spans
             .iter()
-            .flat_map(|&seed| writings(text, seed))
+            .flat_map(|&seed| {
+                // A word hidden as something else is hidden however it is
+                // capitalized, unless the user left that writing.
+                let other = category == Recategory::Other;
+                writings(text, seed, other)
+                    .into_iter()
+                    .filter(move |&found| {
+                        !other
+                            || text[found.start..found.end] == text[seed.start..seed.end]
+                            || !left_as_chosen(before, left, found)
+                    })
+            })
             .map(|found| grown(text, found, &taken))
             .collect();
         spans.extend(others);
@@ -441,7 +453,7 @@ pub(super) fn apply(
         };
         let next = Target {
             alias,
-            ..target(text, &before, said, category)?
+            ..target(text, &before, said, category, &applied.left)?
         };
         targets.retain(|earlier| !meets(&earlier.spans, &next.spans));
         targets.push(next);
@@ -470,7 +482,7 @@ pub(super) fn apply(
         after.chosen.sort_unstable_by_key(|c| c.0);
         after.corrected.sort_unstable();
         after.corrected.dedup();
-        hide(text, &mut after, &applied.passages)?;
+        hide(text, &mut after, &applied.passages, &applied.left)?;
         check(text, &before, &after)?;
         Ok(after)
     };

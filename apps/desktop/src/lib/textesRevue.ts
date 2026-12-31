@@ -27,6 +27,7 @@ const fr = {
   hideAll: (n: number) => `Tout cacher (${n})`,
   question: (word: string, kind: string) => `« ${word} » : ${kind === "organisme" ? "un organisme" : kind === "lieu" ? "un lieu"
     : kind === "personne" ? "une personne" : "à cacher"} ?`,
+  alsoHide: (word: string) => `Cacher aussi « ${word} » ?`,
   hide: "Cacher", hideEverywhere: "Cacher partout", keep: "Laisser", keepVisible: "Laisser visible",
   keepEverywhere: "Laisser visible partout", change: "Modifier", reopen: "Annuler mon choix",
   category: "Catégorie", changeCategory: "Changer la catégorie", hideAs: "Cacher comme", moreChoices: "Plus de choix",
@@ -141,6 +142,7 @@ const en: typeof fr = {
   hideAll: n => `Hide all (${n})`,
   question: (word, kind) => `“${word}”: ${kind === "organisme" ? "an organization" : kind === "lieu" ? "a place"
     : kind === "personne" ? "a person" : "to hide"}?`,
+  alsoHide: word => `Hide “${word}” too?`,
   hide: "Hide", hideEverywhere: "Hide everywhere", keep: "Leave", keepVisible: "Leave visible",
   keepEverywhere: "Leave visible everywhere", change: "Change", reopen: "Take back my choice",
   category: "Category", changeCategory: "Change the category", hideAs: "Hide as", moreChoices: "More choices",

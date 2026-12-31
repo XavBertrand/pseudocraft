@@ -12,6 +12,7 @@ mod occurrences;
 mod organizations;
 mod place_contexts;
 mod places;
+mod plurals;
 mod report;
 mod roles;
 mod seeds;

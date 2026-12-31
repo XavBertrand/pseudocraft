@@ -35,6 +35,7 @@ mod generated;
 mod hide_as;
 mod menu;
 mod pdf;
+mod same_word;
 mod screen;
 mod word;
 

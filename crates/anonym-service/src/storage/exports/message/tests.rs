@@ -1149,3 +1149,70 @@ fn a_word_hidden_as_a_category_takes_its_replacement_in_a_message() {
         }
     }
 }
+
+// A word hidden as something else is hidden in a message however it is
+// capitalized, without a question; a writing the case holds comes back as is.
+#[test]
+fn a_word_hidden_as_other_is_hidden_however_it_is_capitalized() {
+    for (hidden, text) in [
+        ("apiculture", "Il faut voir apiculture avant jeudi.\n"),
+        ("Apiculture", "Il faut voir Apiculture avant jeudi.\n"),
+        ("apiculture", "apiculture, Apiculture puis APICULTURE.\n"),
+    ] {
+        let mut case = Case::new();
+        let source = case.temp.path().join("mot.txt");
+        fs::write(&source, text).unwrap();
+        let crate::document::Loaded::Review(input) = crate::document::load(&source).unwrap() else {
+            panic!("a text file")
+        };
+        let mut draft = case
+            .store
+            .txt_inspection(&case.id, &head(&case))
+            .unwrap()
+            .inspect_loaded_names(
+                input,
+                &mut c11_replay_engine(text.as_bytes(), &capture(text, &[])).unwrap(),
+            )
+            .unwrap();
+        let start = text.find(hidden).unwrap();
+        let end = start + hidden.len();
+        approve(&case, &mut draft, &[NameAction::HidePassage { start, end }]);
+        let revision = head(&case);
+        case.store
+            .export_txt(
+                &case.id,
+                &revision,
+                draft,
+                &case.temp.path().join("mot.anon.txt"),
+            )
+            .unwrap();
+        for written in ["apiculture", "Apiculture", "APICULTURE"] {
+            let typed = format!("Merci pour {written} demain.");
+            let message = case.read(&typed, &[]);
+            assert!(message.questions.is_empty(), "{:?}", message.questions);
+            let out = case.send(&typed, &[], &[]);
+            assert!(
+                !out.to_lowercase().contains("apiculture"),
+                "{hidden}: {typed} -> {out}"
+            );
+            assert_eq!(case.restore(&out), message.text.as_str(), "{out}");
+            if text.contains(written) {
+                assert_eq!(case.restore(&out), typed, "{out}");
+            }
+        }
+    }
+}
+
+// The plural of a word the case hides is asked, never hidden on its own.
+#[test]
+fn the_plural_of_a_hidden_word_is_asked_in_a_message() {
+    let mut case = whole_piece();
+    let typed = "Voir les grangettes.";
+    let message = case.read(typed, &[]);
+    let asked: Vec<_> = message.questions.iter().map(|q| q.typed.as_str()).collect();
+    assert_eq!(asked, ["grangettes"]);
+    let id = message.questions[0].id.clone();
+    let out = case.send(typed, &[(id.as_str(), true)], &[]);
+    assert!(!out.contains("grangettes"), "{out}");
+    assert_eq!(case.restore(&out), typed);
+}

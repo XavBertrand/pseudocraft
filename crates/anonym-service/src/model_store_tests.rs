@@ -3,7 +3,7 @@ use super::*;
 use std::{
     cell::Cell,
     io::{BufRead, BufReader},
-    net::TcpListener,
+    net::{Shutdown, TcpListener},
     sync::{Arc, Mutex},
     thread,
 };
@@ -89,11 +89,19 @@ impl Server {
                     }
                     Answer::Refused => ("403 Forbidden", String::new(), Vec::new(), 0),
                 };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {announced}\r\nConnection: close\r\n\r\n"
-                );
-                let _ = stream.write_all(&body);
+                // Closing while the answer is still on its way resets the
+                // connection on Windows, and the client loses the end of it:
+                // the server closes after the client. Each answer waits on its
+                // own, as a client may ask again before it closes.
+                thread::spawn(move || {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\n{headers}Content-Length: {announced}\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&body);
+                    let _ = stream.shutdown(Shutdown::Write);
+                    let _ = io::copy(&mut stream, &mut io::sink());
+                });
             }
         });
         Self { url, requests }

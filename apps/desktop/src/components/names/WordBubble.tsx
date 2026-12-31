@@ -56,7 +56,7 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
 
   return <div ref={box} className="names-bubble" role="dialog" aria-label={texts.bubble}
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onClose(true); } }}>
-    {word.state === "question" ? <p><strong>{texts.question(word.text, word.category ?? "autre")}</strong></p>
+    {word.state === "question" ? <p><strong>{word.plural ? texts.alsoHide(word.text) : texts.question(word.text, word.category ?? "autre")}</strong></p>
       : state === "hidden" ? <p className={`names-arrow of-${word.category ?? "autre"}`}>{word.text} → <strong>{replacement ?? "…"}</strong></p>
       : <p><strong>{word.text}</strong> {texts.staysVisible}</p>}
     <WordNotes word={word} texts={texts} replacement={replacement} />

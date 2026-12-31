@@ -246,9 +246,26 @@ fn taken(computed: &Computed) -> Vec<ByteSpan> {
         .collect()
 }
 
-/// Masks one passage and every other writing of the same words, spaces and line
-/// breaks aside, case and accents counted. What a mask holds is absorbed.
-fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<(), TxtError> {
+/// Another writing, by its capitals only, of what the user said to leave: the
+/// choice made on it stands.
+fn left_as_chosen(computed: &Computed, left: &[ByteSpan], found: ByteSpan) -> bool {
+    computed
+        .policy
+        .user_kept
+        .iter()
+        .map(|kept| kept.0)
+        .chain(left.iter().copied())
+        .any(|kept| overlaps(kept, found))
+}
+
+/// Masks one passage and every other writing of the same words, spaces, line
+/// breaks and capitals aside, accents counted. What a mask holds is absorbed.
+fn hide(
+    text: &str,
+    computed: &mut Computed,
+    passages: &[ByteSpan],
+    left: &[ByteSpan],
+) -> Result<(), TxtError> {
     for &chosen in passages {
         let written = chosen.slice(text)?;
         let trimmed = written.trim();
@@ -278,7 +295,9 @@ fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<()
             .map(regex::escape)
             .collect::<Vec<_>>()
             .join(r"\s+");
-        let pattern = regex::Regex::new(&pattern).map_err(|_| TxtError::InvalidSpan)?;
+        let same = regex::Regex::new(&format!("^{pattern}$")).map_err(|_| TxtError::InvalidSpan)?;
+        let pattern =
+            regex::Regex::new(&format!("(?i){pattern}")).map_err(|_| TxtError::InvalidSpan)?;
         let mut spans = vec![first];
         for found in pattern.find_iter(text) {
             let found = ByteSpan {
@@ -286,6 +305,8 @@ fn hide(text: &str, computed: &mut Computed, passages: &[ByteSpan]) -> Result<()
                 end: found.end(),
             };
             if whole_words(text, found) != found
+                || !same.is_match(&text[found.start..found.end])
+                    && left_as_chosen(computed, left, found)
                 || taken
                     .iter()
                     .any(|t| t.start <= found.start && found.end <= t.end)
@@ -553,7 +574,7 @@ fn offered(
     }
     after.policy.slots.sort_by_key(|s| s.span);
     after.corrected.sort_unstable();
-    hide(text, &mut after, &applied.passages)?;
+    hide(text, &mut after, &applied.passages, &applied.left)?;
     check(text, &before, &after)?;
     Ok(after)
 }

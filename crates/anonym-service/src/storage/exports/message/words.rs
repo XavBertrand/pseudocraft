@@ -276,6 +276,7 @@ pub(super) fn read(dictionary: &TxtSession, text: &str, answers: &[MessageAnswer
     literal_values(&mut reading);
     dates_and_numbers(&mut reading, &all);
     known_values(&mut reading, &all);
+    plurals(&mut reading, &all);
     streets(&mut reading, &all);
     people_and_doubts(&mut reading, &all);
     let mut inside = held_inside(&mut reading);
@@ -476,15 +477,57 @@ fn known_values(reading: &mut Reading, all: &[Word]) {
                 continue;
             }
             let typed = &text[start..end];
-            // "tours", "rue": only the user can tell.
-            if lower_initial(typed)
+            // "tours", "rue": only the user can tell. A word the user hid
+            // is hidden however it is capitalized.
+            let hidden = *category == Category::SensitiveData
+                && typed.to_lowercase() == original.to_lowercase();
+            if !hidden
+                && lower_initial(typed)
                 && parts.len() == 1
                 && ordinary(typed)
                 && reading.ask("near", typed, Some(original)) != Some(true)
             {
                 continue;
             }
-            replace_known(reading, start, end, original, *category);
+            // The case may hold this very writing under its own replacement.
+            let exact = values.words.iter().find(|(_, known, _)| known == typed);
+            match exact {
+                Some((_, known, category)) => replace_known(reading, start, end, known, *category),
+                None => replace_known(reading, start, end, original, *category),
+            }
+        }
+    }
+    reading.known.values = values;
+}
+
+/// The plural of a hidden word of the case, of four letters or more: the user
+/// tells. Never for a person.
+fn plurals(reading: &mut Reading, all: &[Word]) {
+    let text = reading.text;
+    let values = std::mem::take(&mut reading.known.values);
+    for word in all {
+        let typed = &text[word.start..word.end];
+        let Some(one) = typed.strip_suffix(['s', 'x', 'S', 'X']) else {
+            continue;
+        };
+        if one.chars().count() < 4
+            || !reading.free(word.start, word.end)
+            || reading.inside_sealed(word.start, word.end)
+        {
+            continue;
+        }
+        let known = values.words.iter().find(|(parts, known, _)| {
+            parts.len() == 1 && known.to_lowercase() == one.to_lowercase()
+        });
+        if let Some((_, known, _)) = known
+            && reading.ask("near", typed, Some(known)) == Some(true)
+        {
+            reading.keep(
+                word.start,
+                word.end,
+                typed.to_owned(),
+                Some(Category::SensitiveData),
+            );
         }
     }
     reading.known.values = values;

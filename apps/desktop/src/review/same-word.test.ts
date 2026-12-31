@@ -20,14 +20,14 @@ test.each(cases as unknown as Case[])("$how, $flow: one word and one replacement
     const model = reviewModel(review, { actions: [], answers: [] });
     expect(JSON.stringify([text, review.names, model.words.map(word => word.text)])).not.toContain("apicolture");
     const words = model.words.filter(word => word.text.toLowerCase() === "apiculture");
-    // "Autre" alone tells capitals apart, as in any document.
-    if (how !== "other") expect(words).toHaveLength(1);
+    expect(words).toHaveLength(1);
     const hidden = words.filter(word => word.state === "hidden");
     expect(hidden).toHaveLength(1);
-    expect(hidden[0]!.occurrences.length).toBeGreaterThanOrEqual(how === "other" ? 4 : 5);
+    expect(hidden[0]!.occurrences.length).toBeGreaterThanOrEqual(5);
     const marks = exactMarks(text, model.words, replacements, review.names?.voices);
     expect(marks).not.toBeNull();
     const taken = new Set(marks!.filter(mark => mark.word === hidden[0]).map(mark => mark.replacement));
-    expect(taken.size).toBe(1);
-    expect(copy(text, marks!)).not.toMatch(/apiculture /);
+    // "Autre" gives each capitalization its own, so that each comes back as it was.
+    expect(taken.size).toBe(how === "other" ? 2 : 1);
+    expect(copy(text, marks!)).not.toMatch(/apiculture /i);
   });
