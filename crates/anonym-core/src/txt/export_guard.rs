@@ -548,6 +548,8 @@ pub(super) fn verify_value_residual(
             ValueKind::Place
             | ValueKind::Department
             | ValueKind::Organization
+            | ValueKind::PersonAlias
+            | ValueKind::AddressAlias
             | ValueKind::Street => {
                 let wanted: Vec<&str> = value.key.split(' ').collect();
                 words.windows(wanted.len()).any(|window| {

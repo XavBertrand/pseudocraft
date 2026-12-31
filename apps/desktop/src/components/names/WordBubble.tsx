@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TextesRevue } from "../../lib/textesRevue";
 import type { Gesture, Word } from "../../review/model";
 import { WordMenu, WordNotes } from "./WordMenu";
 
 /** What can be done with a word, next to it. */
-export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, canLeave, onGesture, onStep, onClose }: {
+export function WordBubble({ word, occurrence, replacement, anchor, texts, busy, locked, canLeave, onGesture, onStep, onClose, spell }: {
   word: Word;
   /** Index of the occurrence the bubble points at. */
   occurrence: number;
@@ -17,9 +17,13 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
   onGesture(gesture: Gesture): void;
   onStep(by: 1 | -1): void;
   onClose(restoreFocus: boolean): void;
+  /** Only for a transcript: opens it on this word. */
+  spell?: { label: string; open(): void };
 }) {
   const box = useRef<HTMLDivElement>(null);
   const count = word.occurrences.length;
+  // Held here so that a longer list moves the bubble back onto the screen.
+  const [more, setMore] = useState(false);
   const state = word.occurrences[occurrence]?.state ?? word.state;
 
   function place() {
@@ -56,7 +60,10 @@ export function WordBubble({ word, occurrence, replacement, anchor, texts, busy,
       : state === "hidden" ? <p className={`names-arrow of-${word.category ?? "autre"}`}>{word.text} → <strong>{replacement ?? "…"}</strong></p>
       : <p><strong>{word.text}</strong> {texts.staysVisible}</p>}
     <WordNotes word={word} texts={texts} replacement={replacement} />
-    {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture} />}
+    {!locked && <WordMenu word={word} texts={texts} busy={busy} canLeave={canLeave} onGesture={onGesture}
+      more={more} onMore={() => setMore(true)} />}
+    {!locked && spell && <button type="button" className="text-button" aria-disabled={busy}
+      onClick={() => { if (!busy) spell.open(); }}>{spell.label}</button>}
     <div className="names-steps">
       {count > 1 ? <>
         <button type="button" className="text-button" onClick={() => onStep(-1)}>{texts.previous}</button>

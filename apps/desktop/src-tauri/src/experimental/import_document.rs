@@ -36,11 +36,14 @@ pub(super) enum Imported {
     Held {
         token: u32,
     },
+    /// A recording: what follows has its own commands and screen.
+    #[cfg(feature = "audio")]
+    Recording,
 }
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Stage {
+pub(super) enum Stage {
     Identify,
     Review,
     Ocr,
@@ -153,7 +156,7 @@ impl<'a> Job<'a> {
         result
     }
 
-    fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
+    pub(super) fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
         self.progress(window, stage, None)
     }
 
@@ -288,6 +291,16 @@ fn open_review(
     {
         return Err(Error::ReviewPending);
     }
+    // One thing at a time while a recording is transcribed, and said exactly.
+    #[cfg(feature = "audio")]
+    if state
+        .audio
+        .lock()
+        .map_err(|_| Error::ProcessingFailed)?
+        .is_running()
+    {
+        return Err(Error::TranscriptionRunning);
+    }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
     let loaded = document::load(path).map_err(|error| match Error::from(error) {
@@ -333,6 +346,12 @@ fn open_review(
             Ok(Imported::Review {
                 review: Box::new(review),
             })
+        }
+        #[cfg(feature = "audio")]
+        document::Loaded::Audio(input) => {
+            job.finish()?;
+            super::audio::offer(window, selection, input)?;
+            Ok(Imported::Recording)
         }
         document::Loaded::Ocr(input) => {
             job.stage(window, Stage::Ocr)?;
@@ -388,17 +407,25 @@ pub(super) async fn pick_document(
     exclusive(app, move |state| {
         let _ = state.workspace()?.import_revision(&selection)?;
         // Word is only reviewed by name, which not every build has.
-        let (label, extensions): (_, &[&str]) = if cfg!(feature = "names-dictionary") {
-            ("Documents TXT, PDF et Word", &["txt", "pdf", "docx"])
+        #[cfg_attr(not(feature = "audio"), allow(unused_mut))]
+        let (label, mut extensions): (_, Vec<&str>) = if cfg!(feature = "names-dictionary") {
+            ("Documents TXT, PDF et Word", vec!["txt", "pdf", "docx"])
         } else {
-            ("Documents TXT et PDF", &["txt", "pdf"])
+            ("Documents TXT et PDF", vec!["txt", "pdf"])
+        };
+        #[cfg(feature = "audio")]
+        extensions.extend(anonym_service::audio::EXTENSIONS);
+        let label = if cfg!(feature = "audio") {
+            "Documents et enregistrements"
+        } else {
+            label
         };
         let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Choisir un document")
-            .add_filter(label, extensions)
+            .add_filter(label, &extensions)
             .blocking_pick_file()
         else {
             return Ok(None);

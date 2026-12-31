@@ -39,6 +39,7 @@ export type ServiceError =
   | "word_too_large" | "word_unsupported" | "word_needs_names" | "selection_across_passages" | "word_reimport"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "import_cancelled"
+  | "transcription_running" | "playback_failed" | "transcription_waiting" | "transcript_needs_names" | "transcript_invalid"
   | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"
   | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
@@ -94,7 +95,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type InstallStep = "detection" | "reading" | "orientation" | "tables";
+export type InstallStep = "detection" | "reading" | "orientation" | "tables" | "transcription";
 /** Bytes of the one-click installation: all of them, those on disk, the space left. */
 export type ModelInstallation = {
   repository: string | null; revision: string | null; total: number; free: number | null;
@@ -102,7 +103,7 @@ export type ModelInstallation = {
   /** Bytes of what earlier versions downloaded, which stays on disk. */
   old: number;
 };
-export type ModelStatus = ModelState & { installation?: { step?: InstallStep; received: number; total: number }; cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
+export type ModelStatus = ModelState & { installation?: { step?: InstallStep; received: number; total: number }; cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; transcription?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -221,7 +222,8 @@ export type NameAction =
   | { action: "attach"; variant: string; base: string }
   | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
   | { action: "recategorize"; start: number; end: number; category: WordKind }
-  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number };
+  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number }
+  | { action: "hide_as"; start: number; end: number; category: WordKind };
 
 /** What the user may say a word is. */
 export type WordKind = "person" | "place" | "organization" | "address" | "date" | "phone" | "email" | "reference"
@@ -262,7 +264,8 @@ export interface NameCandidate {
 /** An information other than a name which the export replaces. */
 export interface ReplacedValue {
   kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
-    | "department" | "department_code" | "organization" | "cedex" | "address_line" | "masked";
+    | "department" | "department_code" | "organization" | "cedex" | "address_line" | "masked"
+    | "person" | "address";
   original: string;
   replacement: string;
   occurrences: { start: number; end: number }[];
@@ -298,8 +301,13 @@ export interface NameMap {
   rejected?: RejectedName[];
   /** Indices of standard questions about one same value: one answer each. */
   questionGroups?: number[][];
+  /** The names typed for voices which are asked, or said to be a person: each
+   * is a person's, and hiding it leaves what `stays` says, by construction. */
+  voices?: { start: number; end: number; stays: { start: number; end: number }[] }[];
   /** The category the user chose, where the review did not offer it. */
   chosen?: { span: { start: number; end: number }; category: WordKind }[];
+  /** What the model took a word for where the review names no category. */
+  suggested?: { span: { start: number; end: number }; category: WordKind }[];
   /** Sensitive values the user confirmed as visible; `by`: the start of every
    * confirmation which shows it, one covering every writing of a value. */
   confirmed?: { start: number; end: number; by: number[] }[];
@@ -339,7 +347,11 @@ export interface ReviewDraft {
   augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
-  format?: "txt" | "pdf" | "docx";
+  format?: "txt" | "pdf" | "docx" | "audio";
+  /** A transcript corrected without its recording. */
+  recordingLost?: "missing" | "changed";
+  /** Words whose choice did not follow a corrected transcript. */
+  checkAgain?: string[];
   /** What the Word reader left out: kinds and counts, never text. */
   wordWarnings?: { kind: string; occurrences: number }[];
   ocrReviewed?: boolean;

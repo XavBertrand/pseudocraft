@@ -35,9 +35,14 @@ def cargo(*args):
     return subprocess.check_output(["cargo", *args], cwd=ROOT, encoding="utf-8")
 
 
-def linked_packages(cuda_worker=False):
+def linked_packages(cuda_worker=False, audio_worker=False):
     packages = {}
     graphs = list(WINDOWS_GRAPHS)
+    if audio_worker:
+        graphs[0] = (["--features", "anonymapp/experimental,anonymapp/audio"],
+                     ["-p", "anonymapp", "--features", "experimental,audio"])
+        worker = ["--manifest-path", "crates/audio-worker/Cargo.toml"]
+        graphs.append((worker, worker))
     if cuda_worker:
         graphs[0] = (["--features", "anonymapp/experimental,anonymapp/cuda"],
                      ["-p", "anonymapp", "--features", "experimental,cuda"])
@@ -126,6 +131,9 @@ def rust_notices(package, dest):
         "hayro-cmap": ["assets/LICENSE.txt"],
         "onig_sys": ["oniguruma/COPYING"],
         "llama-cpp-sys-2": ["llama.cpp/LICENSE"],
+        # What the transcription engine builds into its executable.
+        "transcribe-cpp-sys": ["THIRD-PARTY-LICENSES.md", "ggml/LICENSE",
+                               "src/third_party/miniz/LICENSE", "src/third_party/silero_vad/LICENSE"],
     }.get(name, [])
     for rel in extra:
         if not (root / rel).is_file():
@@ -134,22 +142,26 @@ def rust_notices(package, dest):
     return copied
 
 
-def install_mpl_source(out):
-    packages = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
-    pin = next(p for p in packages if p["name"] == "option-ext" and p["version"] == "0.2.0")
-    url = "https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate"
-    data = pinned_bytes(url, pin["checksum"], 65536)
+def install_mpl_source(out, audio=False):
+    locked = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    pins = [p for p in locked if (p["name"], p["version"]) == ("option-ext", "0.2.0")
+            or (audio and p["name"].startswith("symphonia"))]
     out.mkdir(parents=True, exist_ok=True)
-    (out / "option-ext-0.2.0.crate").write_bytes(data)
-    (out / "SOURCES.txt").write_text(
-        "option-ext 0.2.0 — Mozilla Public License 2.0\n"
-        "The accompanying .crate is the exact Rust source package (a gzip tar archive),\n"
-        "provided at no charge. Extract it with tar -xzf option-ext-0.2.0.crate.\n"
-        f"Original published source: {url}\n"
-        f"SHA-256: {pin['checksum']}\n"
-        "See ../rust/option-ext-0.2.0/ for its license and notices.\n",
-        encoding="utf-8",
-    )
+    text = "Sources under the Mozilla Public License 2.0, provided at no charge.\n"
+    for pin in pins:
+        name, version = pin["name"], pin["version"]
+        url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+        data = pinned_bytes(url, pin["checksum"], 1 << 20)
+        (out / f"{name}-{version}.crate").write_bytes(data)
+        text += (
+            f"\n{name} {version}\n"
+            f"The accompanying .crate is the exact Rust source package (a gzip tar archive).\n"
+            f"Extract it with tar -xzf {name}-{version}.crate.\n"
+            f"Original published source: {url}\n"
+            f"SHA-256: {pin['checksum']}\n"
+            f"See ../rust/{name}-{version}/ for its license and notices.\n"
+        )
+    (out / "SOURCES.txt").write_text(text, encoding="utf-8")
 
 
 def install_webview_loader_notices(out):
@@ -168,6 +180,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--cuda-worker", action="store_true")
+    parser.add_argument("--audio-worker", action="store_true")
     args = parser.parse_args()
     out = args.destination
     out.mkdir(parents=True)
@@ -175,7 +188,7 @@ def main():
     pins = {name: group["notices"] for group in groups for name in group["packages"]}
     shutil.copyfile(ROOT / "tools/m3b/licenses/windows-upstream-notice-pins.json",
                     out / "windows-upstream-notice-pins.json")
-    packages = linked_packages(args.cuda_worker)
+    packages = linked_packages(args.cuda_worker, args.audio_worker)
     package_names = {f"{p['name']}-{p['version']}" for p in packages}
     native_notices = {"nsis-3.10", "nsis-tauri-utils-0.6.1"}
     downloads = {(pin["url"], pin["sha256"], 256 * 1024)
@@ -227,7 +240,7 @@ def main():
     for name in sorted(native_notices):
         if not pinned_notices(name, out / "native" / name, pins):
             raise RuntimeError(f"No installer notice pinned for {name}")
-    install_mpl_source(out / "sources")
+    install_mpl_source(out / "sources", args.audio_worker)
     install_webview_loader_notices(out / "native" / "webview2-sdk-1.0.3650.58")
     for name in ("WINDOWS-REDISTRIBUTION.md", "windows-redistribution.json", "HAYRO-ASSET-ATTRIBUTION.txt",
                  "WINDOWS-NATIVE-SOURCES.md", "NSIS-System-x86-MIT.txt"):

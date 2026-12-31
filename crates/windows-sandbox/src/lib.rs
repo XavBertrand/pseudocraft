@@ -1,5 +1,9 @@
 //! Shared Windows launcher. Diagnostic entry points exist only in the probe binary.
 #![cfg(windows)]
+#[cfg(all(feature = "audio", not(feature = "probe")))]
+mod audio;
+#[cfg(all(feature = "audio", not(feature = "probe")))]
+pub use audio::{AudioSandbox, AudioWorker, Exit, Killer, WORKER_EXE};
 // The production build has no diagnostic entry points or socket probes.
 // Some otherwise unused hooks are referenced by the binary of the same crate.
 #[cfg(feature = "probe")]

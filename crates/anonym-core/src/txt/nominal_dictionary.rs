@@ -30,6 +30,8 @@ pub use decisions::{Decision, KeyId, NameDecision, Recategory};
 pub(in crate::txt) use occurrences::find;
 #[cfg(feature = "identity-diagnostics")]
 pub use report::reference_review;
+#[cfg(feature = "spoken")]
+pub use report::voice_stays;
 pub use report::{
     Candidate, CandidateReason, NamePlan, NamesAnalysis, NamesState, NominalPlan, PlanKey,
     analyze_names, inspect, inspect_names, inspect_standard_review, prepare_export,

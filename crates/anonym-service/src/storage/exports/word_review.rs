@@ -25,6 +25,17 @@ impl TxtDraft {
         &self,
         spans: impl IntoIterator<Item = ByteSpan>,
     ) -> Option<ByteSpan> {
+        #[cfg(feature = "audio")]
+        if self.is_audio() {
+            // Sealed with the review, so they hold for a correction too.
+            let passages = self.report.passages();
+            return spans.into_iter().find(|span| {
+                let after = passages.partition_point(|p| p.end < span.end);
+                passages
+                    .get(after)
+                    .is_none_or(|p| span.start < p.start || p.end < span.end)
+            });
+        }
         let word = self.word.as_ref()?;
         spans.into_iter().find(|span| {
             // Passages are in text order.

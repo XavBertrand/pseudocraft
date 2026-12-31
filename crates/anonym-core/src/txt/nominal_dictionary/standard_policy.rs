@@ -38,6 +38,11 @@ pub enum ValueKind {
     Cedex,
     /// A line our address rules hide without reading a street or a postcode.
     AddressLine,
+    /// Words the user says are a person and no name of the dictionary can
+    /// take, as "porte bleue". Its replacement is a surname.
+    PersonAlias,
+    /// Words the user says are an address, with no way word to keep.
+    AddressAlias,
 }
 
 impl ValueKind {
@@ -60,7 +65,8 @@ impl ValueKind {
         match self {
             Self::BirthDate | Self::Date => Category::Date,
             Self::CaseId => Category::CaseId,
-            Self::PostalCode | Self::Street => Category::Address,
+            Self::PostalCode | Self::Street | Self::AddressAlias => Category::Address,
+            Self::PersonAlias => Category::Person,
             Self::Place | Self::Department | Self::DepartmentCode => Category::Location,
             Self::Organization => Category::Organization,
             // A neutral mask: a CEDEX number is never replaced by an address.

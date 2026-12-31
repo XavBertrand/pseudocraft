@@ -102,6 +102,35 @@ pub(crate) fn read_ocr_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Erro
     read_document(path, "pdf", crate::pdf::MAX_OCR_INPUT)
 }
 
+/// Open a recording with the protections of a document, without reading it: the
+/// handle goes to the process which decodes it.
+#[cfg(feature = "audio")]
+pub(crate) fn open_recording(
+    path: &Path,
+    extensions: &[&str],
+    limit: u64,
+) -> Result<(Source, File), Error> {
+    if !extensions
+        .iter()
+        .any(|extension| require_extension(path, extension).is_ok())
+    {
+        return Err(Error::UnsupportedFile);
+    }
+    validate_local(path, false)?;
+    let path = path.canonicalize().map_err(|_| Error::ReadFailed)?;
+    validate_local(&path, false)?;
+    let file = open_read(&path).map_err(|_| Error::ReadFailed)?;
+    let metadata = file.metadata().map_err(|_| Error::ReadFailed)?;
+    if !metadata.is_file() {
+        return Err(Error::InvalidSelection);
+    }
+    if metadata.len() > limit {
+        return Err(Error::FileTooLarge);
+    }
+    let identity = identity(&file).map_err(|_| Error::ReadFailed)?;
+    Ok((Source { path, identity }, file))
+}
+
 fn read_document(path: &Path, extension: &str, limit: usize) -> Result<(Source, Vec<u8>), Error> {
     require_extension(path, extension)?;
     validate_local(path, false)?;

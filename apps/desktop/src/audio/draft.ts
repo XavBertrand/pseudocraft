@@ -1,0 +1,169 @@
+/**
+ * The transcript as the user is correcting it: pure, so that every change can be
+ * tested and undone. Blocks are never mutated, which lets the screen redraw
+ * only the one which changed.
+ */
+import { answered, everywhere, marked, retyped, within, type Mark } from "./spelling";
+import type { Paragraph, Transcript } from "./types";
+
+export type Block = {
+  key: number;
+  voice: number | null;
+  startMs: number;
+  endMs: number;
+  text: string;
+  /** Speech nobody wrote down: left empty, its mark stays in the copy. */
+  gap: boolean;
+  uncertain: boolean;
+  words: Paragraph["words"];
+  /** Expected names written or proposed in `text`. */
+  marks: Mark[];
+};
+
+type State = { blocks: Block[]; names: Record<number, string>; voices: number[] };
+
+export type Draft = State & {
+  nextKey: number;
+  past: State[];
+  /** What the last change typed in, and when: a burst of typing is undone at once. */
+  typing: { in: string; at: number } | null;
+};
+
+export type Change =
+  | { type: "text"; key: number; text: string; at: number }
+  | { type: "name"; voice: number; name: string; at: number }
+  | { type: "voice"; key: number; voice: number | null | "new" }
+  | { type: "split"; key: number; at: number }
+  | { type: "merge"; key: number }
+  | { type: "spelling"; heard: string; name: string; answer: "undo" | "write" | "leave" }
+  | { type: "everywhere"; from: string; to: string }
+  | { type: "undo" };
+
+const BURST_MS = 1500;
+const HISTORY = 200;
+
+export function draftOf(transcript: Transcript): Draft {
+  const blocks = transcript.paragraphs.map((paragraph, key): Block => ({
+    key,
+    voice: paragraph.voice,
+    startMs: paragraph.startMs,
+    endMs: paragraph.endMs,
+    ...marked(paragraph.text ?? "", paragraph.spellings ?? []),
+    gap: paragraph.text === null,
+    uncertain: paragraph.uncertain,
+    words: paragraph.words,
+  }));
+  const voices = [...new Set(blocks.flatMap(({ voice }) => voice === null ? [] : [voice]))].sort((a, b) => a - b);
+  return { blocks, names: { ...transcript.names }, voices, nextKey: blocks.length, past: [], typing: null };
+}
+
+/** A gap still empty would lose its mark if joined to anything. */
+export const canMerge = (previous: Block | undefined, block: Block) =>
+  Boolean(previous && previous.text.trim() && block.text.trim());
+
+const tokens = (text: string) =>
+  text.toLocaleLowerCase("fr").split(/\s+/).map((word) => word.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
+
+/**
+ * Which word of the block starts what follows the cut, when it can be told: the
+ * words on both sides are the ones which were heard, at a single place.
+ */
+export function wordAtCut(block: Block, left: string, right: string): number | null {
+  const heard = block.words.map(({ text }) => tokens(text).join(""));
+  const before = tokens(left).slice(-3);
+  const after = tokens(right).slice(0, 3);
+  if (!after.length) return null;
+  const follows = heard.flatMap((_, at) => after.every((word, i) => heard[at + i] === word) ? [at] : []);
+  const exact = follows.filter((at) => before.every((word, i) => heard[at - before.length + i] === word));
+  const found = exact.length ? exact : follows;
+  return found.length === 1 ? found[0] : null;
+}
+
+function split(draft: Draft, key: number, at: number): Draft {
+  const index = draft.blocks.findIndex((block) => block.key === key);
+  const block = draft.blocks[index];
+  if (!block) return draft;
+  const left = block.text.slice(0, at).trim();
+  const right = block.text.slice(at).trim();
+  if (!left || !right) return draft;
+  const word = wordAtCut(block, left, right);
+  // The time of the word when it is known, the paragraph's otherwise.
+  const cut = word === null ? null : block.words[word].startMs;
+  const from = block.text.indexOf(left);
+  const then = block.text.indexOf(right, at);
+  const first: Block = { ...block, text: left, marks: within(block.marks, from, from + left.length), endMs: cut ?? block.endMs,
+    words: word === null ? block.words : block.words.slice(0, word) };
+  const second: Block = { ...block, key: draft.nextKey, text: right, marks: within(block.marks, then, then + right.length), startMs: cut ?? block.startMs, gap: false,
+    words: word === null ? [] : block.words.slice(word) };
+  const blocks = draft.blocks.slice();
+  blocks.splice(index, 1, first, second);
+  return { ...draft, blocks, nextKey: draft.nextKey + 1 };
+}
+
+function merge(draft: Draft, key: number): Draft {
+  const index = draft.blocks.findIndex((block) => block.key === key);
+  const previous = draft.blocks[index - 1];
+  const block = draft.blocks[index];
+  if (!block || !canMerge(previous, block)) return draft;
+  const blocks = draft.blocks.slice();
+  blocks.splice(index - 1, 2, {
+    ...previous,
+    text: `${previous.text.trim()} ${block.text.trim()}`,
+    marks: [
+      ...within(previous.marks, previous.text.indexOf(previous.text.trim()), previous.text.length),
+      ...within(block.marks, block.text.indexOf(block.text.trim()), block.text.length)
+        .map((mark) => ({ ...mark, start: mark.start + previous.text.trim().length + 1, end: mark.end + previous.text.trim().length + 1 })),
+    ],
+    startMs: Math.min(previous.startMs, block.startMs),
+    endMs: Math.max(previous.endMs, block.endMs),
+    gap: false,
+    uncertain: previous.uncertain || block.uncertain,
+    words: [...previous.words, ...block.words],
+  });
+  return { ...draft, blocks };
+}
+
+const update = (blocks: Block[], key: number, patch: Partial<Block>) =>
+  blocks.map((block) => block.key === key ? { ...block, ...patch } : block);
+
+function apply(draft: Draft, change: Exclude<Change, { type: "undo" }>): Draft {
+  switch (change.type) {
+    case "text": return { ...draft, blocks: draft.blocks.map((block) =>
+      block.key === change.key ? { ...block, ...retyped(block, change.text) } : block) };
+    case "spelling": return { ...draft, blocks: draft.blocks.map((block) =>
+      ({ ...block, ...answered(block, change.heard, change.name, change.answer) })) };
+    case "everywhere": return { ...draft, blocks: draft.blocks.map((block) =>
+      ({ ...block, ...everywhere(block, change.from, change.to) })) };
+    case "name": return { ...draft, names: { ...draft.names, [change.voice]: change.name } };
+    case "voice": {
+      const voice = change.voice === "new" ? Math.max(0, ...draft.voices) + 1 : change.voice;
+      const voices = voice !== null && !draft.voices.includes(voice) ? [...draft.voices, voice] : draft.voices;
+      // Chosen by the user: no longer in doubt.
+      return { ...draft, voices, blocks: update(draft.blocks, change.key, { voice, uncertain: false }) };
+    }
+    case "split": return split(draft, change.key, change.at);
+    case "merge": return merge(draft, change.key);
+  }
+}
+
+export function change(draft: Draft, action: Change): Draft {
+  if (action.type === "undo") {
+    const previous = draft.past[draft.past.length - 1];
+    return previous ? { ...draft, ...previous, past: draft.past.slice(0, -1), typing: null } : draft;
+  }
+  const next = apply(draft, action);
+  if (next === draft) return draft;
+  const typing = action.type === "text" ? { in: `text ${action.key}`, at: action.at }
+    : action.type === "name" ? { in: `name ${action.voice}`, at: action.at } : null;
+  const goesOn = typing && draft.typing && typing.in === draft.typing.in && typing.at - draft.typing.at < BURST_MS;
+  const past = goesOn ? draft.past
+    : [...draft.past.slice(1 - HISTORY), { blocks: draft.blocks, names: draft.names, voices: draft.voices }];
+  return { ...next, past, typing };
+}
+
+/** What the draft says, as accepted: a gap left empty keeps its mark. */
+export const accepted = (draft: Draft) => ({
+  paragraphs: draft.blocks.map(({ startMs, voice, text, gap }) =>
+    ({ startMs, voice, text: gap && !text.trim() ? null : text })),
+  names: Object.fromEntries(Object.entries(draft.names).filter(([, name]) => name.trim())),
+});

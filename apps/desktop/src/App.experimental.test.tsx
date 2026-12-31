@@ -1467,6 +1467,35 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByRole("button", { name: "Importer depuis un dossier" })).toBeTruthy();
   });
 
+  it("follows the check of the transcription models until it ends, and counts small files", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    const ready = { state: "ready" as const };
+    const others: ModelStatus = { state: "idle", ocr: ready, orientation: ready, slanet: ready, nemo: ready,
+      contextual: namesContextual as NonNullable<ModelStatus["contextual"]> };
+    let current: ModelStatus = { ...others, transcription: { state: "loading" } };
+    vi.mocked(service.modelStatus).mockImplementation(async () => current);
+    const sizes = installation();
+    const rows = sizes.steps.map((step) => ({ ...step, received: step.bytes }));
+    // Both models are there: only their licences, a few kilobytes, are not.
+    service.modelInstallation = vi.fn().mockImplementation(async () => ({ ...sizes, steps: [...rows,
+      { step: "transcription", bytes: 849_000_000, received: 848_976_000, interrupted: false }] }));
+    service.installModels = vi.fn();
+    service.importModelsFolder = vi.fn().mockResolvedValue(false);
+    renderBackend(service);
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    await screen.findByText("Vérification…");
+    expect(screen.queryByText("En cours…")).toBeNull();
+    current = { ...others, transcription: ready };
+    await screen.findByText("Tout est prêt. Fonctionne hors ligne.");
+    current = { ...others, transcription: { state: "failed", error: "model_missing" } };
+    fireEvent.click(screen.getByRole("button", { name: "Retour au dossier" }));
+    window.dispatchEvent(new CustomEvent("pseudocraft:models-changed"));
+    fireEvent.click(await screen.findByRole("button", { name: "Réglages" }));
+    expect(await screen.findByRole("button", { name: /Installer ce qui manque \(moins de 1\sMo\)/ })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/849\sMo|\b0\sMo/);
+  });
+
   it("says that a prepared folder is being copied, with nothing to cancel", async () => {
     const service = backend();
     vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });

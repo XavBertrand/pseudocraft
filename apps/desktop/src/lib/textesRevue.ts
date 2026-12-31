@@ -29,10 +29,11 @@ const fr = {
     : kind === "personne" ? "une personne" : "à cacher"} ?`,
   hide: "Cacher", hideEverywhere: "Cacher partout", keep: "Laisser", keepVisible: "Laisser visible",
   keepEverywhere: "Laisser visible partout", change: "Modifier", reopen: "Annuler mon choix",
-  category: "Catégorie", changeCategory: "Changer la catégorie",
+  category: "Catégorie", changeCategory: "Changer la catégorie", hideAs: "Cacher comme", moreChoices: "Plus de choix",
   sort: { person: "Personne", place: "Lieu", organization: "Organisme", address: "Adresse", date: "Date", phone: "Téléphone",
     email: "E-mail", reference: "Référence", official_number: "Numéro officiel ou bancaire", other: "Autre" },
   neutral: "La valeur n’a pas la forme de cette catégorie : elle est remplacée par une étiquette neutre.",
+  neutralOther: "Sans catégorie, la valeur est remplacée par une étiquette neutre.",
   compound: (names: string) => `Écrit avec « ${names} » : visible seulement si tout le nom composé est laissé.`,
   leftFlag: "Donnée sensible laissée visible.", leftTitle: "Données sensibles visibles", hideAgain: "Cacher à nouveau",
   leaveTitle: "Laisser cette donnée visible ?",
@@ -142,10 +143,11 @@ const en: typeof fr = {
     : kind === "personne" ? "a person" : "to hide"}?`,
   hide: "Hide", hideEverywhere: "Hide everywhere", keep: "Leave", keepVisible: "Leave visible",
   keepEverywhere: "Leave visible everywhere", change: "Change", reopen: "Take back my choice",
-  category: "Category", changeCategory: "Change the category",
+  category: "Category", changeCategory: "Change the category", hideAs: "Hide as", moreChoices: "More choices",
   sort: { person: "Person", place: "Place", organization: "Organization", address: "Address", date: "Date", phone: "Phone",
     email: "Email", reference: "Reference", official_number: "Official or bank number", other: "Other" },
   neutral: "The value does not have the form of this category: a neutral label replaces it.",
+  neutralOther: "With no category, a neutral label replaces the value.",
   compound: names => `Written with “${names}”: visible only if the whole compound name is left.`,
   leftFlag: "Sensitive value left visible.", leftTitle: "Visible sensitive values", hideAgain: "Hide again",
   leaveTitle: "Leave this value visible?",
@@ -231,3 +233,16 @@ const en: typeof fr = {
 
 export const textesRevue: Record<Language, typeof fr> = { fr, en };
 export type TextesRevue = typeof fr;
+
+/** Said only by a build with recordings, so that another carries none of it. */
+export const textesEnregistrement = (language: "fr" | "en") => language === "en" ? {
+  edit: "Change the transcript", spell: "Correct the spelling", again: "Check again",
+  copy: "The copy will be a Markdown or text file, made from the accepted transcript shown here. The recording is not copied.",
+  missing: "The recording is no longer where it was. This correction uses the transcript you accepted; listening is not available.",
+  changed: "The recording has changed since then. This correction uses the transcript you accepted, never the new file; listening is not available.",
+} : {
+  edit: "Modifier la transcription", spell: "Corriger l’orthographe", again: "À vérifier de nouveau",
+  copy: "La copie sera un fichier Markdown ou texte, fait à partir de la transcription acceptée, affichée ici. L’enregistrement n’est pas repris.",
+  missing: "L’enregistrement n’est plus à sa place. Cette correction se fait sur la transcription que vous aviez acceptée ; l’écoute n’est pas disponible.",
+  changed: "L’enregistrement a changé depuis. Cette correction se fait sur la transcription que vous aviez acceptée, jamais sur le nouveau fichier ; l’écoute n’est pas disponible.",
+};

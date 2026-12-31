@@ -11,6 +11,7 @@ import { decisionsFor, reviewModel, type Gesture } from "../../review/model";
 import { exactMarks, uncovered } from "../../review/view";
 import type {
   LeftValue, NameAction, NameDecisionResult, PreparedReview, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation,
+  WordKind,
 } from "../../types/workspace";
 
 export interface NamesReviewCalls {
@@ -128,10 +129,10 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
 
   const current = preparation?.edits === edits ? preparation : undefined;
   const prepared = current?.result && "prepared" in current.result ? current.result.prepared : undefined;
-  const exact = useMemo(() => prepared ? exactMarks(review.text, model.words, prepared.replacements) : null,
+  const exact = useMemo(() => prepared ? exactMarks(review.text, model.words, prepared.replacements, review.names?.voices) : null,
     [review.text, model, prepared]);
 
-  const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements) : null,
+  const readable = useMemo(() => prepared && !exact ? uncovered(review.text, model.words, prepared.replacements, review.names?.voices) : null,
     [review.text, model, prepared, exact]);
   /** A choice made here, or found in the review: abandoning would lose it. */
   const [chose, setChose] = useState(() => history.present.actions.length > 0 || history.present.answers.length > 0);
@@ -173,8 +174,8 @@ export function useNamesReview({ draft, locked, language, texts, onDecideNames, 
       }),
     /** What the native side would mask for these bytes. Changes nothing. */
     preview: (start: number, end: number) => serial(() => onPreviewPassage!(history.present.actions, start, end)),
-    hidePassage: (span: { start: number; end: number }, written: string) =>
-      move(record(history, model.hidePassage(span)), texts.done.hide(written), true),
+    hidePassage: (span: { start: number; end: number }, written: string, category?: WordKind) =>
+      move(record(history, model.hidePassage(span, category)), texts.done.hide(written), true),
     save,
     forget: () => setDone(null),
   };

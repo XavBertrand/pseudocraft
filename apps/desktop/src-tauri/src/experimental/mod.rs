@@ -1,4 +1,6 @@
 mod accelerators;
+#[cfg(feature = "audio")]
+mod audio;
 mod cuda_driver;
 mod files;
 mod import_document;
@@ -53,6 +55,16 @@ enum Error {
     WordNeedsNames,
     SelectionAcrossPassages,
     WordReimport,
+    #[cfg(feature = "audio")]
+    TranscriptionRunning,
+    #[cfg(feature = "audio")]
+    TranscriptionWaiting,
+    #[cfg(feature = "audio")]
+    PlaybackFailed,
+    #[cfg(feature = "audio")]
+    TranscriptNeedsNames,
+    #[cfg(feature = "audio")]
+    TranscriptInvalid,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -191,6 +203,8 @@ struct ModelsStatus {
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
     nemo: ModelStatus,
+    #[cfg(feature = "audio")]
+    transcription: ModelStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     installation: Option<model_commands::InstallProgress>,
 }
@@ -202,6 +216,9 @@ struct State {
     model_status: Mutex<ModelStatus>,
     installation: Mutex<Option<model_commands::InstallProgress>>,
     installation_cancelled: std::sync::atomic::AtomicBool,
+    installing: AtomicBool,
+    #[cfg(feature = "audio")]
+    transcription_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     /// A typed message was not copied: closing says so.
@@ -209,6 +226,8 @@ struct State {
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
+    #[cfg(feature = "audio")]
+    audio: Mutex<audio::Audio>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
@@ -371,6 +390,16 @@ impl State {
     }
 }
 
+impl State {
+    /// One installation at a time, whether or not it holds everything else.
+    fn start_installation(&self) -> Result<Operation<'_>, Error> {
+        if self.installing.swap(true, Ordering::AcqRel) {
+            return Err(Error::Busy);
+        }
+        Ok(Operation(&self.installing))
+    }
+}
+
 struct Operation<'a>(&'a AtomicBool);
 impl Drop for Operation<'_> {
     fn drop(&mut self) {
@@ -417,6 +446,8 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
+        #[cfg(feature = "audio")]
+        transcription: state.transcription_status(),
         contextual: state.contextual_status(),
         cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
         accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
@@ -519,7 +550,10 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
             .lock()
             .map_err(|_| Error::ProcessingFailed)?
             .take();
-        state.workspace()?.delete(&case_id)
+        state.workspace()?.delete(&case_id)?;
+        #[cfg(feature = "audio")]
+        audio::forget(state, &case_id);
+        Ok(())
     })
     .await
 }
@@ -979,14 +1013,22 @@ async fn export_txt(
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
         let mut workspace = state.workspace()?;
+        #[cfg(feature = "audio")]
+        let transcript = workspace.is_reviewing_audio();
         // The Windows save dialog returns an existing name only after the user
         // confirmed, by name, that it is to be replaced.
-        if cfg!(windows) && directory.join(filename).exists() {
+        let written = if cfg!(windows) && directory.join(filename).exists() {
             workspace.export_replacing(&selection, &token, directory, filename)
         } else {
             workspace.export(&selection, &token, directory, filename)
+        }?;
+        drop(workspace);
+        // The copy is saved: its dossier holds what was accepted.
+        #[cfg(feature = "audio")]
+        if transcript {
+            audio::forget(state, &selection.case_id);
         }
-        .map(Some)
+        Ok(Some(written))
     })
     .await
 }
@@ -1154,8 +1196,16 @@ fn request_close(window: &Window) {
             .try_lock()
             .map(|session| session.is_some())
             .unwrap_or(true);
+    #[cfg(feature = "audio")]
+    let transcription = state
+        .audio
+        .try_lock()
+        .map(|audio| audio.would_lose())
+        .unwrap_or(true);
+    #[cfg(not(feature = "audio"))]
+    let transcription = false;
     let message = state.message_unsaved.load(Ordering::Acquire);
-    if !confirm && !message {
+    if !confirm && !transcription && !message {
         let _ = window.destroy();
         return;
     }
@@ -1163,7 +1213,9 @@ fn request_close(window: &Window) {
     std::mem::forget(operation);
     let handle = window.clone();
     window.dialog()
-        .message(if confirm {
+        .message(if transcription {
+            "Le travail en cours, dont la transcription non acceptée, sera perdu. Vos dossiers et vos exports enregistrés seront conservés."
+        } else if confirm {
             "La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés."
         } else {
             "Votre message n’est pas enregistré : il sera perdu."
@@ -1249,6 +1301,30 @@ pub fn run() {
             message::prepare_message,
             message::copy_message,
             message::set_message_unsaved,
+            #[cfg(feature = "audio")]
+            audio::audio_status,
+            #[cfg(feature = "audio")]
+            audio::audio_known_names,
+            #[cfg(feature = "audio")]
+            audio::start_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::audio_transcript,
+            #[cfg(feature = "audio")]
+            audio::prepare_listening,
+            #[cfg(feature = "audio")]
+            audio::play_audio,
+            #[cfg(feature = "audio")]
+            audio::stop_listening,
+            #[cfg(feature = "audio")]
+            audio::close_listening,
+            #[cfg(feature = "audio")]
+            audio::cancel_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::discard_audio,
+            #[cfg(feature = "audio")]
+            audio::accept_audio,
+            #[cfg(feature = "audio")]
+            audio::edit_transcript,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -1268,6 +1344,9 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("PseudoCraft ne peut pas démarrer");
 }
+
+#[cfg(test)]
+mod window_rights;
 
 #[cfg(test)]
 mod tests {
@@ -1295,6 +1374,8 @@ mod tests {
                 anonym_core::inference::device::DevicePreference::Cpu,
             ),
             nemo: ModelStatus::Idle,
+            #[cfg(feature = "audio")]
+            transcription: ModelStatus::Idle,
             installation: None,
         };
         let mut expected = serde_json::json!({
@@ -1336,6 +1417,10 @@ mod tests {
                 serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": false, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
             }
         });
+        #[cfg(feature = "audio")]
+        {
+            expected["transcription"] = serde_json::json!({ "state": "idle" });
+        }
         // The screen is always told which detector is used.
         expected["contextual"]["nemo_detector"] = if cfg!(feature = "names-dictionary") {
             "gliner25_c11_names"

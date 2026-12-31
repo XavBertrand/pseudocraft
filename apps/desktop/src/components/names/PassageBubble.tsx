@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import type { TextesRevue } from "../../lib/textesRevue";
 import { byteAt, positions } from "../../review/positions";
 import type { Word } from "../../review/model";
+import type { AliasKind } from "../../review/categories";
+import type { WordKind } from "../../types/workspace";
+import { HideAs } from "./WordMenu";
 
 type Span = { start: number; end: number };
 /** What the native side would mask, the passage holding the chosen words first. */
@@ -27,7 +30,7 @@ function search(text: string, words: Word[], typed: string): { from: number; to:
  * Hides a passage the user chose: selected with the mouse, or typed, which
  * needs no mouse. Nothing changes before the second, explicit action.
  */
-export function PassageBubble({ text, words, selected, anchor, texts, busy, onPreview, onHide, onClose }: {
+export function PassageBubble({ text, words, selected, anchor, texts, busy, suggestedAt, onPreview, onHide, onClose }: {
   text: string;
   words: Word[];
   /** String indices of a mouse selection; absent to type the words. */
@@ -35,12 +38,14 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, onPr
   anchor?: DOMRect;
   texts: TextesRevue;
   busy: boolean;
+  suggestedAt(span: Span): AliasKind | undefined;
   onPreview(start: number, end: number): Promise<Span[]>;
-  onHide(span: Span, written: string): void;
+  onHide(span: Span, written: string, category?: WordKind): void;
   onClose(): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState("");
+  const [more, setMore] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -79,7 +84,7 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, onPr
     return () => { asked.current++; };
   }, [selected?.from, selected?.to]);
   useEffect(() => {
-    if (found) box.current?.querySelector<HTMLElement>("button.primary")?.focus({ preventScroll: true });
+    if (found) box.current?.querySelector<HTMLElement>("button.primary, .names-hide-as button")?.focus({ preventScroll: true });
   }, [found]);
   useLayoutEffect(() => {
     const element = box.current!;
@@ -103,6 +108,7 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, onPr
 
   const first = found && oneLine(found.spans[0]!.written);
   const others = found ? [...new Set(found.spans.map(entry => oneLine(entry.written)))].filter(value => value !== first) : [];
+  const suggested = found ? suggestedAt(found.spans[0]!.span) : undefined;
   return <div ref={box} className="names-bubble" role="dialog" aria-label={labels.title}
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     {!selected && <form onSubmit={submit}>
@@ -120,9 +126,11 @@ export function PassageBubble({ text, words, selected, anchor, texts, busy, onPr
       {others.map(value => <p key={value} className="names-note">{labels.also(value)}</p>)}
       <p className="names-note">{labels.places(found.spans.length)} {labels.exact}</p>
     </>}
+    {found && !suggested && <HideAs texts={texts} busy={busy} more={more} onMore={() => setMore(true)}
+      onHide={category => onHide(found.spans[0]!.span, first!, category)} />}
     <div className="names-steps">
-      {found ? <button type="button" className="button primary" aria-disabled={busy}
-        onClick={() => { if (!busy) onHide(found.spans[0]!.span, first!); }}>{labels.title}</button> : <span />}
+      {found && suggested ? <button type="button" className="button primary" aria-disabled={busy}
+        onClick={() => { if (!busy) onHide(found.spans[0]!.span, first!, suggested); }}>{labels.title}</button> : <span />}
       <button type="button" className="text-button" onClick={onClose}>{labels.cancel}</button>
     </div>
   </div>;
