@@ -19,7 +19,7 @@ export const textes = {
     welcomeNote: "Il reste à installer ce qui permet de lire vos documents. Ensuite, tout fonctionne sans Internet et vos documents ne quittent pas cet ordinateur.",
     later: "Continuer sans installer",
     laterInstalling: "Continuer pendant l’installation",
-    trial: "Version d’essai — utilisez uniquement des documents inventés, sans données client.",
+    reread: "Relisez toujours la copie avant de la partager\u00a0: PseudoCraft peut laisser passer un nom.",
     functions: "Fonctions installées", technical: "Afficher les détails techniques",
     models: {
       title: "Modèles", units: { giga: "Go", mega: "Mo", under: "moins de 1\u00a0Mo" }, feature: "Fonction", state: "État",
@@ -58,7 +58,7 @@ export const textes = {
     welcomeNote: "What reads your documents still has to be installed. Everything then works without the Internet and your documents stay on this computer.",
     later: "Continue without installing",
     laterInstalling: "Continue while it installs",
-    trial: "Trial version — use only made-up documents, with no client data.",
+    reread: "Always read the copy before sharing it: PseudoCraft can miss a name.",
     functions: "Installed features", technical: "Show technical details",
     models: {
       title: "Models", units: { giga: "GB", mega: "MB", under: "less than 1\u00a0MB" }, feature: "Feature", state: "State",

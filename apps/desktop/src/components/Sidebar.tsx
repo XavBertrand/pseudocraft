@@ -30,9 +30,11 @@ interface Props {
   settingsOpen?: boolean;
   settingsDisabled?: boolean;
   language?: Language;
+  /** A permanent line under everything else. */
+  note?: string;
 }
 
-export function Sidebar({ entries, selectedId, info, disabled, mutationsDisabled, pinSelected, onSelect, onDelete, onCreate, canCreate, onSettings, settingsOpen, settingsDisabled, language = "fr" }: Props) {
+export function Sidebar({ entries, selectedId, info, disabled, mutationsDisabled, pinSelected, onSelect, onDelete, onCreate, canCreate, onSettings, settingsOpen, settingsDisabled, language = "fr", note }: Props) {
   const labels = textes[language];
   const [query, setQuery] = useState("");
   const matches = entries.filter(({ name }) => name.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
@@ -76,6 +78,7 @@ export function Sidebar({ entries, selectedId, info, disabled, mutationsDisabled
       {onCreate && <button className="sidebar-action new-case" disabled={disabled || mutationsDisabled || !canCreate} onClick={() => { setQuery(""); onCreate(); }}><Plus size={17} aria-hidden="true" /> {labels.newCase}</button>}
       {onSettings && <button className="sidebar-action sidebar-settings" disabled={settingsDisabled} aria-current={settingsOpen ? "page" : undefined}
         onClick={onSettings}><Settings2 size={17} aria-hidden="true" /> {labels.settings}</button>}
+      {note && <p className="reread-note">{note}</p>}
       {!onCreate && info?.local_only && <p className="offline"><WifiOff size={15} aria-hidden="true" /> {info.mode === "native_experimental" ? "Traitement local" : "Démonstration locale"}</p>}
     </aside>
   );

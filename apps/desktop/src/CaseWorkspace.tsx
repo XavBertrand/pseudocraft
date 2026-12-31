@@ -18,6 +18,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ConfirmLeaveMessage } from "./components/message/ConfirmLeaveMessage";
 import { MessageWorkspace, newMessage } from "./components/message/MessageWorkspace";
 import { textesMessage } from "./lib/textesMessage";
+import { NAMES_BUILD } from "./lib/build";
 import { WordRestore, type WordActions } from "./components/WordRestore";
 import { useRestoration } from "./hooks/useRestoration";
 import { textes } from "./lib/textes";
@@ -129,6 +130,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
 
   // The names version installs all of its models at once and offers no choice.
   const namesVersion = model.contextual?.s2_portable === true && model.contextual.namesDictionaryAvailable === true;
+  const namesShown = NAMES_BUILD || namesVersion;
 
   function failure(error: unknown, fallback: string) {
     // Elsewhere this error sends the user to choose another engine: not here.
@@ -897,7 +899,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
         }} canCreate={storageReady} onCreate={() => { setPage("case"); setWelcomeSkipped(true); setNameForm({ mode: "create", value: "" }); }}
-        onSettings={() => setPage("settings")} settingsOpen={page === "settings" && !draft}
+        onSettings={() => setPage("settings")} settingsOpen={page === "settings" && !draft} note={namesShown ? textes[reviewLanguage].reread : undefined}
         settingsDisabled={Boolean(draft || ocr || dropping || (work && work !== "model"))} />
       {draft?.names ?
         <NamesReview key={draft.token} draft={draft} approved={approved} busy={blocked} language={reviewLanguage}
@@ -933,8 +935,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
       (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
-        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> {namesVersion ? textes[reviewLanguage].trial
-          : <>Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</>}</p>
+        {!namesShown && <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>}
         <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)} onInstall={() => setPage("settings")}
           onCorrect={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined} />
         {reading && progress && <div className="reading-screen">
@@ -952,6 +953,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
               </select>
             </label>
             <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
+            <p className="case-meta">PseudoCraft {__APP_VERSION__}</p>
             {storageReady && !namesVersion && <ModelPreparation model={model} />}
             {storageReady && oneClick}
             {storageReady && !namesVersion && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}

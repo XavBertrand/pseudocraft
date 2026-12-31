@@ -84,6 +84,7 @@ body { min-width: 320px; }
 .sidebar-action:disabled { opacity: .6; }
 .new-case { color: var(--barre-doux); }
 .sidebar-settings { margin-top: auto; }
+.reread-note { flex: none; margin: 4px 12px 0; font-size: 12px; line-height: 1.4; color: var(--barre-doux); }
 .sidebar-settings[aria-current] { background: var(--barre-ici); font-weight: 600; }
 .depot { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 52px 24px; border: 2px dashed var(--bord); border-radius: 16px; background: var(--survol); }
 .depot strong { font-size: 21px; font-weight: 650; letter-spacing: -.02em; }
