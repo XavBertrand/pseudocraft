@@ -27,7 +27,8 @@ export type Paragraph = {
   text: string | null;
   uncertain: boolean;
   /** When each word starts, to cut the paragraph where the user says. */
-  words: { startMs: number; text: string }[];
+  /** A doubtful word lists the voices it could be; 0 is one without a number. */
+  words: { startMs: number; text: string; between?: number[] }[];
   /** Words which look like an expected name written otherwise. */
   spellings?: { start: number; end: number; name: string; certain: boolean }[];
 };

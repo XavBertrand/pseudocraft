@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
-import { canMerge, type Block, type Change, type Draft } from "./draft";
+import { canMerge, cutUp, namesake, quietVoice, twins, type Block, type Change, type Draft } from "./draft";
 import { NameSpellings } from "./NameSpellings";
 import { ParagraphEditor, type VoiceOption } from "./ParagraphEditor";
 import { ParagraphRow } from "./ParagraphRow";
 import { occurrences, renamed } from "./spelling";
 import type { AudioText } from "./texts";
+import { SamePerson } from "./VoiceName";
 
 /** What the user may want to look at; nothing waits for it. */
 const doubtful = (block: Block) => block.uncertain || (block.gap && !block.text.trim());
@@ -102,6 +103,21 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
   const rename = useCallback((voice: number, name: string) =>
     change({ type: "name", voice, name, at: Date.now() }), [change]);
   const open = useCallback((key: number) => setEditing(key), []);
+  // Read when a name is opened, so that typing one does not redraw every row.
+  const latest = useRef({ draft, label });
+  latest.current = { draft, label };
+  const others = useCallback(() => latest.current.draft.voices.map((voice) => ({ voice, label: latest.current.label(voice) })), []);
+  const join = useCallback((voice: number, as: number) => change({ type: "same", voice, as }), [change]);
+  const named = useCallback((voice: number) => {
+    const as = namesake(latest.current.draft, voice);
+    if (as !== null) join(voice, as);
+  }, [join]);
+  const pair = twins(draft);
+  /** A transcript read back may hold one voice in several paragraphs. */
+  const [wasCutUp] = useState(() => Boolean(reopened) && cutUp(draft));
+  /** The voices the user said are other people. */
+  const [apart, setApart] = useState<number[]>([]);
+  const quiet = quietVoice(draft, apart);
 
   const doubts = draft.blocks.flatMap((block, index) => doubtful(block) ? [index] : []);
   function next() {
@@ -128,6 +144,28 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
     {doubts.length > 0 && <div className="audio-doubts">
       <span>{t.toCheck(doubts.length)}</span>
       <button type="button" className="button" onClick={(event) => { event.stopPropagation(); next(); }}>{t.next}</button>
+    </div>}
+    {draft.joined && <div className="audio-doubts" role="status">
+      <span>{t.joined(...draft.joined)}</span>
+      <button type="button" className="text-button" onClick={() => change({ type: "undo" })}>{t.undoJoin}</button>
+    </div>}
+    {pair && <div className="audio-doubts">
+      <span>{t.twins(...pair)}</span>
+      <button type="button" className="button" onClick={() => join(pair[1], pair[0])}>{t.bringTogether}</button>
+    </div>}
+    {wasCutUp && cutUp(draft) && <div className="audio-doubts">
+      <span>{t.cutUp}</span>
+      <button type="button" className="button" onClick={() => change({ type: "regroup" })}>{t.bringTogether}</button>
+    </div>}
+    {quiet !== null && <div className="audio-doubts audio-quiet">
+      <span>{t.quiet(label(quiet.voice))}</span>
+      <button type="button" className="button" onClick={(event) => {
+        event.stopPropagation();
+        textOf(quiet.key)?.scrollIntoView?.({ block: "center" });
+        onListen(quiet.key);
+      }}>{t.hear}</button>
+      <SamePerson t={t} voice={quiet.voice} others={others()} onSame={join} />
+      <button type="button" className="text-button" onClick={() => setApart([...apart, quiet.voice])}>{t.someoneElse}</button>
     </div>}
     <NameSpellings t={t} blocks={draft.blocks} change={change} onShow={(key) => {
       textOf(key)?.scrollIntoView?.({ block: "center" });
@@ -157,7 +195,8 @@ export function AudioReview({ t, draft, change, listening, accepting, error, edi
         }
         return <ParagraphRow key={block.key} t={t} block={block}
           turn={before && before.voice === block.voice ? null : label(block.voice)}
-          listening={heard} onOpen={open} onListen={onListen} onRename={rename} />;
+          listening={heard} onOpen={open} onListen={onListen} onRename={rename}
+          others={others} onNamed={named} onSame={join} />;
       })}
     </ol>
     </div>

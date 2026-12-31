@@ -25,6 +25,8 @@ type State = { blocks: Block[]; names: Record<number, string>; voices: number[] 
 export type Draft = State & {
   nextKey: number;
   past: State[];
+  /** The two voices the last change brought together. */
+  joined?: [number, number] | null;
   /** What the last change typed in, and when: a burst of typing is undone at once. */
   typing: { in: string; at: number } | null;
 };
@@ -35,6 +37,8 @@ export type Change =
   | { type: "voice"; key: number; voice: number | null | "new" }
   | { type: "split"; key: number; at: number }
   | { type: "merge"; key: number }
+  | { type: "same"; voice: number; as: number }
+  | { type: "regroup" }
   | { type: "spelling"; heard: string; name: string; answer: "undo" | "write" | "leave" }
   | { type: "everywhere"; from: string; to: string }
   | { type: "undo" };
@@ -123,6 +127,111 @@ function merge(draft: Draft, key: number): Draft {
   return { ...draft, blocks };
 }
 
+/** A silence this long still separates two paragraphs of one voice. */
+const PAUSE_MS = 10_000;
+/** A word is rarely longer: the end of a paragraph read back is not known. */
+const WORD_MS = 600;
+
+/** Names are compared without case, accents or extra spaces; no nearer. */
+const folded = (name: string) =>
+  name.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr").replace(/\s+/g, " ").trim();
+
+/** Another voice already bearing the name of this one. */
+export function namesake(draft: Draft, voice: number): number | null {
+  const name = folded(draft.names[voice] ?? "");
+  return name ? draft.voices.find((other) => other !== voice && folded(draft.names[other] ?? "") === name) ?? null : null;
+}
+
+/** Two voices which bear one name and were not brought together. */
+export function twins(draft: Draft): [number, number] | null {
+  for (const voice of draft.voices) {
+    const other = namesake(draft, voice);
+    if (other !== null) return voice < other ? [voice, other] : [other, voice];
+  }
+  return null;
+}
+
+function pause(previous: Block, block: Block) {
+  const end = Math.min(previous.endMs, previous.startMs + tokens(previous.text).length * WORD_MS);
+  return block.startMs - end;
+}
+
+/** Joins the paragraphs which `together` names, each with the one before. */
+function joinUp(draft: Draft, together: (previous: Block, block: Block) => boolean): Draft {
+  // As they were: a paragraph grown by a join is told by its last part.
+  const parts = draft.blocks;
+  return parts.reduce((joined, block, at) => {
+    const before = parts[at - 1];
+    if (!before || !together(before, block) || pause(before, block) >= PAUSE_MS) return joined;
+    return merge(joined, block.key);
+  }, draft);
+}
+
+/** Whether one voice is cut into paragraphs which follow each other. */
+const sameSpeaker = (previous: Block, block: Block) => block.voice !== null && previous.voice === block.voice;
+export const cutUp = (draft: Draft) => joinUp(draft, sameSpeaker) !== draft;
+
+/**
+ * Two voices are one person: one number, neighbours joined, and no more doubt
+ * between the two. A doubt with a third voice, or with none, stays.
+ */
+function same(draft: Draft, voice: number, as: number): Draft {
+  if (voice === as || !draft.voices.includes(voice) || !draft.voices.includes(as)) return draft;
+  const keep = Math.min(voice, as);
+  const gone = Math.max(voice, as);
+  const was = new Map(draft.blocks.map((block) => [block.key, block.voice]));
+  const blocks = draft.blocks.map((block): Block => {
+    let settled = false;
+    let doubted = false;
+    const words = block.words.map((word) => {
+      if (!word.between) return word;
+      const between = [...new Set(word.between.map((other) => other === gone ? keep : other))];
+      if (between.length === 1 && word.between.length > 1) {
+        settled = true;
+        const { between: _, ...sure } = word;
+        return sure;
+      }
+      doubted = true;
+      return { ...word, between };
+    });
+    return { ...block, words, voice: block.voice === gone ? keep : block.voice,
+      uncertain: block.uncertain && (doubted || !settled) };
+  });
+  const names = { ...draft.names };
+  const name = names[as]?.trim() ? names[as] : names[voice];
+  delete names[gone];
+  if (name) names[keep] = name;
+  const one: Draft = { ...draft, blocks, names, voices: draft.voices.filter((other) => other !== gone) };
+  const either = [voice, as];
+  return { ...joinUp(one, (previous, block) => {
+    const first = was.get(previous.key)!;
+    const then = was.get(block.key)!;
+    return first !== then && either.includes(first!) && either.includes(then!);
+  }), joined: [keep, gone] };
+}
+
+/** A voice says so little beside the one which speaks most. */
+const QUIET = 10;
+
+/**
+ * A voice which may not be somebody: it has no name yet and under a tenth of
+ * the words of the voice which speaks most. With its longest paragraph.
+ */
+export function quietVoice(draft: Draft, apart: number[]): { voice: number; key: number } | null {
+  const said = new Map<number, { words: number; key: number; longest: number }>();
+  for (const block of draft.blocks) {
+    if (block.voice === null) continue;
+    const count = tokens(block.text).length;
+    const so = said.get(block.voice) ?? { words: 0, key: block.key, longest: 0 };
+    said.set(block.voice, { words: so.words + count,
+      ...count > so.longest ? { key: block.key, longest: count } : { key: so.key, longest: so.longest } });
+  }
+  const most = Math.max(0, ...[...said.values()].map(({ words }) => words));
+  const found = [...said].find(([voice, { words }]) => words > 0 && words * QUIET < most
+    && !apart.includes(voice) && !draft.names[voice]?.trim());
+  return found ? { voice: found[0], key: found[1].key } : null;
+}
+
 const update = (blocks: Block[], key: number, patch: Partial<Block>) =>
   blocks.map((block) => block.key === key ? { ...block, ...patch } : block);
 
@@ -139,17 +248,20 @@ function apply(draft: Draft, change: Exclude<Change, { type: "undo" }>): Draft {
       const voice = change.voice === "new" ? Math.max(0, ...draft.voices) + 1 : change.voice;
       const voices = voice !== null && !draft.voices.includes(voice) ? [...draft.voices, voice] : draft.voices;
       // Chosen by the user: no longer in doubt.
-      return { ...draft, voices, blocks: update(draft.blocks, change.key, { voice, uncertain: false }) };
+      const words = draft.blocks.find((block) => block.key === change.key)?.words.map(({ between: _, ...word }) => word);
+      return { ...draft, voices, blocks: update(draft.blocks, change.key, { voice, uncertain: false, ...words && { words } }) };
     }
     case "split": return split(draft, change.key, change.at);
     case "merge": return merge(draft, change.key);
+    case "same": return same(draft, change.voice, change.as);
+    case "regroup": return joinUp(draft, sameSpeaker);
   }
 }
 
 export function change(draft: Draft, action: Change): Draft {
   if (action.type === "undo") {
     const previous = draft.past[draft.past.length - 1];
-    return previous ? { ...draft, ...previous, past: draft.past.slice(0, -1), typing: null } : draft;
+    return previous ? { ...draft, ...previous, past: draft.past.slice(0, -1), typing: null, joined: null } : draft;
   }
   const next = apply(draft, action);
   if (next === draft) return draft;
@@ -158,7 +270,7 @@ export function change(draft: Draft, action: Change): Draft {
   const goesOn = typing && draft.typing && typing.in === draft.typing.in && typing.at - draft.typing.at < BURST_MS;
   const past = goesOn ? draft.past
     : [...draft.past.slice(1 - HISTORY), { blocks: draft.blocks, names: draft.names, voices: draft.voices }];
-  return { ...next, past, typing };
+  return { ...next, joined: action.type === "same" ? next.joined : null, past, typing };
 }
 
 /** What the draft says, as accepted: a gap left empty keeps its mark. */

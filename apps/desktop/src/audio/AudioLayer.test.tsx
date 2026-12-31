@@ -352,6 +352,66 @@ describe("recording screens", () => {
     for (const label of ["Apply", "Don’t apply", "Keep editing"]) screen.getByRole("button", { name: label, hidden: true });
   });
 
+  /** Two people, the second heard as two voices. */
+  const threeVoices = () => {
+    const line = (voice: number, text: string, startMs: number) =>
+      ({ startMs, endMs: startMs + 900, voice, text, uncertain: false, words: [] });
+    const long = "un deux trois quatre cinq six sept huit neuf dix onze douze";
+    return { id: 1, durationMs: 9_000, paragraphs: [line(1, long, 0), line(2, long, 1_000), line(3, "Oui.", 2_000)] };
+  };
+  const rows = () => document.querySelectorAll(".audio-text").length;
+  async function reading(transcript = threeVoices()) {
+    const calls: string[] = [];
+    render(<AudioLayer backend={demoAudio(() => reviewing, calls, transcript)} every={5} />);
+    await waitFor(() => expect(calls).toContain("transcript a"));
+    ask();
+    await screen.findByText("Relire la transcription");
+    return calls;
+  }
+  function nameVoice(voice: number, typed: string) {
+    fireEvent.click(screen.getAllByLabelText(`Renommer Intervenant ${voice}`)[0]!);
+    const field = screen.getByLabelText(`Nom de l’intervenant ${voice}`);
+    // One key at a time: nothing happens before the name is written.
+    for (let length = 1; length <= typed.length; length++) {
+      fireEvent.change(field, { target: { value: typed.slice(0, length) } });
+    }
+    fireEvent.keyDown(field, { key: "Enter" });
+  }
+
+  it("joins two voices given one name, says so, and undoes it in one step", async () => {
+    await reading();
+    nameVoice(2, "Mme Aubrac");
+    expect(rows()).toBe(3);
+    nameVoice(3, "mme aubrac");
+    expect(screen.getByText("Les voix 2 et 3 sont réunies.")).toBeTruthy();
+    expect(rows()).toBe(2);
+    press("Annuler");
+    expect(rows()).toBe(3);
+    // Not joined again behind the user's back, but still offered.
+    press("Les réunir");
+    expect(rows()).toBe(2);
+  });
+
+  it("joins a voice to another from its name, without typing", async () => {
+    await reading();
+    fireEvent.click(screen.getByLabelText("Renommer Intervenant 3"));
+    fireEvent.change(document.querySelector(".audio-voice-edit select")!, { target: { value: "2" } });
+    expect(rows()).toBe(2);
+    expect(screen.getByText("Les voix 2 et 3 sont réunies.")).toBeTruthy();
+  });
+
+  it("asks about a voice which says very little, without ever deciding", async () => {
+    const calls = await reading();
+    const question = "Intervenant 3 parle très peu : est-ce une autre personne ?";
+    expect(screen.getByText(question)).toBeTruthy();
+    expect(rows()).toBe(3);
+    press("Écouter");
+    await waitFor(() => expect(calls.some((call) => call.startsWith("play 2000"))).toBe(true));
+    press("C’est une autre personne");
+    expect(screen.queryByText(question)).toBeNull();
+    expect(rows()).toBe(3);
+  });
+
   it("says why a reopened transcript cannot be heard, and still lets it be corrected", async () => {
     const calls: string[] = [];
     const backend = { ...demoAudio(() => reviewing, calls), edit: async () => ({ id: 1, recording: "missing" as const }) };

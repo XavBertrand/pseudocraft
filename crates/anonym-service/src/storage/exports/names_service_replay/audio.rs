@@ -1592,3 +1592,45 @@ fn two_spellings_hidden_otherwise_and_made_one_are_said_to_be_looked_at_again() 
         one_replacement(&text, &replacements, second);
     }
 }
+
+#[test]
+fn a_saved_transcript_has_two_voices_brought_together_without_its_recording() {
+    let mut case = Case::new();
+    // One person heard as voices 2 and 3, named alike by the user.
+    let turn = |start_ms, voice, text: &str| Turn {
+        start_ms,
+        voice: Some(voice),
+        text: Some(text.into()),
+    };
+    let said = [
+        turn(0, 1, "Le dossier Vauselin est prêt."),
+        turn(1_000, 2, "Je passerai voir Vauselin"),
+        turn(2_000, 3, "dès lundi matin."),
+    ];
+    let draft = case.draft(&said, &[(2, "Camille Aubrac"), (3, "camille aubrac")]);
+    let actions = vec![hide(&draft, "Vauselin")];
+    let spoken = draft.text().to_owned();
+    let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+    let readable = ["Vauselin", "Aubrac", "aubrac", "Camille", "camille"];
+    assert!(readable.iter().all(|w| !first.contains(w)), "{first}");
+
+    std::fs::remove_file(case.recording()).unwrap();
+    let expected = case.active();
+    let (draft, ..) = case
+        .store
+        .reopen_review(&case.id, &expected, &record.id)
+        .unwrap();
+    let (next, carried) = corrected(&mut case, &draft, &actions, &[], |turns| {
+        let rest = turns.remove(2).text.unwrap();
+        let text = turns[1].text.take().unwrap();
+        turns[1].text = Some(format!("{text} {rest}"));
+    });
+    assert!(next.text().contains("Vauselin dès lundi matin."));
+    let second = copy_of(&mut case, next, &carried, "deux.txt");
+    assert!(readable.iter().all(|w| !second.contains(w)), "{second}");
+    assert_eq!(second.matches("\n\n").count(), 1, "{second}");
+
+    // The first copy still gives back its own text, to the byte.
+    let restored = case.store.restore_pasted(&case.id, &first).unwrap();
+    assert_eq!(restored.plain_text, spoken);
+}
