@@ -1226,6 +1226,20 @@ fn stranded_names(text: &str, covered: &[ByteSpan]) -> Vec<ByteSpan> {
     let mut found = Vec::new();
     let mut names = std::collections::BTreeSet::new();
     for (i, &anchor) in words.iter().enumerate() {
+        if magistrate(surface(anchor)) {
+            // "le Président Mars": a surname which is also a word is asked.
+            // Not "mars 2024", nor what stands after a comma.
+            if let Some(&w) = words.get(i + 1)
+                && tokens::name_gap(&text[anchor.end..w.start])
+                && tokens::upper_initial(surface(w))
+                && !dated(&text[w.end..])
+                && free(w)
+                && everyday(surface(w))
+            {
+                found.push(w);
+            }
+            continue;
+        }
         let (mut end, titled) = match tokens::title_end(text, anchor) {
             Some(end) => (end, true),
             None if seeds::given_name(text, anchor) && tokens::upper_initial(surface(anchor)) => {
@@ -1289,6 +1303,97 @@ fn stranded_names(text: &str, covered: &[ByteSpan]) -> Vec<ByteSpan> {
     found.sort();
     found.dedup();
     found
+}
+
+/// A title of a court, which a surname follows as it follows "M.".
+fn magistrate(word: &str) -> bool {
+    matches!(
+        tokens::key(word).as_str(),
+        "président"
+            | "présidente"
+            | "juge"
+            | "conseiller"
+            | "conseillère"
+            | "procureur"
+            | "procureure"
+    )
+}
+
+/// French surnames which are also everyday words. A list, so that the
+/// adjectives of a court, "Président Social", are never asked.
+const WORD_SURNAMES: [&str; 60] = [
+    "barbier",
+    "berger",
+    "blanc",
+    "bon",
+    "bonnet",
+    "bouvier",
+    "boucher",
+    "boulanger",
+    "bourgeois",
+    "brun",
+    "carpentier",
+    "chevalier",
+    "clerc",
+    "colin",
+    "comte",
+    "coq",
+    "couturier",
+    "duc",
+    "fabre",
+    "faure",
+    "fleur",
+    "fontaine",
+    "forestier",
+    "gay",
+    "grand",
+    "gros",
+    "guerrier",
+    "jardin",
+    "joly",
+    "lamy",
+    "lebon",
+    "leroy",
+    "loup",
+    "marchal",
+    "marchand",
+    "masson",
+    "mercier",
+    "meunier",
+    "moulin",
+    "noir",
+    "pape",
+    "pasteur",
+    "pelletier",
+    "perrier",
+    "petit",
+    "poisson",
+    "potier",
+    "prince",
+    "renard",
+    "rivière",
+    "roche",
+    "roger",
+    "rose",
+    "rousseau",
+    "roux",
+    "roy",
+    "sauvage",
+    "tessier",
+    "vasseur",
+    "verdier",
+];
+
+/// A month, or a surname which is also an everyday word.
+fn everyday(word: &str) -> bool {
+    MONTHS.contains(&places::key(word).as_str())
+        || WORD_SURNAMES.contains(&tokens::key(word).as_str())
+}
+
+/// Whether a year follows: "Mars 2024" is a date.
+fn dated(after: &str) -> bool {
+    let after = after.trim_start_matches([' ', '\u{a0}', '\u{202f}']);
+    after.chars().take_while(char::is_ascii_digit).count() == 4
 }
 
 fn without(standard: &mut DetectionReport, shown: &impl Fn(ByteSpan) -> bool) {
