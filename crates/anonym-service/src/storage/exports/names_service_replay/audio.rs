@@ -1759,3 +1759,58 @@ fn a_message_leaves_a_saved_transcript_to_correct() {
     assert_eq!(restored(&copy), text);
     assert_eq!(restored(&first), spoken);
 }
+
+/// Two voices named as one person, brought together in the saved transcription:
+/// a message citing that name takes the replacement of the copy and restores.
+#[test]
+fn a_person_heard_as_two_voices_takes_one_replacement_in_a_message() {
+    for name in ["Kermadec", "Mme D.", "Bo Ek", "Camille Aubrac"] {
+        let mut case = Case::new();
+        let turn = |start_ms, voice, text: &str| Turn {
+            start_ms,
+            voice: Some(voice),
+            text: Some(text.into()),
+        };
+        let said = [
+            turn(0, 1, "Bonjour."),
+            turn(1_000, 2, "Je passerai"),
+            turn(2_000, 3, "dès lundi matin."),
+        ];
+        let draft = case.draft(&said, &[(2, name), (3, name)]);
+        let source = draft.text().to_owned();
+        let actions = asked_names(&case, &draft, &[]);
+        let (first, record) = case.save_under(draft, &actions, "un.txt").unwrap();
+
+        let expected = case.active();
+        let (draft, ..) = case
+            .store
+            .reopen_review(&case.id, &expected, &record.id)
+            .unwrap();
+        let (next, carried) = corrected(&mut case, &draft, &actions, &[], |turns| {
+            let rest = turns.remove(2).text.unwrap();
+            let text = turns[1].text.take().unwrap();
+            turns[1].text = Some(format!("{text} {rest}"));
+        });
+        let joined = next.text().to_owned();
+        let second = copy_of(&mut case, next, &carried, "deux.txt");
+        let label = |copy: &str| {
+            let line = copy.lines().find(|line| line.contains("passerai")).unwrap();
+            let after = line.split_once("] ").unwrap().1;
+            after.split_once(" : ").unwrap().0.to_owned()
+        };
+        assert_ne!(label(&second), name, "{second}");
+        assert_eq!(label(&first), label(&second), "{first}{second}");
+
+        let typed = format!("Relance {name} demain.");
+        let (out, asked) = typed_message(&mut case, &typed);
+        assert_eq!(
+            out,
+            format!("Relance {} demain.", label(&second)),
+            "{name} {asked:?}"
+        );
+        for (copy, original) in [(&out, &typed), (&second, &joined), (&first, &source)] {
+            let restored = case.store.restore_pasted(&case.id, copy).unwrap();
+            assert_eq!(&restored.plain_text, original, "{name}");
+        }
+    }
+}
