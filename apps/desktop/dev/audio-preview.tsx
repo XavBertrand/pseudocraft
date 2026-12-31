@@ -1,4 +1,4 @@
-/** `?screen=setup|progress|elsewhere|ready|review|long|refused|names|again|reopened&theme=clair|nuit&lang=fr|en` */
+/** `?screen=setup|progress|elsewhere|ready|review|long|refused|names|again|reopened|voices&theme=clair|nuit&lang=fr|en` */
 import { createRoot } from "react-dom/client";
 import AudioLayer from "../src/audio/AudioLayer";
 import { EDIT_TRANSCRIPT } from "../src/audio/events";
@@ -29,6 +29,7 @@ const states: Record<string, AudioStatus> = {
 };
 
 states.reopened = { ...states.review, reviewing: true };
+states.voices = { ...idle, here: { kind: "ready", id: 3 } };
 
 // The names review of a transcript, as it stands behind the button.
 const spoken = "[00:00:01] Intervenant 1 : Bonjour Madame Vauzelin, nous reprenons le bail.\n\n"
@@ -37,7 +38,13 @@ const review = { ...reviewOf(spoken, { names: [name(spoken, "Vauzelin"), name(sp
   format: "audio" as const, filename: "entretien.m4a",
   checkAgain: screen === "again" ? ["Brissac"] : undefined };
 const noop = () => undefined;
-const backend = demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : undefined);
+// One person heard as two voices, and a third who says one word.
+const line = (voice: number, text: string, startMs: number) =>
+  ({ startMs, endMs: startMs + 900, voice, text, uncertain: false, words: [] });
+const long = "Nous allons reprendre le bail de l’atelier depuis le début, clause par clause.";
+const three = { id: 3, durationMs: 9_000, names: { 2: "Mme Aubrac" },
+  paragraphs: [line(1, long, 1_000), line(2, long, 2_000), line(3, "Oui.", 3_000), line(2, long, 4_000)] };
+const backend = demoAudio(() => states[screen] ?? states.review, [], screen === "long" ? longTranscript(800) : screen === "voices" ? three : undefined);
 if (screen === "reopened") {
   backend.edit = async () => ({ id: 1, recording: "missing" });
   if (query.get("do") === "applying") backend.accept = () => new Promise(() => {});
@@ -91,4 +98,15 @@ if (screen === "reopened" && wanted) {
     leaving: [open, type, press("Fermer", "Close")],
   };
   (steps[wanted] ?? []).forEach((step, at) => setTimeout(step, 1200 + at * 400));
+}
+
+// `?screen=voices&do=named` opens the name of the third voice; `joined` picks the second.
+if (screen === "voices" && query.get("do")) {
+  setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>(".audio-voice")][2]?.click(), 1200);
+  if (query.get("do") === "joined") setTimeout(() => {
+    const list = document.querySelector<HTMLSelectElement>(".audio-voice-edit select");
+    if (!list) return;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(list, "2");
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+  }, 1600);
 }

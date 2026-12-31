@@ -3,7 +3,7 @@ import { memo } from "react";
 import type { Block } from "./draft";
 import type { AudioText } from "./texts";
 import { clock } from "./time";
-import { VoiceName } from "./VoiceName";
+import { VoiceName, type Others } from "./VoiceName";
 
 export type Listening = "waiting" | "playing" | null;
 
@@ -22,7 +22,7 @@ function underlined({ text, marks }: Block) {
  * A paragraph as it is read: no field, no tool. Listening stays at hand, and a
  * click on the text opens its correction. Redrawn only when it changes.
  */
-export const ParagraphRow = memo(function ParagraphRow({ t, block, turn, listening, onOpen, onListen, onRename }: {
+export const ParagraphRow = memo(function ParagraphRow({ t, block, turn, listening, others, onOpen, onListen, onRename, onNamed, onSame }: {
   t: AudioText;
   block: Block;
   /** The voice which starts to speak here; `null` goes on with the previous one. */
@@ -31,13 +31,17 @@ export const ParagraphRow = memo(function ParagraphRow({ t, block, turn, listeni
   onOpen: (key: number) => void;
   onListen: (key: number | null) => void;
   onRename: (voice: number, name: string) => void;
+  others: Others;
+  onNamed: (voice: number) => void;
+  onSame: (voice: number, as: number) => void;
 }) {
   const time = clock(block.startMs);
   const missing = block.gap && !block.text.trim();
   return <li className={turn === null ? "audio-goes-on" : undefined} data-listening={listening ?? undefined}>
     {turn !== null && <div className="audio-turn">
       {block.voice === null ? <strong>{turn}</strong>
-        : <VoiceName t={t} voice={block.voice} label={turn} onRename={onRename} />}
+        : <VoiceName t={t} voice={block.voice} label={turn} others={others} onRename={onRename}
+          onNamed={onNamed} onSame={onSame} />}
       <time>{time}</time>
     </div>}
     <div className="audio-line">

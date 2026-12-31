@@ -62,3 +62,5 @@ li[data-listening] .audio-text { background: var(--survol); }
 .audio-cross { float: inline-end; width: 30px; height: 30px; font-size: 20px; line-height: 1; color: var(--doux); background: none; border: 1px solid transparent; border-radius: 6px; }
 .audio-cross:hover { border-color: var(--bord); }
 .audio-gone { width: 100%; min-height: 12rem; font: inherit; color: var(--encre); background: var(--champ); border: 1px solid var(--bord); border-radius: 8px; padding: 7px 9px; }
+.audio-voice-edit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.audio-same { font: inherit; color: var(--encre); background: var(--champ); border: 1px solid var(--bord); border-radius: 6px; padding: 3px 6px; }
