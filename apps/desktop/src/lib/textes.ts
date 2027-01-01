@@ -1,0 +1,91 @@
+/** Every text added by the new interface, in French and English. */
+export const textes = {
+  fr: {
+    appearance: "Apparence", themes: { windows: "Comme Windows", clair: "Clair", nuit: "Nuit" },
+    newCase: "Nouveau dossier", settings: "Réglages", back: "Retour au dossier",
+    anonymize: "Anonymiser un document",
+    drop: "Déposez un document ici",
+    dropNote: "PseudoCraft cache les noms et les informations personnelles. Votre fichier d’origine n’est jamais modifié.",
+    choose: "Choisir un document",
+    answerTitle: "Vous avez la réponse de l’IA ?", answerNote: "Collez-la pour retrouver les vrais noms.",
+    realNames: "Retrouver les vrais noms",
+    restoreNote: "Collez une réponse qui reprend les noms remplacés de ce dossier.",
+    reading: "Lecture du document", loading: "Chargement du document…", cancellingLoad: "Annulation en cours…",
+    readingPages: (done: number, total: number) => `Relecture des pages\u00a0: ${done} sur ${total}`,
+    openingModel: "Chargement du modèle…", findingNames: "Détection des noms…", checkingNames: "Vérification…",
+    preparingReview: "Préparation de la revue…",
+    percent: (value: number) => `${value}\u00a0%`, local: "Tout se passe sur votre ordinateur.", cancel: "Annuler",
+    welcome: "Bienvenue dans PseudoCraft",
+    welcomeNote: "Il reste à installer ce qui permet de lire vos documents. Ensuite, tout fonctionne sans Internet et vos documents ne quittent pas cet ordinateur.",
+    later: "Continuer sans installer",
+    laterInstalling: "Continuer pendant l’installation",
+    reread: "Relisez toujours la copie avant de la partager\u00a0: PseudoCraft peut laisser passer un nom.",
+    functions: "Fonctions installées", technical: "Afficher les détails techniques",
+    models: {
+      title: "Modèles", units: { giga: "Go", mega: "Mo", under: "moins de 1\u00a0Mo" }, feature: "Fonction", state: "État",
+      steps: { detection: "Détection des noms et données (GLiNER2.5)", reading: "Lecture des documents numérisés", orientation: "Orientation des pages", tables: "Lecture des tableaux" },
+      states: { ready: "Installé", absent: (size: string) => `À installer (${size})`, working: "En cours…", verifying: "Vérification…", interrupted: "Incomplet : à reprendre", damaged: "Abîmé : à réinstaller" },
+      installAll: (size: string) => `Tout installer (${size})`,
+      installMissing: (size: string) => `Installer ce qui manque (${size})`, resume: "Reprendre",
+      free: (size: string) => `Place libre : ${size}.`,
+      noSpace: (size: string) => `Place insuffisante : libérez au moins ${size}.`,
+      folder: "Importer depuis un dossier", copying: "Vérification et copie en cours",
+      running: "Installation des modèles", cancel: "Annuler", cancelling: "Annulation en cours…",
+      ready: "Tout est prêt. Fonctionne hors ligne.",
+      missing: "Un modèle manque sur cet ordinateur : ce document ne peut pas être lu.", open: "Ouvrir l’installation",
+      analysis: "L’analyse n’a pas pu être terminée. Aucun export n’est possible. Réessayez.",
+      model: "Modèle", revision: "Révision", processor: "Processeur", cpu: "CPU",
+      old: (size: string) => `Des modèles d’une version précédente restent sur cet ordinateur (${size}). Aucun n’est supprimé.`,
+      network: "Le réseau n’a pas permis le téléchargement ; le modèle n’est pas en cause. Faites autoriser github.com, *.githubusercontent.com, huggingface.co, *.huggingface.co et *.hf.co, ou importez un dossier préparé sur un autre poste : ses fichiers sont vérifiés avec les mêmes empreintes.",
+    },
+  },
+  en: {
+    appearance: "Appearance", themes: { windows: "Match Windows", clair: "Light", nuit: "Dark" },
+    newCase: "New case", settings: "Settings", back: "Back to the case",
+    anonymize: "Anonymize a document",
+    drop: "Drop a document here",
+    dropNote: "PseudoCraft hides names and personal information. Your original file is never changed.",
+    choose: "Choose a document",
+    answerTitle: "Do you have the AI’s answer?", answerNote: "Paste it to bring back the real names.",
+    realNames: "Restore the real names",
+    restoreNote: "Paste an answer which uses the replaced names of this case.",
+    reading: "Reading the document", loading: "Loading the document…", cancellingLoad: "Cancelling…",
+    readingPages: (done: number, total: number) => `Reading the pages again: ${done} of ${total}`,
+    openingModel: "Opening the model…", findingNames: "Finding names…", checkingNames: "Checking…",
+    preparingReview: "Preparing the review…",
+    percent: (value: number) => `${value}%`, local: "Everything happens on your computer.", cancel: "Cancel",
+    welcome: "Welcome to PseudoCraft",
+    welcomeNote: "What reads your documents still has to be installed. Everything then works without the Internet and your documents stay on this computer.",
+    later: "Continue without installing",
+    laterInstalling: "Continue while it installs",
+    reread: "Always read the copy before sharing it: PseudoCraft can miss a name.",
+    functions: "Installed features", technical: "Show technical details",
+    models: {
+      title: "Models", units: { giga: "GB", mega: "MB", under: "less than 1\u00a0MB" }, feature: "Feature", state: "State",
+      steps: { detection: "Detection of names and data (GLiNER2.5)", reading: "Reading of scanned documents", orientation: "Page orientation", tables: "Reading of tables" },
+      states: { ready: "Installed", absent: (size: string) => `To install (${size})`, working: "In progress…", verifying: "Checking…", interrupted: "Incomplete: to resume", damaged: "Damaged: to reinstall" },
+      installAll: (size: string) => `Install everything (${size})`,
+      installMissing: (size: string) => `Install what is missing (${size})`, resume: "Resume",
+      free: (size: string) => `Free space: ${size}.`,
+      noSpace: (size: string) => `Not enough space: free at least ${size}.`,
+      folder: "Import from a folder", copying: "Checking and copying",
+      running: "Installing the models", cancel: "Cancel", cancelling: "Cancelling…",
+      ready: "Everything is ready. Works offline.",
+      missing: "A model is missing on this computer: this document cannot be read.", open: "Open the installation",
+      analysis: "The analysis could not be completed. Nothing can be exported. Try again.",
+      model: "Model", revision: "Revision", processor: "Processor", cpu: "CPU",
+      old: (size: string) => `Models of an earlier version remain on this computer (${size}). None is removed.`,
+      network: "The network did not allow the download; the model is not at fault. Ask to allow github.com, *.githubusercontent.com, huggingface.co, *.huggingface.co and *.hf.co, or import a folder prepared on another computer: its files are checked against the same fingerprints.",
+    },
+  },
+};
+
+// A build made with recordings says what may be dropped.
+if (import.meta.env.VITE_AUDIO === "1") {
+  textes.fr.dropNote += " Formats : TXT, PDF, Word, M4A, MP3, WAV et AAC.";
+  textes.en.dropNote += " Formats: TXT, PDF, Word, M4A, MP3, WAV and AAC.";
+  Object.assign(textes.fr.models.steps, { transcription: "Transcription des enregistrements" });
+  Object.assign(textes.en.models.steps, { transcription: "Transcription of recordings" });
+}
+
+export type Language = keyof typeof textes;

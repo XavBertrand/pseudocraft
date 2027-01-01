@@ -29,6 +29,18 @@ pub struct Source {
     pub(crate) identity: Identity,
 }
 
+impl Source {
+    /// A text typed in the application: no file stands behind it, and the name
+    /// is never opened.
+    #[cfg(feature = "nominal-dictionary")]
+    pub(crate) fn in_memory() -> Self {
+        Self {
+            path: PathBuf::from("message.txt"),
+            identity: Identity(0, 0),
+        }
+    }
+}
+
 pub struct Exported {
     path: PathBuf,
     identity: Identity,
@@ -44,6 +56,27 @@ impl Destination {
     pub fn exists(&self) -> bool {
         self.existing.is_some()
     }
+
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(crate) fn identity(&self) -> Option<Identity> {
+        self.existing.map(|(identity, _, _)| identity)
+    }
+
+    /// Same file, size and date as when it was inspected.
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(crate) fn is_unchanged(&self) -> Result<bool, Error> {
+        let extension = self
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .ok_or(Error::UnsupportedFile)?;
+        Ok(inspect_destination_with_extension(&self.path, std::iter::empty(), extension)? == *self)
+    }
+}
+
+#[cfg(any(windows, all(test, target_os = "linux")))]
+pub(crate) fn identity_of(path: &Path) -> io::Result<Identity> {
+    identity(&open_read(path)?)
 }
 
 impl Source {
@@ -56,6 +89,10 @@ pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "txt", MAX_INPUT)
 }
 
+pub(crate) fn read_docx_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
+    read_document(path, "docx", anonym_docx::MAX_FILE_BYTES)
+}
+
 pub(crate) fn read_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "pdf", crate::pdf::MAX_INPUT)
 }
@@ -63,6 +100,35 @@ pub(crate) fn read_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
 #[cfg(feature = "ocr-preview")]
 pub(crate) fn read_ocr_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "pdf", crate::pdf::MAX_OCR_INPUT)
+}
+
+/// Open a recording with the protections of a document, without reading it: the
+/// handle goes to the process which decodes it.
+#[cfg(feature = "audio")]
+pub(crate) fn open_recording(
+    path: &Path,
+    extensions: &[&str],
+    limit: u64,
+) -> Result<(Source, File), Error> {
+    if !extensions
+        .iter()
+        .any(|extension| require_extension(path, extension).is_ok())
+    {
+        return Err(Error::UnsupportedFile);
+    }
+    validate_local(path, false)?;
+    let path = path.canonicalize().map_err(|_| Error::ReadFailed)?;
+    validate_local(&path, false)?;
+    let file = open_read(&path).map_err(|_| Error::ReadFailed)?;
+    let metadata = file.metadata().map_err(|_| Error::ReadFailed)?;
+    if !metadata.is_file() {
+        return Err(Error::InvalidSelection);
+    }
+    if metadata.len() > limit {
+        return Err(Error::FileTooLarge);
+    }
+    let identity = identity(&file).map_err(|_| Error::ReadFailed)?;
+    Ok((Source { path, identity }, file))
 }
 
 fn read_document(path: &Path, extension: &str, limit: usize) -> Result<(Source, Vec<u8>), Error> {
@@ -159,7 +225,14 @@ pub fn publish<'a>(
         return Err(Error::Integrity);
     }
     let identity = identity(temporary.as_file()).map_err(|_| Error::ExportFailed)?;
-    if inspect_destination(&destination.path, sources)? != destination {
+    // The same kind of file as was validated.
+    let extension = destination
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .ok_or(Error::UnsupportedFile)?
+        .to_ascii_lowercase();
+    if inspect_destination_with_extension(&destination.path, sources, &extension)? != destination {
         return Err(Error::DestinationChanged);
     }
     // Replace the directory entry atomically after confirmation, without writing into its inode.
@@ -331,7 +404,7 @@ fn check_ancestors(path: &Path) -> Result<(), Error> {
 }
 
 #[cfg(windows)]
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
     let left: Vec<_> = left.as_os_str().encode_wide().collect();
@@ -348,7 +421,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
 }
 
@@ -377,4 +450,25 @@ pub(crate) fn identity(file: &File) -> io::Result<Identity> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata()?;
     Ok(Identity(metadata.dev(), metadata.ino()))
+}
+
+/// The space the current user may still fill where `path` is, when the system
+/// says it.
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        let none = std::ptr::null_mut();
+        // SAFETY: a terminated path and one valid output; the others are null.
+        let done = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, none, none) };
+        (done != 0).then_some(free)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
 }

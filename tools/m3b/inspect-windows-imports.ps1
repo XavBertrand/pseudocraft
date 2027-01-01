@@ -24,6 +24,9 @@ $files = @('PseudoCraft-TXT-EXPERIMENTAL.exe', 'PseudoCraft-Prerequisites.exe',
 if (Test-Path -LiteralPath (Join-Path $Stage 'assets/pseudocraft-qwen-cuda-worker.exe') -PathType Leaf) {
     $files += 'assets/pseudocraft-qwen-cuda-worker.exe'
 }
+if (Test-Path -LiteralPath (Join-Path $Stage 'assets/pseudocraft-audio-worker.exe') -PathType Leaf) {
+    $files += 'assets/pseudocraft-audio-worker.exe'
+}
 foreach ($name in $files) {
     $pe = (Get-Item -LiteralPath (Join-Path $Stage $name)).FullName
     $imports = & $dumpbin /nologo /dependents $pe

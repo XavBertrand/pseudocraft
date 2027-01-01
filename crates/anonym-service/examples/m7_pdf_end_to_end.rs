@@ -478,6 +478,8 @@ mod native {
                     }
                 }
             }
+            #[cfg(feature = "audio")]
+            Loaded::Audio(_) => return Ok(result),
             Loaded::Ocr(input) => {
                 result["route"] = json!("confined_ocr");
                 result["status"] = json!("render_refused");

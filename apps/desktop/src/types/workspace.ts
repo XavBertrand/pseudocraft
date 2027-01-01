@@ -23,6 +23,8 @@ export interface DeanonymizeSegment {
   text: string;
   is_restored: boolean;
   original_pseudonym: string | null;
+  /** Native category of a restored value, when the dictionary knows it. */
+  category?: string;
 }
 
 export interface DeanonymizeResult {
@@ -32,9 +34,12 @@ export interface DeanonymizeResult {
 }
 
 export type ServiceError =
-  | "unsupported_file"
+  | "unsupported_file" | "unsupported_document"
+  | "word_not_docx" | "word_legacy" | "word_encrypted" | "word_macros" | "word_damaged"
+  | "word_too_large" | "word_unsupported" | "word_needs_names" | "selection_across_passages" | "word_reimport"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "import_cancelled"
+  | "transcription_running" | "playback_failed" | "transcription_waiting" | "transcript_needs_names" | "transcript_invalid"
   | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"
   | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
@@ -46,14 +51,14 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "nemo_analysis_incomplete" | "nemo_model_missing"
+  | "model_install_busy" | "model_install_cancelled" | "model_disk_full" | "model_pack_unpublished"
+  | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
-  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
-  | "stale_restore_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
+  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
   | "export_failed" | "export_format_mismatch" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
@@ -79,6 +84,7 @@ export interface ModelPreferences {
   inference_device?: "auto" | "cpu" | "cuda";
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
+  nemo_detector?: "n0" | "c11" | "gliner25_c11_names" | "unavailable";
   nemo_llm?: NemoLlm;
   nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
@@ -89,7 +95,15 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean } };
+export type InstallStep = "detection" | "reading" | "orientation" | "tables" | "transcription";
+/** Bytes of the one-click installation: all of them, those on disk, the space left. */
+export type ModelInstallation = {
+  repository: string | null; revision: string | null; total: number; free: number | null;
+  steps: { step: InstallStep; bytes: number; received: number; interrupted: boolean }[];
+  /** Bytes of what earlier versions downloaded, which stays on disk. */
+  old: number;
+};
+export type ModelStatus = ModelState & { installation?: { step?: InstallStep; received: number; total: number }; cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; transcription?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -112,6 +126,7 @@ export interface IdentityCandidate {
   pseudonym: string;
   saved: boolean;
   compatible: boolean;
+  individualOnly?: boolean;
 }
 
 export interface PendingOccurrence extends ManualSpan {
@@ -120,6 +135,8 @@ export interface PendingOccurrence extends ManualSpan {
   canMaskAmbiguousPerson?: boolean;
   canExcludeAsFalsePositive?: boolean;
   canReclassifyIdentity?: boolean;
+  /** Native rule: false when the export refuses to leave this passage in clear. */
+  canKeepInClear?: boolean;
 }
 
 export type ReviewDecision =
@@ -164,7 +181,159 @@ export interface ReviewAssistance {
   poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
   cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
 }
+// Advisory React snapshot only. Numeric positions are versioned in the
+// native diagnostic serializer; there are no document spans or free strings.
+export interface FrontendGroupWorkload {
+  pendingDistinct: number;
+  pendingInUsableGroup: number;
+  pendingProposedButUnavailable: number;
+  pendingNeverProposed: number;
+  collectiveGroups: number;
+  selectionGroups: number;
+  overlappingGroups: number;
+}
+export interface FrontendGroupProjection {
+  reviewEditingView: boolean;
+  workload?: FrontendGroupWorkload;
+  proposedGroups: number;
+  proposedDistinct: number;
+  actionableGroups: number;
+  coveredDistinct: number;
+  notCoveredDistinct: number;
+  exclusive: number[];
+  globalReasons: number[];
+  memberReasons: number[];
+  uiReasons: number[];
+}
+export interface GroupedReview {
+  id: number;
+  kind: "person" | "organization";
+  explicitSelection?: boolean;
+  titledSurname?: boolean;
+  draftTarget?: MappingTarget;
+  draftTargetLabel?: string;
+  vetoes: string[];
+  members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[]; candidate?: number }[];
+}
+
+export type NameAction =
+  | { action: "is_name" | "not_a_name" | "detach"; key: string }
+  | { action: "add_name"; start: number; end: number }
+  | { action: "attach"; variant: string; base: string }
+  | { action: "keep_value" | "replace_kept" | "declare_place" | "declare_organization"; start: number; end: number }
+  | { action: "recategorize"; start: number; end: number; category: WordKind }
+  | { action: "hide_passage" | "leave_sensitive"; start: number; end: number }
+  | { action: "hide_as"; start: number; end: number; category: WordKind };
+
+/** What the user may say a word is. */
+export type WordKind = "person" | "place" | "organization" | "address" | "date" | "phone" | "email" | "reference"
+  | "official_number" | "other";
+
+export interface NameEntry {
+  key: string;
+  original: string;
+  pseudonym: string;
+  role: "given" | "surname" | "ambivalent";
+  status: "auto" | "ask";
+  /** Where the name is written: UTF-8 byte ranges of the document body. */
+  occurrences: { start: number; end: number }[];
+  /** Where this word itself is written, inside `occurrences`. */
+  parts: { start: number; end: number }[];
+  attachedTo?: string;
+  attachedAutomatically: boolean;
+  /** Added by the user: only undo applies. */
+  added?: boolean;
+  /** What else the native side accepts this name to be. */
+  corrections?: WordKind[];
+}
+
+export interface NameCandidate {
+  key: string;
+  surface: string;
+  reason: "capitalized_unknown" | "model_person_not_admitted" | "near_variant";
+  near?: string;
+  occurrences: { start: number; end: number }[];
+  /** A common word which is not a listed given name (informational). */
+  commonWord?: boolean;
+  /** Native rule: false when "it is a name" and "attach" cannot apply to this key. */
+  attach?: boolean;
+  /** The occurrence "add as a name" accepts when the key itself cannot be decided. */
+  add?: { start: number; end: number };
+}
+
+/** An information other than a name which the export replaces. */
+export interface ReplacedValue {
+  kind: "birth_date" | "date" | "case_number" | "postal_code" | "street" | "place"
+    | "department" | "department_code" | "organization" | "cedex" | "address_line" | "masked"
+    | "person" | "address";
+  original: string;
+  replacement: string;
+  occurrences: { start: number; end: number }[];
+  canKeep: boolean;
+  /** What else the native side accepts this value to be. */
+  corrections?: WordKind[];
+}
+
+/** A value left in clear without a question, with its reason. */
+export interface KeptValue {
+  original: string;
+  reason: "model_birth_label" | "not_a_birth_date" | "temporal" | "ordinary_words"
+    | "public_number" | "geography" | "user_kept";
+  occurrences: { start: number; end: number }[];
+  canReplace: boolean;
+  /** What the value is, for one the user chose to keep. */
+  kind?: ReplacedValue["kind"];
+}
+
+/** A name the user rejected, listed elsewhere or not. */
+export interface RejectedName {
+  key: string;
+  original: string;
+  /** Where the word is written and nothing else of the review covers it. */
+  occurrences: { start: number; end: number }[];
+}
+
+export interface NameMap {
+  names: NameEntry[];
+  candidates: NameCandidate[];
+  replaced?: ReplacedValue[];
+  kept?: KeptValue[];
+  rejected?: RejectedName[];
+  /** Indices of standard questions about one same value: one answer each. */
+  questionGroups?: number[][];
+  /** The names typed for voices which are asked, or said to be a person: each
+   * is a person's, and hiding it leaves what `stays` says, by construction. */
+  voices?: { start: number; end: number; stays: { start: number; end: number }[] }[];
+  /** The category the user chose, where the review did not offer it. */
+  chosen?: { span: { start: number; end: number }; category: WordKind }[];
+  /** What the model took a word for where the review names no category. */
+  suggested?: { span: { start: number; end: number }; category: WordKind }[];
+  /** Sensitive values the user confirmed as visible; `by`: the start of every
+   * confirmation which shows it, one covering every writing of a value. */
+  confirmed?: { start: number; end: number; by: number[] }[];
+  revision: string;
+}
+
+/** Everything a confirmation shows before a sensitive value is left in clear. */
+export interface LeftValue {
+  /** Every writing of the value which would be left. */
+  left: { start: number; end: number }[];
+  /** What stays replaced inside them: a name keeps its own decision. */
+  hidden: { start: number; end: number }[];
+}
+
+/** Response of `decide_txt_names`: both views are recomputed together. */
+export interface NameDecisionResult {
+  review: ReviewDraft;
+  decisions: (ReviewDecision | { action: "automatic" })[];
+  droppedDecisions: number;
+}
+
 export interface ReviewDraft {
+  analysisRoute?: "n0_standard" | "c11_standard" | "c11_names";
+  names?: NameMap;
+  nameDecisions?: NameAction[];
+  groupedReview?: GroupedReview[];
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
   nemoLlmEnabled?: boolean;
@@ -178,7 +347,13 @@ export interface ReviewDraft {
   augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
-  format?: "txt" | "pdf";
+  format?: "txt" | "pdf" | "docx" | "audio";
+  /** A transcript corrected without its recording. */
+  recordingLost?: "missing" | "changed";
+  /** Words whose choice did not follow a corrected transcript. */
+  checkAgain?: string[];
+  /** What the Word reader left out: kinds and counts, never text. */
+  wordWarnings?: { kind: string; occurrences: number }[];
   ocrReviewed?: boolean;
   pageStarts?: number[];
   wrappedTablePages?: number[];
@@ -191,6 +366,7 @@ export interface ReviewDraft {
     separated: number[];
     decisions: (ReviewDecision | null)[];
     mapping: MappingEdit[];
+    iterationProofs?: MappingEdit[];
     reclassified?: ManualSpan[];
     merged?: MergedReviewMention[];
     canonical_labels?: CanonicalLabel[];
@@ -219,10 +395,12 @@ export interface MergedReviewMention extends ManualSpan {
 }
 
 export interface ReviewEdits {
+  nameDecisions?: NameAction[];
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
   mapping?: MappingEdit[];
+  iterationProofs?: MappingEdit[];
   reclassified?: ManualSpan[];
   merged?: MergedReviewMention[];
   canonical_labels?: CanonicalLabel[];
@@ -278,6 +456,14 @@ export type DocumentRecord =
     canEditMappings?: boolean;
     historyHidden?: boolean;
     reviewSnapshotTooLarge?: boolean;
+    /** A later export wrote over the file of this copy. */
+    replaced?: boolean;
+    /** The copy of this case which that file holds now. */
+    replacedBy?: string;
+    /** A names review was saved with this copy. */
+    namesReview?: boolean;
+    /** Words the case hid after this copy which it still shows. */
+    readableSince?: string[];
   };
 
 export interface CaseView {
@@ -312,7 +498,13 @@ export interface ReviewConflict {
 
 export interface PreparedReview {
   stamp: string;
+  groupedReview?: GroupedReview[];
   replacements: (ManualSpan & { replacement: string })[];
+}
+
+export interface ConfirmedGroupLink {
+  span: Pick<ManualSpan, "start" | "end">;
+  candidate: number;
 }
 
 export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
@@ -320,7 +512,34 @@ export type ReviewApproval = ApprovedReview | ReviewPreparation;
 
 export type ImportedDocument =
   | { kind: "review"; review: CaseReview }
-  | { kind: "ocr"; page: OcrPreviewPage };
+  | { kind: "ocr"; page: OcrPreviewPage }
+  /** A Word document whose real names may be put back. */
+  | { kind: "restore"; restore: WordResult }
+  /** A Word document holding replacements of this dossier: what to do? */
+  | { kind: "held"; token: number };
+
+export interface WordLeft {
+  kind: "image" | "embedded_object" | "chart_workbook" | "unread_part" | "signature";
+  count: number;
+}
+
+/** A replacement still in the copy, in its sentence. */
+export interface WordRemaining { before: string; written: string; after: string }
+
+/** What restoring a Word document would do. Its path stays native. */
+export interface WordResult {
+  token: number;
+  name: string;
+  values: { value: string; count: number }[];
+  /** Each link is a replacement and the real value it stands for. */
+  doubts: { id: number; before: string; written: string; after: string; choices: string[]; links: [string, string][] }[];
+  untreated: WordLeft[];
+  remaining: WordRemaining[];
+  conflicts: number;
+}
+
+export type WordAnswer = { id: number; choice: number };
+export type WordSaved = { remaining: WordRemaining[]; conflicts: number };
 
 export type ImportProgress = {
   selection: CaseSelection;
@@ -338,11 +557,6 @@ export type ImportProgress = {
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
   | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError | { nemo_failure: unknown } } };
-
-export interface RestoreTarget {
-  revisionId: string;
-  operationId: string | null;
-}
 
 export type OcrRotation = 0 | 90 | 180 | 270;
 
@@ -415,6 +629,11 @@ export interface CaseBackend {
   modelStatus(): Promise<ModelStatus>;
   setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
+  /** The one-click installation of the names version. */
+  modelInstallation?(): Promise<ModelInstallation>;
+  installModels?(): Promise<void>;
+  cancelModelInstallation?(): Promise<void>;
+  importModelsFolder?(): Promise<boolean>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
   closeOcrPreview?(selection: CaseSelection, sessionId: number): Promise<void>;
@@ -424,6 +643,21 @@ export interface CaseBackend {
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   assistance?: ReviewAssistance;
+  /** Only in builds with the name dictionary. One call replaces the whole review. */
+  decideNames?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
+  suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
+    spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  /** Only in builds with the name dictionary. Read only: what hiding these bytes would mask. */
+  previewHiddenPassage?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    start: number, end: number): Promise<{ start: number; end: number }[]>;
+  /** Read only: what leaving the sensitive value at these bytes would show. */
+  previewLeftValue?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    start: number, end: number): Promise<LeftValue>;
+  confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
+  confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: MappingEdit["span"][], edits: ReviewEdits): Promise<MappingEdit[]>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;
@@ -431,13 +665,49 @@ export interface CaseBackend {
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
+  /** "Write to the AI", only in the names version. Nothing is written. */
+  prepareMessage?(selection: CaseSelection, text: string, answers: MessageAnswer[]): Promise<PreparedMessage>;
+  /** Saves the new correspondences, then writes the clipboard. */
+  copyMessage?(selection: CaseSelection, token: string, edits: ReviewEdits, left: string[], stamp: string,
+    header: "fr" | "en" | null): Promise<void>;
+  /** While on, closing the window says that the message is lost. */
+  setMessageUnsaved?(unsaved: boolean): Promise<void>;
+  saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
   setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
-  restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
-  copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;
+  restore(selection: CaseSelection, text: string): Promise<DeanonymizeResult>;
+  copyText(selection: CaseSelection, text: string): Promise<void>;
+  pickWordRestore?(selection: CaseSelection): Promise<ImportedDocument | null>;
+  /** While on, a Word document dropped on the window is restored, not imported. */
+  setWordDrop?(selection: CaseSelection, on: boolean): Promise<void>;
+  openHeldWord?(selection: CaseSelection, token: number, restore: boolean): Promise<ImportedDocument>;
+  saveWordRestore?(selection: CaseSelection, token: number, answers: WordAnswer[]): Promise<WordSaved | null>;
+  revealWordRestore?(selection: CaseSelection, token: number): Promise<void>;
 }
 
 export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };
+
+/** What the message screen asks before the names review can settle it. */
+export interface MessageQuestion {
+  id: string;
+  /** `near`: almost a known name. `taken`: a replacement of the case which may
+   * be someone's real name. `lower`: a name written without its capital. */
+  kind: "near" | "taken" | "lower" | "file";
+  typed: string;
+  known?: string;
+}
+
+/** A message prepared by the native side. Never stored. */
+export interface PreparedMessage {
+  review: CaseReview;
+  questions: MessageQuestion[];
+  /** Words the review leaves visible which the user must still decide about. */
+  suspects: string[];
+  /** Replacement names of the case which were typed, and are kept. */
+  kept: string[];
+}
+
+export type MessageAnswer = { id: string; yes: boolean };

@@ -9,7 +9,9 @@ alloc-stdlib	0.2.4	BSD-3-Clause	https://crates.io/crates/alloc-stdlib/0.2.4	desk
 alloc-stdlib	0.3.0	BSD-3-Clause	https://crates.io/crates/alloc-stdlib/0.3.0	m5d-ocr-bench	—	hors graphe publié
 android_system_properties	0.1.6	MIT OR Apache-2.0	https://crates.io/crates/android_system_properties/0.1.6	desktop,m5b-native-pdf	—	hors graphe publié
 android_system_properties	0.1.7	MIT OR Apache-2.0	https://crates.io/crates/android_system_properties/0.1.7	m5d-ocr-bench	—	hors graphe publié
+anonym-audio	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	—	hors graphe publié
 anonym-core	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonym-service:normal,anonymapp:normal,gliner-bench:normal	normal
+anonym-docx	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonym-service:normal	normal
 anonym-service	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	anonymapp:dev,anonymapp:normal	normal
 anonymapp	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop	—	normal
 anyhow	1.0.105	MIT OR Apache-2.0	https://crates.io/crates/anyhow/1.0.105	desktop,m5d-ocr-bench	—	normal
@@ -66,10 +68,12 @@ cesu8	1.1.0	Apache-2.0/MIT	https://crates.io/crates/cesu8/1.1.0	desktop	—	hors
 cfb	0.7.3	MIT	https://crates.io/crates/cfb/0.7.3	desktop	—	normal
 cfg-expr	0.15.8	MIT OR Apache-2.0	https://crates.io/crates/cfg-expr/0.15.8	desktop	—	hors graphe publié
 cfg-if	1.0.5	MIT OR Apache-2.0	https://crates.io/crates/cfg-if/1.0.5	desktop,m5b-native-pdf,m5d-ocr-bench,worker	—	normal
+cfg_aliases	0.2.2	MIT	https://crates.io/crates/cfg_aliases/0.2.2	desktop	—	hors graphe publié
 chacha20	0.10.2	MIT OR Apache-2.0	https://crates.io/crates/chacha20/0.10.2	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 chrono	0.4.45	MIT OR Apache-2.0	https://crates.io/crates/chrono/0.4.45	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 cipher	0.5.2	MIT OR Apache-2.0	https://crates.io/crates/cipher/0.5.2	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 clipboard-win	5.4.3	BSL-1.0	https://crates.io/crates/clipboard-win/5.4.3	desktop	anonymapp:normal	normal
+cmake	0.1.58	MIT OR Apache-2.0	https://crates.io/crates/cmake/0.1.58	audio-worker	—	hors graphe publié
 color	0.3.3	Apache-2.0 OR MIT	https://crates.io/crates/color/0.3.3	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 color_quant	1.1.0	MIT	https://crates.io/crates/color_quant/1.1.0	m5d-ocr-bench	—	hors graphe publié
 combine	4.6.9	MIT	https://crates.io/crates/combine/4.6.9	desktop	—	hors graphe publié
@@ -78,6 +82,7 @@ composable	1.0.0	Apache-2.0	https://crates.io/crates/composable/1.0.0	desktop	�
 concurrent-queue	2.5.0	Apache-2.0 OR MIT	https://crates.io/crates/concurrent-queue/2.5.0	desktop	—	hors graphe publié
 console	0.15.11	MIT	https://crates.io/crates/console/0.15.11	desktop	—	hors graphe publié
 const-oid	0.10.3	Apache-2.0 OR MIT	https://crates.io/crates/const-oid/0.10.3	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
+constant_time_eq	0.6.2	CC0-1.0 OR MIT-0 OR Apache-2.0	https://crates.io/crates/constant_time_eq/0.6.2	desktop	—	normal
 cookie	0.18.3	MIT OR Apache-2.0	https://crates.io/crates/cookie/0.18.3	desktop	—	normal
 core-foundation	0.10.1	MIT OR Apache-2.0	https://crates.io/crates/core-foundation/0.10.1	desktop	—	hors graphe publié
 core-foundation-sys	0.8.7	MIT OR Apache-2.0	https://crates.io/crates/core-foundation-sys/0.8.7	desktop,m5b-native-pdf,m5d-ocr-bench	—	hors graphe publié
@@ -95,6 +100,8 @@ craft-metadata	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?r
 craft-pdf	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 craft-stream-codecs	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 craft-tiff	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8	m5d-ocr-bench	—	hors graphe publié
+craft-xml	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8	desktop	anonym-docx:normal	normal
+craft-zip	0.1.0	MIT OR Apache-2.0	https://github.com/storytold/craft-libs?rev=6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8#6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8	desktop	anonym-docx:normal,anonym-service:dev	normal
 crc32fast	1.5.6	MIT OR Apache-2.0	https://crates.io/crates/crc32fast/1.5.6	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 crossbeam-channel	0.5.17	MIT OR Apache-2.0	https://crates.io/crates/crossbeam-channel/0.5.17	desktop	—	normal
 crossbeam-deque	0.8.8	MIT OR Apache-2.0	https://crates.io/crates/crossbeam-deque/0.8.8	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
@@ -158,6 +165,7 @@ euclid	0.22.14	MIT OR Apache-2.0	https://crates.io/crates/euclid/0.22.14	desktop
 event-listener	5.4.2	Apache-2.0 OR MIT	https://crates.io/crates/event-listener/5.4.2	desktop	—	hors graphe publié
 event-listener-strategy	0.5.4	Apache-2.0 OR MIT	https://crates.io/crates/event-listener-strategy/0.5.4	desktop	—	hors graphe publié
 exr	1.74.3	BSD-3-Clause	https://crates.io/crates/exr/1.74.3	m5d-ocr-bench	—	hors graphe publié
+extended	0.1.0	MIT	https://crates.io/crates/extended/0.1.0	desktop	—	hors graphe publié
 fallible-iterator	0.3.0	MIT/Apache-2.0	https://crates.io/crates/fallible-iterator/0.3.0	desktop	—	normal
 fallible-streaming-iterator	0.1.9	MIT/Apache-2.0	https://crates.io/crates/fallible-streaming-iterator/0.1.9	desktop	—	normal
 fastrand	2.5.0	Apache-2.0 OR MIT	https://crates.io/crates/fastrand/2.5.0	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
@@ -284,6 +292,7 @@ json-patch	3.0.1	MIT/Apache-2.0	https://crates.io/crates/json-patch/3.0.1	deskto
 jsonptr	0.6.3	MIT OR Apache-2.0	https://crates.io/crates/jsonptr/0.6.3	desktop	—	normal
 keyboard-types	0.7.0	MIT OR Apache-2.0	https://crates.io/crates/keyboard-types/0.7.0	desktop	—	normal
 kurbo	0.13.1	Apache-2.0 OR MIT	https://crates.io/crates/kurbo/0.13.1	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
+lazy_static	1.5.1	MIT OR Apache-2.0	https://crates.io/crates/lazy_static/1.5.1	desktop	—	hors graphe publié
 lebe	0.5.3	BSD-3-Clause	https://crates.io/crates/lebe/0.5.3	m5d-ocr-bench	—	hors graphe publié
 libappindicator	0.9.0	Apache-2.0 OR MIT	https://crates.io/crates/libappindicator/0.9.0	desktop	—	hors graphe publié
 libappindicator-sys	0.9.0	Apache-2.0 OR MIT	https://crates.io/crates/libappindicator-sys/0.9.0	desktop	—	hors graphe publié
@@ -324,6 +333,7 @@ ndarray	0.16.1	MIT OR Apache-2.0	https://crates.io/crates/ndarray/0.16.1	desktop
 ndk	0.9.0	MIT OR Apache-2.0	https://crates.io/crates/ndk/0.9.0	desktop	—	hors graphe publié
 ndk-sys	0.6.0+11769913	MIT OR Apache-2.0	https://crates.io/crates/ndk-sys/0.6.0+11769913	desktop	—	hors graphe publié
 new_debug_unreachable	1.0.6	MIT	https://crates.io/crates/new_debug_unreachable/1.0.6	desktop	—	build / proc-macro
+nix	0.32.0	MIT	https://crates.io/crates/nix/0.32.0	desktop	—	hors graphe publié
 nom	7.1.3	MIT	https://crates.io/crates/nom/7.1.3	desktop	—	normal
 nom	8.0.0	MIT	https://crates.io/crates/nom/8.0.0	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 num-complex	0.4.6	MIT OR Apache-2.0	https://crates.io/crates/num-complex/0.4.6	desktop	—	normal
@@ -403,12 +413,13 @@ proc-macro-crate	3.5.0	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-cra
 proc-macro-error	1.0.4	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-error/1.0.4	desktop	—	hors graphe publié
 proc-macro-error-attr	1.0.4	MIT OR Apache-2.0	https://crates.io/crates/proc-macro-error-attr/1.0.4	desktop	—	hors graphe publié
 proc-macro2	1.0.107	MIT OR Apache-2.0	https://crates.io/crates/proc-macro2/1.0.107	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
+pseudocraft-audio-worker	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	audio-worker	—	hors graphe publié
 pseudocraft-pdfium-worker	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	worker	—	normal
 pseudocraft-windows-sandbox-probe	0.1.0	CODE_PROPRE_NON_LICENCIE	dépôt PseudoCraft	desktop,sandbox	anonym-service:normal	normal
 pxfm	0.1.30	BSD-3-Clause OR Apache-2.0	https://crates.io/crates/pxfm/0.1.30	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 qoi	0.4.1	MIT/Apache-2.0	https://crates.io/crates/qoi/0.4.1	m5d-ocr-bench	—	hors graphe publié
 quick-error	2.0.1	MIT/Apache-2.0	https://crates.io/crates/quick-error/2.0.1	m5d-ocr-bench	—	hors graphe publié
-quick-xml	0.41.0	MIT	https://crates.io/crates/quick-xml/0.41.0	m5d-ocr-bench	—	hors graphe publié
+quick-xml	0.41.0	MIT	https://crates.io/crates/quick-xml/0.41.0	desktop,m5d-ocr-bench	—	normal
 quick-xml	0.42.0	MIT	https://crates.io/crates/quick-xml/0.42.0	desktop	—	normal
 quote	1.0.47	MIT OR Apache-2.0	https://crates.io/crates/quote/1.0.47	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
 r-efi	5.3.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later	https://crates.io/crates/r-efi/5.3.0	desktop	—	hors graphe publié
@@ -433,6 +444,7 @@ ref-cast	1.0.27	MIT OR Apache-2.0	https://crates.io/crates/ref-cast/1.0.27	deskt
 ref-cast-impl	1.0.27	MIT OR Apache-2.0	https://crates.io/crates/ref-cast-impl/1.0.27	desktop	—	hors graphe publié
 regex	1.13.2	MIT OR Apache-2.0	https://crates.io/crates/regex/1.13.2	desktop	anonym-core:normal,gliner-bench:normal	normal
 regex-automata	0.4.19	MIT OR Apache-2.0	https://crates.io/crates/regex-automata/0.4.19	desktop	—	normal
+regex-lite	0.1.9	MIT OR Apache-2.0	https://crates.io/crates/regex-lite/0.1.9	desktop	—	hors graphe publié
 regex-syntax	0.8.12	MIT OR Apache-2.0	https://crates.io/crates/regex-syntax/0.8.12	desktop	—	normal
 reqwest	0.13.5	MIT OR Apache-2.0	https://crates.io/crates/reqwest/0.13.5	desktop	—	hors graphe publié
 rfd	0.16.1	MIT	https://crates.io/crates/rfd/0.16.1	desktop	—	normal
@@ -513,6 +525,15 @@ stringprep	0.1.5	MIT/Apache-2.0	https://crates.io/crates/stringprep/0.1.5	deskto
 strsim	0.11.1	MIT	https://crates.io/crates/strsim/0.11.1	desktop	—	build / proc-macro
 subtle	2.6.1	BSD-3-Clause	https://crates.io/crates/subtle/2.6.1	desktop	—	normal
 swift-rs	1.0.9	MIT OR Apache-2.0	https://crates.io/crates/swift-rs/1.0.9	desktop	—	hors graphe publié
+symphonia	0.6.1	MPL-2.0	https://crates.io/crates/symphonia/0.6.1	desktop	anonym-audio:normal	hors graphe publié
+symphonia-bundle-mp3	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-bundle-mp3/0.6.1	desktop	—	hors graphe publié
+symphonia-codec-aac	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-codec-aac/0.6.1	desktop	—	hors graphe publié
+symphonia-codec-pcm	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-codec-pcm/0.6.1	desktop	—	hors graphe publié
+symphonia-common	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-common/0.6.1	desktop	—	hors graphe publié
+symphonia-core	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-core/0.6.1	desktop	—	hors graphe publié
+symphonia-format-isomp4	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-format-isomp4/0.6.1	desktop	—	hors graphe publié
+symphonia-format-riff	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-format-riff/0.6.1	desktop	—	hors graphe publié
+symphonia-metadata	0.6.1	MPL-2.0	https://crates.io/crates/symphonia-metadata/0.6.1	desktop	—	hors graphe publié
 syn	1.0.109	MIT OR Apache-2.0	https://crates.io/crates/syn/1.0.109	desktop	—	hors graphe publié
 syn	2.0.119	MIT OR Apache-2.0	https://crates.io/crates/syn/2.0.119	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
 syn	3.0.10	MIT OR Apache-2.0	https://crates.io/crates/syn/3.0.10	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
@@ -570,8 +591,12 @@ tower-service	0.3.3	MIT	https://crates.io/crates/tower-service/0.3.3	desktop	—
 tracing	0.1.44	MIT	https://crates.io/crates/tracing/0.1.44	desktop	—	normal
 tracing-attributes	0.1.31	MIT	https://crates.io/crates/tracing-attributes/0.1.31	desktop	—	hors graphe publié
 tracing-core	0.1.36	MIT	https://crates.io/crates/tracing-core/0.1.36	desktop	—	normal
+transcribe-cpp	0.6.0	MIT	https://crates.io/crates/transcribe-cpp/0.6.0	audio-worker	pseudocraft-audio-worker:normal	hors graphe publié
+transcribe-cpp-sys	0.6.0	MIT	https://crates.io/crates/transcribe-cpp-sys/0.6.0	audio-worker	pseudocraft-audio-worker:normal	hors graphe publié
+transcribe-cpp-types	0.6.0	MIT	https://crates.io/crates/transcribe-cpp-types/0.6.0	audio-worker	—	hors graphe publié
 tray-icon	0.24.2	MIT OR Apache-2.0	https://crates.io/crates/tray-icon/0.24.2	desktop	—	hors graphe publié
 try-lock	0.2.5	MIT	https://crates.io/crates/try-lock/0.2.5	desktop	—	hors graphe publié
+typed-path	0.13.0	MIT OR Apache-2.0	https://crates.io/crates/typed-path/0.13.0	desktop	—	normal
 typeid	1.0.3	MIT OR Apache-2.0	https://crates.io/crates/typeid/1.0.3	desktop,m5d-ocr-bench	—	normal
 typenum	1.20.1	MIT OR Apache-2.0	https://crates.io/crates/typenum/1.20.1	desktop,m5b-native-pdf,m5d-ocr-bench,worker	—	normal
 uds_windows	1.2.1	MIT	https://crates.io/crates/uds_windows/1.2.1	desktop	—	hors graphe publié
@@ -698,10 +723,12 @@ zerocopy-derive	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT	https://crates.io/crate
 zerofrom	0.1.8	Unicode-3.0	https://crates.io/crates/zerofrom/0.1.8	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 zerofrom-derive	0.1.8	Unicode-3.0	https://crates.io/crates/zerofrom-derive/0.1.8	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
 zeroize	1.9.2	Apache-2.0 OR MIT	https://crates.io/crates/zeroize/1.9.2	desktop,m5b-native-pdf,m5d-ocr-bench	anonym-service:normal	normal
+zeroize_derive	1.5.0	Apache-2.0 OR MIT	https://crates.io/crates/zeroize_derive/1.5.0	desktop	—	build / proc-macro
 zerotrie	0.2.5	Unicode-3.0	https://crates.io/crates/zerotrie/0.2.5	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 zerovec	0.11.9	Unicode-3.0	https://crates.io/crates/zerovec/0.11.9	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 zerovec-derive	0.11.7	Unicode-3.0	https://crates.io/crates/zerovec-derive/0.11.7	desktop,m5b-native-pdf,m5d-ocr-bench	—	build / proc-macro
 zip	4.6.1	MIT	https://crates.io/crates/zip/4.6.1	desktop	anonymapp:normal	normal
+zip	9.10.1	MIT	https://crates.io/crates/zip/9.10.1	desktop	—	normal
 zlib-rs	0.6.9	Zlib	https://crates.io/crates/zlib-rs/0.6.9	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 zmij	1.0.23	MIT	https://crates.io/crates/zmij/1.0.23	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal
 zune-core	0.5.4	MIT OR Apache-2.0 OR Zlib	https://crates.io/crates/zune-core/0.5.4	desktop,m5b-native-pdf,m5d-ocr-bench	—	normal

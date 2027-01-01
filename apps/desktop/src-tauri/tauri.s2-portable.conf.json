@@ -1,11 +1,11 @@
 {
-  "productName": "PseudoCraft TXT S2 n°2 EXPÉRIMENTAL",
+  "productName": "PseudoCraft",
   "identifier": "fr.anonymapp.s2-experimental",
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "PseudoCraft S2 n°2 — expérimental",
+        "title": "PseudoCraft",
         "width": 1280,
         "height": 720,
         "minWidth": 640,

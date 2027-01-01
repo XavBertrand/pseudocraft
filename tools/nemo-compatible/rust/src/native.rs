@@ -486,6 +486,21 @@ fn seed_from_entities(doc: &Document, entities: &infer::EntityMap) -> Result<ser
     }))
 }
 
+/// Reuse exactly the policy which follows the N0 S2 neural detector.
+#[cfg(feature = "c11-boundary")]
+pub fn finalize_configured_cpu(
+    source: &str,
+    raw: &infer::EntityMap,
+    windows_examined: usize,
+    review: &ReviewEvidence<'_>,
+) -> Result<NativeResult> {
+    let (doc, _) = reference_document(source)?;
+    let reviewed = review(&doc.text, raw)?;
+    let seed = seed_from_entities(&doc, &reviewed)?;
+    let report = run_document_without_llm(&doc, &seed)?;
+    finish_report(report, seed, false, windows_examined, 0, 0, false, false)
+}
+
 /// Deterministic reference-policy replay. No tokenizer, ORT, model paths or LLM.
 pub fn replay_without_llm(source: &str, entities: &infer::EntityMap) -> Result<NativeResult> {
     let (doc, _) = reference_document(source)?;

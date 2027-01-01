@@ -11,7 +11,7 @@ courtes et leurs oracles exécutables restent à leurs emplacements historiques.
 | [Variantes, homonymes et historique](../../crates/anonym-core/tests/txt_kernel.rs) | Réutilisation du prénom reconnu et de l’alias d’organisation, pas de fusion quand les preuves se contredisent, intégrité des références métier | [Répétitions](../../crates/anonym-core/tests/repeated_mentions.rs), [attribution et restauration historique](../../crates/anonym-core/tests/txt.rs), [garde d’export](../../crates/anonym-core/tests/final_export_guard.rs) |
 | [ACC-01 à ACC-06](../legal-fr-acceptance-v2/) | Comparer les propriétaires certains et protéger les mentions dont le propriétaire est ambigu. Vérifier les invariants juridiques, les substitutions émises et la restauration après réouverture. ACC-01 à ACC-03 représentent 22 à 24 pages et couvrent des répétitions éloignées, plusieurs formes et des homonymes exacts. | [Harnais natif et critères](../legal-fr-acceptance-v2/QUALIFICATION.md), [comparateur](../legal-fr-acceptance-v2/compare.py) |
 | Revue graphique sur témoins courts et ACC-02 | Afficher les flèches des substitutions actives, vérifier les rattachements et les refus. Compter les gestes effectivement déclenchés dans WebView2 et vérifier le résultat de l’export. | [Flèches](../../apps/desktop/src/components/IdentityExportMap.test.tsx), [édition](../../apps/desktop/src/components/IdentityDirectEditing.test.tsx), [parcours natif](../legal-fr-acceptance-v2/run-webview-ci.ps1) |
-| [REG-04](../legal-fr-synth/sources/reg.json) | Protéger les deux positions critiques, préserver la formule métier et vérifier la restauration exacte. Le résultat S2 documenté reste en échec sur une position. | [Contrôle natif indépendant](../../scripts/test-nemo-s2-native.ps1), [qualification S2](../../docs/nemo-s2-windows-qualification.md) |
+| [REG-04](../legal-fr-synth/sources/reg.json) | Protéger les deux positions critiques, préserver la formule métier et vérifier la restauration exacte. Une position critique a historiquement échoué, puis a été protégée dans les runs Windows de la PR #52. | [Contrôle natif indépendant](../../scripts/test-nemo-s2-native.ps1), [qualification S2](../../docs/nemo-s2-windows-qualification.md) |
 
 ## Rejouer le socle
 
@@ -48,3 +48,9 @@ substitutions émises à leurs étapes respectives. Compter les paires non
 observées avec les dénominateurs du panel. Archiver les comptes et les
 empreintes, les versions et le profil d’exécution. Tout rejeu de
 `name_recovery` avec inférence supplémentaire doit être mesuré séparément.
+
+Le [rejeu de consolidation des identités](identity-consolidation.md) utilise les
+six TXT ACC et leurs observations S2 figées. Il ajoute des témoins Rust pour
+les bornes nominatives, les homonymes, le rattachement confirmé et le maintien
+du blocage d’export sur une obligation restante. REG-04 reste un contrôle
+indépendant.

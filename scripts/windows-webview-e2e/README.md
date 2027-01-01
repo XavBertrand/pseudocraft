@@ -57,3 +57,29 @@ existante ou étrangère à la fixture est refusée. Si les contrôles ne sont
 pas accessibles, seuls des compteurs de contrôles sont journalisés et
 le test reste en échec. La présence du fichier réellement exporté et
 sa restauration restent requises.
+
+## Diagnostic JSON : contrôle Windows ciblé, dossier fictif
+
+Dans un **compte Windows de test sans dossier réel**, avec un bureau interactif
+en 1920×1080 ou plus, un exécutable portable S2 du commit candidat, le pilote
+Microsoft EdgeDriver correspondant au runtime WebView2 et un répertoire vide :
+
+```powershell
+py -3 scripts/windows-webview-e2e/diagnostic-save.py `
+  --application C:/test/PseudoCraft.exe --driver C:/test-tools/msedgedriver.exe `
+  --work C:/test-temp/diagnostic-vide --confirm-isolated-account --detector c11
+```
+
+Utiliser le pack C11 local déjà vérifié, ou `--detector n0` pour contrôler aussi
+la référence. Sans environnement Windows interactif et sans modèle S2 local ce
+test ne qualifie rien. Il ne lance pas de CI et ne télécharge pas de poids.
+Le témoin TXT est généré par le script, sans corpus : 16 sauvegardes distinctes
+(clic / Tab puis Entrée × résumé / détaillé × revue / aperçu × fenêtres natives
+1366×768 / 1920×1080). Le test distingue la taille de fenêtre native de la taille
+WebView effective et affiche celle-ci avec son DPR. Le détail exige la boîte
+d’avertissement et son focus initial sur Annuler. Le test ouvre le véritable
+dialogue Windows via l’interface et ne pilote que le dialogue unique du PID de
+l’exécutable exact, au titre et au nom prérempli attendus. L’écriture et le
+décodage du schéma JSON sont vérifiés dans un répertoire temporaire que le
+script nettoie. Les contenus ne sont ni journalisés ni joints et aucun
+fichier de la revue ni aucun document pseudonymisé n'est exporté.

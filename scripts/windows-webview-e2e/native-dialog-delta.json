@@ -1,0 +1,26 @@
+[
+  {
+    "before": "    private static bool FixtureDefault(string value, bool acceptance) {\n",
+    "after": "    private static bool FixtureDefault(string value, string path, bool acceptance) {\n"
+  },
+  {
+    "before": "        return String.Equals(value, \"synthetic-webview.anon.md\", StringComparison.OrdinalIgnoreCase)\n            || String.Equals(value, \"synthetic-webview.anon\", StringComparison.OrdinalIgnoreCase);\n",
+    "after": "        // A correction of a saved copy proposes that copy's own name.\n        string target = System.IO.Path.GetFileName(path);\n        string proposed = target == \"synthetic-new.anon.md\" ? \"synthetic-webview.anon\"\n            : target == \"synthetic-v2.anon.md\" ? \"synthetic-new.anon\" : null;\n        return proposed != null\n            && (String.Equals(value, proposed + \".md\", StringComparison.OrdinalIgnoreCase)\n                || String.Equals(value, proposed, StringComparison.OrdinalIgnoreCase));\n"
+  },
+  {
+    "before": "    public static IntPtr FixtureEdit(IntPtr dialog, int expectedPid, bool acceptance) {\n",
+    "after": "    public static IntPtr FixtureEdit(IntPtr dialog, int expectedPid, string path, bool acceptance) {\n"
+  },
+  {
+    "before": "                FixtureDefault(Read(child), acceptance)) hits.Add(child);\n",
+    "after": "                FixtureDefault(Read(child), path, acceptance)) hits.Add(child);\n"
+  },
+  {
+    "before": "        if (!FixtureDefault(Read(edit), acceptance) || ",
+    "after": "        if (!FixtureDefault(Read(edit), path, acceptance) || "
+  },
+  {
+    "before": "FixtureEdit($dialog, $ExpectedPid, $acceptance)",
+    "after": "FixtureEdit($dialog, $ExpectedPid, $Path, $acceptance)"
+  }
+]

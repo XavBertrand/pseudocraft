@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import cases from "../../../../tests/fixtures/restoration.json";
 import sessions from "../../../../tests/fixtures/sessions.json";
-import { connectBackend } from "./backend";
+import { connectBackend, messageFor } from "./backend";
 import { createBrowserBackend } from "./browserMock";
 import type { BackendInfo } from "../types/workspace";
 
@@ -46,19 +46,18 @@ describe("backend bridge", () => {
     const backend = await connectBackend();
     if (!("cases" in backend)) throw new Error("Expected persistent backend");
     const selection = { caseId: "case-a", generation: 42 };
-    const target = { revisionId: "revision-historical", operationId: "published-id" };
     await backend.cases.initialize(false);
     await backend.cases.open(selection.caseId);
-    await backend.cases.restore(selection, target, "Réponse");
+    await backend.cases.restore(selection, "Réponse");
     await backend.cases.resumeReview(selection, "operation-id");
     await backend.cases.exportFile(selection, "operation-id", "source.anon.txt");
-    await backend.cases.copyText(selection, target, "Réponse");
+    await backend.cases.copyText(selection, "Réponse");
     expect(invoke).toHaveBeenCalledWith("initialize_cases", { recover: false });
     expect(invoke).toHaveBeenCalledWith("open_case", { caseId: "case-a" });
-    expect(invoke).toHaveBeenCalledWith("deanonymize_text", { selection, target, text: "Réponse" });
+    expect(invoke).toHaveBeenCalledWith("deanonymize_text", { selection, text: "Réponse" });
     expect(invoke).toHaveBeenCalledWith("resume_txt_review", { selection, token: "operation-id" });
     expect(invoke).toHaveBeenCalledWith("export_txt", { selection, token: "operation-id", filename: "source.anon.txt" });
-    expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { selection, target, text: "Réponse" });
+    expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { selection, text: "Réponse" });
     expect("pickFile" in backend).toBe(false);
   });
 
@@ -108,5 +107,15 @@ describe("shared mock contract", () => {
     await backend.deleteSession(added.id);
     await expect(backend.reveal(added.id)).rejects.toBe("session_not_found");
     expect(await backend.listSessions()).toHaveLength(3);
+  });
+});
+
+describe("a refused copy", () => {
+  it("says which check failed, from a fixed code only", () => {
+    expect(messageFor({ check_failed: "preview.note_lost" }, "x", true))
+      .toContain("[integrity / preview.note_lost]");
+    for (const check_failed of ["M. Exemple", "preview.12 rue", "preview.note_lost Exemple", 3]) {
+      expect(messageFor({ check_failed }, "x", true)).not.toContain("integrity /");
+    }
   });
 });

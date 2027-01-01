@@ -6,9 +6,30 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 backend=cpu
 backend_seen=false
 python_args=(-PythonExe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe' -AllowPythonLauncherFallback)
-usage() { fail "Usage : ${0##*/} [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
+usage() { fail "Usage : ${0##*/} [--names] [--audio] [--release] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
 python_seen=false
+names=false
+audio=false
+release=false
 while (($#)); do
+    if [[ $1 == --names ]]; then
+        ! "$names" || usage
+        names=true
+        shift
+        continue
+    fi
+    if [[ $1 == --release ]]; then
+        ! "$release" || usage
+        release=true
+        shift
+        continue
+    fi
+    if [[ $1 == --audio ]]; then
+        ! "$audio" || usage
+        audio=true
+        shift
+        continue
+    fi
     (( $# >= 2 )) && [[ -n $2 && $2 != --* ]] || usage
     case "$1" in
         --backend)
@@ -25,6 +46,18 @@ while (($#)); do
     esac
     shift 2
 done
+profile_args=(-S2)
+if "$names"; then
+    [[ $backend == cpu ]] || fail "Le dictionnaire des noms nécessite le backend CPU."
+    profile_args=(-S2 -Names)
+fi
+# The version with names transcribes recordings, as the Windows script says.
+"$names" && audio=true
+if "$audio"; then
+    "$names" || fail "La transcription nécessite --names."
+    profile_args+=(-Audio)
+fi
+! "$release" || "$names" || fail "--release nécessite --names."
 [[ -n ${WSL_DISTRO_NAME:-} ]] || fail "Lancez ce script dans le terminal WSL."
 for tool in git rsync wslpath mktemp sha256sum stat pwsh.exe; do
     command -v "$tool" >/dev/null || fail "Outil introuvable : $tool. Vérifiez le PATH WSL et, pour pwsh.exe, l’installation de PowerShell 7.4 ou supérieur côté Windows."
@@ -45,12 +78,30 @@ windows_temp=${windows_temp%$'\r'}
 [[ $windows_temp =~ ^[[:alpha:]]:\\ ]] ||
     fail "Le dossier temporaire Windows doit se trouver sur un lecteur local, accessible en écriture depuis WSL."
 temp=$(wslpath -u "$windows_temp") || fail "Impossible de convertir le chemin temporaire Windows."
+zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip
+if "$release"; then
+    [[ -z $(git status --porcelain) ]] || fail "--release exige un arbre Git propre."
+    version=$(sed -n 's/^ *"version": *"\([0-9][0-9.]*\)",$/\1/p' apps/desktop/src-tauri/tauri.conf.json)
+    [[ -n $version ]] || fail "Version introuvable dans tauri.conf.json."
+    zip_name=PseudoCraft-$version-Windows-x64.zip
+    # The executables record the folders they were built from: a shared folder
+    # keeps the name of the Windows account out of them.
+    temp=$(wslpath -u 'C:\Users\Public') || fail "Impossible de trouver le dossier public de Windows."
+fi
 snapshot=$(mktemp -d -- "${temp%/}/pseudocraft.XXXXXXXX") ||
     fail "Impossible de créer un dossier temporaire sur le lecteur Windows."
 trap 'rm -rf -- "$snapshot"' EXIT
 
 printf 'Copie de l’arbre de travail actuel sur le lecteur Windows…\n'
 head=$(git rev-parse --verify HEAD) || fail "Impossible d’identifier la révision de départ."
+if "$release"; then
+    printf 'Version publiée : commit %s\n' "$head"
+    profile_args+=(-ReleaseCommit "$head")
+    # Downloaded crates go under the same neutral folder.
+    export CARGO_HOME
+    CARGO_HOME="$(wslpath -w "$snapshot")\\cargo-home"
+    export WSLENV="${WSLENV:+$WSLENV:}CARGO_HOME/w"
+fi
 git ls-files -z --cached --others --exclude-standard --deduplicate |
     while IFS= read -r -d '' file; do
         [[ -e $file || -L $file ]] || continue
@@ -65,12 +116,11 @@ git ls-files -z --cached --others --exclude-standard --deduplicate |
 (
     cd -- "$snapshot"
     helper=$(wslpath -w "$PWD/scripts/build-portable-windows.ps1")
-    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${python_args[@]}"
+    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${profile_args[@]}" "${python_args[@]}"
 ) || fail "Le build Windows a échoué. Consultez le diagnostic ci-dessus."
 
-zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip
 source_zip="$snapshot/target/$zip_name"
-[[ -s $source_zip ]] || fail "Le ZIP de développement est absent ou vide."
+[[ -s $source_zip ]] || fail "Le ZIP est absent ou vide."
 output="$root/target/portable-windows"
 mkdir -p -- "$output" || fail "Impossible de créer le dossier de sortie."
 run=$(mktemp -d -- "$output/build-XXXXXXXX") || fail "Impossible de créer le dossier du build."
@@ -79,4 +129,11 @@ cp -- "$source_zip" "$run/.zip-en-cours" &&
     mv -- "$run/.zip-en-cours" "$zip" || fail "Impossible de copier le ZIP dans $run."
 size=$(stat -c %s -- "$zip") || fail "Impossible de lire la taille du ZIP."
 hash=$(sha256sum < "$zip") || fail "Impossible de calculer le SHA-256 du ZIP."
-printf '\nVariante : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$zip" "$size" "${hash%% *}"
+if "$release"; then
+    printf '%s  %s\n' "${hash%% *}" "$zip_name" > "$zip.sha256" || fail "Impossible d’écrire l’empreinte."
+    printf '\nCommit : %s\nEmpreinte : %s.sha256\n' "$head" "$zip"
+fi
+profile=S2
+"$names" && profile='S2 + dictionnaire des noms (names-dictionary)'
+"$audio" && profile+=' + transcription (audio)'
+printf '\nVariante : %s\nProfil : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$profile" "$zip" "$size" "${hash%% *}"

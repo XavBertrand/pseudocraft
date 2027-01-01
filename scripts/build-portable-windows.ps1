@@ -2,11 +2,24 @@ param(
     [string] $PythonExe = 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe',
     [switch] $AllowPythonLauncherFallback,
     [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu",
-    [switch] $S2
+    [switch] $S2,
+    [switch] $Names,
+    # Recordings. A recording is only reviewed by name.
+    [switch] $Audio,
+    # The commit of a release: names the ZIP after the version and records it.
+    [string] $ReleaseCommit
 )
 
 $ErrorActionPreference = 'Stop'
+# The version with names transcribes recordings. Removing this line takes
+# transcription out of it again.
+if ($Names) { $Audio = $true }
+if ($Audio -and !$Names) { throw 'La transcription nécessite -Names.' }
+if ($Names -and !$S2) { throw 'Le dictionnaire des noms nécessite -S2.' }
+if ($Names -and $Backend -ne 'cpu') { throw 'Le dictionnaire des noms nécessite le backend CPU.' }
 if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
+if ($ReleaseCommit -and !$Names) { throw 'Une version publiée se construit avec -Names.' }
+if ($ReleaseCommit -and $ReleaseCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Commit de publication invalide.' }
 $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
@@ -26,7 +39,7 @@ function Get-PinnedArchive([string] $Url, [string] $Path, [string] $Sha256) {
     }
 }
 
-function Test-PortableZip([string] $Zip, [string] $Stage) {
+function Test-PortableZip([string] $Zip, [string] $Stage, [string] $ReadMe, [string] $ReadMeName, [string] $Commit) {
     $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($file in Get-ChildItem -LiteralPath $Stage -File -Recurse -Force) {
         if ($file.Name -match '^(msvcp|vcruntime|concrt|vcomp|ucrtbase|api-ms-win-crt-).*\.dll$' -or
@@ -37,7 +50,12 @@ function Test-PortableZip([string] $Zip, [string] $Stage) {
         $expected.Add("_application/$relative", $file.FullName)
     }
     $expected.Add('PseudoCraft.exe', (Join-Path $Stage 'PseudoCraft-Prerequisites.exe'))
-    $expected.Add('LISEZ-MOI-READ-ME.md', (Join-Path $root 'docs/windows-light-validation.md'))
+    $expected.Add($ReadMeName, $ReadMe)
+    if ($Commit) {
+        $recorded = Join-Path $Stage '../release-commit.txt'
+        Set-Content -LiteralPath $recorded -Value $Commit -Encoding Ascii
+        $expected.Add('VERSION.txt', $recorded)
+    }
     $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     try {
         foreach ($entry in $archive.Entries) {
@@ -170,8 +188,29 @@ try {
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
     $cudaWorker = $null
-    $features = if ($S2) { 's2-portable' } else { 'experimental' }
+    $features = if ($Names) { 'names-dictionary' } elseif ($S2) { 's2-portable' } else { 'experimental' }
     $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
+    Remove-Item Env:PSEUDOCRAFT_AUDIO_WORKER_SHA256, Env:VITE_AUDIO, Env:VITE_NAMES -ErrorAction SilentlyContinue
+    if ($Names) { $env:VITE_NAMES = '1' }
+    $audioWorker = $null
+    if ($Audio) {
+        $features = "$features,audio"
+        $step = 'Compilation du processus de transcription confiné'
+        $audioTarget = Join-Path $out 'audio-worker'
+        # From its own directory, so that its .cargo/config.toml applies: the
+        # portable AVX2 engine and the static CRT. Its build script refuses an
+        # engine tuned to this machine.
+        Push-Location -LiteralPath (Join-Path $root 'crates/audio-worker')
+        try {
+            Invoke-Checked $step 'cargo.exe' @(
+                'build', '--locked', '--release', '--target-dir', $audioTarget, '--target', $target,
+                '--bin', 'pseudocraft-audio-worker'
+            )
+        } finally { Pop-Location }
+        $audioWorker = Join-Path $audioTarget "$target/release/pseudocraft-audio-worker.exe"
+        $env:PSEUDOCRAFT_AUDIO_WORKER_SHA256 = (Get-FileHash -LiteralPath $audioWorker).Hash.ToLowerInvariant()
+        $env:VITE_AUDIO = '1'
+    }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {
         $features = 'experimental,cuda'
@@ -235,25 +274,38 @@ try {
     $notices = Join-Path $out 'distribution-notices'
     $noticeArgs = $pythonPrefix + @('tools/m3b/collect-distribution-notices.py', $notices)
     if ($Backend -eq 'cuda') { $noticeArgs += '--cuda-worker' }
+    if ($Audio) { $noticeArgs += '--audio-worker' }
+    if ($Names) { $noticeArgs += '--models' }
     Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand $noticeArgs
 
     $step = 'Assemblage et contrôle du ZIP portable léger'
     $prerequisites = Join-Path $out 'prerequisites'
     $stage = Join-Path $out 'experimental-package'
-    $zip = Join-Path $out 'PseudoCraft-Windows-x64-Portable-DEV.zip'
+    $zipName = 'PseudoCraft-Windows-x64-Portable-DEV.zip'
+    if ($ReleaseCommit) {
+        $version = (Get-Content -LiteralPath (Join-Path $desktop 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+        $zipName = "PseudoCraft-$version-Windows-x64.zip"
+    }
+    $zip = Join-Path $out $zipName
+    $readMe = Join-Path $root 'docs/windows-light-validation.md'
+    $readMeName = 'LISEZ-MOI-READ-ME.md'
+    if ($Names) {
+        $readMe = Join-Path $root 'docs/lisez-moi-0.1.0.md'
+        $readMeName = 'LISEZ-MOI.txt'
+    }
     & ./tools/m3b/build-windows-prerequisites.ps1 -Destination $prerequisites -Csc $buildTools.Csc -CrtDirectory $buildTools.CrtDirectory
     & ./tools/m3b/assemble-experimental.ps1 `
         -Executable (Join-Path $out "$target/release/pseudocraft.exe") `
         -RuntimeDirectory $ort -Destination $stage -NoticeDirectory $notices `
-        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker
+        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker -AudioWorker $audioWorker -Names:$Names
     if ($Backend -eq 'cpu') {
         $gpu = Get-ChildItem -LiteralPath $stage -File -Recurse |
             Where-Object Name -Match '^(?:pseudocraft-qwen-cuda-worker\.exe|(?:nvcuda|cudart|cublas|cufft|cudnn|nvrtc|onnxruntime_providers_cuda).*\.dll)$'
         if ($gpu) { throw 'Un composant CUDA est présent dans le paquet CPU.' }
     }
     & ./tools/m3b/inspect-windows-imports.ps1 -Stage $stage -Evidence (Join-Path $out 'windows-pe-imports.json') -Dumpbin $buildTools.Dumpbin
-    & ./tools/m3b/pack-windows-portable.ps1 -Stage $stage -Portable $zip
-    Test-PortableZip $zip $stage
+    & ./tools/m3b/pack-windows-portable.ps1 -Stage $stage -Portable $zip -ReadMe $readMe -ReadMeName $readMeName -Commit $ReleaseCommit
+    Test-PortableZip $zip $stage $readMe $readMeName $ReleaseCommit
     $hash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
     Write-Output "ZIP SHA-256 : $hash"
 } catch {

@@ -1,5 +1,12 @@
 use super::Error;
+use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
+#[cfg(feature = "names-dictionary")]
+pub(super) mod message;
+#[cfg(feature = "names-dictionary")]
+pub(super) mod names;
+pub(super) mod review_diagnostic;
+pub(super) mod word_restore;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
@@ -24,13 +31,6 @@ use std::{
 pub struct Selection {
     pub case_id: String,
     generation: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RestoreTarget {
-    revision_id: String,
-    operation_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +80,16 @@ struct DocumentViewDetails {
     can_edit_mappings: bool,
     review_snapshot_too_large: bool,
     history_hidden: bool,
+    /// A later export wrote over this copy's file.
+    replaced: bool,
+    /// The copy of this case which that file holds now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replaced_by: Option<String>,
+    /// A names review was saved: its correction goes back to that screen.
+    names_review: bool,
+    /// Words the case hid after this copy which it still shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    readable_since: Vec<String>,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -98,6 +108,10 @@ impl From<ExportRecord> for DocumentView {
                 can_edit_mappings: false,
                 review_snapshot_too_large: false,
                 history_hidden: false,
+                replaced: false,
+                replaced_by: None,
+                names_review: record.document.statistics.contains_key("names_review"),
+                readable_since: Vec::new(),
             }),
             error: None,
         }
@@ -118,8 +132,31 @@ pub struct Review {
     nemo_llm_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nemo_mapping: Option<NemoMappingSummary>,
+    /// Which pipeline produced this review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    analysis_route: Option<&'static str>,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    names: Option<anonym_service::NameMap>,
+    /// The name decisions this review was computed with, in order.
+    #[cfg(feature = "names-dictionary")]
+    #[serde(rename = "nameDecisions", skip_serializing_if = "Vec::is_empty")]
+    name_decisions: Vec<anonym_service::NameAction>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    grouped_review: Vec<GroupedReview>,
     filename: String,
     format: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    word_warnings: Vec<anonym_service::WordWarning>,
+    /// A correction made without the recording: "missing" or "changed".
+    #[cfg(feature = "audio")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recording_lost: Option<&'static str>,
+    /// After the transcript was corrected: the words whose choice did not
+    /// follow, to be looked at again.
+    #[cfg(feature = "audio")]
+    #[serde(rename = "checkAgain", skip_serializing_if = "Vec::is_empty")]
+    check_again: Vec<String>,
     ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
@@ -132,6 +169,212 @@ pub struct Review {
     historical_edits: Option<HistoricalEdits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) augmentation: Option<anonym_core::txt::augmentation::AugmentationAdvice>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupedReview {
+    explicit_selection: bool,
+    titled_surname: bool,
+    id: usize,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_target: Option<MappingTarget>,
+    vetoes: Vec<String>,
+    members: Vec<GroupedReviewMember>,
+}
+
+#[derive(Serialize)]
+struct GroupedReviewMember {
+    span: ByteSpan,
+    vetoes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candidate: Option<usize>,
+    #[serde(skip)]
+    family_compatibility: Option<anonym_core::txt::nemo_exact_group_research::FamilyCompatibility>,
+}
+
+fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedReview>, Error> {
+    grouped_review_with_edits(draft, plan, None)
+}
+
+fn grouped_review_with_edits(
+    draft: &TxtDraft,
+    plan: &ReviewPlan,
+    edits: Option<&ReviewEdits>,
+) -> Result<Vec<GroupedReview>, Error> {
+    let mut groups: Vec<_> =
+        anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
+            draft.text(),
+            draft.report(),
+            plan,
+        )?
+        .into_iter()
+        .enumerate()
+        .map(|(id, group)| GroupedReview {
+            id,
+            kind: "person",
+            draft_target: None,
+            explicit_selection: group.explicit_selection,
+            titled_surname: group.titled_surname,
+            vetoes: group
+                .vetoes
+                .iter()
+                .map(|item| format!("{item:?}"))
+                .collect(),
+            members: group
+                .members
+                .into_iter()
+                .map(|item| GroupedReviewMember {
+                    span: item.span,
+                    vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+                    candidate: None,
+                    family_compatibility: item.family_compatibility,
+                })
+                .collect(),
+        })
+        .collect();
+    {
+        use anonym_core::txt::nemo_organization_group_research;
+        let first = groups.len();
+        groups.extend(
+            nemo_organization_group_research::organization_suggestions_in_prepared_review(
+                draft.text(),
+                draft.report(),
+                plan,
+            )?
+            .into_iter()
+            .enumerate()
+            .map(|(index, candidate)| GroupedReview {
+                id: first + index,
+                kind: "organization",
+                draft_target: None,
+                explicit_selection: false,
+                titled_surname: false,
+                vetoes: candidate
+                    .vetoes
+                    .iter()
+                    .map(|item| format!("{item:?}"))
+                    .collect(),
+                members: candidate
+                    .members
+                    .into_iter()
+                    .map(|span| GroupedReviewMember {
+                        span,
+                        vetoes: Vec::new(),
+                        candidate: None,
+                        family_compatibility: None,
+                    })
+                    .collect(),
+            }),
+        );
+    }
+    // Structural or anchor edits can invalidate facts from the immutable
+    // starting plan. Until their evidence is rebuilt, don't use those facts
+    // for the new existing-owner shortcuts (legacy proposals stay separate).
+    if edits.is_some_and(|edits| {
+        !edits.excluded.is_empty()
+            || !edits.separated.is_empty()
+            || !edits.reclassified.is_empty()
+            || !edits.merged.is_empty()
+            || !edits.added.is_empty()
+            || edits.mapping.iter().any(|edit| {
+                draft
+                    .report()
+                    .entities
+                    .binary_search_by_key(&edit.span, Detection::span)
+                    .is_ok()
+            })
+    }) {
+        return Ok(groups);
+    }
+    let defaults;
+    let (decisions, touched) = match edits {
+        Some(edits) => (
+            edits.decisions.as_slice(),
+            edits
+                .mapping
+                .iter()
+                .chain(&edits.iteration_proofs)
+                .map(|edit| edit.span)
+                .chain(edits.reclassified.iter().map(ManualSpan::span))
+                .chain(edits.unassigned.iter().copied())
+                .collect(),
+        ),
+        None => {
+            defaults = vec![ReviewDecision::Automatic; plan.pending.len()];
+            (defaults.as_slice(), BTreeSet::new())
+        }
+    };
+    for members in anonym_core::txt::nemo_exact_group_research::existing_owner_groups(
+        draft.text(),
+        draft.report(),
+        plan,
+        decisions,
+        &touched,
+    )? {
+        groups.push(GroupedReview {
+            id: groups.len(),
+            kind: "person",
+            draft_target: None,
+            explicit_selection: true,
+            titled_surname: false,
+            vetoes: Vec::new(),
+            members: members
+                .into_iter()
+                .map(|member| GroupedReviewMember {
+                    span: member.span,
+                    candidate: Some(member.candidate),
+                    vetoes: Vec::new(),
+                    family_compatibility: None,
+                })
+                .collect(),
+        });
+    }
+    if let Some(edits) = edits {
+        let mut unavailable = iteration_unavailable(edits);
+        unavailable.extend(edits.iteration_proofs.iter().map(|edit| edit.span));
+        if !iteration_has_structural_edits(edits) {
+            for group in anonym_core::txt::nemo_exact_group_research::draft_identity_groups(
+                draft.text(),
+                draft.report(),
+                plan,
+                &edits.decisions,
+                &edits.mapping,
+                &unavailable,
+            )? {
+                for legacy in &mut groups {
+                    if legacy.draft_target.is_none()
+                        && legacy
+                            .members
+                            .iter()
+                            .any(|member| group.members.contains(&member.span))
+                    {
+                        legacy.vetoes.push("RetainedExplicitDraftAnchor".into());
+                    }
+                }
+                groups.push(GroupedReview {
+                    id: groups.len(),
+                    kind: "person",
+                    draft_target: Some(group.target),
+                    explicit_selection: true,
+                    titled_surname: false,
+                    vetoes: Vec::new(),
+                    members: group
+                        .members
+                        .into_iter()
+                        .map(|span| GroupedReviewMember {
+                            span,
+                            vetoes: Vec::new(),
+                            candidate: None,
+                            family_compatibility: None,
+                        })
+                        .collect(),
+                });
+            }
+        }
+    }
+    Ok(groups)
 }
 
 #[derive(Serialize)]
@@ -177,6 +420,12 @@ pub struct ReviewEdits {
     decisions: Vec<ReviewDecision>,
     #[serde(default)]
     mapping: Vec<MappingEdit>,
+    #[serde(
+        default,
+        rename = "iterationProofs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    iteration_proofs: Vec<MappingEdit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reclassified: Vec<ManualSpan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -187,6 +436,13 @@ pub struct ReviewEdits {
     // any of these flags, so no successful historical export needs them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unassigned: Vec<ByteSpan>,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(
+        default,
+        rename = "nameDecisions",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    name_decisions: Vec<anonym_service::NameAction>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -221,6 +477,8 @@ struct HistoricalEdits {
     added: Vec<ManualSpan>,
     separated: Vec<usize>,
     mapping: Vec<MappingEdit>,
+    #[serde(rename = "iterationProofs", skip_serializing_if = "Vec::is_empty")]
+    iteration_proofs: Vec<MappingEdit>,
     decisions: Vec<Option<ReviewDecision>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reclassified: Vec<ManualSpan>,
@@ -260,6 +518,8 @@ pub struct PreparedReplacement {
 pub struct PreparedReview {
     stamp: String,
     replacements: Vec<PreparedReplacement>,
+    #[serde(rename = "groupedReview", skip_serializing_if = "Option::is_none")]
+    grouped_review: Option<Vec<GroupedReview>>,
 }
 
 #[derive(Serialize)]
@@ -273,6 +533,29 @@ pub enum Approval {
         conflict: ByteSpan,
         issue: ReviewIssue,
     },
+}
+
+/// The last refused preparation of an operation, for the aggregate diagnostic:
+/// a native code and a stage, never anything from the document.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RefusedPreparation {
+    code: String,
+    stage: &'static str,
+    /// Which check of the copy failed, from the closed list of codes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
+    succeeded_since: bool,
+}
+
+/// The wire name of an error or issue, without its payload.
+fn wire_code(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(code)) => Some(code),
+        Ok(serde_json::Value::Object(fields)) => fields.into_iter().next().map(|field| field.0),
+        _ => None,
+    }
+    .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[derive(Serialize)]
@@ -313,11 +596,26 @@ struct ReviewOperation {
     draft: TxtDraft,
     plan: ReviewPlan,
     approved: Option<TxtDraft>,
+    // Geometry-free choices for the currently approved preview only.
+    approved_diagnostic: Option<review_diagnostic::ApprovedDiagnostic>,
+    last_refused_preparation: Option<RefusedPreparation>,
+    /// Duration of the name plan computed when the review opened.
+    names_plan_ms: Option<u64>,
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
-    basis: ReviewBasis,
+    legacy_basis: Option<ReviewBasis>,
+    /// The non-lexical projection a sealed names review shows.
+    hybrid_display_report: Option<DetectionReport>,
+    /// The name decisions that projection was computed with.
+    #[cfg(feature = "names-dictionary")]
+    name_decisions: Vec<anonym_service::NameAction>,
+    /// The revision of the name map last shown: a choice made on another one
+    /// is refused without computing that one again.
+    #[cfg(feature = "names-dictionary")]
+    names_revision: Option<String>,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
+    grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
 }
 
 #[derive(Default)]
@@ -328,12 +626,18 @@ pub struct Workspace {
     generation: u32,
     active: Option<Selection>,
     operation: Option<ReviewOperation>,
+    word: Option<word_restore::Session>,
+    word_token: u32,
+    word_drop: bool,
+    #[cfg(feature = "names-dictionary")]
+    message: Option<message::Session>,
 }
 
 impl Workspace {
     pub fn initialize(&mut self, recover: bool) -> Result<Startup, Error> {
         if self.store.is_none() {
-            self.store = Some(Store::open_local()?);
+            let store = Store::open_local()?;
+            self.store = Some(store);
         }
         let should_recover = recover || !self.recovered;
         self.recovered = false;
@@ -425,6 +729,12 @@ impl Workspace {
         self.generation = generation;
         self.active = selection;
         self.operation = None;
+        self.word = None;
+        self.word_drop = false;
+        #[cfg(feature = "names-dictionary")]
+        {
+            self.message = None;
+        }
     }
 
     pub fn rename(&mut self, selection: &Selection, name: &str) -> Result<Case, Error> {
@@ -450,6 +760,7 @@ impl Workspace {
         {
             self.active = None;
             self.operation = None;
+            self.word = None;
         }
         Ok(())
     }
@@ -473,6 +784,7 @@ impl Workspace {
         mapping_count: usize,
     ) -> Result<CaseView, Error> {
         let store = self.store()?;
+        let replaced = store.replaced_exports(&case.id)?;
         let mut documents: Vec<_> = store
             .list_exports(&case.id)?
             .into_iter()
@@ -484,6 +796,15 @@ impl Workspace {
                     if let Some(details) = &mut view.details {
                         details.can_edit_mappings = has_snapshot;
                         details.history_hidden = hidden;
+                        details.replaced = replaced.contains_key(&view.id);
+                        details.replaced_by = replaced.get(&view.id).cloned().flatten();
+                        // A notice only: a copy which cannot be read has
+                        // already said so through its correction.
+                        #[cfg(feature = "names-dictionary")]
+                        if has_snapshot && details.names_review && !details.replaced {
+                            details.readable_since =
+                                store.readable_since(&case.id, &id).unwrap_or_default();
+                        }
                         details.review_snapshot_too_large = details.state == ExportState::Published
                             && store.review_snapshot_too_large(&id).unwrap_or_default();
                     }
@@ -514,6 +835,42 @@ impl Workspace {
 
     pub fn active(&self) -> Result<Selection, Error> {
         self.active.clone().ok_or(Error::CaseNotFound)
+    }
+
+    /// The dossier which is open, with its name.
+    #[cfg(feature = "audio")]
+    pub(super) fn open_dossier(&self) -> Option<(String, String)> {
+        let id = &self.active.as_ref()?.case_id;
+        let case = self.store().ok()?.case(id).ok()?;
+        Some((case.id, case.details.name))
+    }
+
+    /// The dossier and revision which are open.
+    #[cfg(feature = "audio")]
+    pub(super) fn open_selection(&self) -> Option<Selection> {
+        self.active.clone()
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn is_reviewing(&self) -> bool {
+        self.operation.is_some()
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn is_reviewing_audio(&self) -> bool {
+        self.operation
+            .as_ref()
+            .is_some_and(|operation| operation.draft.is_audio())
+    }
+
+    /// The names the open dossier already replaces; none when they cannot be read.
+    #[cfg(feature = "audio")]
+    pub(super) fn known_names(&self) -> Vec<String> {
+        let inspection = self
+            .active
+            .as_ref()
+            .and_then(|active| self.import_revision(active).ok());
+        inspection.map_or_else(Vec::new, |inspection| inspection.known_names())
     }
 
     fn require_selection(&self, selection: &Selection) -> Result<(), Error> {
@@ -556,21 +913,88 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
-        let basis = ReviewBasis::capture(draft.report())?;
-        let plan =
-            self.store()?
-                .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)?;
-        let review = review_view(selection, &revision_id, &draft, &plan)?;
+        let is_nemo = draft.report().nemo_profile().is_some();
+        let failed = |stage, error: ExportError| {
+            let cause = export_cause(&error);
+            let origin = export_origin(&error);
+            review_step_error(is_nemo, stage, cause, origin, error.into())
+        };
+        // A names draft carries its own sealed report. The legacy snapshot
+        // rejects it and is only needed for historical reopen.
+        let legacy_basis = if draft.is_names() {
+            None
+        } else {
+            Some(
+                ReviewBasis::capture(draft.report())
+                    .map_err(|error| failed(ReviewStage::StandardReview, error.into()))?,
+            )
+        };
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+        let mut names_plan_ms = None;
+        #[cfg(feature = "names-dictionary")]
+        let (hybrid_review, name_map) = if draft.is_names() {
+            let started = std::time::Instant::now();
+            let review = self
+                .store()?
+                .names_review(&draft, &[])
+                .map_err(|error| failed(ReviewStage::NamesReview, error))?;
+            names_plan_ms = u64::try_from(started.elapsed().as_millis()).ok();
+            (Some((review.standard, review.plan)), Some(review.map))
+        } else {
+            (None, None)
+        };
+        #[cfg(not(feature = "names-dictionary"))]
+        let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
+        let (plan, display_report) = match hybrid_review {
+            Some((report, plan)) => (plan, Some(report)),
+            None => (
+                self.store()?
+                    .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)
+                    .map_err(|error| failed(ReviewStage::StandardReview, error))?,
+                None,
+            ),
+        };
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+        let mut review = review_view_with_report(
+            selection,
+            &revision_id,
+            &draft,
+            &plan,
+            display_report.as_ref().unwrap_or(draft.report()),
+        )
+        .map_err(|error| {
+            let cause = if error == Error::Integrity {
+                "integrity"
+            } else {
+                "processing_failed"
+            };
+            review_step_error(is_nemo, ReviewStage::ReviewView, cause, None, error)
+        })?;
+        #[cfg(feature = "names-dictionary")]
+        let names_revision = name_map.as_ref().map(|map| map.revision.clone());
+        #[cfg(feature = "names-dictionary")]
+        {
+            review.names = name_map;
+        }
         self.operation = Some(ReviewOperation {
             revision_id,
             draft,
             plan,
             approved: None,
+            approved_diagnostic: None,
+            last_refused_preparation: None,
+            names_plan_ms,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
-            basis,
+            legacy_basis,
+            hybrid_display_report: display_report,
+            #[cfg(feature = "names-dictionary")]
+            name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(review)
     }
@@ -582,14 +1006,25 @@ impl Workspace {
         }
         let store = self.store()?;
         let revision_id = store.case(&selection.case_id)?.active_revision;
-        let (mut draft, _, serialized) =
+        let (mut draft, historical_basis, serialized) =
             match store.reopen_review(&selection.case_id, &revision_id, id) {
                 Err(ExportError::OperationNotFound) => {
                     return Err(Error::HistoricalReviewUnavailable);
                 }
                 outcome => outcome?,
             };
-        let basis = ReviewBasis::capture(draft.report())?;
+        if draft.is_names() {
+            #[cfg(feature = "names-dictionary")]
+            {
+                return self.reopen_names(selection, revision_id, draft, &serialized);
+            }
+            #[cfg(not(feature = "names-dictionary"))]
+            {
+                return Err(Error::HistoricalReviewUnavailable);
+            }
+        }
+        let basis =
+            ReviewBasis::recapture_reopened(draft.report(), &historical_basis, draft.text())?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
         let stored: StoredReview =
             serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;
@@ -663,6 +1098,27 @@ impl Workspace {
             reconcile |= !restored;
             restored
         });
+        let mut iteration_proofs = stored.edits.iteration_proofs;
+        for edit in &mut iteration_proofs {
+            reconcile |=
+                !resolved_pending.contains(&edit.span) || !plan.restore_mapping(&stored.keys, edit);
+        }
+        if !iteration_proofs.is_empty() {
+            let hydrated: Vec<_> = decisions
+                .iter()
+                .map(|decision| decision.unwrap_or(ReviewDecision::Automatic))
+                .collect();
+            anonym_core::txt::nemo_exact_group_research::validate_draft_identity_links(
+                draft.text(),
+                draft.report(),
+                &plan,
+                &hydrated,
+                &mapping,
+                &iteration_proofs,
+                &BTreeSet::new(),
+            )
+            .map_err(|_| Error::HistoricalReviewConflict)?;
+        }
         let mut canonical_labels = stored.edits.canonical_labels;
         for label in &mut canonical_labels {
             let mut reference = MappingEdit {
@@ -682,6 +1138,7 @@ impl Workspace {
             excluded,
             decisions,
             mapping,
+            iteration_proofs,
             added: stored.edits.added,
             reclassified: stored.edits.reclassified,
             merged: stored.edits.merged,
@@ -693,12 +1150,21 @@ impl Workspace {
             revision_id,
             draft,
             plan,
-            basis,
+            legacy_basis: Some(basis),
+            hybrid_display_report: None,
+            #[cfg(feature = "names-dictionary")]
+            name_decisions: Vec::new(),
+            #[cfg(feature = "names-dictionary")]
+            names_revision: None,
             approved: None,
+            approved_diagnostic: None,
+            last_refused_preparation: None,
+            names_plan_ms: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(view)
     }
@@ -712,21 +1178,34 @@ impl Workspace {
         let pending = self
             .operation
             .as_ref()
-            .filter(|operation| operation.approved.is_none());
+            .filter(|operation| operation.approved.is_none())
+            // A message is never offered as a document to review again.
+            .filter(|operation| token.is_some() || !operation.draft.is_message());
         match (pending, token) {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
             {
-                review_view(
+                let mut view = review_view_with_report(
                     selection,
                     &operation.revision_id,
                     &operation.draft,
                     &operation.plan,
-                )
-                .map(|mut view| {
-                    view.historical_edits = operation.historical_edits.clone();
-                    Some(view)
-                })
+                    operation
+                        .hybrid_display_report
+                        .as_ref()
+                        .unwrap_or(operation.draft.report()),
+                )?;
+                view.historical_edits = operation.historical_edits.clone();
+                #[cfg(feature = "names-dictionary")]
+                if operation.draft.is_names() {
+                    view.name_decisions = operation.name_decisions.clone();
+                    view.names = Some(
+                        self.store()?
+                            .names_review(&operation.draft, &operation.name_decisions)?
+                            .map,
+                    );
+                }
+                Ok(Some(view))
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),
@@ -772,6 +1251,234 @@ impl Workspace {
         self.operation(selection, token)?;
         self.operation = None;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn suggest_group_alias(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        group_id: usize,
+        spans: &[ByteSpan],
+        detached: bool,
+        current_aliases: &[String],
+        expected_alias: Option<&str>,
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some()
+            || self.store()?.case(&selection.case_id)?.active_revision != operation.revision_id
+        {
+            return Err(Error::ReviewExpired);
+        }
+        let groups = grouped_review(&operation.draft, &operation.plan)?;
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id)
+            .ok_or(Error::InvalidReview)?;
+        if group
+            .members
+            .iter()
+            .any(|member| member.candidate.is_some())
+            || !group.vetoes.is_empty()
+            || (detached && group.explicit_selection)
+            || spans.len() < if detached { 1 } else { 2 }
+            || spans.len() > group.members.len()
+            || (detached && spans.len() == group.members.len())
+            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
+            || spans.iter().any(|span| {
+                !group
+                    .members
+                    .iter()
+                    .any(|m| m.span == *span && m.vetoes.is_empty())
+            })
+        {
+            return Err(Error::InvalidReview);
+        }
+        let category = match group.kind {
+            "person" => Category::Person,
+            "organization" => Category::Organization,
+            _ => return Err(Error::InvalidReview),
+        };
+        // This only validates the current proposal and prepares the display
+        // alias. No dictionary, protection, review or export state is committed.
+        // The usual atomic approval validates the entire resulting review.
+        if let Some(alias) = expected_alias {
+            let scope = (group_id, spans.to_vec(), detached, alias.to_owned());
+            if !operation.grouped_alias_scopes.contains(&scope) {
+                return Err(Error::ReviewExpired);
+            }
+            let rendered = operation
+                .suggested_spellings
+                .get(&(spans[0], alias.to_owned()))
+                .ok_or(Error::ReviewExpired)?
+                .clone();
+            if current_aliases.iter().any(|existing| {
+                existing.as_str() == alias || existing.as_str() == rendered.as_str()
+            }) {
+                return Err(Error::InvalidReview);
+            }
+            self.operation
+                .as_mut()
+                .expect("checked operation")
+                .grouped_alias_scopes
+                .remove(&scope);
+            return Ok(anonym_core::txt::SuggestedReviewAlias {
+                alias: alias.to_owned(),
+                rendered,
+            });
+        }
+        if operation.grouped_alias_scopes.len() >= 4096 {
+            return Err(Error::ReviewExpired);
+        }
+        let suggestion =
+            self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)?;
+        self.operation
+            .as_mut()
+            .expect("checked operation")
+            .grouped_alias_scopes
+            .insert((group_id, spans.to_vec(), detached, suggestion.alias.clone()));
+        Ok(suggestion)
+    }
+
+    pub fn confirm_candidate_group(
+        &self,
+        selection: &Selection,
+        token: &str,
+        group_id: usize,
+        spans: &[ByteSpan],
+        edits: ReviewEdits,
+    ) -> Result<Vec<anonym_core::txt::nemo_exact_group_research::CandidateGroupMember>, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some()
+            || self.store()?.case(&selection.case_id)?.active_revision != operation.revision_id
+        {
+            return Err(Error::ReviewExpired);
+        }
+        let groups = grouped_review_with_edits(&operation.draft, &operation.plan, Some(&edits))?;
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id && group.vetoes.is_empty())
+            .ok_or(Error::InvalidReview)?;
+        if spans.len() < 2
+            || spans.len() > group.members.len()
+            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
+        {
+            return Err(Error::InvalidReview);
+        }
+        let mut proposed = edits;
+        let result = spans
+            .iter()
+            .map(|span| {
+                let member = group
+                    .members
+                    .iter()
+                    .find(|row| row.span == *span && row.vetoes.is_empty())
+                    .ok_or(Error::InvalidReview)?;
+                let candidate = member.candidate.ok_or(Error::InvalidReview)?;
+                let index = operation
+                    .draft
+                    .report()
+                    .identifier_reviews()
+                    .binary_search_by_key(span, Detection::span)
+                    .map_err(|_| Error::InvalidReview)?;
+                let current = proposed
+                    .decisions
+                    .get_mut(index)
+                    .ok_or(Error::InvalidReview)?;
+                if !matches!(current, ReviewDecision::Automatic) {
+                    return Err(Error::InvalidReview);
+                }
+                *current = ReviewDecision::Link { candidate };
+                Ok(
+                    anonym_core::txt::nemo_exact_group_research::CandidateGroupMember {
+                        span: *span,
+                        candidate,
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        // Validate the entire prospective draft, including protection and
+        // replacement collisions, before returning any confirmed decisions.
+        let (report, _) = apply_edits(&operation.draft, &operation.plan, proposed)?;
+        let mut scratch = operation.draft.clone();
+        *scratch.report_mut() = report;
+        self.store()?.preview_txt_with_conflict(
+            &selection.case_id,
+            &operation.revision_id,
+            &mut scratch,
+            &mut None,
+        )?;
+        Ok(result)
+    }
+
+    pub fn confirm_draft_identity_group(
+        &self,
+        selection: &Selection,
+        token: &str,
+        group_id: usize,
+        spans: &[ByteSpan],
+        edits: ReviewEdits,
+    ) -> Result<Vec<MappingEdit>, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some()
+            || self.store()?.case(&selection.case_id)?.active_revision != operation.revision_id
+        {
+            return Err(Error::ReviewExpired);
+        }
+        let groups = grouped_review_with_edits(&operation.draft, &operation.plan, Some(&edits))?;
+        let group = groups
+            .get(group_id)
+            .filter(|group| group.id == group_id && group.vetoes.is_empty())
+            .ok_or(Error::InvalidReview)?;
+        let target = group.draft_target.as_ref().ok_or(Error::InvalidReview)?;
+        if spans.is_empty()
+            || spans.len() > group.members.len()
+            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
+        {
+            return Err(Error::InvalidReview);
+        }
+        let mut proposed = edits;
+        let result = spans
+            .iter()
+            .map(|span| {
+                if !group
+                    .members
+                    .iter()
+                    .any(|row| row.span == *span && row.vetoes.is_empty())
+                {
+                    return Err(Error::InvalidReview);
+                }
+                let index = operation
+                    .draft
+                    .report()
+                    .identifier_reviews()
+                    .binary_search_by_key(span, Detection::span)
+                    .map_err(|_| Error::InvalidReview)?;
+                let current = proposed
+                    .decisions
+                    .get_mut(index)
+                    .ok_or(Error::InvalidReview)?;
+                if !matches!(current, ReviewDecision::Automatic) {
+                    return Err(Error::InvalidReview);
+                }
+                *current = ReviewDecision::Separate;
+                Ok(MappingEdit {
+                    span: *span,
+                    target: target.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        proposed.iteration_proofs.extend(result.iter().cloned());
+        let (report, _) = apply_edits(&operation.draft, &operation.plan, proposed)?;
+        let mut scratch = operation.draft.clone();
+        *scratch.report_mut() = report;
+        self.store()?.preview_txt_with_conflict(
+            &selection.case_id,
+            &operation.revision_id,
+            &mut scratch,
+            &mut None,
+        )?;
+        Ok(result)
     }
 
     pub fn suggest_mapping_alias(
@@ -828,6 +1535,7 @@ impl Workspace {
                 .ok_or(Error::ReviewExpired)?;
         }
         operation.approved = None;
+        operation.approved_diagnostic = None;
         Ok(())
     }
 
@@ -853,6 +1561,53 @@ impl Workspace {
         prepare_only: bool,
         expected_stamp: Option<&str>,
     ) -> Result<Approval, Error> {
+        let mut stage = "preparation";
+        let result = self.checked_review(
+            selection,
+            token,
+            edits,
+            prepare_only,
+            expected_stamp,
+            &mut stage,
+        );
+        let refused = match &result {
+            Err(Error::CheckFailed(origin)) => Some((wire_code(&Error::Integrity), Some(*origin))),
+            Err(error) => Some((wire_code(error), None)),
+            Ok(Approval::Conflict { issue, .. }) => Some((wire_code(issue), None)),
+            Ok(_) => None,
+        };
+        if self.operation(selection, token).is_ok()
+            && let Some(operation) = self.operation.as_mut()
+        {
+            match refused {
+                Some((code, origin)) => {
+                    operation.last_refused_preparation = Some(RefusedPreparation {
+                        code,
+                        stage,
+                        origin,
+                        succeeded_since: false,
+                    });
+                }
+                None => {
+                    if let Some(last) = &mut operation.last_refused_preparation {
+                        last.succeeded_since = true;
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// `approve_review` itself; `stage` follows how far it went.
+    fn checked_review(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        edits: ReviewEdits,
+        prepare_only: bool,
+        expected_stamp: Option<&str>,
+        stage: &mut &'static str,
+    ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
         if operation.approved.is_some() {
             return Err(Error::ReviewExpired);
@@ -863,14 +1618,40 @@ impl Workspace {
             keys: operation.plan.historical_keys(),
             automatic: automatic_keys(&draft),
         };
-        let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
+        let (edited, automatic_masks) = if draft.is_names() {
+            #[cfg(feature = "names-dictionary")]
+            {
+                (
+                    names::prepare(self.store()?, &draft, &operation.name_decisions, edits)?,
+                    0,
+                )
+            }
+            #[cfg(not(feature = "names-dictionary"))]
+            {
+                return Err(Error::InvalidReview);
+            }
+        } else {
+            apply_edits(&draft, &operation.plan, edits)?
+        };
         let unassigned: BTreeSet<_> = saved.edits.unassigned.iter().copied().collect();
         if !prepare_only {
             if !unassigned.is_empty() {
                 return Err(Error::ReviewPending);
             }
+            let basis = if draft.is_names() {
+                #[cfg(feature = "names-dictionary")]
+                {
+                    names::basis(operation.draft.report())?
+                }
+                #[cfg(not(feature = "names-dictionary"))]
+                {
+                    return Err(Error::InvalidReview);
+                }
+            } else {
+                operation.legacy_basis.clone().ok_or(Error::Integrity)?
+            };
             draft.record_review(
-                operation.basis.clone(),
+                basis,
                 zeroize::Zeroizing::new(
                     serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
                 ),
@@ -879,6 +1660,7 @@ impl Workspace {
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
+        *stage = "preview";
         let preview = self.store()?.preview_txt_with_conflict(
             &selection.case_id,
             &operation.revision_id,
@@ -890,9 +1672,10 @@ impl Workspace {
                 Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)) => {
                     Some(ReviewIssue::Identity)
                 }
-                Err(ExportError::Txt(anonym_core::txt::TxtError::Integrity)) => {
-                    Some(ReviewIssue::Reversal)
-                }
+                Err(ExportError::Txt(
+                    anonym_core::txt::TxtError::Integrity
+                    | anonym_core::txt::TxtError::IntegrityAt(_),
+                )) => Some(ReviewIssue::Reversal),
                 Err(ExportError::Txt(
                     anonym_core::txt::TxtError::InvalidPseudonymSurface
                     | anonym_core::txt::TxtError::PseudonymExhausted
@@ -916,7 +1699,27 @@ impl Workspace {
         ) {
             self.operation = None;
         }
-        let preview = preview?;
+        // Every refusal of the copy says which check failed.
+        let preview = preview.map_err(|error| match error {
+            ExportError::Txt(anonym_core::txt::TxtError::StaleReport) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyStale.code())
+            }
+            ExportError::Txt(anonym_core::txt::TxtError::Integrity) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyStep.code())
+            }
+            ExportError::Txt(anonym_core::txt::TxtError::InvalidSpan) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyRange.code())
+            }
+            #[cfg(feature = "names-dictionary")]
+            ExportError::Txt(anonym_core::txt::TxtError::NameResidual) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyNameLeft.code())
+            }
+            #[cfg(feature = "names-dictionary")]
+            ExportError::Txt(anonym_core::txt::TxtError::ValueResidual) => {
+                Error::CheckFailed(anonym_core::txt::Origin::CopyValueLeft.code())
+            }
+            other => other.into(),
+        })?;
         let operation = self.operation.as_mut().expect("preview succeeded");
         for edit in &saved.edits.mapping {
             if let MappingTarget::Replacement {
@@ -935,6 +1738,7 @@ impl Workspace {
             }
         }
         if prepare_only || expected_stamp.is_some() {
+            *stage = "replacement_check";
             let undecided: Vec<_> = operation
                 .draft
                 .report()
@@ -950,7 +1754,12 @@ impl Workspace {
                 .iter()
                 .map(|item| {
                     let span = item.span();
-                    let replacement = preview.rendered_replacement(span).ok_or(Error::Integrity)?;
+                    let replacement =
+                        preview
+                            .rendered_replacement(span)
+                            .ok_or(Error::CheckFailed(
+                                anonym_core::txt::Origin::CopyReplacement.code(),
+                            ))?;
                     Ok(PreparedReplacement {
                         span,
                         category: item.category(),
@@ -972,6 +1781,20 @@ impl Workspace {
                 return Ok(Approval::Prepared {
                     prepared: PreparedReview {
                         stamp,
+                        grouped_review: (!operation.draft.is_names()
+                            && operation
+                                .draft
+                                .report()
+                                .c11_functional_nominal()
+                                .is_available())
+                        .then(|| {
+                            grouped_review_with_edits(
+                                &operation.draft,
+                                &operation.plan,
+                                Some(&saved.edits),
+                            )
+                        })
+                        .transpose()?,
                         replacements: replacements
                             .into_iter()
                             .filter(|item| {
@@ -987,6 +1810,19 @@ impl Workspace {
                 });
             }
         }
+        operation.approved_diagnostic = Some(review_diagnostic::ApprovedDiagnostic::new(
+            &operation.plan,
+            &saved.edits.decisions,
+            &saved
+                .edits
+                .mapping
+                .iter()
+                .chain(&saved.edits.iteration_proofs)
+                .cloned()
+                .collect::<Vec<_>>(),
+            preview.substitutions,
+            automatic_masks,
+        ));
         operation.approved = Some(draft);
         Ok(Approval::Approved(Approved {
             token: token.to_owned(),
@@ -1022,6 +1858,19 @@ impl Workspace {
         Ok((directory, export_extension(draft, suggestion)?))
     }
 
+    /// Where the copy being corrected was saved, under the chosen format.
+    pub fn corrected_destination(
+        &self,
+        selection: &Selection,
+        token: &str,
+        extension: &str,
+    ) -> Option<(PathBuf, String)> {
+        let draft = self.operation(selection, token).ok()?.approved.as_ref()?;
+        let path = draft.corrects()?.with_extension(extension);
+        let directory = path.parent().filter(|directory| directory.is_dir())?;
+        Some((directory.to_owned(), path.file_name()?.to_str()?.to_owned()))
+    }
+
     pub fn export(
         &mut self,
         selection: &Selection,
@@ -1029,9 +1878,34 @@ impl Workspace {
         directory: &Path,
         filename: &str,
     ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, false)
+    }
+
+    /// `export`, once the user has agreed to replace the file of that name.
+    pub fn export_replacing(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+    ) -> Result<DocumentView, Error> {
+        self.export_to(selection, token, directory, filename, true)
+    }
+
+    fn export_to(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+        replace: bool,
+    ) -> Result<DocumentView, Error> {
         let (_, format) = self.export_dialog_options(selection, token, filename)?;
         let operation = self.operation(selection, token)?;
-        let draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        let mut draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        if replace {
+            draft.confirm_replacement(&directory.join(filename))?;
+        }
         let revision = operation.revision_id.clone();
         let store = self.write_store()?;
         let destination = directory.join(filename);
@@ -1089,42 +1963,14 @@ impl Workspace {
             .ok_or(Error::ReviewExpired)
     }
 
-    pub fn restore(
-        &self,
-        selection: &Selection,
-        target: &RestoreTarget,
-        text: &str,
-    ) -> Result<DeanonymizeResult, Error> {
+    /// The dictionary is chosen natively: that of the saved copy which was
+    /// pasted back, otherwise the current one of the dossier.
+    pub fn restore(&self, selection: &Selection, text: &str) -> Result<DeanonymizeResult, Error> {
         self.require_selection(selection)?;
         if text.len() > MAX_INPUT {
             return Err(Error::TextTooLarge);
         }
-        let store = self.store()?;
-        let mut markdown_projection = None;
-        let revision = match &target.operation_id {
-            Some(id) => {
-                let record = store.export_record(id)?;
-                if record.case_id != selection.case_id
-                    || record.state != ExportState::Published
-                    || record.revision_id != target.revision_id
-                {
-                    return Err(Error::RevisionNotFound);
-                }
-                markdown_projection = store.original_markdown_projection(&record, text)?;
-                record.revision_id
-            }
-            None => {
-                let latest = store.case(&selection.case_id)?.active_revision;
-                if latest != target.revision_id {
-                    return Err(Error::StaleRestoreRevision);
-                }
-                latest
-            }
-        };
-        Ok(store
-            .revision(&selection.case_id, &revision)?
-            .dictionary
-            .restore(markdown_projection.as_deref().map_or(text, String::as_str)))
+        Ok(self.store()?.restore_pasted(&selection.case_id, text)?)
     }
 
     fn export_store(&self, selection: &Selection, operation_id: &str) -> Result<&Store, Error> {
@@ -1171,7 +2017,10 @@ impl Workspace {
     }
 
     pub fn needs_close_confirmation(&self) -> bool {
-        self.operation.is_some()
+        // A message says so itself, and only while it is not copied.
+        self.operation
+            .as_ref()
+            .is_some_and(|operation| !operation.draft.is_message())
     }
 }
 
@@ -1181,6 +2030,22 @@ fn review_view(
     draft: &TxtDraft,
     plan: &ReviewPlan,
 ) -> Result<Review, Error> {
+    review_view_with_report(selection, revision_id, draft, plan, draft.report())
+}
+
+fn review_view_with_report(
+    selection: &Selection,
+    revision_id: &str,
+    draft: &TxtDraft,
+    plan: &ReviewPlan,
+    display_report: &DetectionReport,
+) -> Result<Review, Error> {
+    // A silent zip would drop rows and hide an obligation from the reviewer.
+    if display_report.entities.len() != plan.proposed.len()
+        || display_report.identifier_reviews().len() != plan.pending.len()
+    {
+        return Err(Error::Integrity);
+    }
     let filename = draft
         .path()
         .file_name()
@@ -1238,7 +2103,16 @@ fn review_view(
             native_entities: native.len(),
             preserved_by_profile: native
                 .iter()
-                .filter(|item| item.disposition == NemoDisposition::PreservedByProfile)
+                .filter(|item| {
+                    let preserved = matches!(
+                        item.disposition,
+                        NemoDisposition::PreservedByProfile
+                            | NemoDisposition::PreservedGenericNominalRole
+                            | NemoDisposition::PreservedDocumentaryField
+                            | NemoDisposition::PreservedHybridTemporal
+                    );
+                    preserved
+                })
                 .count(),
             covered_by_independent_rule: native
                 .iter()
@@ -1256,14 +2130,39 @@ fn review_view(
         nemo_profile: draft.report().nemo_profile(),
         nemo_llm_enabled: draft.report().nemo_llm_enabled(),
         nemo_mapping,
+        analysis_route: analysis_route(draft),
+        #[cfg(feature = "names-dictionary")]
+        names: None,
+        #[cfg(feature = "names-dictionary")]
+        name_decisions: Vec::new(),
+        grouped_review: if draft.is_names() {
+            Vec::new()
+        } else {
+            grouped_review(draft, plan)?
+        },
         filename,
-        format: if page_starts.is_some() { "pdf" } else { "txt" },
+        format: if draft.is_audio() {
+            "audio"
+        } else if draft.is_word() {
+            "docx"
+        } else if page_starts.is_some() {
+            "pdf"
+        } else {
+            "txt"
+        },
+        word_warnings: draft.word_warnings().to_vec(),
+        #[cfg(feature = "audio")]
+        recording_lost: draft.recording_lost().map(|found| match found {
+            anonym_service::audio::Recording::Changed => "changed",
+            _ => "missing",
+        }),
+        #[cfg(feature = "audio")]
+        check_again: Vec::new(),
         ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,
         text: draft.text().to_owned(),
-        entities: draft
-            .report()
+        entities: display_report
             .entities
             .iter()
             .enumerate()
@@ -1272,8 +2171,7 @@ fn review_view(
             .collect(),
         historical_edits: None,
         augmentation: None,
-        identifier_reviews: draft
-            .report()
+        identifier_reviews: display_report
             .identifier_reviews()
             .iter()
             .enumerate()
@@ -1286,6 +2184,35 @@ fn review_view(
     })
 }
 
+fn analysis_route(draft: &TxtDraft) -> Option<&'static str> {
+    draft.report().nemo_profile()?;
+    Some(if draft.is_names() {
+        "c11_names"
+    } else if draft.report().c11_functional_nominal().is_available() {
+        "c11_standard"
+    } else {
+        "n0_standard"
+    })
+}
+
+/// Content-free cause of a service failure.
+fn export_cause(error: &ExportError) -> &'static str {
+    match error {
+        ExportError::Txt(error) => error.code(),
+        ExportError::Store(_) => "store",
+        ExportError::File(_) => "file",
+        ExportError::SourceChanged => "source_changed",
+        _ => "service",
+    }
+}
+
+fn export_origin(error: &ExportError) -> Option<&'static str> {
+    match error {
+        ExportError::Txt(error) => error.origin(),
+        _ => None,
+    }
+}
+
 fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Error> {
     let path = Path::new(filename);
     let mut components = path.components();
@@ -1296,11 +2223,32 @@ fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Er
     {
         return Err(Error::InvalidSelection);
     }
-    match path.extension() {
-        Some(ext) if ext.eq_ignore_ascii_case("pdf") && draft.is_ocr() => Ok("pdf"),
-        Some(ext) if ext.eq_ignore_ascii_case("md") && draft.is_ocr() => Ok("md"),
-        Some(ext) if ext.eq_ignore_ascii_case("txt") => Ok("txt"),
-        _ => Err(Error::ExportFormatMismatch),
+    let chosen = path.extension().ok_or(Error::ExportFormatMismatch)?;
+    draft_formats(draft)
+        .iter()
+        .find(|format| chosen.eq_ignore_ascii_case(format))
+        .copied()
+        .ok_or(Error::ExportFormatMismatch)
+}
+
+/// A Word review has Markdown only.
+fn draft_formats(draft: &TxtDraft) -> &'static [&'static str] {
+    if draft.is_audio() {
+        &["md", "txt"]
+    } else if draft.is_word() {
+        &["md"]
+    } else {
+        output_formats(draft.is_pdf(), draft.is_ocr(), draft.is_names())
+    }
+}
+
+/// What a review may be saved as, the proposed format first. A PDF reviewed
+/// by name has Markdown only for now.
+fn output_formats(pdf: bool, ocr: bool, names: bool) -> &'static [&'static str] {
+    match (pdf, ocr, names) {
+        (true, _, true) => &["md"],
+        (_, true, _) => &["pdf", "md", "txt"],
+        _ => &["txt"],
     }
 }
 
@@ -1310,7 +2258,7 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?;
-    let extension = if draft.is_ocr() { "pdf" } else { "txt" };
+    let extension = draft_formats(draft)[0];
     Ok(format!("{stem}.anon.{extension}"))
 }
 
@@ -1461,11 +2409,42 @@ fn resolve_direct_edits(
     Ok(result)
 }
 
+fn iteration_has_structural_edits(edits: &ReviewEdits) -> bool {
+    !edits.excluded.is_empty()
+        || !edits.separated.is_empty()
+        || !edits.reclassified.is_empty()
+        || !edits.merged.is_empty()
+        || !edits.added.is_empty()
+}
+
+fn iteration_unavailable(edits: &ReviewEdits) -> BTreeSet<ByteSpan> {
+    edits.unassigned.iter().copied().collect()
+}
+
 fn apply_edits(
     draft: &TxtDraft,
     plan: &ReviewPlan,
-    edits: ReviewEdits,
+    mut edits: ReviewEdits,
 ) -> Result<(DetectionReport, usize), Error> {
+    if draft.is_names() {
+        return Err(Error::InvalidReview);
+    }
+    let c11_links = edits.iteration_proofs.clone();
+    if !edits.iteration_proofs.is_empty() {
+        if iteration_has_structural_edits(&edits) {
+            return Err(Error::InvalidReview);
+        }
+        anonym_core::txt::nemo_exact_group_research::validate_draft_identity_links(
+            draft.text(),
+            draft.report(),
+            plan,
+            &edits.decisions,
+            &edits.mapping,
+            &edits.iteration_proofs,
+            &iteration_unavailable(&edits),
+        )?;
+        edits.mapping.append(&mut edits.iteration_proofs);
+    }
     let count = draft.report().entities.len();
     let excluded: BTreeSet<_> = edits.excluded.iter().copied().collect();
     let separated: BTreeSet<_> = edits.separated.iter().copied().collect();
@@ -1529,6 +2508,7 @@ fn apply_edits(
     validate_unassigned(&report, &edits)?;
     canonical_labels::validate_canonical_labels(plan, &report, &edits)?;
     report.apply_mapping(plan, &edits.mapping)?;
+    report.apply_c11_declared_name_forms(draft.text(), draft.report(), &c11_links)?;
     Ok((report, automatic_masks))
 }
 

@@ -12,3 +12,6 @@ pub mod prepare;
 pub mod validation;
 
 pub mod qwen_compact;
+
+#[cfg(feature = "c11-boundary")]
+pub mod c11_boundary;

@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $exe = Get-Item -LiteralPath $Executable
-if ($exe.VersionInfo.ProductName -notlike 'PseudoCraft TXT*') { throw 'Expected the experimental executable.' }
+if ($exe.VersionInfo.ProductName -notlike 'PseudoCraft*') { throw 'Expected the experimental executable.' }
 if (Test-Path -LiteralPath $Csv) { throw 'Choose a new CSV path.' }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $self = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru

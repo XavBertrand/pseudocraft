@@ -194,7 +194,7 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
     result
 }
 
-fn whole_field_value(text: &str, start: usize, end: usize) -> bool {
+pub(super) fn whole_field_value(text: &str, start: usize, end: usize) -> bool {
     let following = &text[end..];
     let after_spaces = following
         .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\t' | '\r' | '\n'));
@@ -212,7 +212,7 @@ const SHORT_SS: &str = r"S\.?[\p{Zs}]{0,2}S\.?";
 
 fn nir_value_pattern() -> String {
     format!(
-        r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}{GAP}[0-9]{{2}}"
+        r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}(?:{GAP}|[\p{{Zs}}]{{0,3}}/[\p{{Zs}}]{{0,3}})[0-9]{{2}}"
     )
 }
 
@@ -226,7 +226,7 @@ fn payroll_context() -> &'static Regex {
     &PAYROLL
 }
 
-fn business_prefix() -> &'static Regex {
+pub(super) fn business_prefix() -> &'static Regex {
     static BUSINESS_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:r[eé]f(?:[eé]rence)?\.?|(?:n[°º]|num[eé]ro)[\p{Zs}]+(?:de[\p{Zs}]+)?(?:dossier|facture|lot)|matricule|montant|compte|dossier|facture|lot)[:\p{Zs}]{1,8}$")
             .expect("static business field prefix")
@@ -299,7 +299,7 @@ fn short_social_security_fields(text: &str) -> impl Iterator<Item = Detection> +
 
 /// A malformed banking field may not appear in the ordinary detector's
 /// candidates. Its explicit label still rules out a competing SS association.
-fn competing_financial_line(prefix: &str) -> bool {
+pub(super) fn competing_financial_line(prefix: &str) -> bool {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:IBAN|RIB|BIC|carte[\p{Zs}]+bancaire|compte[\p{Zs}]+bancaire|montant(?:[\p{Zs}]+TTC)?)\b[\p{Zs}]{0,8}[:=：]")
             .expect("static competing financial label")

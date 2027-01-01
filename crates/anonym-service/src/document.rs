@@ -6,10 +6,13 @@ use std::path::Path;
 use anonym_core::txt::TxtError;
 use sha2::{Digest, Sha256};
 
-use crate::{ExportError, PdfInspectionError, files, pdf};
+use crate::{DocxError, ExportError, PdfInspectionError, files, pdf, word};
 
 pub enum Loaded {
     Review(ReviewInput),
+    /// A recording, to be transcribed before anything can be reviewed.
+    #[cfg(feature = "audio")]
+    Audio(crate::audio::AudioInput),
     #[cfg(feature = "ocr-preview")]
     Ocr(OcrInput),
 }
@@ -22,9 +25,22 @@ pub struct ReviewInput {
     pub(crate) text: ReviewText,
 }
 
+impl ReviewInput {
+    /// Admitted nature of the verified content, not the file name.
+    pub fn is_txt(&self) -> bool {
+        matches!(self.text, ReviewText::Txt(_))
+    }
+
+    /// A Word document is only reviewed by name.
+    pub fn is_word(&self) -> bool {
+        matches!(self.text, ReviewText::Word(_))
+    }
+}
+
 pub(crate) enum ReviewText {
     Txt(Vec<u8>),
     Pdf(pdf::Projection),
+    Word(word::Read),
 }
 
 /// Original bytes accepted for the OCR route. A broker refusal terminates it.
@@ -111,8 +127,36 @@ pub fn load(path: &Path) -> Result<Loaded, PdfInspectionError> {
             }))
         }
         Some(ext) if ext.eq_ignore_ascii_case("pdf") => load_pdf(path),
+        #[cfg(feature = "audio")]
+        Some(ext)
+            if crate::audio::EXTENSIONS
+                .iter()
+                .any(|audio| ext.eq_ignore_ascii_case(audio)) =>
+        {
+            Ok(Loaded::Audio(
+                crate::audio::AudioInput::open(path).map_err(ExportError::from)?,
+            ))
+        }
+        Some(ext) if ext.eq_ignore_ascii_case("docx") => load_word(path),
+        Some(ext) if ext.eq_ignore_ascii_case("doc") => {
+            Err(ExportError::Word(DocxError::LegacyFormat).into())
+        }
         _ => Err(ExportError::from(files::Error::UnsupportedFile).into()),
     }
+}
+
+fn load_word(path: &Path) -> Result<Loaded, PdfInspectionError> {
+    let (source, bytes) = files::read_docx_source(path).map_err(|error| match error {
+        files::Error::FileTooLarge => ExportError::Word(DocxError::TooLarge),
+        error => error.into(),
+    })?;
+    let digest = Sha256::digest(&bytes).into();
+    let read = word::read(bytes).map_err(ExportError::Word)?;
+    Ok(Loaded::Review(ReviewInput {
+        source,
+        digest,
+        text: ReviewText::Word(read),
+    }))
 }
 
 fn load_pdf(path: &Path) -> Result<Loaded, PdfInspectionError> {
@@ -197,6 +241,8 @@ mod tests {
             Loaded::Review(input) => input,
             #[cfg(feature = "ocr-preview")]
             Loaded::Ocr(_) => panic!("expected verified review"),
+            #[cfg(feature = "audio")]
+            Loaded::Audio(_) => panic!("expected verified review"),
         }
     }
 
@@ -207,6 +253,7 @@ mod tests {
         let text = "\u{feff}Résumé\r\n";
         fs::write(&path, text).unwrap();
         let review = review(load(&path).unwrap());
+        assert!(review.is_txt());
         assert!(matches!(review.text, ReviewText::Txt(b) if b == text.as_bytes()));
         fs::write(&path, b"\xef\xbb\xbf %PDF-1.7\n").unwrap();
         assert!(matches!(
@@ -230,7 +277,8 @@ mod tests {
         fs::write(&path, native).unwrap();
         let review = review(load(&path).unwrap());
         assert!(
-            matches!(review.text, ReviewText::Pdf(p) if !p.text.is_empty() && !p.spans.is_empty())
+            !review.is_txt()
+                && matches!(review.text, ReviewText::Pdf(p) if !p.text.is_empty() && !p.spans.is_empty())
         );
     }
 

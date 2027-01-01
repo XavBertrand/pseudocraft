@@ -1,0 +1,74 @@
+{
+  "declared place": {
+    "output": "M. Abdelkrim Catel, né le 25 mars 1981, demeurant à Valvermeil.\r\nMme Emma Lerat-Wozniak signe. Emma Lerat-Wozniak confirme pour E. Lerat.\r\nLa note d'Ernest Gouin cite Mme Grangier Luciani et l’avis d’Ernest.\r\nM. B.-K. Dubos revient à Valvermeil le 4 mai 2020 avec Amina-Sarah Le Floch.\r\nEmma et Abdelkrim Catel relisent. Puis Grandgivre signe pour Cyrvenne Conseil.\r\nDossier RH-FICTIF-CD1A5752E030E756 ouvert. Service RH-FICTIF-0192AA0DEC57E9F5 avec Nesrine, vers clairval-sur-aulne.\r\n",
+    "questions": [
+      [
+        "4521",
+        "EmployeeId"
+      ],
+      [
+        "7348",
+        "EmployeeId"
+      ],
+      [
+        "zarbu",
+        "Location"
+      ]
+    ],
+    "seal": "fbb784b884bb0a64b6d5b1ba707b8006c3958580272d2a9072d7b2ede840613a"
+  },
+  "kept values": {
+    "output": "M. Abdelkrim Catel, né le 3 mars 1981, demeurant à Quimper.\r\nMme Emma Lerat-Wozniak signe. Emma Lerat-Wozniak confirme pour E. Lerat.\r\nLa note d'Ernest Gouin cite Mme Grangier Luciani et l’avis d’Ernest.\r\nM. B.-K. Dubos revient à Quimper le 4 mai 2020 avec Amina-Sarah Le Floch.\r\nEmma et Abdelkrim Catel relisent. Puis Zorvany signe pour Cyrvenne Conseil.\r\nDossier RH-FICTIF-CD1A5752E030E756 ouvert. Service RH-FICTIF-0192AA0DEC57E9F5 avec Nesrine, vers clairval-sur-aulne.\r\n",
+    "questions": [
+      [
+        "4521",
+        "EmployeeId"
+      ],
+      [
+        "7348",
+        "EmployeeId"
+      ],
+      [
+        "zarbu",
+        "Location"
+      ]
+    ],
+    "seal": "fbb784b884bb0a64b6d5b1ba707b8006c3958580272d2a9072d7b2ede840613a"
+  },
+  "no choice": {
+    "output": "M. Abdelkrim Catel, né le 25 mars 1981, demeurant à Valvermeil.\r\nMme Emma Lerat-Wozniak signe. Emma Lerat-Wozniak confirme pour E. Lerat.\r\nLa note d'Ernest Gouin cite Mme Grangier Luciani et l’avis d’Ernest.\r\nM. B.-K. Dubos revient à Valvermeil le 4 mai 2020 avec Amina-Sarah Le Floch.\r\nEmma et Abdelkrim Catel relisent. Puis Zorvany signe pour Cyrvenne Conseil.\r\nDossier RH-FICTIF-CD1A5752E030E756 ouvert. Service RH-FICTIF-0192AA0DEC57E9F5 avec Nesrine, vers clairval-sur-aulne.\r\n",
+    "questions": [
+      [
+        "4521",
+        "EmployeeId"
+      ],
+      [
+        "7348",
+        "EmployeeId"
+      ],
+      [
+        "zarbu",
+        "Location"
+      ]
+    ],
+    "seal": "fbb784b884bb0a64b6d5b1ba707b8006c3958580272d2a9072d7b2ede840613a"
+  },
+  "rejected names": {
+    "output": "M. Aguilera Solvaret, né le 25 mars 1981, demeurant à Valvermeil.\r\nMme Élise Lerat-Wozniak signe. Élise Lerat-Wozniak confirme pour I. Lerat.\r\nLa note d'Ernest Gouin cite Mme Grangier Luciani et l’avis d’Ernest.\r\nM. B.-K. Dubos revient à Valvermeil le 4 mai 2020 avec Amina-Sarah Le Floch.\r\nÉlise et Aguilera Solvaret relisent. Puis Zorvany signe pour Cyrvenne Conseil.\r\nDossier RH-FICTIF-CD1A5752E030E756 ouvert. Service RH-FICTIF-0192AA0DEC57E9F5 avec Nesrine, vers clairval-sur-aulne.\r\n",
+    "questions": [
+      [
+        "4521",
+        "EmployeeId"
+      ],
+      [
+        "7348",
+        "EmployeeId"
+      ],
+      [
+        "zarbu",
+        "Location"
+      ]
+    ],
+    "seal": "fbb784b884bb0a64b6d5b1ba707b8006c3958580272d2a9072d7b2ede840613a"
+  }
+}

@@ -679,3 +679,42 @@ fn legacy_multiline_dictionary_remains_reversible_after_additive_revision() {
         ORIGINAL
     );
 }
+
+/// A dossier saved by the removed lexical route (CP4) still opens and restores.
+#[test]
+fn a_dossier_written_by_the_lexical_route_still_opens_and_restores() {
+    let dossier: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../anonym-core/tests/fixtures/cp4/dossier.json"
+    ))
+    .unwrap();
+    let dictionary =
+        TxtSession::from_snapshot(serde_json::from_value(dossier["dictionary"].clone()).unwrap())
+            .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cases.db");
+    let mut store = open(&path);
+    let mut case = store.create_case("synthetique").unwrap();
+    let revision = random_id().unwrap();
+    insert_revision(
+        &store.connection,
+        &*store.protector,
+        &case.id,
+        &revision,
+        Some(&case.active_revision),
+        &dictionary,
+        now().unwrap(),
+    )
+    .unwrap();
+    case.active_revision = revision;
+    update_case(&store.connection, &*store.protector, &case).unwrap();
+    drop(store);
+    let loaded = open(&path).open_case(&case.id).unwrap();
+    assert_eq!(
+        loaded
+            .revision
+            .dictionary
+            .restore(dossier["export"].as_str().unwrap())
+            .plain_text,
+        dossier["source"].as_str().unwrap()
+    );
+}

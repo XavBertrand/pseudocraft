@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, Clipboard, FileUp, FolderOpen, LoaderCircle, ShieldCheck } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { AlertTriangle, Check, CheckCircle2, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
 import examples from "../../../tests/fixtures/examples.json";
+import icone from "./assets/icone.svg";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { CaseWorkspace } from "./CaseWorkspace";
 import { Sidebar } from "./components/Sidebar";
+import { ThemeChoice } from "./components/ThemeChoice";
+import { WordRestore, type WordActions } from "./components/WordRestore";
+import { wordDemo } from "./lib/wordDemo";
 import { useRestoration } from "./hooks/useRestoration";
+import { isTauri } from "@tauri-apps/api/core";
 import { connectBackend, messageFor } from "./lib/backend";
-import type { BackendConnection, NativeDropEvent, SessionSummary, WorkspaceBackend } from "./types/workspace";
+import type { BackendConnection, NativeDropEvent, SessionSummary, WordResult, WorkspaceBackend } from "./types/workspace";
+
+// Recordings: only in a build made with them, and left out of the bundle otherwise.
+const AudioLayer = import.meta.env.VITE_AUDIO === "1" ? lazy(() => import("./audio/AudioLayer")) : null;
 
 type Notice = { text: string; error?: boolean };
 
@@ -16,6 +24,7 @@ function Feedback({ notice }: { notice: Notice | null }) {
 
 export function App({ connect = connectBackend }: { connect?: () => Promise<BackendConnection> }) {
   const [connection, setConnection] = useState<BackendConnection | null>(null);
+  const [language, setLanguage] = useState<"fr" | "en">("fr");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -28,14 +37,23 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
   }, [connect]);
 
   if (!connection) return <main className="startup-screen">
-    <div className="startup-card"><span className="brand-mark"><ShieldCheck size={26} aria-hidden="true" /></span>
+    <div className="startup-card"><img className="brand-mark" src={icone} alt="" />
       <p className="eyebrow">Atelier de confidentialité</p><h1>PseudoCraft</h1>
       {error ? <Feedback notice={{ text: error, error: true }} /> : <p role="status">Connexion à PseudoCraft…</p>}
     </div>
   </main>;
-  if ("cases" in connection) return <CaseWorkspace backend={connection.cases} info={connection.info} />;
+  if ("cases" in connection) return <>
+    <CaseWorkspace backend={connection.cases} info={connection.info} onLanguage={setLanguage} />
+    {AudioLayer && isTauri() && <Suspense fallback={null}><AudioLayer language={language} /></Suspense>}
+  </>;
   return <DemoWorkspace connection={connection} />;
 }
+
+const demoActions: WordActions = {
+  pick: () => Promise.resolve(wordDemo),
+  save: () => Promise.resolve({ remaining: [], conflicts: 0 }),
+  reveal: () => Promise.reject("folder_unavailable"),
+};
 
 function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
   const [backend, setBackend] = useState<WorkspaceBackend | null>(null);
@@ -43,6 +61,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [input, setInput] = useState("");
+  const [word, setWord] = useState<WordResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [nativeJobs, setNativeJobs] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -253,6 +272,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
           <AlertTriangle aria-hidden="true" size={15} />
           Mode démonstration — aucune anonymisation réelle
         </div>}
+        <ThemeChoice />
 
         <section className="document-panel" aria-labelledby="protect">
           <h1 id="protect">1. Protéger un document</h1>
@@ -305,7 +325,7 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
         </section>
 
         <section className="restore-panel" aria-labelledby="restore">
-          <h2 id="restore">2. Désanonymiser la réponse IA</h2>
+          <h2 id="restore">2. Retrouver les vrais noms</h2>
           <p className="active-dictionary">Dictionnaire actif <strong>{selected?.original_filename ?? "Aucun dossier sélectionné"}</strong></p>
           {dictionaryChanged && selected && <p className="dictionary-notice" role="status">Le dictionnaire actif a changé.</p>}
           <div className="text-grid">
@@ -342,6 +362,10 @@ function DemoWorkspace({ connection }: { connection: WorkspaceBackend }) {
               Copier le résultat
             </button>
           </div>
+          {browserMode && <>
+            <p className="dictionary-notice">Démonstration : le document Word ci-dessous est un exemple inventé.</p>
+            <WordRestore actions={demoActions} result={word} onResult={setWord} disabled={!selected} />
+          </>}
         </section>
       </main>
       {pendingDelete && <ConfirmDelete name={pendingDelete.original_filename} busy={deleting} error={deleteError}

@@ -10,6 +10,7 @@ const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 /// The authoritative text and available evidence from the same preview.
 /// Desktop constructs this inside the backend after ledger verification,
 /// never from offsets or geometry supplied by the UI.
+#[derive(Clone)]
 pub struct GeneratedPage {
     pub(crate) text: Zeroizing<String>,
     pub(crate) page: Page,

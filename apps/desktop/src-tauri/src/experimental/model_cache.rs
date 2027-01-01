@@ -1,4 +1,5 @@
 use super::{Error, files::validate_local};
+use anonym_service::{base_pack, model_store, model_store::FileLock};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,6 +23,21 @@ struct Release<'a> {
     file: &'a str,
     bytes: u64,
     sha256: &'a str,
+}
+
+/// Whether anything was ever put in this model's folder. Looking creates
+/// nothing, unlike [`directory`].
+pub(super) fn present(model: &str) -> bool {
+    dirs::home_dir().is_none_or(|home| present_under(&home, model))
+}
+
+fn present_under(home: &Path, model: &str) -> bool {
+    // What cannot be told is left to the full check, which refuses it.
+    home.join(".pseudocraft")
+        .join("models")
+        .join(model)
+        .try_exists()
+        .unwrap_or(true)
 }
 
 pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
@@ -87,11 +103,11 @@ pub(super) fn import_pack(path: &Path) -> Result<PathBuf, Error> {
 }
 
 // A second PseudoCraft instance must check the cache after the first installer finishes.
-pub(super) fn lock(cache: &Path) -> Result<File, Error> {
+pub(super) fn lock(cache: &Path) -> Result<FileLock, Error> {
     lock_named(cache, ".install.lock")
 }
 
-pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
+pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<FileLock, Error> {
     let path = cache.join(filename);
     validate_local(&path, true).map_err(|_| Error::ModelCache)?;
     let file = File::options()
@@ -101,7 +117,7 @@ pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
         .open(path)
         .map_err(|_| Error::ModelCache)?;
     file.lock().map_err(|_| Error::ModelCache)?;
-    Ok(file)
+    Ok(FileLock::holding(file))
 }
 
 fn pinned_release() -> Release<'static> {
@@ -636,8 +652,58 @@ fn stage_raw<R: Read>(
     Ok(path)
 }
 
+/// The Base detection pack of the C11 detectors, checked file by file. Nothing
+/// is fetched unless `allowed`.
+pub(super) fn gliner25_base(
+    allowed: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let dir = base_directory()?;
+    base_pack::prepare(&dir, allowed, progress).map_err(base_error)?;
+    Ok(dir)
+}
+
+/// A folder holding the files of the pack, each checked as a downloaded one.
+pub(super) fn import_gliner25_base(
+    source: &Path,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let dir = base_directory()?;
+    base_pack::import(&dir, source, progress).map_err(base_error)?;
+    Ok(dir)
+}
+
+pub(super) fn base_directory() -> Result<PathBuf, Error> {
+    #[cfg(not(feature = "s2-portable"))]
+    return Err(Error::OperationUnavailable);
+    #[cfg(feature = "s2-portable")]
+    directory("gliner25-base")
+}
+
+pub(super) fn base_error(error: model_store::Error) -> Error {
+    match error {
+        model_store::Error::Missing => Error::ModelMissing,
+        model_store::Error::Unpublished => Error::ModelPackUnpublished,
+        model_store::Error::Busy => Error::ModelInstallBusy,
+        model_store::Error::Cancelled => Error::ModelInstallCancelled,
+        model_store::Error::Network => Error::ModelDownload,
+        model_store::Error::Integrity => Error::ModelInvalid,
+        model_store::Error::DiskFull => Error::ModelDiskFull,
+        model_store::Error::Local => Error::ModelCache,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn looking_for_a_model_creates_no_folder() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!present_under(home.path(), "gliner"));
+        assert!(!home.path().join(".pseudocraft").exists());
+        fs::create_dir_all(home.path().join(".pseudocraft/models/gliner")).unwrap();
+        assert!(present_under(home.path(), "gliner"));
+    }
+
     use super::*;
     use std::{cell::Cell, io::Cursor};
     use zip::write::SimpleFileOptions;

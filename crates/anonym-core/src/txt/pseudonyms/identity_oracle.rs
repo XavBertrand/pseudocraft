@@ -93,11 +93,21 @@ impl TxtSession {
             crate::txt::identity::incompatible_full_names(text, &identifier_reviews);
         Ok(DetectionReport {
             nemo_profile: None,
+            detector: None,
             nemo_llm_enabled: None,
             nemo_product_observations: Default::default(),
+            c11_functional_nominal: Default::default(),
+            case_memory: Default::default(),
+            family_attribution_proofs: Default::default(),
+            #[cfg(feature = "nominal-dictionary")]
+            lexical_staging: None,
             nemo_native_evidence: Default::default(),
             entities,
             homonym_reviews,
+            keepable_remainders: Default::default(),
+            #[cfg(feature = "spoken")]
+            voiced: Default::default(),
+            passages: Vec::new(),
             observations: Default::default(),
             recovery_budget: Default::default(),
             identifier_reviews,
@@ -107,6 +117,8 @@ impl TxtSession {
             review_prepared: false,
             export_guard: Vec::new(),
             guard_context_conflicts: Vec::new(),
+            guard_additions: Vec::new(),
+            guard_additions_count: 0,
             source_digest: Sha256::digest(input).into(),
             historical_occurrence_scope: None,
             dictionary_digest: Some(self.dictionary_digest()?),

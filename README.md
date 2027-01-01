@@ -1,40 +1,80 @@
+<p align="center">
+  <img src="apps/desktop/src/assets/icone.svg" alt="Icône PseudoCraft" width="120">
+</p>
+
 # PseudoCraft
 
-PseudoCraft is a Windows 11 x64 desktop project for local French document pseudonymization and restoration of pasted LLM responses. **Milestone 1 is a demonstration.** It uses synthetic mappings and never reads or anonymizes the selected file's contents. The frontend has no application server in the bundled Tauri build.
+## PseudoCraft en 2 minutes
 
-## Start the WSL browser preview
+Les documents juridiques contiennent des noms, des coordonnées et d’autres informations confidentielles. Avant de confier leur texte à une IA, PseudoCraft les remplace par des noms de remplacement, puis remet les vrais dans la réponse. L’application Windows fait ce travail sur votre ordinateur.
 
-Use Rust 1.95.0 and Node.js 22.12+ (22.x) or 24.x. Development was tested with Rust 1.100.1 and Node.js 24.12.0.
+**Relisez toujours la copie avant de la partager : PseudoCraft peut laisser passer un nom.**
 
-From the repository root in WSL Ubuntu:
+### Télécharger et lancer
 
-```bash
-cd apps/desktop
-npm ci
-npm run dev
+1. Ouvrez la [page des releases](https://github.com/XavBertrand/pseudocraft/releases) et téléchargez le ZIP Windows x64.
+2. Extrayez **tout son contenu**, puis ouvrez `PseudoCraft.exe`. Le programme n’est pas signé : le fichier `LISEZ-MOI.txt` du ZIP explique l’avertissement de Windows et la vérification de l’empreinte.
+3. Au premier démarrage, cliquez sur **Tout installer** : environ 2 Go de modèles, téléchargés une seule fois puis utilisés hors ligne.
+
+Il faut Windows 11 64 bits, le runtime Visual C++ x64 et WebView2.
+
+### Les trois étapes
+
+1. **Anonymiser** un document, après avoir vérifié les propositions.
+2. **Écrire à l’IA** avec les vrais noms : ils sont remplacés avant la copie.
+3. **Retrouver les vrais noms** dans la réponse, collée ou au format Word.
+
+| Format | Limites |
+| --- | --- |
+| TXT | UTF-8, 1 Mio au plus. |
+| Word (.docx) | 20 Mio au plus, sans macros ni mot de passe ; copie en Markdown. |
+| PDF | 32 pages et 16 Mio au plus ; copie en Markdown ; la lecture des pages numérisées peut se tromper. |
+| Enregistrements (M4A, MP3, WAV, AAC) | 3 heures et 2 Gio au plus ; transcription à relire, surtout les noms. |
+
+La mise en page et les images ne sont pas reprises dans les copies Markdown.
+
+```mermaid
+flowchart TD
+    A[Document ou enregistrement] --> B[Texte : lecture, OCR ou transcription]
+    B --> C[Détection des noms et données]
+    C --> D[Revue par vous]
+    D --> E[Copie avec noms de remplacement]
+    D --> G[Correspondances locales protégées]
+    E --> H[IA de votre choix]
+    H --> I[Réponse rapportée dans PseudoCraft]
+    I --> J[Vrais noms remis]
+    G --> J
 ```
 
-Open [http://localhost:1420](http://localhost:1420) in the Windows browser using WSL NAT networking and localhost forwarding. Use synthetic files and text in preview.
+### Modèles utilisés
 
-## Run the Windows demonstration build
+| Rôle | Modèle | Licence |
+| --- | --- | --- |
+| Noms et données | GLiNER2.5 Multi (Base), Fastino, converti en ONNX | Apache-2.0 (encodeur MIT) |
+| Transcription | Parakeet Ultra, Moondream (base NVIDIA) | CC-BY-4.0 |
+| Qui parle | Nemotron 3 Diarization, NVIDIA | OpenMDW-1.1 |
+| Pages numérisées et tableaux | Ocrs, PP-OCRv5, PP-LCNet, SLANet+ | CC-BY-SA-4.0 (détecteur Ocrs), Apache-2.0 |
 
-Use the **PseudoCraft Windows demonstration** GitHub Actions workflow to build and download the Windows x64 executable. The [download and setup procedure](docs/development.md#obtain-the-m1-windows-demonstration-build) covers manual dispatch, WebView2 and the optional installer.
+Détails et attributions : [MODELS.md](tools/m3b/licenses/MODELS.md).
 
-See the [M1 checklist and verification evidence](docs/milestones/M1-tasks.md) and [requirements matrix](docs/requirements-traceability.md).
+## Limites et confidentialité
 
-## Code and third-party model licenses
+La détection peut manquer une information personnelle ; l’OCR et la transcription commettent des erreurs. Les contrôles techniques vérifient le traitement et l’export, pas l’absence de données sensibles. Les documents hors des limites sont refusés.
 
-The repository is public, but it does not currently state an open-source
-license for PseudoCraft's own code. The root [LICENSE](LICENSE) is a scope
-notice, not a software license grant. Third-party components retain their
-own terms.
+L’application fonctionne sur le processeur, sans serveur ni télémétrie. Le réseau ne sert qu’à l’installation des modèles, à votre demande. Les correspondances restent sur l’ordinateur, protégées par votre compte Windows : une copie ne se restaure que sur ce compte, et supprimer un dossier efface ses correspondances. Le texte envoyé à une IA extérieure est soumis aux pratiques de ce service.
 
-The models are separate downloads, not embedded in the application or its
-installer. The [OCR model release](https://github.com/XavBertrand/pseudocraft/releases/tag/models-ocr-v1)
-contains the Ocrs detector (CC BY-SA 4.0) and the two Paddle-derived models
-(Apache-2.0). The [GLiNER model release](https://github.com/XavBertrand/pseudocraft/releases/tag/model-m2-1fcf13e-aaa003a)
-contains the Apache-2.0 export and preserves the MIT terms for mDeBERTa
-materials. The application verifies the files it loads; this does not
-limit copying, modification or redistribution outside PseudoCraft as
-permitted by the applicable model license. See the [license audit and
-attributions](docs/model-license-audit.md) and the [offline model guide](docs/models-hors-ligne.md).
+## Licences
+
+L’utilisation est gratuite, y compris professionnelle ; la modification, la redistribution et la revente ne sont pas autorisées, et le logiciel est fourni sans garantie : voir [LICENSE](LICENSE). Ce n’est pas une licence open source. Les composants et modèles tiers gardent leurs propres licences, qui priment pour eux ; voir aussi l’[audit des licences](docs/model-license-audit.md).
+
+## Développer et contribuer
+
+Le moteur est écrit en Rust ; l’interface utilise Tauri, React, TypeScript et Vite. Pour construire le ZIP portable Windows x64, la procédure documentée utilise WSL sur un hôte Windows avec notamment Rust 1.95.0, Node.js 24, les outils MSVC et le SDK Windows, PowerShell, LLVM, Ninja et Python 3.11+ pour certaines étapes de construction. Python n’est pas requis pour utiliser l’application produite.
+
+Depuis la racine du dépôt, après installation des prérequis décrits dans le [guide de développement](docs/development.md#construire-le-zip-portable-windows-x64-depuis-wsl) :
+
+```bash
+./scripts/build-portable-windows-from-wsl.sh --names
+```
+
+Le script produit un ZIP de développement sous `target/portable-windows/`. Avec `--release` en plus, il exige un arbre Git propre et produit le ZIP publié, nommé d’après la version, avec son empreinte SHA-256. Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).

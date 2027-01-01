@@ -1,11 +1,41 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+
+/// Notes the OCR review writes in place of what it could not read. They are
+/// kept as written in every copy and hold no information of the document.
+pub const PAGE_OMITTED_NOTE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
+pub const MANUSCRIPT_NOTE: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
+pub const UNREADABLE_NOTE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+/// Written after a line whose number does not match the text of the PDF.
+pub const CHECK_NUMBER_NOTE: &str = "[NOMBRE À VÉRIFIER]";
+/// Written where the text of the PDF holds a number and nothing was read.
+pub const UNREAD_NUMBER_NOTE: &str = "[UN NOMBRE DU PDF N'A PAS ÉTÉ LU ICI]";
+pub const PAGE_NOTES: [&str; 5] = [
+    PAGE_OMITTED_NOTE,
+    MANUSCRIPT_NOTE,
+    UNREADABLE_NOTE,
+    CHECK_NUMBER_NOTE,
+    UNREAD_NUMBER_NOTE,
+];
+
+#[cfg(feature = "nominal-dictionary")]
+mod staging;
+#[cfg(feature = "nominal-dictionary")]
+mod temporal_lexical;
+
 mod arbitration;
 pub mod augmentation;
+mod case_memory;
 pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
-#[cfg(feature = "nemo-live-s2")]
+#[cfg(all(
+    feature = "nemo-c11",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+pub mod dynamic_c11;
+#[cfg(any(feature = "nemo-live-s2", feature = "nemo-c11"))]
 pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
@@ -13,14 +43,29 @@ mod identity;
 pub mod identity_diagnostics;
 mod name_recovery;
 mod nemo_adapter;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_exact_group_research;
 mod nemo_identity;
-pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
+pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
+#[cfg(feature = "nominal-dictionary")]
+pub mod nominal_dictionary;
+#[cfg(feature = "identity-diagnostics")]
+mod nominal_summary;
+#[cfg(feature = "identity-diagnostics")]
+pub use nominal_summary::NominalSummary;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_organization_group_research;
+mod nominal_context;
+pub use nemo_adapter::{NemoDisposition, NemoObservationMeaning, NemoProductObservation};
 pub mod observations;
+mod passages;
 mod protected;
 mod pseudonyms;
 mod review;
 mod review_snapshot;
-pub use review_snapshot::ReviewBasis;
+#[cfg(feature = "spoken")]
+pub mod spoken;
+pub use review_snapshot::{ReviewBasis, ReviewEvidenceAvailability};
 mod rules;
 mod surface;
 mod validation;
@@ -29,7 +74,7 @@ pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
 #[cfg(feature = "identity-diagnostics")]
 pub use pseudonyms::ExactIdentityMention;
-pub use pseudonyms::{DictionarySnapshot, TxtSession};
+pub use pseudonyms::{DictionarySnapshot, RestorePlace, RestorePlaces, RestoreSearch, TxtSession};
 pub use review::{
     IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewKeys,
     ReviewPlan, ReviewProposal, ReviewReason,
@@ -167,6 +212,15 @@ pub struct RecoveryBudget {
     pub reread_windows: usize,
 }
 
+/// Surface-free provenance for an additional safety mask. The anchor is one
+/// deterministic representative of the matching key, not an identity claim.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GuardAddition {
+    pub span: ByteSpan,
+    pub representative_anchor: ByteSpan,
+    pub contextual_conflict: bool,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
@@ -176,14 +230,38 @@ pub struct DetectionReport {
     recovery_budget: RecoveryBudget,
     #[serde(skip)]
     nemo_profile: Option<crate::inference::NemoProfile>,
+    #[serde(skip)]
+    detector: Option<crate::inference::Detector>,
     nemo_llm_enabled: Option<bool>,
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
     #[serde(skip)]
+    c11_functional_nominal: std::sync::Arc<crate::inference::nominal_evidence::NominalEvidence>,
+    /// What the case had already replaced when the review was opened.
+    #[serde(skip)]
+    case_memory: std::sync::Arc<case_memory::CaseMemory>,
+    #[serde(skip)]
+    family_attribution_proofs: std::sync::Arc<[FamilyAttributionProof]>,
+    #[serde(skip)]
     nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
+    #[cfg(feature = "nominal-dictionary")]
+    #[serde(skip)]
+    lexical_staging: Option<staging::ExportStaging>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
+    /// Ordinary words left of a cut line, which the user may keep in clear.
+    #[serde(skip)]
+    keepable_remainders: std::collections::BTreeSet<ByteSpan>,
+    /// Where the names a user typed for the voices of a recording are asked:
+    /// hiding one of those hides a person.
+    #[cfg(feature = "spoken")]
+    #[serde(skip)]
+    voiced: std::collections::BTreeSet<ByteSpan>,
+    /// The paragraphs, cells and labels of a Word text, as ranges of it. Empty
+    /// for any other source. Sealed with the report and saved with its review.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    passages: Vec<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
@@ -196,6 +274,10 @@ pub struct DetectionReport {
     export_guard: Vec<ByteSpan>,
     #[serde(skip)]
     guard_context_conflicts: Vec<ByteSpan>,
+    #[serde(skip)]
+    guard_additions: Vec<GuardAddition>,
+    #[serde(skip)]
+    guard_additions_count: usize,
     #[serde(skip)]
     source_digest: [u8; 32],
     // Restored reviews keep their own occurrence namespace while their
@@ -211,6 +293,10 @@ impl DetectionReport {
         self.nemo_llm_enabled
     }
 
+    pub fn detector(&self) -> Option<&crate::inference::Detector> {
+        self.detector.as_ref()
+    }
+
     pub fn nemo_profile(&self) -> Option<crate::inference::NemoProfile> {
         self.nemo_profile
     }
@@ -221,8 +307,27 @@ impl DetectionReport {
         &self.nemo_native_evidence
     }
 
+    /// Initial documentary family links that actually produced an automatic assignment.
+    /// Exact pre-review geometry, retained by bounded protected snapshots.
+    pub fn family_attribution_proofs(&self) -> &[FamilyAttributionProof] {
+        &self.family_attribution_proofs
+    }
+
+    pub fn c11_functional_nominal(&self) -> &crate::inference::nominal_evidence::NominalEvidence {
+        &self.c11_functional_nominal
+    }
+
     pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {
         &self.nemo_product_observations
+    }
+
+    /// Classify a staged replacement for local diagnostics only. No replacement
+    /// value, dictionary entry or identity is exposed.
+    pub fn is_prepared_neutral_mask(&self, span: ByteSpan) -> bool {
+        matches!(
+            self.review_choices.get(&span),
+            Some(review::IdentityChoice::Mask(_))
+        )
     }
 
     /// Original analysis evidence stays available for local, in-memory review.
@@ -237,8 +342,20 @@ impl DetectionReport {
         &self.guard_context_conflicts
     }
 
+    /// Bounded local diagnostic only; the count includes rows after the cap.
+    pub fn guard_additions(&self) -> (&[GuardAddition], usize) {
+        (&self.guard_additions, self.guard_additions_count)
+    }
+
     pub fn recovery_budget(&self) -> RecoveryBudget {
         self.recovery_budget
+    }
+
+    /// Where a name was typed for a voice and is asked about: hiding it gives
+    /// a fictitious name of a person.
+    #[cfg(feature = "spoken")]
+    pub fn voiced(&self) -> impl Iterator<Item = ByteSpan> + '_ {
+        self.voiced.iter().copied()
     }
 
     pub fn identifier_reviews(&self) -> &[Detection] {
@@ -311,6 +428,7 @@ pub struct ProcessingResult {
     pub substitution_count: usize,
     replacement_spans: Vec<ReplacementSpan>,
     revision: std::sync::Arc<pseudonyms::Revision>,
+    needs_newer_review: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -325,15 +443,120 @@ pub enum TxtError {
     PseudonymCollision,
     IdentityConflict,
     Integrity,
+    /// `Integrity`, with the check which failed.
+    IntegrityAt(Origin),
     UnsupportedDictionaryVersion,
     ReviewRequired,
     UnmaskedSensitive,
     UnmaskedCritical,
+    /// An exported nominal key is still written in clear.
+    #[cfg(feature = "nominal-dictionary")]
+    NameResidual,
+    /// An information the names route replaces is still written.
+    #[cfg(feature = "nominal-dictionary")]
+    ValueResidual,
+}
+/// Where an integrity check failed: a closed list of fixed codes, so that a
+/// refusal can be reported without anything of the document.
+macro_rules! origins {
+    ($($(#[$doc:meta])* $name:ident => $code:literal,)*) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Origin { $($(#[$doc])* $name,)* }
+
+        impl Origin {
+            pub const ALL: &'static [Self] = &[$(Self::$name,)*];
+
+            pub fn code(self) -> &'static str {
+                match self { $(Self::$name => $code,)* }
+            }
+        }
+    };
+}
+
+origins! {
+    BirthDate => "values.birth_date",
+    ValueNumber => "values.number",
+    NameRole => "names.role_missing",
+    AttachmentBase => "names.attachment_base",
+    NamePart => "names.part_without_name",
+    Matcher => "surface.matcher",
+    MatchCount => "surface.match_count",
+    Observations => "model.observations",
+    Seal => "report.seal",
+    DisplayedPseudonym => "map.pseudonym_missing",
+    // The copy, from the sealed report.
+    CopyProjection => "preview.projection",
+    CopyEncoding => "preview.encoding",
+    CopyNote => "preview.note_lost",
+    CopyNameLeft => "preview.name_left",
+    CopyValueLeft => "preview.value_left",
+    CopyRange => "preview.range",
+    CopyMatcher => "preview.matcher",
+    CopyReversal => "preview.reversal",
+    CopyReopened => "preview.reopened",
+    CopyStale => "preview.stale_report",
+    CopyReplacement => "preview.replacement_missing",
+    CopyStep => "preview.step",
+    // The step alone, for a check which names no origin of its own.
+    DictionaryStep => "step.dictionary",
+    AnalysisStep => "step.analysis",
+    DecisionsStep => "step.decisions",
+    PlanStep => "step.plan",
+    PseudonymsStep => "step.pseudonyms",
+    StandardStep => "step.standard_review",
+    ValuesStep => "step.values",
+    MapStep => "step.map",
+}
+
+impl TxtError {
+    /// The fixed code of the check which failed, when it is known.
+    pub fn origin(&self) -> Option<&'static str> {
+        match self {
+            Self::IntegrityAt(origin) => Some(origin.code()),
+            _ => None,
+        }
+    }
+
+    /// Say where an integrity failure happened, unless it already says it.
+    pub fn or_at(self, origin: Origin) -> Self {
+        match self {
+            Self::Integrity => Self::IntegrityAt(origin),
+            other => other,
+        }
+    }
+
+    /// Stable variant name for diagnostics; never carries document content.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidEncoding => "invalid_encoding",
+            Self::InvalidSpan => "invalid_span",
+            Self::StaleReport => "stale_report",
+            Self::Inference(_) => "inference",
+            Self::RandomnessUnavailable => "randomness_unavailable",
+            Self::InvalidPseudonymSurface => "invalid_pseudonym_surface",
+            Self::PseudonymExhausted => "pseudonym_exhausted",
+            Self::PseudonymCollision => "pseudonym_collision",
+            Self::IdentityConflict => "identity_conflict",
+            Self::Integrity | Self::IntegrityAt(_) => "integrity",
+            Self::UnsupportedDictionaryVersion => "unsupported_dictionary_version",
+            Self::ReviewRequired => "review_required",
+            Self::UnmaskedSensitive => "unmasked_sensitive",
+            Self::UnmaskedCritical => "unmasked_critical",
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => "name_residual",
+            #[cfg(feature = "nominal-dictionary")]
+            Self::ValueResidual => "value_residual",
+        }
+    }
 }
 
 impl std::fmt::Display for TxtError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => f.write_str("a dictionary name is still written in clear"),
+            #[cfg(feature = "nominal-dictionary")]
+            Self::ValueResidual => f.write_str("a replaced information is still written in clear"),
             Self::InvalidEncoding => {
                 f.write_str("TXT requires UTF-8 with an optional UTF-8 BOM and no NUL bytes")
             }
@@ -353,7 +576,9 @@ impl std::fmt::Display for TxtError {
             Self::IdentityConflict => {
                 f.write_str("linked variants have conflicting historical pseudonyms")
             }
-            Self::Integrity => f.write_str("TXT round-trip verification failed"),
+            Self::Integrity | Self::IntegrityAt(_) => {
+                f.write_str("TXT round-trip verification failed")
+            }
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
             Self::UnmaskedCritical => {
                 f.write_str("a known critical identifier would remain unmasked")
@@ -401,4 +626,111 @@ pub fn process(
 ) -> Result<ProcessingResult, TxtError> {
     let report = session.detect(input, detector)?;
     session.rewrite(input, report)
+}
+
+/// Where the text holds a note written by the review, in order.
+pub(crate) fn note_ranges(text: &str) -> Vec<ByteSpan> {
+    let mut notes: Vec<_> = PAGE_NOTES
+        .iter()
+        .flat_map(|note| text.match_indices(note))
+        .map(|(start, note)| ByteSpan {
+            start,
+            end: start + note.len(),
+        })
+        .collect();
+    notes.sort_unstable();
+    notes
+}
+
+/// What is left of `span` outside the notes of `text`, trimmed to its words:
+/// `span` itself when it touches none.
+pub fn around_page_notes(text: &str, span: ByteSpan) -> Vec<ByteSpan> {
+    outside_notes(text, span, &note_ranges(text))
+}
+
+pub(crate) fn outside_notes(text: &str, span: ByteSpan, notes: &[ByteSpan]) -> Vec<ByteSpan> {
+    let touched = |note: &&ByteSpan| note.start < span.end && span.start < note.end;
+    if !notes.iter().any(|note| touched(&note)) {
+        return vec![span];
+    }
+    let mut gaps = Vec::new();
+    let mut at = span.start;
+    for note in notes.iter().filter(touched) {
+        gaps.push((at, note.start));
+        at = note.end;
+    }
+    gaps.push((at, span.end));
+    gaps.into_iter()
+        .filter_map(|(start, end)| {
+            let gap = text.get(start..end)?;
+            let kept = gap.trim_matches(|c: char| !c.is_alphanumeric());
+            let offset = gap.find(kept)?;
+            (!kept.is_empty()).then(|| ByteSpan {
+                start: start + offset,
+                end: start + offset + kept.len(),
+            })
+        })
+        .collect()
+}
+
+impl DetectionReport {
+    pub(crate) fn cut_around_notes(&mut self, text: &str) {
+        let notes = note_ranges(text);
+        if notes.is_empty() {
+            return;
+        }
+        let mut pieces = BTreeMap::new();
+        for list in [&mut self.entities, &mut self.identifier_reviews] {
+            *list = list
+                .drain(..)
+                .flat_map(|detection| {
+                    let span = detection.span;
+                    let left = outside_notes(text, span, &notes);
+                    if left != [span] {
+                        pieces.insert(span, left.clone());
+                    }
+                    left.into_iter().map(move |span| Detection {
+                        span,
+                        ..detection.clone()
+                    })
+                })
+                .collect();
+        }
+        // What was said of a whole range is said of what is left of it.
+        for (span, left) in pieces {
+            for set in [&mut self.homonym_reviews, &mut self.keepable_remainders] {
+                if set.remove(&span) {
+                    set.extend(left.iter().copied());
+                }
+            }
+            if let Some(claims) = self.identity_claims.remove(&span) {
+                for &piece in &left {
+                    self.identity_claims.insert(piece, claims.clone());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::Origin;
+    use std::collections::BTreeSet;
+
+    /// The screen shows a code only under this shape.
+    #[test]
+    fn every_origin_code_is_distinct_and_holds_no_document_text() {
+        let codes: BTreeSet<_> = Origin::ALL.iter().map(|o| o.code()).collect();
+        assert_eq!(codes.len(), Origin::ALL.len());
+        for code in codes {
+            let (step, check) = code.split_once('.').expect("step.check");
+            for (part, most) in [(step, 20), (check, 30)] {
+                assert!((1..=most).contains(&part.len()), "{code}");
+                assert!(
+                    part.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                    "{code}"
+                );
+            }
+        }
+    }
 }

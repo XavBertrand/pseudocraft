@@ -1,5 +1,7 @@
 use super::*;
 use crate::pdf_output;
+use anonym_core::DeanonymizeResult;
+use std::collections::BTreeMap;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
@@ -11,6 +13,9 @@ use platform::{Directory, Stamp};
 
 const PAYLOAD_VERSION: u32 = 1;
 const ADAPTER_VERSION: u32 = 1;
+/// Set on an export which replaced a file the user agreed to lose. It only
+/// changes how an interrupted export is settled and how history reads it.
+const REPLACED: &str = "replaced_existing";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +131,8 @@ impl Store {
         )
     }
 
-    /// Publish Markdown derived only from the exact approved OCR transcript.
+    /// Publish Markdown derived only from the exact approved projection of an
+    /// OCR review, or of any PDF reviewed by name.
     pub fn export_ocr_markdown(
         &mut self,
         case_id: &str,
@@ -134,7 +140,9 @@ impl Store {
         draft: TxtDraft,
         destination: &Path,
     ) -> Result<ExportRecord, ExportError> {
-        if !draft.is_ocr() {
+        if !(draft.is_ocr()
+            || draft.is_names() && (draft.is_pdf() || draft.is_word() || draft.is_audio()))
+        {
             return Err(TxtError::ReviewRequired.into());
         }
         self.export_at(
@@ -157,8 +165,27 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
-        if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
+        // A typed message is copied, never written to a file.
+        if draft.message {
+            return Err(files::Error::UnsupportedFile.into());
+        }
+        // Never its plain text as a .txt: the Word copy has its own writer.
+        if draft.is_word() && format != OutputFormat::Markdown {
+            return Err(files::Error::UnsupportedFile.into());
+        }
+        // A transcript is reviewed by name, and copied as text or Markdown.
+        if draft.is_audio() && (!draft.is_names() || format == OutputFormat::Pdf) {
+            return Err(files::Error::UnsupportedFile.into());
+        }
+        if format != OutputFormat::Txt
+            && (draft.pdf.is_none() && !draft.is_word() && !draft.is_audio()
+                || draft.preview_digest.is_none())
+        {
             return Err(TxtError::ReviewRequired.into());
+        }
+        // A PDF reviewed by name has one output for now, whoever asks.
+        if draft.is_names() && draft.is_pdf() && format != OutputFormat::Markdown {
+            return Err(files::Error::UnsupportedFile.into());
         }
         let (source, source_size) = draft.verify_source()?;
         let extension = match format {
@@ -171,9 +198,19 @@ impl Store {
             std::iter::once(&source),
             extension,
         )?;
-        if destination.exists() {
-            return Err(ExportError::DestinationOccupied);
-        }
+        let replacing = if destination.exists() {
+            let confirmed = draft
+                .replacing
+                .as_deref()
+                .ok_or(ExportError::DestinationOccupied)?;
+            if *confirmed != destination {
+                return Err(files::Error::DestinationChanged.into());
+            }
+            self.check_replaceable(&destination)?;
+            Some(confirmed)
+        } else {
+            None
+        };
         let (dictionary, output) = draft.rewrite_txt(dictionary)?;
         let preview_sha256 = Sha256::digest(&output.bytes).into();
         if draft
@@ -187,6 +224,7 @@ impl Store {
             .strip_prefix(b"\xef\xbb\xbf")
             .unwrap_or(&output.bytes)
             .len();
+        let needs_newer_review = output.needs_newer_review();
         let substitutions = draft
             .review_snapshot
             .as_ref()
@@ -202,16 +240,30 @@ impl Store {
                 if approved.len() > files::MAX_INPUT {
                     return Err(TxtError::InvalidEncoding.into());
                 }
-                let bytes = markdown::render(
-                    draft.document_geometry(),
-                    draft.text(),
-                    approved,
-                    output.replacement_spans(),
-                )
-                .into_bytes();
-                if bytes.len() > files::MAX_INPUT {
-                    return Err(TxtError::InvalidEncoding.into());
-                }
+                let bytes = if draft.is_audio() {
+                    transcript_markdown(approved)?
+                } else if draft.is_word() {
+                    let read = draft.reread_word()?;
+                    let copy =
+                        word_copy::markdown(&read.document, approved, output.replacement_spans())?
+                            .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(ExportError::Word(anonym_docx::DocxError::TooLarge));
+                    }
+                    copy
+                } else {
+                    let copy = markdown::render(
+                        draft.document_geometry(),
+                        draft.text(),
+                        approved,
+                        output.replacement_spans(),
+                    )
+                    .into_bytes();
+                    if copy.len() > files::MAX_INPUT {
+                        return Err(TxtError::InvalidEncoding.into());
+                    }
+                    copy
+                };
                 markdown_snapshot = Some(MarkdownSnapshot {
                     version: markdown::VERSION,
                     transcript: approved.to_owned(),
@@ -225,33 +277,69 @@ impl Store {
             "substitutions".into(),
             output.substitution_count as u64,
         )]);
+        if draft.is_names() {
+            statistics.insert("names_review".into(), 1);
+        }
+        if replacing.is_some() {
+            statistics.insert(REPLACED.into(), 1);
+        }
+        if draft.is_recording_lost() {
+            statistics.insert(RECORDING_LOST.into(), 1);
+        }
+        #[cfg(feature = "audio")]
+        if let Some(recorded) = &draft.audio {
+            statistics.insert(AUDIO_MODELS.into(), recorded.models);
+        }
         if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
             statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
             statistics.insert("ocr_pages_omitted".into(), omitted as u64);
         }
-        let document = DocumentDetails {
-            format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
-            output_format: (format != OutputFormat::Txt).then(|| extension.into()),
-            preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
-            markdown_snapshot,
-            source_name: file_name(&source.path)?,
-            source_path: source.path.clone(),
-            source_sha256: draft.digest,
-            projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256),
-            source_size,
-            destination_name: file_name(&destination.path)?,
-            destination_path: destination.path,
-            export_sha256,
-            export_size: bytes.len() as u64,
-            processed_at: now()?,
-            adapter_version: ADAPTER_VERSION,
-            engine_version: DICTIONARY_ENGINE_VERSION,
-            statistics,
-        };
+        let document =
+            DocumentDetails {
+                format: if draft.is_audio() {
+                    "audio"
+                } else if draft.is_word() {
+                    "docx"
+                } else if draft.pdf.is_some() {
+                    "pdf"
+                } else {
+                    "txt"
+                }
+                .into(),
+                output_format: (format != OutputFormat::Txt).then(|| extension.into()),
+                preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
+                markdown_snapshot,
+                source_name: file_name(&source.path)?,
+                source_path: source.path.clone(),
+                source_sha256: draft.digest,
+                projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256).or_else(
+                    || {
+                        (draft.is_word() || draft.is_audio())
+                            .then(|| Sha256::digest(draft.input.as_slice()).into())
+                    },
+                ),
+                source_size,
+                destination_name: file_name(&destination.path)?,
+                destination_path: destination.path,
+                export_sha256,
+                export_size: bytes.len() as u64,
+                processed_at: now()?,
+                adapter_version: ADAPTER_VERSION,
+                engine_version: DICTIONARY_ENGINE_VERSION,
+                detector: draft.report().detector().cloned(),
+                statistics,
+            };
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
-        let _source_guard = verified_source(&document, source.identity)?;
-        ensure_missing(&document.destination_path)?;
+        // Held so that nothing changes it while the copy is written. A
+        // correction without its recording has nothing to hold.
+        let _source_guard = (!draft.is_recording_lost())
+            .then(|| verified_source(&document, source.identity))
+            .transpose()?;
+        match replacing {
+            Some(confirmed) => unchanged(confirmed)?,
+            None => ensure_missing(&document.destination_path)?,
+        }
 
         let operation_id = draft.operation_id;
         let document_id = random_id()?;
@@ -305,6 +393,7 @@ impl Store {
                     approved_digest: preview_sha256,
                     approved_len,
                     substitutions: substitutions.as_deref().ok_or(TxtError::Integrity)?,
+                    needs_newer_review,
                 },
                 snapshot,
             )?;
@@ -342,9 +431,81 @@ impl Store {
             file,
             &temporary,
             &directory,
+            replacing,
             &fault,
         )?;
         Ok(record)
+    }
+
+    /// Writing over `destination` must lose no original the application knows,
+    /// under any name, and the file must be writable.
+    fn check_replaceable(&self, destination: &files::Destination) -> Result<(), ExportError> {
+        let identity = destination.identity().ok_or(ExportError::FileSystem)?;
+        let mut query = self.connection.prepare("SELECT id FROM exports")?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            // A record which cannot be read refuses: its original is unknown.
+            let (record, intent) = load_export(&self.connection, &*self.protector, &id)?;
+            let original = &record.document.source_path;
+            if intent.source == identity
+                || files::same_path(original, &destination.path)
+                || files::identity_of(original).is_ok_and(|found| found == identity)
+            {
+                return Err(files::Error::OriginalDestination.into());
+            }
+        }
+        let metadata = fs::metadata(&destination.path).map_err(fs_error)?;
+        if metadata.permissions().readonly() {
+            return Err(ExportError::FileSystem);
+        }
+        // Another program holding the file would fail the rename later on.
+        platform::check_replaceable(&destination.path).map_err(fs_error)
+    }
+
+    /// The published copies of a case which a later export wrote over, each
+    /// with the copy of this case its file holds now, if it is one.
+    pub fn replaced_exports(
+        &self,
+        case_id: &str,
+    ) -> Result<BTreeMap<String, Option<String>>, ExportError> {
+        let mut query = self.connection.prepare("SELECT id FROM exports")?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let records: Vec<_> = ids
+            .iter()
+            .filter_map(|id| load_export(&self.connection, &*self.protector, id).ok())
+            .map(|(record, _)| record)
+            .filter(|record| record.state == ExportState::Published)
+            .collect();
+        Ok(records
+            .iter()
+            .filter(|old| old.case_id == case_id)
+            .filter_map(|old| {
+                let newer: Vec<_> = records
+                    .iter()
+                    .filter(|new| {
+                        new.document.processed_at > old.document.processed_at
+                            && files::same_path(
+                                &new.document.destination_path,
+                                &old.document.destination_path,
+                            )
+                    })
+                    .collect();
+                newer
+                    .iter()
+                    .any(|new| new.document.statistics.contains_key(REPLACED))
+                    .then(|| {
+                        let current = newer
+                            .iter()
+                            .filter(|new| new.case_id == case_id)
+                            .max_by_key(|new| new.document.processed_at);
+                        (old.id.clone(), current.map(|new| new.id.clone()))
+                    })
+            })
+            .collect())
     }
 
     /// Reconcile interrupted operations. Code-only failures for individual records are returned
@@ -512,6 +673,77 @@ impl Store {
         Ok(Some(Zeroizing::new(snapshot.transcript.clone())))
     }
 
+    /// Restores a pasted text with the dictionary which fits it, never asking.
+    /// A published copy of this dossier, hidden or not, is restored by the
+    /// revision which produced it; anything else by the dossier's current one.
+    /// A screen may have normalized line endings or dropped a byte order mark.
+    pub fn restore_pasted(
+        &self,
+        case_id: &str,
+        text: &str,
+    ) -> Result<DeanonymizeResult, ExportError> {
+        const BOM: &str = "\u{feff}";
+        let lines = text.strip_prefix(BOM).unwrap_or(text).replace("\r\n", "\n");
+        let windows = lines.replace('\n', "\r\n");
+        let written = [
+            text.to_owned(),
+            format!("{BOM}{lines}"),
+            format!("{BOM}{windows}"),
+            lines,
+            windows,
+        ]
+        .map(Zeroizing::new);
+        let digests: Vec<[u8; 32]> = written
+            .iter()
+            .map(|v| Sha256::digest(v.as_bytes()).into())
+            .collect();
+        let mut found: Option<(ExportRecord, &str)> = None;
+        // Only a Word copy writes Markdown which an answer may rewrite.
+        let mut word = false;
+        for id in self.list_exports(case_id)? {
+            // A record which cannot be read is reported by the history.
+            let Ok(record) = self.export_record(&id) else {
+                continue;
+            };
+            word |= record.case_id == case_id
+                && record.state == ExportState::Published
+                && matches!(record.document.format.as_str(), "docx" | "audio");
+            let document = &record.document;
+            let same = written.iter().zip(&digests).find(|(v, digest)| {
+                v.len() as u64 == document.export_size && **digest == document.export_sha256
+            });
+            if record.case_id == case_id
+                && record.state == ExportState::Published
+                && let Some((same, _)) = same
+                && found.as_ref().is_none_or(|(earlier, _)| {
+                    earlier.document.processed_at < record.document.processed_at
+                })
+            {
+                found = Some((record, same));
+            }
+        }
+        let Some((record, same)) = found else {
+            let head = self.case(case_id)?.active_revision;
+            let dictionary = self.revision(case_id, &head)?.dictionary;
+            return Ok(if word {
+                dictionary.restore_markdown(text)
+            } else {
+                dictionary.restore_pasted(text)
+            });
+        };
+        let projection = self.original_markdown_projection(&record, same)?;
+        // A mark added to find the copy is not part of what was pasted.
+        let pasted = match same.strip_prefix(BOM) {
+            Some(rest) if !text.starts_with(BOM) => rest,
+            _ => same,
+        };
+        let input = projection.as_ref().map_or(pasted, |p| p.as_str());
+        Ok(self
+            .revision(case_id, &record.revision_id)?
+            .dictionary
+            .restore(input))
+    }
+
     fn verified_export_file(
         &self,
         id: &str,
@@ -561,6 +793,16 @@ impl Store {
         let directory = pin_destination(&record.document)?;
         check_directory(&directory, intent)?;
         let temporary = temporary_path(record)?;
+        if record.document.statistics.contains_key(REPLACED) {
+            // The consent was for a file as it was then: it is never used after
+            // an interruption. Before the rename that file is untouched.
+            if record.state == ExportState::Pending && missing(&temporary)? {
+                return self.save_intent(record, intent, ExportState::Aborted);
+            }
+            if !missing(&temporary)? && intent.temporary.is_some() {
+                return self.abandon(record, intent, &temporary);
+            }
+        }
         if let Some((_final_guard, final_stamp)) = hold_final(&record.document, intent)? {
             // A successful rename consumes the temporary name. Its presence makes this ambiguous.
             if record.state != ExportState::Ready || !missing(&temporary)? {
@@ -585,15 +827,34 @@ impl Store {
             return Err(ExportError::InterventionRequired);
         }
         verify_stage(&temporary, &record.document, intent)?;
-        let _source_guard = verified_source(&record.document, intent.source)?;
+        let _source_guard = (!record.document.statistics.contains_key(RECORDING_LOST))
+            .then(|| verified_source(&record.document, intent.source))
+            .transpose()?;
         if record.state == ExportState::Pending {
             file.sync_all().map_err(fs_error)?;
             self.save_intent(record, intent, ExportState::Ready)?;
             fault(Boundary::Ready);
         }
-        self.finish_export(record, intent, file, &temporary, &directory, fault)
+        self.finish_export(record, intent, file, &temporary, &directory, None, fault)
     }
 
+    /// Give up a replacement before its rename: only our temporary file goes.
+    fn abandon(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        temporary: &Path,
+    ) -> Result<(), ExportError> {
+        let file = platform::open_stage(temporary, false).map_err(fs_error)?;
+        if Some(platform::stamp(&file).map_err(fs_error)?) != intent.temporary {
+            return Err(ExportError::InterventionRequired);
+        }
+        drop(file);
+        fs::remove_file(temporary).map_err(fs_error)?;
+        self.save_intent(record, intent, ExportState::Aborted)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn finish_export(
         &mut self,
         record: &mut ExportRecord,
@@ -601,16 +862,28 @@ impl Store {
         file: File,
         temporary: &Path,
         directory: &Directory,
+        replacing: Option<&files::Destination>,
         fault: &impl Fn(Boundary),
     ) -> Result<(), ExportError> {
         fault(Boundary::BeforePublish);
-        platform::publish(
-            &file,
-            temporary,
-            &record.document.destination_path,
-            directory,
-        )
-        .map_err(fs_error)?;
+        let published = match replacing.map(unchanged).transpose() {
+            Ok(replaced) => platform::publish(
+                &file,
+                temporary,
+                &record.document.destination_path,
+                directory,
+                replaced.is_some(),
+            )
+            .map_err(fs_error),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = published {
+            if replacing.is_some() {
+                drop(file);
+                self.abandon(record, intent, temporary)?;
+            }
+            return Err(error);
+        }
         fault(Boundary::Published);
         drop(file);
         let (_final_guard, final_stamp) =
@@ -627,7 +900,8 @@ impl Store {
         state: ExportState,
     ) -> Result<(), ExportError> {
         let previous = intent.state;
-        if !matches!(
+        // Only a replacement may be given up once its file is ready.
+        let allowed = matches!(
             (previous, state),
             (
                 ExportState::Pending,
@@ -639,7 +913,11 @@ impl Store {
                 ExportState::Ready,
                 ExportState::Published | ExportState::Attention
             )
-        ) {
+        );
+        let given_up = previous == ExportState::Ready
+            && state == ExportState::Aborted
+            && record.document.statistics.contains_key(REPLACED);
+        if !(allowed || given_up) {
             return Err(StoreError::Integrity.into());
         }
         intent.state = state;
@@ -816,7 +1094,7 @@ fn file_name(path: &Path) -> Result<String, ExportError> {
         .ok_or(files::Error::InvalidSelection.into())
 }
 
-fn export_lock(path: &Path) -> Result<File, ExportError> {
+fn export_lock(path: &Path) -> Result<platform::Lock, ExportError> {
     platform::acquire_lock(path).map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock
             || cfg!(windows) && error.raw_os_error() == Some(32)
@@ -859,6 +1137,14 @@ fn missing(path: &Path) -> Result<bool, ExportError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(fs_error(error)),
     }
+}
+
+/// The file is still the one the user agreed to replace.
+fn unchanged(confirmed: &files::Destination) -> Result<(), ExportError> {
+    if !confirmed.is_unchanged()? {
+        return Err(files::Error::DestinationChanged.into());
+    }
+    Ok(())
 }
 
 fn ensure_missing(path: &Path) -> Result<(), ExportError> {
@@ -949,3 +1235,23 @@ fn verify_content(file: &mut File, size: u64, digest: &[u8; 32]) -> Result<(), E
 
 #[cfg(test)]
 mod tests;
+
+/// The statistic of a correction published without its recording.
+const RECORDING_LOST: &str = "recording_lost";
+/// Which audio models wrote the transcript: `anonym_audio::models::SET`.
+#[cfg(feature = "audio")]
+const AUDIO_MODELS: &str = "audio_model_set";
+
+#[cfg_attr(not(feature = "audio"), allow(unused_variables))]
+fn transcript_markdown(approved: &str) -> Result<Vec<u8>, ExportError> {
+    #[cfg(feature = "audio")]
+    {
+        let copy = anonym_audio::markdown(approved).ok_or(TxtError::Integrity)?;
+        if copy.len() > files::MAX_INPUT {
+            return Err(TxtError::InvalidEncoding.into());
+        }
+        Ok(copy.into_bytes())
+    }
+    #[cfg(not(feature = "audio"))]
+    Err(TxtError::ReviewRequired.into())
+}

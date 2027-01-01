@@ -1,6 +1,12 @@
 # PseudoCraft project state
 
-Updated 2026-11-30. **M4 is the active release gate for the standalone TXT MVP.** M2 is accepted for native CPU inference feasibility and backend selection. M2B is reviewed, M3A is implemented and verified on WSL2, and M3B integrated the experimental native Windows TXT workflow. [Roadmap](roadmap.md) · [M4 acceptance](milestones/M4-tasks.md)
+Updated 2026-12-22. **M4 is the active release gate for the standalone TXT MVP.** M2 is accepted for native CPU inference feasibility and backend selection. M2B is reviewed, M3A is implemented and verified on WSL2, and M3B integrated the experimental native Windows TXT workflow. [Roadmap](roadmap.md) · [M4 acceptance](milestones/M4-tasks.md)
+
+## Name dictionary (experimental, 2026-12-22)
+
+- A separate `names-dictionary` build reviews names, places, organizations, numbers and birth dates as one map over GLiNER2.5 C11 detection, TXT only. Its data lists ship with their notices ([names](../crates/anonym-core/data/names/LICENSES.md), [places](../crates/anonym-core/data/places/LICENSES.md)). [Limits](supported-formats.md)
+- The lexical CP4 review was removed. Dictionaries it wrote are still read and restored; a saved setting naming it reads as the default detector.
+- It is not qualified for production. It does not change the M4 gate or the N0, S2 and standard C11 profiles.
 
 ## Verified M2 baseline
 

@@ -6,6 +6,7 @@ pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
 pub mod nemo_evidence;
+pub mod nominal_evidence;
 #[cfg(feature = "native")]
 pub mod ort_session;
 
@@ -76,7 +77,8 @@ pub enum NemoProfile {
     ExperimentalS2,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct NemoEntity {
     pub start: usize,
     pub end: usize,
@@ -104,11 +106,33 @@ pub enum NemoProductFailure {
     IndependentRuleUnsafeBoundary,
 }
 
+/// Which model read a document, kept with its analysis and its export. An
+/// analysis without one predates this record.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detector {
+    pub model: String,
+    pub variant: String,
+    pub revision: String,
+}
+
 pub trait InferenceEngine {
     /// The default path is M8, unchanged. An alternative runtime may only
     /// return a result after checking full coverage; failure is not M8 fallback.
     fn final_nemo_entities(&mut self, _text: &str) -> Result<Option<NemoOutput>, InferenceError> {
         Ok(None)
+    }
+
+    /// One-shot, source-bound C11 observations from the preceding successful
+    /// final_nemo_entities call. Does not confer detection or identity authority.
+    fn take_c11_functional_nominal(&mut self) -> nominal_evidence::NominalEvidence {
+        nominal_evidence::NominalEvidence::default()
+    }
+
+    /// The model behind the preceding final_nemo_entities call, when it is
+    /// one the application records.
+    fn detector(&self) -> Option<Detector> {
+        None
     }
 
     /// Optional local diagnosis only; never alters product admission.

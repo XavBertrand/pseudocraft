@@ -97,7 +97,7 @@ impl TxtSession {
                 };
                 base
             } else {
-                name(category, number, gender)
+                name(category, number, gender, root_start, attempt)
             };
             if !valid_custom_alias(&base, category)
                 || unavailable.contains(&canonical(&base))

@@ -1,8 +1,12 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { groupEligibility, type GroupEligibility } from "./groupEligibility";
+import { Fragment, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { Pencil, RotateCw, Pin, X, Plus, Ellipsis } from "lucide-react";
-import type { ManualSpan, MappingTarget } from "../types/workspace";
+import { InlineIdentityProposal, type InlineProposalActions } from "./GroupedIdentityReview";
+import type { GroupedReview, ManualSpan, MappingTarget } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
+/** True for a decision card shown inside the pending actions, which then carry its id. */
+export const NestedDecision = createContext(false);
 export type NameCategory = "person" | "organization";
 export type MapRow = {
   key: string; span: Range; category: ManualSpan["category"]; value: string;
@@ -14,6 +18,8 @@ export type MapRow = {
   replacement?: string;
   exportState?: "active" | "pending" | "excluded" | "unavailable";
   replacementReason?: string;
+  /** No decision owed by this row: its replacement waits for other answers. */
+  awaiting?: boolean;
   canLink?: boolean;
   canReclassify?: boolean;
   canMergeFragments?: boolean;
@@ -43,7 +49,8 @@ const rowHeight = 34;
 
 export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo, onUndo, onRedo,
   onLink, onExclude, onRestore, onAdd, onAddBatch, onOriginal, onAlias,
-  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending }: {
+  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, showCompetingDecision, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending, proposals }: {
+  proposals?: Omit<InlineProposalActions, "disabled" | "english"> & { groups: GroupedReview[]; assessment?: GroupEligibility };
   rows: MapRow[]; aliases: MapAlias[]; text: string; disabled: boolean; english: boolean;
   undo: boolean; redo: boolean; onUndo(): void; onRedo(): void;
   onLink(rows: MapRow[], target: MappingTarget): void;
@@ -65,6 +72,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   onDecision?(row: MapRow): void;
   decisionKey?: string;
   decisionCard?: ReactNode;
+  showCompetingDecision?: boolean;
   decisionAdvice?: ReactNode;
   categoryLabels?: Readonly<Record<ManualSpan["category"], string>>;
   onAdd(value: string, category: ManualSpan["category"], start: number, end: number): void;
@@ -145,6 +153,24 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       && [row.value, row.replacement, row.target && labels.get(targetKey(row.target))?.label,
         row.page === undefined ? undefined : String(row.page)]
         .some(value => value?.toLowerCase().includes(searchTerm))));
+  // Each compatible span can contribute to the counter only once. If a
+  // span belongs to competing proposals, do not compact it into either group.
+  const proposalCandidates = new Map<string, GroupedReview[]>();
+  const assessment = proposals?.assessment ?? groupEligibility(proposals?.groups ?? [],
+    (span, kind) => proposals?.canUse(span, kind) ? undefined : "cannot_link");
+  const actionableProposals = assessment.entries.filter(entry => entry.actionable);
+  function keyOf(span: Range) { return span.start + ":" + span.end; }
+  for (const { group, members } of actionableProposals) {
+    for (const member of members) {
+      const key = keyOf(member.span);
+      const candidates = proposalCandidates.get(key) ?? [];
+      candidates.push(group);
+      proposalCandidates.set(key, candidates);
+    }
+  }
+  const remainingIndividual = new Set(rows.filter(row => row.decision && row.status === "pending"
+    && !proposalCandidates.has(row.key)).map(row => row.key)).size;
+
   function replacementFor(row: MapRow) {
     // When the caller supplies the export state, only its exact per-span
     // value is authoritative. Never fall back to a grouped alias spelling.
@@ -161,6 +187,10 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     return row.status === "pending" ? "pending" : "unavailable";
   }
   function groupKeyFor(row: MapRow) {
+    const candidates = proposalCandidates.get(row.key);
+    if (!row.target && row.status === "pending" && candidates?.length === 1) {
+      return "proposal-" + candidates[0].id;
+    }
     return row.target && row.status !== "excluded" ? JSON.stringify([
       targetKey(row.target), exportStateFor(row),
     ]) : row.key;
@@ -169,7 +199,9 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   for (const row of visible) {
     const association = row.target && row.status !== "excluded" ? groupKeyFor(row)
       : exportStateFor(row) === "active" ? JSON.stringify([row.category, replacementFor(row)]) : null;
-    const key = association ? JSON.stringify([association, row.value, replacementFor(row)]) : row.key;
+    const proposalKey = groupKeyFor(row);
+    const key = proposalKey.startsWith("proposal-") ? JSON.stringify([proposalKey, row.value])
+      : association ? JSON.stringify([association, row.value, replacementFor(row)]) : row.key;
     const items = duplicates.get(key) ?? [];
     items.push(row);
     duplicates.set(key, items);
@@ -184,6 +216,32 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     const group = grouped.get(key) ?? [];
     group.push(entry);
     grouped.set(key, group);
+  }
+  const visibleAnchors = new Map<string, string>();
+  for (const members of duplicates.values()) {
+    for (const row of members) {
+      if (row.status !== "pending" || row.target) continue;
+      const group = grouped.get(groupKeyFor(row));
+      if (group?.length) visibleAnchors.set(row.key, group[0].row.key);
+    }
+  }
+  const usableProposalIds = new Set(actionableProposals.map(({ group }) => group.id));
+  const draftProposalKeys = new Set(actionableProposals.filter(entry => entry.group.draftTarget)
+    .flatMap(entry => entry.members.map(member => keyOf(member.span))));
+  const proposalsAtRow = new Map<string, GroupedReview[]>();
+  for (const candidate of proposals?.groups ?? []) {
+    // Retain the veto in diagnostics. Don't render another proposal below
+    // the same occurrence when Rust offers an actionable replacement group.
+    if (candidate.vetoes.includes("RetainedExplicitDraftAnchor")
+      && candidate.members.some(member => draftProposalKeys.has(keyOf(member.span)))) continue;
+    if (!candidate.vetoes.length && !usableProposalIds.has(candidate.id)) continue;
+    const member = candidate.members.find(member => visibleAnchors.has(keyOf(member.span))
+      && (candidate.vetoes.length > 0 || (!member.vetoes.length && Boolean(proposalCandidates.get(keyOf(member.span))?.includes(candidate)))));
+    if (!member) continue;
+    const anchor = visibleAnchors.get(keyOf(member.span))!;
+    const at = proposalsAtRow.get(anchor) ?? [];
+    at.push(candidate);
+    proposalsAtRow.set(anchor, at);
   }
   useLayoutEffect(() => {
     if (!reveal) return;
@@ -330,6 +388,20 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     });
   }
 
+  function resetEditIntent() {
+    // Undo/redo restore the review, not a selection/search aimed at its
+    // previous aliases. Start the next association from a fresh selection.
+    setPicked(new Set());
+    setChoosingTarget(false);
+    setPendingPickerKey(undefined);
+    setTargetSearch("");
+    setTargetLimit(20);
+    setEditing(undefined);
+    setGroupProblem(false);
+    setNeedsSelection(false);
+    setExcludedNotice(undefined);
+  }
+
   function chooseAnotherIdentity() {
     setChoosingTarget(!choosingTarget || pendingPickerKey !== undefined);
     setPendingPickerKey(undefined); setTargetSearch(""); setTargetLimit(20);
@@ -445,8 +517,8 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <div className="review-controls">
-        <button type="button" className="button" disabled={disabled || !undo} onClick={() => { setExcludedNotice(undefined); onUndo(); }}>{tr("Annuler l’action", "Undo action")}</button>
-        <button type="button" className="button" disabled={disabled || !redo} onClick={onRedo}>{tr("Rétablir l’action", "Redo action")}</button>
+        <button type="button" className="button" disabled={disabled || !undo} onClick={() => { resetEditIntent(); onUndo(); }}>{tr("Annuler l’action", "Undo action")}</button>
+        <button type="button" className="button" disabled={disabled || !redo} onClick={() => { resetEditIntent(); onRedo(); }}>{tr("Rétablir l’action", "Redo action")}</button>
         <button type="button" className="button" disabled={disabled} onClick={() => setAdding(!adding)}>{tr("Ajouter une mention", "Add a mention")}</button>
       </div>
     </header>
@@ -578,9 +650,16 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
         {tr("Désélectionner", "Clear selection")}</button>
       {choosingTarget && pendingPickerKey === undefined && destinationPicker()}
     </div>}
+    {actionableProposals.length > 0 && <small className="identity-proposal-counts" role="status">
+      {actionableProposals.length} {actionableProposals.length === 1
+        ? tr("groupe à vérifier", "proposal to review") : tr("groupes à vérifier", "proposals to review")} ·{" "}
+      {proposalCandidates.size} {tr("mentions dans ces groupes", "mentions in those proposals")} ·{" "}
+      {remainingIndividual} {tr("mentions sans groupe utilisable", "mentions without a usable group")}
+    </small>}
     <div className="identity-map-graph" ref={graph}>
     {[...grouped].map(([key, group]) => {
       const first = group[0].row;
+      const inlineGroups = proposalsAtRow.get(first.key) ?? [];
       const identityKey = first.target && targetKey(first.target);
       const alias = identityKey ? labels.get(identityKey) : undefined;
       const colorKey = identityKey ?? key;
@@ -589,7 +668,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       const replacementId = first.key;
       const category = categoryLabels?.[first.category] ?? first.category;
       const stateLabel = first.unassigned ? tr("Non associée", "Unassigned") : exportState === "excluded" ? tr("Reste en clair", "Remains visible")
-        : exportState === "pending" ? tr("À décider", "Needs a decision")
+        : exportState === "pending" ? first.awaiting ? tr("En attente", "Waiting") : tr("À décider", "Needs a decision")
           : exportState === "unavailable" ? tr("Aucune substitution disponible", "No replacement available")
             : tr("Substituée", "Replaced");
       const replacement = exportState === "active" ? replacementFor(first) : undefined;
@@ -695,6 +774,9 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
                 aria-controls={decisionKey === first.key ? "review-inline-decision" : undefined}
                 onClick={() => onDecision?.(first)}>{stateLabel}</button>
             : <strong id={`identity-replacement-${replacementId}`}>{label}</strong>}
+          {proposals && inlineGroups.map(candidate =>
+            <InlineIdentityProposal key={JSON.stringify([proposals.proposalRevision, candidate.id, candidate.draftTarget, candidate.members.map(member => [member.span, member.candidate, member.vetoes]), candidate.vetoes, candidate.explicitSelection])} group={candidate} {...proposals} eligibleMembers={assessment.entries.find(entry => entry.group === candidate)?.members}
+              disabled={disabled} english={english} />)}
           {first.replacementReason && <small>{first.replacementReason}</small>}
         </div>}
       </div>
@@ -734,7 +816,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           setPendingPickerKey(row.key);
           setChoosingTarget(true); setTargetSearch(""); setTargetLimit(20);
         }
-        return <div id="review-inline-decision" className="identity-pending-actions review-controls"
+        return <div id="review-inline-decision" tabIndex={showCompetingDecision ? undefined : -1} className="identity-pending-actions review-controls"
           role="group" aria-label={tr("Décision pour cette mention", "Decision for this mention")}>
           {excluded.length > 0 && <button type="button" className="button" disabled={disabled}
             onClick={() => onResolvePending(excluded, "exclude")}>{tr("Écarter le faux positif", "Exclude false positive")}{amount(excluded)}</button>}
@@ -758,6 +840,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
             </select>
           </label>}
           {choosingTarget && pendingPickerKey === row.key && destinationPicker()}
+          {showCompetingDecision && <NestedDecision.Provider value>{decisionCard}</NestedDecision.Provider>}
           {decisionAdvice}
         </div>;
       })()}</Fragment>;

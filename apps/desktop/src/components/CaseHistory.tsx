@@ -19,6 +19,19 @@ export function publishedDocuments(documents: DocumentRecord[]) {
     .reverse().sort((a, b) => b.processedAt - a.processedAt);
 }
 
+type Published = ReturnType<typeof publishedDocuments>[number];
+
+/** The copy of this list whose file holds this one's now, if any. */
+function currentCopy(entry: DocumentRecord, documents: DocumentRecord[]) {
+  if (entry.error !== null || entry.state !== "published" || !entry.replacedBy) return undefined;
+  return documents.find((other) => other.id === entry.replacedBy && other.error === null)?.id;
+}
+
+/** Files written for this case, whatever the number of their versions. */
+export function exportedFiles(documents: DocumentRecord[]) {
+  return publishedDocuments(documents).filter((entry) => !currentCopy(entry, documents)).length;
+}
+
 export function exportName(path: string) {
   return path.split(/[\\/]/).at(-1) || path;
 }
@@ -36,22 +49,32 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
   const [query, setQuery] = useState("");
   const published = publishedDocuments(documents);
   const latest = published[0]?.id;
-  const hidden = published.filter((entry) => entry.historyHidden);
-  const visible = documents.filter((entry) => entry.error !== null || entry.state !== "published" || !entry.historyHidden);
+  const versions = new Map<string, Published[]>();
+  for (const entry of published) {
+    const current = currentCopy(entry, documents);
+    if (current) versions.set(current, [...versions.get(current) ?? [], entry]);
+  }
+  const cards = documents.filter((entry) => !currentCopy(entry, documents));
+  const retired = (entry: DocumentRecord) => entry.error === null && entry.state === "published" && Boolean(entry.historyHidden);
+  // A retired file takes its earlier versions with it.
+  const hidden = published.filter((entry) => {
+    const current = currentCopy(entry, documents);
+    return retired(entry) && !(current && documents.some((other) => other.id === current && retired(other)));
+  });
+  const visible = cards.filter((entry) => !retired(entry));
+  const searched = query.trim().toLocaleLowerCase("fr");
   const records = visible.filter((entry) => entry.error !== null || entry.state !== "published"
-    || entry.sourceName.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
+    || [entry, ...versions.get(entry.id) ?? []].some((one) => one.sourceName.toLocaleLowerCase("fr").includes(searched)));
   return <section className="document-panel history-panel" aria-labelledby="history">
-    <p className="eyebrow">02 / Retrouver les exports</p>
-    <div className="section-title"><h2 id="history">Historique des documents</h2>
+    <div className="section-title"><h2 id="history">Documents prêts</h2>
       {visible.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
         <input type="search" aria-label="Rechercher un document" placeholder="Rechercher un fichier…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>}
     </div>
-    <p className="panel-lead">Retrouvez vos copies pseudonymisées et leurs mappings. Pour rétablir les noms dans une réponse IA, utilisez l’onglet « Restaurer une réponse ».</p>
     <button type="button" className="button primary" disabled={disabled || importDisabled} onClick={onImport}>Nouveau document</button>
     {hidden.length > 0 && <details>
       <summary>Afficher les exports retirés ({hidden.length})</summary>
-      <p>Les fichiers restent sur le disque et leurs correspondances sont disponibles dans l’onglet « Restaurer une réponse ».</p>
+      <p>Les fichiers restent sur le disque et leurs correspondances restent disponibles dans « Retrouver les vrais noms ».</p>
       <ul className="case-history">
         {hidden.map((entry) => <li key={entry.id} className="result-card">
           <strong>{entry.sourceName}</strong>
@@ -82,13 +105,19 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
             {(entry.state === "pending" || entry.state === "ready") && <p>Utilisez la vérification des exports interrompus pour contrôler cette opération.</p>}
             {entry.state === "published" && onReopen && !entry.canEditMappings
               && <p className="result-note">{entry.reviewSnapshotTooLarge
-                ? "Mappings non modifiables : la revue dépassait la taille maximale d’enregistrement."
-                : "Mappings non modifiables : la revue de cet ancien export n’a pas été conservée."} La restauration reste disponible.</p>}
+                ? "Correction impossible : la revue de cette copie était trop volumineuse pour être conservée."
+                : "Correction impossible : la revue de cette copie n’a pas été conservée."} La restauration reste disponible.</p>}
+            {entry.readableSince && <p className="result-note" role="note">
+              Des mots cachés depuis dans ce dossier restent lisibles dans cette copie : {entry.readableSince.join(", ")}.
+              Utilisez « Corriger cette copie » pour les cacher.</p>}
+            {entry.replaced && <p className="result-note">Remplacée par une copie plus récente au même emplacement. Sa restauration reste disponible.</p>}
             {entry.state === "published" && <div className="result-actions">
               {entry.canEditMappings && onReopen && <button type="button" className="button" disabled={disabled}
-                onClick={() => onReopen(entry.id)}>Modifier les mappings</button>}
-              <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
-              <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
+                onClick={() => onReopen(entry.id)}>{entry.namesReview ? "Corriger cette copie" : "Modifier les mappings"}</button>}
+              {!entry.replaced && <>
+                <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
+                <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
+              </>}
               {onVisibility && <button type="button" className="button" disabled={disabled}
                 title="Le fichier reste sur le disque et sa restauration reste disponible."
                 onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>}
@@ -97,14 +126,34 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               <summary>Informations de traitement</summary>
               <p className="export-path">{entry.destinationPath}</p>
               {entry.substitutions !== null && <p>{entry.substitutions} substitutions</p>}
-              {entry.state === "published" && <button type="button" className="button" disabled={disabled}
+              {entry.state === "published" && !entry.replaced && <button type="button" className="button" disabled={disabled}
                 onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>}
 
             </details>
             {checks[entry.id] && <p className="feedback" role="status">{checks[entry.id]}</p>}
+            <PreviousVersions entries={(versions.get(entry.id) ?? []).filter((one) => !one.historyHidden)}
+              disabled={disabled} onVisibility={onVisibility} />
           </>}
         </li>
       ))}
     </ul>
   </section>;
+}
+
+function PreviousVersions({ entries, disabled, onVisibility }: {
+  entries: Published[];
+  disabled: boolean;
+  onVisibility?: (id: string, hidden: boolean) => void;
+}) {
+  if (!entries.length) return null;
+  return <details>
+    <summary>Versions précédentes ({entries.length})</summary>
+    <ul className="case-history">
+      {entries.map((entry) => <li key={entry.id}>
+        <p className="result-note">{exportDate.format(entry.processedAt)} · {entry.sourceName}</p>
+        {onVisibility && <button type="button" className="button" disabled={disabled}
+          onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>}
+      </li>)}
+    </ul>
+  </details>;
 }

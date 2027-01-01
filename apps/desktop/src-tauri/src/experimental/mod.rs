@@ -1,8 +1,11 @@
 mod accelerators;
+#[cfg(feature = "audio")]
+mod audio;
 mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
+mod message;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
@@ -10,6 +13,7 @@ mod model_preferences;
 mod model_registry;
 mod nemo_engine;
 mod ocr_review;
+mod theme;
 use ocr_review::OcrSession;
 mod workspace;
 
@@ -18,7 +22,9 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{ExportError, PdfInspectionError, StoreError, ocr_preview, pdf::Refusal};
+use anonym_service::{
+    DocxError, ExportError, PdfInspectionError, StoreError, ocr_preview, pdf::Refusal,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -30,14 +36,35 @@ use std::{
 use tauri::{AppHandle, Manager, Window, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use workspace::{
-    Approval, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
-    Workspace,
+    Approval, CaseView, DocumentView, Review, ReviewEdits, Selection, Startup, Workspace,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Error {
     UnsupportedFile,
+    /// As `UnsupportedFile`, from a build which also opens Word.
+    UnsupportedDocument,
+    WordNotDocx,
+    WordLegacy,
+    WordEncrypted,
+    WordMacros,
+    WordDamaged,
+    WordTooLarge,
+    WordUnsupported,
+    WordNeedsNames,
+    SelectionAcrossPassages,
+    WordReimport,
+    #[cfg(feature = "audio")]
+    TranscriptionRunning,
+    #[cfg(feature = "audio")]
+    TranscriptionWaiting,
+    #[cfg(feature = "audio")]
+    PlaybackFailed,
+    #[cfg(feature = "audio")]
+    TranscriptNeedsNames,
+    #[cfg(feature = "audio")]
+    TranscriptInvalid,
     PdfImageContent,
     PdfEncrypted,
     PdfUnreliableText,
@@ -52,7 +79,9 @@ enum Error {
     OcrModelCache,
     OcrPreviewFailed,
     OcrUnresolved,
-    OcrPageBlocked { page: usize },
+    OcrPageBlocked {
+        page: usize,
+    },
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -62,7 +91,6 @@ enum Error {
     ProtectedDataUnreadable,
     InvalidName,
     StaleRevision,
-    StaleRestoreRevision,
     SourceChanged,
     DestinationOccupied,
     InterventionRequired,
@@ -76,9 +104,14 @@ enum Error {
     ModelInvalid,
     ModelInitialization,
     ModelDownload,
+    ModelInstallBusy,
+    ModelInstallCancelled,
+    ModelDiskFull,
+    ModelPackUnpublished,
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    DetectorUnavailable,
     NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
     InputLimit,
@@ -97,6 +130,8 @@ enum Error {
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
+    /// An integrity check of the copy, with its fixed code.
+    CheckFailed(&'static str),
     ReadFailed,
     FileTooLarge,
     TextTooLarge,
@@ -124,7 +159,12 @@ impl From<TxtError> for Error {
             TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
                 Self::ReplacementUnavailable
             }
-            TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
+            TxtError::IntegrityAt(origin) if origin.code().starts_with("preview.") => {
+                Self::CheckFailed(origin.code())
+            }
+            TxtError::StaleReport | TxtError::Integrity | TxtError::IntegrityAt(_) => {
+                Self::Integrity
+            }
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
             TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
@@ -163,6 +203,10 @@ struct ModelsStatus {
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
     nemo: ModelStatus,
+    #[cfg(feature = "audio")]
+    transcription: ModelStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installation: Option<model_commands::InstallProgress>,
 }
 
 #[derive(Default)]
@@ -170,11 +214,20 @@ struct State {
     model: OnceLock<Mutex<ProductionModel>>,
     gliner_cache: OnceLock<PathBuf>,
     model_status: Mutex<ModelStatus>,
+    installation: Mutex<Option<model_commands::InstallProgress>>,
+    installation_cancelled: std::sync::atomic::AtomicBool,
+    installing: AtomicBool,
+    #[cfg(feature = "audio")]
+    transcription_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
+    /// A typed message was not copied: closing says so.
+    message_unsaved: AtomicBool,
     import_job: Mutex<Option<import_document::ActiveImport>>,
     next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
+    #[cfg(feature = "audio")]
+    audio: Mutex<audio::Audio>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
@@ -229,6 +282,20 @@ impl From<ExportError> for Error {
             ExportError::File(error) => error.into(),
             ExportError::Txt(error) => error.into(),
             ExportError::SourceChanged => Self::SourceChanged,
+            ExportError::Word(reason) => match reason {
+                DocxError::NotDocx => Self::WordNotDocx,
+                DocxError::LegacyFormat => Self::WordLegacy,
+                DocxError::Encrypted => Self::WordEncrypted,
+                DocxError::Macros => Self::WordMacros,
+                DocxError::Damaged | DocxError::Malformed => Self::WordDamaged,
+                DocxError::TooLarge => Self::WordTooLarge,
+                DocxError::ExternalContent | DocxError::Unsupported | DocxError::Uncovered => {
+                    Self::WordUnsupported
+                }
+            },
+            ExportError::WordNeedsNames => Self::WordNeedsNames,
+            ExportError::AcrossPassages => Self::SelectionAcrossPassages,
+            ExportError::ReimportRequired => Self::WordReimport,
             ExportError::DestinationOccupied => Self::DestinationOccupied,
             ExportError::NoSubstitutions => Self::NoSubstitutions,
             ExportError::OperationNotFound => Self::NotExported,
@@ -323,6 +390,16 @@ impl State {
     }
 }
 
+impl State {
+    /// One installation at a time, whether or not it holds everything else.
+    fn start_installation(&self) -> Result<Operation<'_>, Error> {
+        if self.installing.swap(true, Ordering::AcqRel) {
+            return Err(Error::Busy);
+        }
+        Ok(Operation(&self.installing))
+    }
+}
+
 struct Operation<'a>(&'a AtomicBool);
 impl Drop for Operation<'_> {
     fn drop(&mut self) {
@@ -369,12 +446,19 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
+        #[cfg(feature = "audio")]
+        transcription: state.transcription_status(),
         contextual: state.contextual_status(),
         cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
         accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
         inference_devices: state.device_reports(),
         nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
         nemo: state.nemo_status(),
+        installation: state
+            .installation
+            .lock()
+            .ok()
+            .and_then(|progress| *progress),
     }
 }
 
@@ -466,7 +550,71 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
             .lock()
             .map_err(|_| Error::ProcessingFailed)?
             .take();
-        state.workspace()?.delete(&case_id)
+        state.workspace()?.delete(&case_id)?;
+        #[cfg(feature = "audio")]
+        audio::forget(state, &case_id);
+        Ok(())
+    })
+    .await
+}
+
+// Each argument is a field of the command the interface sends.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn suggest_group_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    detached: bool,
+    current_aliases: Vec<String>,
+    expected_alias: Option<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_group_alias(
+            &selection,
+            &token,
+            group_id,
+            &spans,
+            detached,
+            &current_aliases,
+            expected_alias.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn confirm_candidate_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::nemo_exact_group_research::CandidateGroupMember>, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .confirm_candidate_group(&selection, &token, group_id, &spans, edits)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn confirm_draft_identity_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::MappingEdit>, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .confirm_draft_identity_group(&selection, &token, group_id, &spans, edits)
     })
     .await
 }
@@ -657,6 +805,86 @@ async fn approve_txt_review(
     .await
 }
 
+/// One response carries the name map and the standard review it implies.
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn decide_txt_names(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    decisions: Vec<anonym_core::txt::ReviewDecision>,
+) -> Result<workspace::names::Decided, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .decide_names(&selection, &token, &revision, name_decisions, &decisions)
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn decide_txt_names() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn preview_hidden_passage(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    start: usize,
+    end: usize,
+) -> Result<Vec<workspace::names::Passage>, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.hidden_passage(
+            &selection,
+            &token,
+            &revision,
+            &name_decisions,
+            start,
+            end,
+        )
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn preview_hidden_passage() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn preview_left_value(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    start: usize,
+    end: usize,
+) -> Result<workspace::names::Left, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .left_value(&selection, &token, &revision, &name_decisions, start, end)
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn preview_left_value() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
 #[tauri::command]
 async fn resume_txt_review(
     app: AppHandle,
@@ -685,11 +913,54 @@ async fn cancel_txt_review(
 async fn deanonymize_text(
     app: AppHandle,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<DeanonymizeResult, Error> {
     worker(app, move |state| {
-        state.workspace()?.restore(&selection, &target, &text)
+        state.workspace()?.restore(&selection, &text)
+    })
+    .await
+}
+
+mod diagnostic_projection;
+
+#[tauri::command]
+async fn save_txt_review_diagnostic(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: String,
+    advanced: Option<bool>,
+    client_projection: Option<diagnostic_projection::FrontendGroupProjection>,
+) -> Result<bool, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let advanced = advanced.unwrap_or(false);
+        let bytes = state
+            .workspace()?
+            .review_diagnostic(&selection, &token, advanced)?;
+        let bytes = if advanced {
+            bytes
+        } else {
+            diagnostic_projection::append_aggregate(bytes, client_projection)?
+        };
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Enregistrer le diagnostic local / Save local diagnostic")
+            .set_file_name(if advanced {
+                "pseudocraft-trace-revue-locale.json"
+            } else {
+                "pseudocraft-diagnostic-revue.json"
+            })
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        workspace::review_diagnostic::write_new(&path, &bytes)?;
+        Ok(true)
     })
     .await
 }
@@ -707,6 +978,11 @@ async fn export_txt(
         let (directory, extension) = state
             .workspace()?
             .export_dialog_options(&selection, &token, &filename)?;
+        // A correction suggests the copy it corrects.
+        let (directory, filename) = state
+            .workspace()?
+            .corrected_destination(&selection, &token, extension)
+            .unwrap_or((directory, filename));
         let filter = match extension {
             "pdf" => "PDF",
             "md" => "Markdown",
@@ -736,10 +1012,23 @@ async fn export_txt(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
-        state
-            .workspace()?
-            .export(&selection, &token, directory, filename)
-            .map(Some)
+        let mut workspace = state.workspace()?;
+        #[cfg(feature = "audio")]
+        let transcript = workspace.is_reviewing_audio();
+        // The Windows save dialog returns an existing name only after the user
+        // confirmed, by name, that it is to be replaced.
+        let written = if cfg!(windows) && directory.join(filename).exists() {
+            workspace.export_replacing(&selection, &token, directory, filename)
+        } else {
+            workspace.export(&selection, &token, directory, filename)
+        }?;
+        drop(workspace);
+        // The copy is saved: its dossier holds what was accepted.
+        #[cfg(feature = "audio")]
+        if transcript {
+            audio::forget(state, &selection.case_id);
+        }
+        Ok(Some(written))
     })
     .await
 }
@@ -786,6 +1075,19 @@ async fn reveal_in_folder(
 }
 
 #[tauri::command]
+async fn reveal_word_restore(
+    app: AppHandle,
+    selection: workspace::Selection,
+    token: u32,
+) -> Result<(), Error> {
+    exclusive(app, move |state| {
+        let path = state.workspace()?.saved_word(&selection, token)?;
+        reveal_path(&path)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn copy_file_to_clipboard(
     app: AppHandle,
     window: Window,
@@ -805,11 +1107,10 @@ async fn copy_text_to_clipboard(
     app: AppHandle,
     window: Window,
     selection: Selection,
-    target: RestoreTarget,
     text: String,
 ) -> Result<(), Error> {
     exclusive(app, move |state| {
-        let restored = state.workspace()?.restore(&selection, &target, &text)?;
+        let restored = state.workspace()?.restore(&selection, &text)?;
         copy_text(&window, &restored.plain_text)
     })
     .await
@@ -895,7 +1196,16 @@ fn request_close(window: &Window) {
             .try_lock()
             .map(|session| session.is_some())
             .unwrap_or(true);
-    if !confirm {
+    #[cfg(feature = "audio")]
+    let transcription = state
+        .audio
+        .try_lock()
+        .map(|audio| audio.would_lose())
+        .unwrap_or(true);
+    #[cfg(not(feature = "audio"))]
+    let transcription = false;
+    let message = state.message_unsaved.load(Ordering::Acquire);
+    if !confirm && !transcription && !message {
         let _ = window.destroy();
         return;
     }
@@ -903,7 +1213,13 @@ fn request_close(window: &Window) {
     std::mem::forget(operation);
     let handle = window.clone();
     window.dialog()
-        .message("La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés.")
+        .message(if transcription {
+            "Le travail en cours, dont la transcription non acceptée, sera perdu. Vos dossiers et vos exports enregistrés seront conservés."
+        } else if confirm {
+            "La revue du document en cours sera perdue. Vos dossiers et vos exports enregistrés seront conservés."
+        } else {
+            "Votre message n’est pas enregistré : il sera perdu."
+        })
         .title("Fermer PseudoCraft ?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom("Fermer".into(), "Rester".into()))
@@ -933,9 +1249,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
+            theme::get_theme,
+            theme::set_theme,
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,
+            model_commands::get_model_installation,
+            model_commands::install_models,
+            model_commands::cancel_model_installation,
+            model_commands::import_models_folder,
             initialize_cases,
             create_case,
             open_case,
@@ -944,6 +1266,9 @@ pub fn run() {
             case_history,
             reopen_case_mappings,
             suggest_mapping_alias,
+            suggest_group_alias,
+            confirm_candidate_group,
+            confirm_draft_identity_group,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,
@@ -951,19 +1276,55 @@ pub fn run() {
             ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
+            decide_txt_names,
+            preview_hidden_passage,
+            preview_left_value,
             advise_txt_review,
             llm_assistance::start_txt_assistance,
             llm_assistance::poll_txt_assistance,
             llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
+            save_txt_review_diagnostic,
             export_txt,
             verify_case_export,
             set_experimental_export_history_hidden,
             deanonymize_text,
+            import_document::pick_word_restore,
+            import_document::set_word_drop,
+            import_document::open_held_word,
+            import_document::save_word_restore,
+            reveal_word_restore,
             reveal_in_folder,
             copy_file_to_clipboard,
             copy_text_to_clipboard,
+            message::prepare_message,
+            message::copy_message,
+            message::set_message_unsaved,
+            #[cfg(feature = "audio")]
+            audio::audio_status,
+            #[cfg(feature = "audio")]
+            audio::audio_known_names,
+            #[cfg(feature = "audio")]
+            audio::start_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::audio_transcript,
+            #[cfg(feature = "audio")]
+            audio::prepare_listening,
+            #[cfg(feature = "audio")]
+            audio::play_audio,
+            #[cfg(feature = "audio")]
+            audio::stop_listening,
+            #[cfg(feature = "audio")]
+            audio::close_listening,
+            #[cfg(feature = "audio")]
+            audio::cancel_audio_transcription,
+            #[cfg(feature = "audio")]
+            audio::discard_audio,
+            #[cfg(feature = "audio")]
+            audio::accept_audio,
+            #[cfg(feature = "audio")]
+            audio::edit_transcript,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -983,6 +1344,9 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("PseudoCraft ne peut pas démarrer");
 }
+
+#[cfg(test)]
+mod window_rights;
 
 #[cfg(test)]
 mod tests {
@@ -1010,49 +1374,65 @@ mod tests {
                 anonym_core::inference::device::DevicePreference::Cpu,
             ),
             nemo: ModelStatus::Idle,
+            #[cfg(feature = "audio")]
+            transcription: ModelStatus::Idle,
+            installation: None,
         };
-        assert_eq!(
-            serde_json::to_value(status).unwrap(),
-            serde_json::json!({
-                "state": "downloading",
-                "received": 10,
-                "total": 40,
-                "ocr": { "state": "failed", "error": "ocr_model_download" },
-                "orientation": { "state": "idle" },
-                "slanet": { "state": "failed", "error": "model_missing" },
-                "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
-                "accelerator_probe": { "state": "checking" },
-                "inference_devices": [
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
-                ],
-                "nemo": { "state": "idle" },
-                "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
-                "contextual": if cfg!(feature = "s2-portable") {
-                    serde_json::json!({
-                        "contextual_enabled": false,
-                        "augmentation_enabled": false,
-                        "automatic_downloads": false,
-                        "provision_orientation": false,
-                        "provision_tables": false,
-                        "inference_device": "cpu",
-                        "detection_engine": "nemo",
-                        "nemo_profile": "experimental_s2",
-                        "nemo_llm": "qwen_2_5_1_5b",
-                        "nemo_llm_enabled": false,
-                        "qwen3_cache": {"state":"idle"},
-                        "runtime_available": false,
-                        "s2_portable": true,
-                        "cache": {"state":"loading"}
-                    })
-                } else {
-                    serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
-                }
-            })
-        );
+        let mut expected = serde_json::json!({
+            "state": "downloading",
+            "received": 10,
+            "total": 40,
+            "ocr": { "state": "failed", "error": "ocr_model_download" },
+            "orientation": { "state": "idle" },
+            "slanet": { "state": "failed", "error": "model_missing" },
+            "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
+            "accelerator_probe": { "state": "checking" },
+            "inference_devices": [
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":"cpu", "used":null, "fallback":null},
+                {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
+            ],
+            "nemo": { "state": "idle" },
+            "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
+            "contextual": if cfg!(feature = "s2-portable") {
+                serde_json::json!({
+                    "contextual_enabled": false,
+                    "augmentation_enabled": false,
+                    "automatic_downloads": false,
+                    "provision_orientation": false,
+                    "provision_tables": false,
+                    "inference_device": "cpu",
+                    "detection_engine": "nemo",
+                    "nemo_profile": "experimental_s2",
+                    "nemo_llm": "qwen_2_5_1_5b",
+                    "nemo_llm_enabled": false,
+                    "qwen3_cache": {"state":"idle"},
+                    "runtime_available": false,
+                    "s2_portable": true,
+                    "cache": {"state":"loading"}
+                })
+            } else {
+                serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": false, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
+            }
+        });
+        #[cfg(feature = "audio")]
+        {
+            expected["transcription"] = serde_json::json!({ "state": "idle" });
+        }
+        // The screen is always told which detector is used.
+        expected["contextual"]["nemo_detector"] = if cfg!(feature = "names-dictionary") {
+            "gliner25_c11_names"
+        } else {
+            "n0"
+        }
+        .into();
+        #[cfg(feature = "names-dictionary")]
+        {
+            expected["contextual"]["namesDictionaryAvailable"] = true.into();
+        }
+        assert_eq!(serde_json::to_value(status).unwrap(), expected);
     }
 
     #[test]

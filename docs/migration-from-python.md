@@ -68,6 +68,10 @@ M3A retains the active transformer prompt, UTF-8 input, French-style lexical syn
 
 Document-wide matching uses boundary-safe canonical spelling and corroborated aliases. The session allocates its actual emitted values before rewrite, retains exact original spellings, rejects collisions or exhausted formats, and commits only after inverse verification. Outputs retain their originating dictionary revision. Restoration uses complete exact keys in a single pass and preserves unmatched text, including leading and trailing whitespace. These choices replace fuzzy grouping, job-local unkeyed pseudonyms, tag-based restoration and sequential replacement in the Python paths. [M3A algorithms and limitations](milestones/M3A-tasks.md)
 
+## Name dictionary (experimental)
+
+The names route keys each surname and given name of a case to one pseudonym and reuses it across its documents, so two people who share a name share its pseudonym. It replaces the reference's per-job grouping. It applies only to the experimental build and leaves the other routes unchanged. [Limits](supported-formats.md)
+
 ## M4 given-name substitution
 
 Rust preserves the reference behavior of using a recognized honorific or French given name to select a matching pseudonym pool. Consistent explicit honorifics take priority. Rust uses a unisex pool for names outside the curated list, ambiguous names without an honorific and conflicting honorifics. This replaces the reference suffix guess and its fixed assignment for ambiguous names. Gender clues are gathered before allocation so corroborated aliases share the same assignment. The restoration dictionary still reverses the exact emitted spelling. [M4 acceptance](milestones/M4-tasks.md)

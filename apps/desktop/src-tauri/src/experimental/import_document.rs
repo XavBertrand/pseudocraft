@@ -14,6 +14,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
+use super::nemo_engine::InspectRoute;
+use super::workspace::word_restore::{Answer, Saved, View};
 use super::workspace::{Review, Selection};
 use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, files, runtime_path};
 
@@ -26,11 +28,22 @@ pub(super) enum Imported {
     Ocr {
         page: Box<super::ocr_review::Preview>,
     },
+    /// A Word document whose real names may be put back.
+    Restore {
+        restore: Box<View>,
+    },
+    /// A Word document holding replacements of this dossier: what to do?
+    Held {
+        token: u32,
+    },
+    /// A recording: what follows has its own commands and screen.
+    #[cfg(feature = "audio")]
+    Recording,
 }
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Stage {
+pub(super) enum Stage {
     Identify,
     Review,
     Ocr,
@@ -143,8 +156,24 @@ impl<'a> Job<'a> {
         result
     }
 
-    fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
+    pub(super) fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
         self.progress(window, stage, None)
+    }
+
+    /// The reading of the pages left before the analysis. Refuses once
+    /// cancelled, so no further page is read.
+    pub(super) fn reading_page(
+        &self,
+        window: &Window,
+        completed: usize,
+        total: usize,
+    ) -> Result<(), Error> {
+        self.send(window, Stage::Ocr, None, Some((completed, total)))
+    }
+
+    /// Shown while the model opens, before it reports anything itself.
+    pub(super) fn opening_model(&self, window: &Window) -> Result<(), Error> {
+        self.stage(window, Stage::Nemo)
     }
 
     pub(super) fn cancellation(&self) -> &AtomicBool {
@@ -179,6 +208,17 @@ impl<'a> Job<'a> {
         stage: Stage,
         event: Option<anonym_core::nemo_runtime::NemoProgress>,
     ) -> Result<(), Error> {
+        let count = event.and_then(|e| e.total.map(|total| (e.completed, total)));
+        self.send(window, stage, event, count)
+    }
+
+    fn send(
+        &self,
+        window: &Window,
+        stage: Stage,
+        event: Option<anonym_core::nemo_runtime::NemoProgress>,
+        count: Option<(usize, usize)>,
+    ) -> Result<(), Error> {
         self.check()?;
         let _ = window.emit(
             "document-import-progress",
@@ -186,8 +226,10 @@ impl<'a> Job<'a> {
                 selection: self.selection.clone(),
                 import_id: self.id,
                 stage,
-                completed: event.map(|event| event.completed),
-                total: event.and_then(|event| event.total),
+                completed: count
+                    .map(|c| c.0)
+                    .or_else(|| event.map(|event| event.completed)),
+                total: count.map(|c| c.1),
                 backend: event.and_then(|event| event.backend),
                 retries: event.map(|event| event.retries),
                 retry_reason: event.and_then(|event| event.retry_reason),
@@ -238,6 +280,7 @@ fn open_review(
     window: &Window,
     selection: &Selection,
     path: &Path,
+    ask: bool,
 ) -> Result<Imported, Error> {
     let inspection = state.workspace()?.import_revision(selection)?;
     if state
@@ -248,16 +291,52 @@ fn open_review(
     {
         return Err(Error::ReviewPending);
     }
+    // One thing at a time while a recording is transcribed, and said exactly.
+    #[cfg(feature = "audio")]
+    if state
+        .audio
+        .lock()
+        .map_err(|_| Error::ProcessingFailed)?
+        .is_running()
+    {
+        return Err(Error::TranscriptionRunning);
+    }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
-    match document::load(path)? {
+    let loaded = document::load(path).map_err(|error| match Error::from(error) {
+        Error::UnsupportedFile if cfg!(feature = "names-dictionary") => Error::UnsupportedDocument,
+        error => error,
+    })?;
+    match loaded {
         document::Loaded::Review(input) => {
+            if ask && input.is_word() {
+                let mut workspace = state.workspace()?;
+                if workspace.holds_word(selection, path) {
+                    let token = workspace.ask_about_word(selection, path)?;
+                    return Ok(Imported::Held { token });
+                }
+            }
+            // Refused before the model is loaded for nothing.
+            if input.is_word() && !state.model_preferences().uses_names() {
+                return Err(Error::WordNeedsNames);
+            }
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
-            let draft =
-                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model| {
-                    inspection.inspect_loaded(input, model)
-                })?;
+            let draft = super::nemo_engine::inspect(
+                state,
+                window,
+                Some(&job),
+                &revision,
+                |model, route| match route {
+                    InspectRoute::Standard => inspection.inspect_loaded(input, model),
+                    InspectRoute::Names => {
+                        #[cfg(feature = "names-dictionary")]
+                        return inspection.inspect_loaded_names(input, model);
+                        #[cfg(not(feature = "names-dictionary"))]
+                        Err(anonym_service::ExportError::InterventionRequired)
+                    }
+                },
+            )?;
             job.finish()?;
             let is_nemo = draft.report().nemo_profile().is_some();
             let review = state
@@ -267,6 +346,12 @@ fn open_review(
             Ok(Imported::Review {
                 review: Box::new(review),
             })
+        }
+        #[cfg(feature = "audio")]
+        document::Loaded::Audio(input) => {
+            job.finish()?;
+            super::audio::offer(window, selection, input)?;
+            Ok(Imported::Recording)
         }
         document::Loaded::Ocr(input) => {
             job.stage(window, Stage::Ocr)?;
@@ -301,7 +386,10 @@ fn open_review(
             let page = session.preview(0, None, false)?;
             job.finish()?;
             let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+            let id = session.id;
             *current = Some(session);
+            drop(current);
+            super::ocr_review::read_ahead(window.app_handle().clone(), id);
             Ok(Imported::Ocr {
                 page: Box::new(page),
             })
@@ -318,18 +406,32 @@ pub(super) async fn pick_document(
     let handle = app.clone();
     exclusive(app, move |state| {
         let _ = state.workspace()?.import_revision(&selection)?;
+        // Word is only reviewed by name, which not every build has.
+        #[cfg_attr(not(feature = "audio"), allow(unused_mut))]
+        let (label, mut extensions): (_, Vec<&str>) = if cfg!(feature = "names-dictionary") {
+            ("Documents TXT, PDF et Word", vec!["txt", "pdf", "docx"])
+        } else {
+            ("Documents TXT et PDF", vec!["txt", "pdf"])
+        };
+        #[cfg(feature = "audio")]
+        extensions.extend(anonym_service::audio::EXTENSIONS);
+        let label = if cfg!(feature = "audio") {
+            "Documents et enregistrements"
+        } else {
+            label
+        };
         let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Choisir un document")
-            .add_filter("Documents TXT et PDF", &["txt", "pdf"])
+            .add_filter(label, &extensions)
             .blocking_pick_file()
         else {
             return Ok(None);
         };
         let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
-        open_review(state, &window, &selection, &path).map(Some)
+        open_review(state, &window, &selection, &path, true).map(Some)
     })
     .await
 }
@@ -352,16 +454,124 @@ fn emit(window: &Window, event: DropEvent<'_>) {
     }
 }
 
+fn is_word(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
+}
+
+fn restoration(state: &State, selection: &Selection, path: &Path) -> Result<Imported, Error> {
+    let restore = state.workspace()?.restore_word(selection, path)?;
+    Ok(Imported::Restore {
+        restore: Box::new(restore),
+    })
+}
+
+#[tauri::command]
+pub(super) async fn pick_word_restore(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+) -> Result<Option<Imported>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let _ = state.workspace()?.snapshot(&selection)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir un document Word")
+            .add_filter("Document Word", &["docx"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        restoration(state, &selection, &path).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn set_word_drop(
+    app: AppHandle,
+    selection: Selection,
+    on: bool,
+) -> Result<(), Error> {
+    super::worker(app, move |state| {
+        state.workspace()?.set_word_drop(&selection, on)
+    })
+    .await
+}
+
+/// The answer to the question asked about a document given to the import.
+#[tauri::command]
+pub(super) async fn open_held_word(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: u32,
+    restore: bool,
+) -> Result<Imported, Error> {
+    exclusive(app, move |state| {
+        let path = state.workspace()?.asked_word(&selection, token)?;
+        if restore {
+            restoration(state, &selection, &path)
+        } else {
+            open_review(state, &window, &selection, &path, false)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn save_word_restore(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: u32,
+    answers: Vec<Answer>,
+) -> Result<Option<Saved>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let (directory, filename) = state.workspace()?.word_destination(&selection, token)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Enregistrer le document")
+            .set_directory(directory)
+            .set_file_name(filename)
+            .add_filter("Document Word", &["docx"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let file = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        // The Windows save dialog returns an existing name only after the user
+        // confirmed, by name, that it is to be replaced.
+        let replace = cfg!(windows) && file.exists();
+        state
+            .workspace()?
+            .save_word(&selection, token, &file, &answers, replace)
+            .map(Some)
+    })
+    .await
+}
+
 pub(super) fn file_drop(window: &Window, paths: Vec<PathBuf>) {
     let state = window.state::<State>();
     if state.operating.load(Ordering::Acquire) {
         return;
     }
-    let Ok(selection) = state
+    let Ok((selection, to_restore)) = state
         .workspace
         .try_lock()
         .map_err(|_| Error::Busy)
-        .and_then(|workspace| workspace.active())
+        .and_then(|workspace| {
+            let selection = workspace.active()?;
+            let to_restore = workspace.takes_word_drop(&selection);
+            Ok((selection, to_restore))
+        })
     else {
         return;
     };
@@ -377,7 +587,11 @@ pub(super) fn file_drop(window: &Window, paths: Vec<PathBuf>) {
                             selection: &selection,
                         },
                     );
-                    open_review(state, &handle, &selection, path)
+                    if to_restore && is_word(path) {
+                        restoration(state, &selection, path)
+                    } else {
+                        open_review(state, &handle, &selection, path, true)
+                    }
                 }
                 _ => Err(Error::InvalidSelection),
             };

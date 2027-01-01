@@ -338,6 +338,8 @@ mod tests {
                     can_mask_ambiguous_person: true,
                     can_exclude_as_false_positive: false,
                     can_reclassify_identity: false,
+                    shared_name: None,
+                    can_keep_in_clear: true,
                     span: ByteSpan {
                         start: *start,
                         end: *end,

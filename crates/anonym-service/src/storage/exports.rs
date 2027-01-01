@@ -1,11 +1,11 @@
 use super::*;
 use crate::{
     document::{ReviewInput, ReviewText},
-    document_geometry as geometry, files, pdf,
+    document_geometry as geometry, files, pdf, word,
 };
 use anonym_core::{
     inference::InferenceEngine,
-    txt::{ByteSpan, DetectionReport, ReviewDecision, ReviewPlan, TxtError},
+    txt::{ByteSpan, DetectionReport, Origin, ReviewDecision, ReviewPlan, TxtError},
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
@@ -13,6 +13,11 @@ use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod markdown;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod word_copy;
+mod word_restore;
+mod word_review;
+pub use word_restore::{WordRestoreDraft, WordRestoreReport};
 #[cfg(all(test, feature = "pdf-compat-research"))]
 pub(crate) fn markdown_shape_for_research(
     document: &crate::document_geometry::Document,
@@ -26,6 +31,24 @@ pub(crate) fn markdown_shape_for_research(
     )
 }
 
+#[cfg(feature = "nominal-dictionary")]
+pub(crate) mod message;
+#[cfg(feature = "nominal-dictionary")]
+pub(crate) mod names;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "nominal-dictionary",
+    feature = "neural-replay"
+))]
+mod names_service_replay;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "nominal-dictionary",
+    feature = "neural-replay"
+))]
+mod names_speed;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -37,6 +60,14 @@ pub enum ExportError {
     File(files::Error),
     Txt(TxtError),
     SourceChanged,
+    /// The Word document was refused by its reader.
+    Word(anonym_docx::DocxError),
+    /// A Word document has no other review than the one by name.
+    WordNeedsNames,
+    /// A selection or a replacement runs from one Word passage into another.
+    AcrossPassages,
+    /// The Word document no longer reads as the text which was reviewed.
+    ReimportRequired,
     DestinationOccupied,
     NoSubstitutions,
     OperationNotFound,
@@ -153,27 +184,80 @@ impl OcrReviewedPage {
 #[cfg(feature = "ocr-preview")]
 pub const MAX_OCR_REVIEW_TEXT: usize = 128 * 1024;
 
-const OCR_OMITTED_PAGE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
-const OCR_MANUSCRIPT: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
-const OCR_UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
-const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE];
+#[cfg(all(test, feature = "ocr-preview"))]
+use anonym_core::txt::MANUSCRIPT_NOTE as OCR_MANUSCRIPT;
+use anonym_core::txt::PAGE_NOTES as OCR_MARKERS;
+#[cfg(feature = "ocr-preview")]
+use anonym_core::txt::PAGE_OMITTED_NOTE as OCR_OMITTED_PAGE;
+#[cfg(all(test, feature = "nominal-dictionary", feature = "ocr-preview"))]
+use anonym_core::txt::UNREADABLE_NOTE as OCR_UNREADABLE;
+
+/// How a draft was inspected, hence how it may be reviewed and exported.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[allow(dead_code)]
+enum Route {
+    Standard,
+    Names,
+}
+
+#[cfg(feature = "audio")]
+mod audio;
+#[cfg(all(feature = "audio", feature = "nominal-dictionary"))]
+pub use audio::{Carried, Choices};
 
 #[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
     pdf: Option<Arc<PdfEvidence>>,
+    /// Set for a Word document, whose text `input` holds.
+    word: Option<Arc<word::Layout>>,
+    /// Set for an accepted transcript, whose text `input` holds.
+    #[cfg(feature = "audio")]
+    audio: Option<audio::Recorded>,
     case_id: String,
     revision_id: String,
     operation_id: String,
     digest: [u8; 32],
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
+    /// Inspected for the name dictionary: its own review and export route.
+    #[cfg(feature = "nominal-dictionary")]
+    names: bool,
+    /// The plan without decisions, kept while this review is open so that each
+    /// choice is computed once. Document text: memory only, dropped with the
+    /// draft. No export reads it.
+    #[cfg(feature = "nominal-dictionary")]
+    analysis: std::sync::OnceLock<Arc<anonym_core::txt::nominal_dictionary::NamesAnalysis>>,
     preview_digest: Option<[u8; 32]>,
+    // Ephemeral: never included in an export or a stored review.
+    #[cfg(feature = "c11-review-evidence")]
+    c11_review_evidence: Option<Arc<anonym_core::c11_trace::C11NominalLedger>>,
     #[cfg(any(windows, all(test, target_os = "linux")))]
     review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
+    /// The file the user agreed to replace, as it was then.
+    replacing: Option<Arc<files::Destination>>,
+    /// The destination of the copy being corrected, only to suggest it again.
+    corrects: Option<PathBuf>,
+    /// Typed by the user and held in memory only: see `message`.
+    message: bool,
 }
 
 impl TxtDraft {
+    /// A message typed by the user: it can be copied, never exported.
+    pub fn is_message(&self) -> bool {
+        self.message
+    }
+
+    #[cfg(feature = "c11-review-evidence")]
+    pub fn set_c11_review_evidence(&mut self, evidence: anonym_core::c11_trace::C11NominalLedger) {
+        self.c11_review_evidence = Some(Arc::new(evidence));
+    }
+
+    #[cfg(feature = "c11-review-evidence")]
+    pub fn c11_review_evidence(&self) -> Option<&anonym_core::c11_trace::C11NominalLedger> {
+        self.c11_review_evidence.as_deref()
+    }
+
     #[cfg(not(any(windows, all(test, target_os = "linux"))))]
     pub fn record_review(
         &mut self,
@@ -185,6 +269,28 @@ impl TxtDraft {
 
     pub fn operation_id(&self) -> &str {
         &self.operation_id
+    }
+
+    /// The user agreed to replace the file now at `destination`. Without this,
+    /// an existing file is never written over.
+    pub fn confirm_replacement(&mut self, destination: &Path) -> Result<(), ExportError> {
+        let extension = destination
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .ok_or(files::Error::UnsupportedFile)?
+            .to_ascii_lowercase();
+        let confirmed = files::inspect_destination_with_extension(
+            destination,
+            std::iter::once(&self.source),
+            &extension,
+        )?;
+        self.replacing = confirmed.exists().then(|| Arc::new(confirmed));
+        Ok(())
+    }
+
+    /// Where the copy this review corrects was saved.
+    pub fn corrects(&self) -> Option<&Path> {
+        self.corrects.as_deref()
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -213,9 +319,92 @@ impl TxtDraft {
         self.pdf.as_deref()
     }
 
+    /// The source is a PDF, whether its text or an OCR review of it is used.
+    pub fn is_pdf(&self) -> bool {
+        self.pdf.is_some()
+    }
+
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
     pub fn is_ocr(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
+    }
+
+    pub fn is_word(&self) -> bool {
+        self.word.is_some()
+    }
+
+    /// What the Word reader left out. Kinds and counts, never text.
+    pub fn word_warnings(&self) -> &[crate::WordWarning] {
+        self.word.as_deref().map_or(&[], |word| &word.warnings)
+    }
+
+    /// An accepted transcript of a recording.
+    pub fn is_audio(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.audio.is_some()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            false
+        }
+    }
+
+    /// The correction of a copy whose recording is no longer there, or is no
+    /// longer the one transcribed: the sealed transcript stands for it.
+    #[cfg(feature = "audio")]
+    pub fn recording_lost(&self) -> Option<crate::audio::Recording> {
+        let recorded = self.audio.as_ref()?;
+        (recorded.correction && recorded.recording != crate::audio::Recording::Present)
+            .then_some(recorded.recording)
+    }
+
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    fn is_recording_lost(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.recording_lost().is_some()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            false
+        }
+    }
+
+    pub fn is_names(&self) -> bool {
+        #[cfg(feature = "nominal-dictionary")]
+        {
+            self.names
+        }
+        #[cfg(not(feature = "nominal-dictionary"))]
+        {
+            false
+        }
+    }
+
+    /// The name map of a names inspection. It approves nothing.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn names_plan(
+        &self,
+    ) -> Result<anonym_core::txt::nominal_dictionary::NamePlan, ExportError> {
+        let analysis = self.analysis()?;
+        analysis.under(&self.input, &self.report, &[])?;
+        Ok(analysis.base(&self.input)?.clone())
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    fn analysis(
+        &self,
+    ) -> Result<&anonym_core::txt::nominal_dictionary::NamesAnalysis, ExportError> {
+        if !self.names {
+            return Err(TxtError::StaleReport.into());
+        }
+        if let Some(kept) = self.analysis.get() {
+            return Ok(kept);
+        }
+        let analysis =
+            anonym_core::txt::nominal_dictionary::analyze_names(&self.input, &self.report)?;
+        Ok(self.analysis.get_or_init(|| Arc::new(analysis)))
     }
 
     /// Reconcile local suggestions without editing the report or dictionary.
@@ -230,6 +419,10 @@ impl TxtDraft {
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
         self.preview_digest = None;
+        #[cfg(feature = "nominal-dictionary")]
+        {
+            self.analysis = Default::default();
+        }
         &mut self.report
     }
 }
@@ -268,6 +461,27 @@ pub struct TxtInspection {
 }
 
 impl TxtInspection {
+    /// The names of people and organizations this dossier already replaces, to
+    /// be expected in a recording before it is transcribed.
+    #[cfg(feature = "audio")]
+    pub fn known_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .revision
+            .dictionary
+            .mappings()
+            .filter(|mapping| {
+                matches!(
+                    mapping.category,
+                    anonym_core::txt::Category::Person | anonym_core::txt::Category::Organization
+                )
+            })
+            .map(|mapping| mapping.original)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub fn revision_id(&self) -> &str {
         &self.revision.id
     }
@@ -290,8 +504,35 @@ impl TxtInspection {
         input: ReviewInput,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_loaded_mode(input, model, Route::Standard)
+    }
+
+    /// C11 detection with its temporal policy, reviewed as a name map.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn inspect_loaded_names(
+        self,
+        input: ReviewInput,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_loaded_mode(input, model, Route::Names)
+    }
+
+    fn inspect_loaded_mode(
+        self,
+        input: ReviewInput,
+        model: &mut dyn InferenceEngine,
+        route: Route,
+    ) -> Result<TxtDraft, ExportError> {
+        let mut layout = None;
         let (bytes, evidence) = match input.text {
             ReviewText::Txt(bytes) => (bytes, None),
+            ReviewText::Word(mut read) => {
+                if route != Route::Names {
+                    return Err(ExportError::WordNeedsNames);
+                }
+                layout = Some(Arc::new(read.layout));
+                (std::mem::take(&mut *read.text), None)
+            }
             ReviewText::Pdf(pdf::Projection {
                 text,
                 spans,
@@ -316,7 +557,21 @@ impl TxtInspection {
                 (text.into_bytes(), Some(Arc::new(evidence)))
             }
         };
-        self.inspect_projection(input.source, input.digest, bytes, evidence, model)
+        let mut draft = self.inspect_projection_mode(
+            input.source,
+            input.digest,
+            bytes,
+            evidence,
+            model,
+            route,
+        )?;
+        if let Some(layout) = &layout {
+            draft
+                .report
+                .split_at_passages(&draft.input, &layout.passages)?;
+        }
+        draft.word = layout;
+        Ok(draft)
     }
 
     /// Bind the explicitly reviewed transcription to the same original PDF
@@ -328,6 +583,28 @@ impl TxtInspection {
         original: crate::document::OcrReviewSource,
         pages: Vec<OcrReviewedPage>,
         model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Standard)
+    }
+
+    /// The same transcription, reviewed as a name map.
+    #[cfg(all(feature = "ocr-preview", feature = "nominal-dictionary"))]
+    pub fn inspect_ocr_names(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_ocr_mode(original, pages, model, Route::Names)
+    }
+
+    #[cfg(feature = "ocr-preview")]
+    fn inspect_ocr_mode(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+        route: Route,
     ) -> Result<TxtDraft, ExportError> {
         if pages.is_empty() || pages.len() != original.page_count {
             return Err(TxtError::ReviewRequired.into());
@@ -460,12 +737,13 @@ impl TxtInspection {
             ocr_pages: Some((count, omitted)),
             geometry: geometry::Document::new(&text, geometry_pages, geometry_elements).ok(),
         });
-        self.inspect_projection(
+        self.inspect_projection_mode(
             original.source,
             original.digest,
             std::mem::take(&mut *text).into_bytes(),
             Some(evidence),
             model,
+            route,
         )
     }
 
@@ -540,6 +818,18 @@ impl TxtInspection {
         pdf: Option<Arc<PdfEvidence>>,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_projection_mode(source, digest, bytes, pdf, model, Route::Standard)
+    }
+
+    fn inspect_projection_mode(
+        self,
+        source: files::Source,
+        digest: [u8; 32],
+        bytes: Vec<u8>,
+        pdf: Option<Arc<PdfEvidence>>,
+        model: &mut dyn InferenceEngine,
+        #[allow(unused_variables)] route: Route,
+    ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
         #[cfg(feature = "ocr-preview")]
         let fields = pdf
@@ -552,16 +842,27 @@ impl TxtInspection {
                     .map(|text| geometry::ocr_nir_fields(geometry, text))
             })
             .unwrap_or_default();
-        #[cfg(feature = "ocr-preview")]
-        let mut report = if fields.is_empty() {
+        #[cfg(not(feature = "ocr-preview"))]
+        let fields = [];
+        let mut report = if route != Route::Standard {
+            #[cfg(feature = "nominal-dictionary")]
+            {
+                self.revision
+                    .dictionary
+                    .detect_c11_hybrid(&bytes, model, &fields)?
+            }
+            #[cfg(not(feature = "nominal-dictionary"))]
+            {
+                return Err(TxtError::StaleReport.into());
+            }
+        } else if fields.is_empty() {
             self.revision.dictionary.detect(&bytes, model)?
         } else {
             self.revision
                 .dictionary
                 .detect_ocr_nir(&bytes, model, &fields)?
         };
-        #[cfg(not(feature = "ocr-preview"))]
-        let mut report = self.revision.dictionary.detect(&bytes, model)?;
+
         if pdf
             .as_ref()
             .is_some_and(|evidence| evidence.ocr_pages.is_some())
@@ -583,15 +884,27 @@ impl TxtInspection {
         Ok(TxtDraft {
             source,
             pdf,
+            word: None,
+            #[cfg(feature = "audio")]
+            audio: None,
             case_id: self.case_id,
             revision_id: self.revision.id,
             operation_id: random_id()?,
             digest,
             input: Arc::new(bytes),
             report,
+            #[cfg(feature = "nominal-dictionary")]
+            names: route == Route::Names,
+            #[cfg(feature = "nominal-dictionary")]
+            analysis: Default::default(),
             preview_digest: None,
+            #[cfg(feature = "c11-review-evidence")]
+            c11_review_evidence: None,
             #[cfg(any(windows, all(test, target_os = "linux")))]
             review_snapshot: None,
+            replacing: None,
+            corrects: None,
+            message: false,
         })
     }
 }
@@ -730,6 +1043,60 @@ impl Store {
         Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
     }
 
+    /// The review of everything but names, under the current name decisions.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn inspect_names_standard_review(
+        &self,
+        draft: &TxtDraft,
+        names: &[anonym_core::txt::nominal_dictionary::Decision],
+    ) -> Result<(DetectionReport, ReviewPlan), ExportError> {
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(
+            anonym_core::txt::nominal_dictionary::inspect_standard_review(
+                &dictionary,
+                &draft.input,
+                &draft.report,
+                names,
+            )?,
+        )
+    }
+
+    /// Seal explicit decisions into the report `preview_txt` and `export_txt`
+    /// accept. Nothing is written and no answer is guessed.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn prepare_names_export(
+        &self,
+        draft: &TxtDraft,
+        names: &[anonym_core::txt::nominal_dictionary::Decision],
+        decisions: &[ReviewDecision],
+    ) -> Result<DetectionReport, ExportError> {
+        if decisions
+            .iter()
+            .any(|d| matches!(d, ReviewDecision::Automatic))
+        {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(anonym_core::txt::nominal_dictionary::prepare_export(
+            &dictionary,
+            &draft.input,
+            &draft.report,
+            names,
+            decisions,
+        )?)
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    fn names_dictionary(&self, draft: &TxtDraft) -> Result<TxtSession, ExportError> {
+        if !draft.names {
+            return Err(TxtError::StaleReport.into());
+        }
+        let dictionary =
+            self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        draft.verify_source()?;
+        Ok(dictionary)
+    }
+
     pub fn preview_txt_with_conflict(
         &self,
         case_id: &str,
@@ -741,6 +1108,12 @@ impl Store {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         draft.verify_source()?;
         let (_, output) = draft.rewrite_txt_at(dictionary, conflict)?;
+        if let Some(span) =
+            draft.across_passages(output.replacement_spans().iter().map(|r| r.source))
+        {
+            *conflict = Some(span);
+            return Err(ExportError::AcrossPassages);
+        }
         let geometry_placements = draft.document_geometry().and_then(|document| {
             let output_body = std::str::from_utf8(&output.bytes).ok()?;
             geometry::map_replacements(
@@ -752,7 +1125,8 @@ impl Store {
             .ok()
         });
         let replacement_spans = output.replacement_spans().to_vec();
-        let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
+        let text = String::from_utf8(output.bytes)
+            .map_err(|_| TxtError::IntegrityAt(Origin::CopyEncoding))?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
             substitutions: output.substitution_count,
@@ -769,13 +1143,21 @@ impl Store {
         draft: &TxtDraft,
     ) -> Result<TxtSession, ExportError> {
         draft.check_scope(case_id, expected)?;
-        let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        let mut dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
         if let Some(pdf) = &draft.pdf
             && <[u8; 32]>::from(Sha256::digest(draft.input.as_slice())) != pdf.projection_sha256
         {
-            return Err(TxtError::Integrity.into());
+            return Err(TxtError::IntegrityAt(Origin::CopyProjection).into());
         }
         dictionary.check_inspection(&draft.report)?;
+        if draft.message {
+            let text = draft.text();
+            let read = draft.report.entities.iter();
+            dictionary.read_as_message(
+                read.filter_map(|item| text.get(item.span().start..item.span().end)),
+                text,
+            );
+        }
         Ok(dictionary)
     }
 }
@@ -804,20 +1186,22 @@ impl TxtDraft {
         mut dictionary: TxtSession,
         conflict: &mut Option<ByteSpan>,
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        let output =
-            dictionary.rewrite_with_conflict(&self.input, self.report.clone(), conflict)?;
+        let output = dictionary
+            .rewrite_with_conflict(&self.input, self.report.clone(), conflict)
+            .map_err(|error| error.or_at(Origin::CopyStep))?;
         if self.is_ocr() {
-            let output_text =
-                std::str::from_utf8(&output.bytes).map_err(|_| TxtError::Integrity)?;
+            let output_text = std::str::from_utf8(&output.bytes)
+                .map_err(|_| TxtError::IntegrityAt(Origin::CopyEncoding))?;
             if OCR_MARKERS.into_iter().any(|marker| {
                 self.text().matches(marker).count() != output_text.matches(marker).count()
             }) {
                 // Refuse rather than publish an OCR omission label that was lost
                 // through a manual or automatically propagated substitution.
-                return Err(TxtError::Integrity.into());
+                return Err(TxtError::IntegrityAt(Origin::CopyNote).into());
             }
         }
-        if output.substitution_count == 0 {
+        // A message with nothing to hide may still be copied.
+        if output.substitution_count == 0 && !self.message {
             return Err(ExportError::NoSubstitutions);
         }
         Ok((dictionary, output))
@@ -831,6 +1215,21 @@ impl TxtDraft {
     }
 
     fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
+        // A typed message has no file to check.
+        if self.message {
+            return Ok((self.source.clone(), self.input.len() as u64));
+        }
+        #[cfg(feature = "audio")]
+        if let Some(recorded) = &self.audio {
+            // Read again each time: a copy is only as good as its recording.
+            return match crate::audio::check_recording(&self.source.path, self.digest) {
+                Ok((source, size)) if source.identity == self.source.identity => Ok((source, size)),
+                // Correcting a copy does not take the recording.
+                Ok((_, size)) if recorded.correction => Ok((self.source.clone(), size)),
+                _ if recorded.correction => Ok((self.source.clone(), recorded.size)),
+                _ => Err(ExportError::SourceChanged),
+            };
+        }
         #[cfg(feature = "ocr-preview")]
         if self.is_ocr() {
             return verify_snapshot(
@@ -840,7 +1239,9 @@ impl TxtDraft {
                     .map_err(|_| ExportError::SourceChanged)?,
             );
         }
-        let snapshot = if self.pdf.is_some() {
+        let snapshot = if self.is_word() {
+            files::read_docx_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
+        } else if self.pdf.is_some() {
             files::read_pdf_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
         } else {
             files::read_source(&self.source.path)?
@@ -911,6 +1312,10 @@ pub struct DocumentDetails {
     pub processed_at: i64,
     pub adapter_version: u32,
     pub engine_version: u32,
+    /// The model which read the text; none for an analysis made before it
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detector: Option<anonym_core::inference::Detector>,
     pub statistics: std::collections::BTreeMap<String, u64>,
 }
 
@@ -975,6 +1380,18 @@ impl Store {
         Err(StoreError::ProtectionUnavailable.into())
     }
 
+    pub fn replaced_exports(
+        &self,
+        _: &str,
+    ) -> Result<std::collections::BTreeMap<String, Option<String>>, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn readable_since(&self, _: &str, _: &str) -> Result<Vec<String>, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn review_snapshot_too_large(&self, _: &str) -> Result<bool, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
@@ -1029,6 +1446,14 @@ impl Store {
         _: TxtDraft,
         _: &Path,
     ) -> Result<ExportRecord, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn restore_pasted(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<anonym_core::DeanonymizeResult, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
 

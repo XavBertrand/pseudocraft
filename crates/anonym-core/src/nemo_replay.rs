@@ -49,6 +49,12 @@ pub enum ReplayError {
     Source,
     Native,
     OffsetContract,
+    /// The product refused the replayed document: its error code and, when a
+    /// proposal could not be placed, why.
+    Refused {
+        code: &'static str,
+        reason: Option<NemoProductFailure>,
+    },
 }
 
 struct ReplayedModel {
@@ -129,6 +135,9 @@ pub fn replay(
     };
     Ok(Replay { native, product })
 }
+
+#[cfg(all(feature = "nemo-c11", feature = "identity-diagnostics"))]
+pub mod c11_archive;
 
 #[cfg(test)]
 mod tests {

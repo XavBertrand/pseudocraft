@@ -21,7 +21,7 @@ it("imports SLANet+ offline without requesting a download or changing the base O
   const ocr = within(screen.getByLabelText("Lecture des PDF numérisés"));
   expect(ocr.getByRole("status").textContent).toBe("Installé");
   expect(slanet.getByRole("status").textContent).toBe("Non installé ou à vérifier");
-  expect(slanet.queryByRole("button", { name: /Télécharger/ })).toBeNull();
+  expect(slanet.getByRole("button", { name: /Télécharger/ })).toBeTruthy();
   fireEvent.click(slanet.getByRole("button", { name: "Importer SLANet+" }));
   expect(onImport).toHaveBeenCalledExactlyOnceWith("slanet");
   expect(onDownload).not.toHaveBeenCalled();
@@ -66,12 +66,9 @@ it("keeps local GLiNER available when optional assistance has no cached model", 
   fireEvent.click(contextual.getByRole("button", { name: "Importer le modèle contextuel" }));
   expect(onImport).toHaveBeenCalledExactlyOnceWith("contextual");
   expect(onDownload).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
-  expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
-    contextual_enabled: true,
-    augmentation_enabled: false,
-    automatic_downloads: false,
-  });
+  expect(onPreferences).not.toHaveBeenCalled();
+  fireEvent.click(contextual.getByRole("button", { name: "Télécharger le modèle contextuel" }));
+  expect(onDownload).toHaveBeenCalledExactlyOnceWith("contextual");
 });
 
 it("summarizes background preparation without calling unavailable models ready", () => {
@@ -170,4 +167,70 @@ it("shows only CPU in a CPU-only build without rewriting an older CUDA request",
   expect(onPreferences).not.toHaveBeenCalled();
   rerender(tools({ ...model, cuda_compiled: true }));
   expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
+});
+
+it("offers no automatic download and fetches a model only on its button", () => {
+  const onDownload = vi.fn();
+  const onPreferences = vi.fn();
+  render(<ModelTools
+    model={{
+      state: "ready",
+      ocr: { state: "ready" },
+      slanet: { state: "failed", error: "model_missing" },
+      contextual: { cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false },
+    }}
+    disabled={false}
+    onDownload={onDownload}
+    onImport={vi.fn()}
+    onPreferences={onPreferences}
+  />);
+  expect(screen.queryByRole("checkbox", { name: /automatique/i })).toBeNull();
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Télécharger SLANet+" }));
+  expect(onDownload).toHaveBeenCalledExactlyOnceWith("slanet");
+  expect(onPreferences).not.toHaveBeenCalled();
+});
+
+it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const props = { disabled: false, onDownload: vi.fn(), onImport: vi.fn(), onPreferences };
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_llm_enabled: false,
+      s2_portable: true,
+    },
+  };
+  const { rerender } = render(<ModelTools {...props} model={model} />);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("n0");
+  fireEvent.change(detector, { target: { value: "c11" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_detector: "c11", nemo_profile: "experimental_s2", automatic_downloads: false,
+  })));
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_detector: "c11" } }} />);
+  expect(screen.getByText(/Aucun repli automatique sur N0/)).toBeTruthy();
+
+  expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_profile: "legal_fr" } }} />);
+  expect(screen.queryByLabelText("Modèle de détection")).toBeNull();
+});
+
+it("lets the user replace a saved detector this build does not provide", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm_enabled: false,
+      s2_portable: true, nemo_detector: "unavailable", detectorUnavailable: true,
+    },
+  };
+  render(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences} model={model} />);
+  expect(screen.getByRole("alert").textContent).toMatch(/n’existe pas dans cette version/);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("unavailable");
+  fireEvent.change(detector, { target: { value: "n0" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nemo_detector: "n0" })));
 });

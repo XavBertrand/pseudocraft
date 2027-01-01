@@ -200,6 +200,10 @@ pub struct NemoAnalysis {
     /// diagnostics. May include private data; do not persist or send.
     pub evidence: serde_json::Value,
     pub native_evidence: crate::inference::nemo_evidence::NemoEvidence,
+    #[cfg(feature = "nemo-c11")]
+    c11_nominal_hypotheses: Option<crate::c11_trace::C11NominalLedger>,
+    #[cfg(feature = "nemo-c11")]
+    c11_functional_nominal: crate::inference::nominal_evidence::NominalEvidence,
     /// Independently checked UTF-8 view. No classification or remapping here.
     pub entities: Vec<NemoEntity>,
     pub windows_examined: usize,
@@ -209,6 +213,34 @@ pub struct NemoAnalysis {
     /// Unanchored items rejected by the last NeMo repair attempt are not
     /// valid spans and are never silently turned into masks.
     pub grounding_rejections: usize,
+}
+
+#[cfg(feature = "nemo-c11")]
+impl NemoAnalysis {
+    /// Original nominal C11 alternatives, not exportable substitutions.
+    pub fn c11_nominal_hypotheses(&self) -> Option<&crate::c11_trace::C11NominalLedger> {
+        self.c11_nominal_hypotheses.as_ref()
+    }
+
+    /// Transfer the ephemeral ledger without cloning or persisting it.
+    pub fn take_c11_nominal_hypotheses(&mut self) -> Option<crate::c11_trace::C11NominalLedger> {
+        self.c11_nominal_hypotheses.take()
+    }
+
+    /// Transfer the independent functional run's source-checked evidence.
+    pub fn take_c11_functional_nominal(
+        &mut self,
+    ) -> crate::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.c11_functional_nominal)
+    }
+
+    /// Explicit local-only JSON encoding; never logs or persists automatically.
+    /// Contains geometry and scores and should be treated as confidential.
+    pub fn encode_local_c11_nominal_diagnostic(&self) -> serde_json::Result<Option<Vec<u8>>> {
+        self.c11_nominal_hypotheses()
+            .map(serde_json::to_vec)
+            .transpose()
+    }
 }
 
 /// Run on a blocking worker, with the exact source revision retained by the
@@ -663,6 +695,96 @@ pub fn analyze_truncated_augmentation_witness(
     )
 }
 
+/// Experimental alternate detector, with the same S2 post-detector policy.
+/// Only call after a locally qualified C11 pack has passed integrity checks.
+#[cfg(feature = "nemo-live-s2")]
+pub fn analyze_c11_s2_cpu(
+    source: &str,
+    models: &NemoModelPaths,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(NemoProgress),
+    mut failure: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    use crate::nemo_c11::{self, C11Failure};
+    let (result, c11_functional_nominal, mut c11_nominal_hypotheses) = nemo_c11::analyze(
+        source,
+        &models.graph_dir,
+        &models.ort_library,
+        cancel,
+        &mut progress,
+    )
+    .map_err(|error| {
+        let (reason, public) = match error {
+            C11Failure::Cancelled => return NemoRuntimeError::Cancelled,
+            C11Failure::InvalidInput => (
+                NemoFailureContext::InvalidProfileOrInput,
+                NemoRuntimeError::InvalidInput,
+            ),
+            C11Failure::OrtInitialization => (
+                NemoFailureContext::OrtInitialization,
+                NemoRuntimeError::ModelUnavailable,
+            ),
+            C11Failure::ModelUnavailable => (
+                NemoFailureContext::OrtExecution,
+                NemoRuntimeError::ModelUnavailable,
+            ),
+            C11Failure::CandidateContract => (
+                NemoFailureContext::CandidateContract,
+                NemoRuntimeError::InvalidOutput,
+            ),
+            C11Failure::OrtExecution => (
+                NemoFailureContext::OrtExecution,
+                NemoRuntimeError::InvalidOutput,
+            ),
+        };
+        failure(reason);
+        public
+    })?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(NemoRuntimeError::Cancelled);
+    }
+    let offsets = source_offsets(source);
+    let entities = map_offsets(source, &offsets, &result.final_entities).inspect_err(|_| {
+        failure(NemoFailureContext::FinalEntityContract);
+    })?;
+    if let Some(ledger) = &mut c11_nominal_hypotheses {
+        let mut final_census = crate::c11_trace::NominalProjectionCensus::from_vendor_final(
+            &c11_functional_nominal,
+            entities
+                .iter()
+                .map(|row| ([row.start, row.end], row.label.as_str())),
+        );
+        final_census.native_window_cardinality = ledger
+            .projection_census
+            .as_ref()
+            .and_then(|census| census.native_window_cardinality.clone());
+        ledger.final_projection_census = Some(final_census);
+    }
+    let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
+    ort_session::report_nemo_detection(Some(InferenceBackend::Cpu), None);
+    progress(NemoProgress {
+        stage: NemoStage::Complete,
+        completed: 1,
+        total: Some(1),
+        backend: None,
+        retries: 0,
+        retry_reason: None,
+    });
+    Ok(NemoAnalysis {
+        native_evidence,
+        c11_nominal_hypotheses,
+        c11_functional_nominal,
+        raw_final_entities: result.final_entities,
+        evidence: result.evidence,
+        entities,
+        windows_examined: result.windows_examined,
+        llm_enabled: false,
+        validation_calls: 0,
+        augmentation_calls: 0,
+        grounding_rejections: result.grounding_rejections,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_with_completion(
     source: &str,
@@ -842,6 +964,10 @@ fn analyze_with_completion(
     let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
     Ok(NemoAnalysis {
         native_evidence,
+        #[cfg(feature = "nemo-c11")]
+        c11_nominal_hypotheses: None,
+        #[cfg(feature = "nemo-c11")]
+        c11_functional_nominal: Default::default(),
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,

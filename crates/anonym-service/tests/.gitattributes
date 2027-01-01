@@ -1,3 +1,9 @@
 fixtures/*.pdf binary
 
 fixtures/producers/*.pdf binary
+
+fixtures/payslips/*.pdf binary
+
+fixtures/linearized/*.pdf binary
+
+fixtures/ocr-review/*.pdf binary

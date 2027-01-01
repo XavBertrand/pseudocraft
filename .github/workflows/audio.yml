@@ -1,0 +1,86 @@
+name: Audio transcription
+
+# The audio feature, off in every other build: synthetic sound only, no model.
+on:
+  pull_request:
+    branches: [develop, master]
+    paths:
+      - '.github/workflows/audio.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'apps/desktop/**'
+      - '!apps/desktop/docs/**'
+      - 'crates/anonym-audio/**'
+      - 'crates/audio-worker/**'
+      - 'crates/anonym-core/**'
+      - 'crates/anonym-service/**'
+      - 'crates/windows-sandbox/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the repository Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
+          rustup default 1.95.0
+      - name: Test the recording reader and the spoken rules
+        run: |
+          cargo test --locked -p anonym-audio
+          cargo test --locked -p anonym-core --features spoken,nominal-dictionary --lib spoken
+      - name: Test the service with recordings
+        run: |
+          cargo test --locked -p anonym-service --features audio,nominal-dictionary,neural-replay,ocr-preview
+          cargo clippy --locked -p anonym-audio --all-targets -- -D warnings
+          cargo clippy --locked -p anonym-service --features audio,nominal-dictionary,neural-replay,ocr-preview --all-targets -- -D warnings
+      - name: Test the transcription process
+        working-directory: crates/audio-worker
+        env:
+          CARGO_BUILD_JOBS: 4
+        run: |
+          cargo test --locked
+          cargo test --locked --features bench
+          cargo clippy --locked --all-targets -- -D warnings
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Select native Rust MSVC toolchain
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+      - name: Check the window rights and build the interface with recordings
+        working-directory: apps/desktop
+        env:
+          VITE_AUDIO: '1'
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run check:tauri
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+      - name: Test the transcription process and its launcher
+        working-directory: crates/audio-worker
+        run: |
+          cargo test --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --manifest-path ../windows-sandbox/Cargo.toml --features audio --lib --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Test the application with recordings
+        run: |
+          cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental,anonymapp/audio --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p anonymapp -p anonym-service -p anonym-audio --features anonymapp/experimental,anonymapp/audio --target x86_64-pc-windows-msvc

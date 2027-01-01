@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::tests::{Fixture, read_sqlite_file};
+use std::collections::BTreeMap;
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
@@ -222,11 +223,13 @@ fn interrupted_worker() {
     } else {
         let case = std::env::var("PC_C01C_CASE").unwrap();
         let head = std::env::var("PC_C01C_HEAD").unwrap();
-        let draft = store
+        let mut draft = store
             .txt_inspection(&case, &head)
             .unwrap()
             .inspect_txt(&root.join(SOURCE), &mut Fixture)
             .unwrap();
+        // Without an existing file this changes nothing.
+        draft.confirm_replacement(&root.join(TARGET)).unwrap();
         store
             .export_txt_at(&case, &head, draft, &root.join(TARGET), fault)
             .unwrap();
@@ -1045,6 +1048,23 @@ fn revision_scoped_aliases_reopen_restore_and_reject_failed_operations() {
     );
     assert_eq!(fs::read(&source_a).unwrap(), a.as_bytes());
     assert_eq!(fs::read(&source_b).unwrap(), b.as_bytes());
+    // Pasted back, with or without its mark and its line endings.
+    let pasted = |case: &str, text: &str| store.restore_pasted(case, text).unwrap();
+    assert_eq!(pasted(&case.id, &output_a).plain_text, a);
+    let typed = output_a.replace('\u{feff}', "").replace("\r\n", "\n");
+    let restored = pasted(&case.id, &typed);
+    assert_eq!(restored.plain_text, a.replace('\u{feff}', ""));
+    assert!(restored.segments.iter().any(|segment| {
+        segment.is_restored && segment.category == Some(anonym_core::txt::Category::Person)
+    }));
+    // An edited answer takes the current dictionary of the dossier.
+    let edited = format!("{typed}Merci.");
+    assert_eq!(
+        pasted(&case.id, &edited).plain_text,
+        latest.restore(&edited).plain_text
+    );
+    // Another dossier never gives its names.
+    assert_eq!(pasted(&other.id, &output_a).restored_count, 0);
     store.verify_export(&export_a.id).unwrap();
     store.verify_export(&export_b.id).unwrap();
     #[cfg(windows)]
@@ -1267,6 +1287,13 @@ fn reviewed_ocr_markdown_publishes_only_approved_text_and_restores_after_restart
     let store = open(&database);
     let record = store.export_record(&record.id).unwrap();
     assert_eq!(record.state, ExportState::Published);
+    assert_eq!(
+        store
+            .restore_pasted(&case.id, &artifact)
+            .unwrap()
+            .plain_text,
+        exact
+    );
     let transcript = store
         .original_markdown_projection(&record, &artifact)
         .unwrap()
@@ -1743,6 +1770,252 @@ fn guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen() {
 }
 
 #[test]
+fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() {
+    use anonym_core::{
+        inference::{
+            EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+            NemoProfile,
+        },
+        txt::{
+            ReviewBasis, ReviewDecision, ReviewEvidenceAvailability,
+            nemo_exact_group_research::exact_person_groups_in_prepared_review,
+        },
+    };
+    const TEXT: &str =
+        "\u{feff}Éloïse Brumelle signe. Éloïse Brumelle répond. Éloïse Brumelle confirme.\r\n";
+    const CHILD: &str = "PSEUDOCRAFT_S2_STORAGE_TEST_DIR";
+    const RESTART_TEST: &str = "storage::exports::protocol::tests::s2_restart_restores_product_evidence_and_group_proposals_without_inference";
+
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let directory = PathBuf::from(directory);
+        let (case, revision, export): (String, String, String) =
+            serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
+        let store = open(&directory.join(DB));
+        let (mut draft, saved, _) = store.reopen_review(&case, &revision, &export).unwrap();
+        assert_eq!(
+            saved.persisted_functional_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
+        assert_eq!(
+            saved.persisted_functional_nominal_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
+        assert_eq!(draft.report().nemo_product_observations().len(), 3);
+        assert_eq!(
+            draft.report().c11_functional_nominal().observations().len(),
+            3
+        );
+        let rebound =
+            ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
+        assert_eq!(
+            rebound.persisted_functional_nominal_availability(),
+            ReviewEvidenceAvailability::Complete
+        );
+        let plan = store
+            .prepare_reopened_review(&case, &revision, &mut draft)
+            .unwrap();
+        assert_eq!(plan.pending.len(), 3);
+        let output = fs::read_to_string(directory.join("short-names.anon.txt")).unwrap();
+        let restored = store
+            .revision(&case, &revision)
+            .unwrap()
+            .dictionary
+            .restore(&output);
+        assert_eq!(restored.plain_text.as_bytes(), TEXT.as_bytes());
+        fs::write(directory.join("restart-verified"), b"verified").unwrap();
+        return;
+    }
+
+    struct Replay;
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("S2 fixture must not call a model")
+        }
+        fn take_c11_functional_nominal(
+            &mut self,
+        ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+            let text = TEXT.strip_prefix('\u{feff}').unwrap();
+            let rows: Vec<_> = text.match_indices("Éloïse Brumelle").map(|(start, name)| {
+                serde_json::json!({"start": start, "end": start + name.len(), "role": "full_name", "score": 0.9})
+            }).collect();
+            let seal: [u8; 32] = Sha256::digest(text).into();
+            // The same strict serde type as a persisted fixture: no model.
+            serde_json::from_value(serde_json::json!({"source_sha256": seal, "rows": rows}))
+                .unwrap()
+        }
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: text
+                    .match_indices("Éloïse Brumelle")
+                    .map(|(start, name)| NemoEntity {
+                        start,
+                        end: start + name.len(),
+                        label: "person_name".into(),
+                        score: Some(0.91),
+                        source: "fallback".into(),
+                    })
+                    .collect(),
+            }))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("short-names.txt");
+    let output = root.path().join("short-names.anon.txt");
+    let text = TEXT;
+    fs::write(&source, text).unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Revue fictive").unwrap();
+    let base = &case.active_revision;
+    let mut draft = store
+        .txt_inspection(&case.id, base)
+        .unwrap()
+        .inspect_txt(&source, &mut Replay)
+        .unwrap();
+    let basis = ReviewBasis::capture(draft.report()).unwrap();
+    let plan = store
+        .prepare_txt_review(&case.id, base, &mut draft)
+        .unwrap();
+    let initial =
+        exact_person_groups_in_prepared_review(draft.text(), draft.report(), &plan).unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].members.len(), 3);
+    assert!(initial[0].vetoes.is_empty());
+    assert_eq!(draft.report().nemo_product_observations().len(), 3);
+    let mut resolved = draft.report().clone();
+    draft
+        .resolve_safe_export_review(
+            &mut resolved,
+            &plan,
+            &vec![ReviewDecision::Separate; plan.pending.len()],
+        )
+        .unwrap();
+    *draft.report_mut() = resolved;
+    let preview = store.preview_txt(&case.id, base, &mut draft).unwrap();
+    assert!(!preview.text.contains("Brumelle"));
+    draft
+        .record_review(basis, Zeroizing::new("{\"synthetic\":true}".into()))
+        .unwrap();
+    let record = store.export_txt(&case.id, base, draft, &output).unwrap();
+    assert_eq!(fs::read_to_string(&output).unwrap(), preview.text);
+    drop(store);
+
+    let store = open(&database);
+    // Before the fix, reopened mappings retained the pending spans but lost
+    // the product rows used to assess group eligibility.
+    let historical = store.revision(&case.id, base).unwrap().dictionary;
+    let (mut reopened, saved, _) = store
+        .reopen_review(&case.id, &record.revision_id, &record.id)
+        .unwrap();
+    assert_eq!(
+        saved.persisted_functional_availability(),
+        ReviewEvidenceAvailability::Complete
+    );
+    assert_eq!(reopened.report().nemo_product_observations().len(), 3);
+    let current = store
+        .prepare_reopened_review(&case.id, &record.revision_id, &mut reopened)
+        .unwrap();
+    let groups =
+        exact_person_groups_in_prepared_review(reopened.text(), reopened.report(), &current)
+            .unwrap();
+    assert_eq!(groups.len(), 1);
+    use anonym_core::txt::nemo_exact_group_research::ExactPersonGroupVeto;
+    // The exported document has populated the active dictionary. Its new,
+    // legitimate candidate conflicts may change the suggestions, but not
+    // the availability of the original native coordinates.
+    assert_eq!(
+        groups[0]
+            .members
+            .iter()
+            .map(|member| member.span)
+            .collect::<Vec<_>>(),
+        initial[0]
+            .members
+            .iter()
+            .map(|member| member.span)
+            .collect::<Vec<_>>(),
+    );
+    assert!(groups[0].members.iter().all(|member| {
+        !member
+            .vetoes
+            .contains(&ExactPersonGroupVeto::NonExactNativeRange)
+    }));
+
+    // At the same dictionary revision, the saved evidence yields identical
+    // suggestions; replacing it with the legacy DTO reproduces the defect.
+    let mut same = saved
+        .restore(text.as_bytes(), &historical, &historical)
+        .unwrap();
+    let same_plan = historical
+        .prepare_review(text.as_bytes(), &mut same)
+        .unwrap();
+    let same = exact_person_groups_in_prepared_review(reopened.text(), &same, &same_plan).unwrap();
+    assert_eq!(same[0].members, initial[0].members);
+    assert_eq!(same[0].vetoes, initial[0].vetoes);
+    let old = saved.without_review_evidence_metadata().unwrap();
+    let mut without = old
+        .restore(text.as_bytes(), &historical, &historical)
+        .unwrap();
+    assert_eq!(
+        without.identifier_reviews().len(),
+        reopened.report().identifier_reviews().len()
+    );
+    assert!(without.nemo_product_observations().is_empty());
+    let old_plan = historical
+        .prepare_review(text.as_bytes(), &mut without)
+        .unwrap();
+    let old = exact_person_groups_in_prepared_review(reopened.text(), &without, &old_plan).unwrap();
+    assert_eq!(old.len(), 1);
+    assert!(
+        old[0]
+            .vetoes
+            .contains(&ExactPersonGroupVeto::TooFewEligible)
+    );
+    assert!(old[0].members.iter().all(|member| {
+        member
+            .vetoes
+            .contains(&ExactPersonGroupVeto::NonExactNativeRange)
+    }));
+
+    let restored = store
+        .revision(&case.id, &record.revision_id)
+        .unwrap()
+        .dictionary
+        .restore(&preview.text);
+    assert_eq!(restored.plain_text.as_bytes(), text.as_bytes());
+    fs::write(
+        root.path().join("fixture-ids.json"),
+        serde_json::to_vec(&(&case.id, &record.revision_id, &record.id)).unwrap(),
+    )
+    .unwrap();
+    drop(store);
+    assert!(!root.path().join("restart-verified").exists());
+
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture"])
+        .env(CHILD, root.path())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "S2 restart process failed: {} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+    assert_eq!(
+        fs::read(root.path().join("restart-verified")).unwrap(),
+        b"verified"
+    );
+}
+
+#[test]
 fn historical_review_restarts_and_does_not_depend_on_the_original_or_public_copy_to_open() {
     let setup = Setup::new();
     let mut store = setup.store();
@@ -2002,6 +2275,14 @@ fn export_history_visibility_migrates_persists_and_preserves_restoration() {
     store = setup.store();
     let (record, hidden) = store.export_record_with_history(id).unwrap();
     assert!(hidden);
+    let copy = String::from_utf8(setup.old_bytes.clone()).unwrap();
+    assert_eq!(
+        store
+            .restore_pasted(&setup.case_id, &copy)
+            .unwrap()
+            .plain_text,
+        FIRST
+    );
     assert_eq!(record.revision_id, setup.old.revision_id);
     assert_eq!(store.list_exports(&setup.case_id).unwrap(), [id.as_str()]);
     setup.assert_history(&store);
@@ -2017,4 +2298,410 @@ fn export_history_visibility_migrates_persists_and_preserves_restoration() {
     let store = setup.store();
     assert!(!store.export_record_with_history(id).unwrap().1);
     setup.assert_history(&store);
+}
+
+/// After a changed pseudonym, the copy saved before and the one saved after
+/// both give the source back.
+#[test]
+fn a_changed_pseudonym_leaves_every_saved_copy_restorable() {
+    use anonym_core::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+        txt::{MappingEdit, MappingTarget},
+    };
+    const NAME: &str = "Alice Monval";
+    const SOURCE_TEXT: &str = "Alice Monval confirme.";
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find(NAME).unwrap();
+            Ok(vec![EntitySpan {
+                start,
+                end: start + NAME.len(),
+                label: "person".into(),
+                score: 0.99,
+            }])
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic mapping change").unwrap();
+    let (case, base) = (case.id, case.active_revision);
+    let source = root.path().join("source.txt");
+    fs::write(&source, SOURCE_TEXT).unwrap();
+    let mut draft = store
+        .txt_inspection(&case, &base)
+        .unwrap()
+        .inspect_txt(&source, &mut Names)
+        .unwrap();
+    let basis = anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap();
+    store.prepare_txt_review(&case, &base, &mut draft).unwrap();
+    store.preview_txt(&case, &base, &mut draft).unwrap();
+    draft
+        .record_review(basis, Zeroizing::new("{}".into()))
+        .unwrap();
+    let first = root.path().join("first.txt");
+    let saved = store.export_txt(&case, &base, draft, &first).unwrap();
+    let head = saved.revision_id;
+
+    let (mut draft, _, _) = store.reopen_review(&case, &head, &saved.id).unwrap();
+    let plan = store
+        .prepare_reopened_review(&case, &head, &mut draft)
+        .unwrap();
+    let anchor = draft.report().entities[0].span();
+    let mut report = draft.report().clone();
+    draft
+        .resolve_safe_export_review(
+            &mut report,
+            &plan,
+            &vec![ReviewDecision::Automatic; plan.pending.len()],
+        )
+        .unwrap();
+    report
+        .apply_mapping(
+            &plan,
+            &[MappingEdit {
+                span: anchor,
+                target: MappingTarget::Replacement {
+                    anchor,
+                    generation: 1,
+                    alias: Some("Thaïs Rivecourt".into()),
+                },
+            }],
+        )
+        .unwrap();
+    *draft.report_mut() = report;
+    let second = root.path().join("second.txt");
+    let changed = store.export_txt(&case, &head, draft, &second).unwrap();
+    assert_ne!(changed.revision_id, head);
+    let old = fs::read_to_string(&first).unwrap();
+    let new = fs::read_to_string(&second).unwrap();
+    assert!(new.contains("Thaïs Rivecourt") && old != new);
+    for copy in [&old, &new] {
+        let restored = store.restore_pasted(&case, copy).unwrap();
+        assert_eq!(restored.plain_text, SOURCE_TEXT);
+    }
+    // Edited, the earlier copy still finds its pseudonym in the current one.
+    let edited = format!("{old} Merci.");
+    assert_eq!(
+        store.restore_pasted(&case, &edited).unwrap().plain_text,
+        format!("{SOURCE_TEXT} Merci.")
+    );
+}
+
+const PREVIOUS: &[u8] = b"an unrelated file the user agreed to lose";
+
+fn replace(setup: &Setup, store: &mut Store, target: &Path) -> Result<ExportRecord, ExportError> {
+    let head = store.case(&setup.case_id).unwrap().active_revision;
+    let mut draft = store
+        .txt_inspection(&setup.case_id, &head)
+        .unwrap()
+        .inspect_txt(&setup.root.path().join(SOURCE), &mut Fixture)
+        .unwrap();
+    draft.confirm_replacement(target)?;
+    store.export_txt(&setup.case_id, &head, draft, target)
+}
+
+#[test]
+fn a_confirmed_file_is_replaced_and_the_copy_it_held_is_marked() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let target = setup.old.document.destination_path.clone();
+    assert!(store.replaced_exports(&setup.case_id).unwrap().is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let record = replace(&setup, &mut store, &target).unwrap();
+    assert_eq!(record.state, ExportState::Published);
+    assert_eq!(record.document.statistics[REPLACED], 1);
+    let bytes = fs::read(&target).unwrap();
+    assert_ne!(bytes, setup.old_bytes);
+    store.verify_export(&record.id).unwrap();
+    // The old copy restores exactly, and none of its actions reaches the new file.
+    assert_eq!(
+        store.replaced_exports(&setup.case_id).unwrap(),
+        BTreeMap::from([(setup.old.id.clone(), Some(record.id.clone()))])
+    );
+    assert!(store.verify_export(&setup.old.id).is_err());
+    let dictionary = store.open_case(&setup.case_id).unwrap().revision.dictionary;
+    assert_eq!(
+        dictionary
+            .restore(std::str::from_utf8(&setup.old_bytes).unwrap())
+            .plain_text,
+        FIRST
+    );
+    assert!(store.recover_exports().unwrap().is_empty());
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+}
+
+#[test]
+fn every_earlier_version_of_a_file_is_linked_to_the_current_one() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let target = setup.old.document.destination_path.clone();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let second = replace(&setup, &mut store, &target).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let third = replace(&setup, &mut store, &target).unwrap();
+    let current = Some(third.id);
+    assert_eq!(
+        store.replaced_exports(&setup.case_id).unwrap(),
+        BTreeMap::from([
+            (setup.old.id.clone(), current.clone()),
+            (second.id, current),
+        ])
+    );
+}
+
+#[test]
+fn nothing_is_written_over_without_consent_or_over_a_protected_file() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let root = setup.root.path();
+    let target = root.join(TARGET);
+    let head = setup.old.revision_id.clone();
+    fs::write(&target, PREVIOUS).unwrap();
+    let untouched = |store: &Store| {
+        assert_eq!(store.case(&setup.case_id).unwrap().active_revision, head);
+        assert_eq!(store.list_exports(&setup.case_id).unwrap().len(), 1);
+    };
+    assert!(matches!(
+        export(&mut store, &setup.case_id, &head, root),
+        Err(ExportError::DestinationOccupied)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), PREVIOUS);
+    untouched(&store);
+
+    // Changed since the consent: asked again.
+    let mut draft = setup.inspect(&store, &root.join(SOURCE));
+    draft.confirm_replacement(&target).unwrap();
+    fs::write(&target, b"saved again by another program").unwrap();
+    assert!(matches!(
+        store.export_txt(&setup.case_id, &head, draft, &target),
+        Err(ExportError::File(files::Error::DestinationChanged))
+    ));
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"saved again by another program"
+    );
+    untouched(&store);
+
+    // The current original and one imported earlier, under any name.
+    let link = root.join("link.txt");
+    fs::hard_link(root.join("first.txt"), &link).unwrap();
+    let renamed = root.join("moved.txt");
+    for original in [
+        root.join(SOURCE),
+        root.join("first.txt"),
+        root.join(".").join("first.txt"),
+        link,
+    ] {
+        assert!(matches!(
+            replace(&setup, &mut store, &original),
+            Err(ExportError::File(files::Error::OriginalDestination))
+        ));
+    }
+    fs::rename(root.join("first.txt"), &renamed).unwrap();
+    assert!(matches!(
+        replace(&setup, &mut store, &renamed),
+        Err(ExportError::File(files::Error::OriginalDestination))
+    ));
+    assert_eq!(fs::read(&renamed).unwrap(), FIRST.as_bytes());
+    untouched(&store);
+
+    let mut permissions = fs::metadata(&target).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&target, permissions).unwrap();
+    assert!(replace(&setup, &mut store, &target).is_err());
+    untouched(&store);
+    let folder = root.join("folder.txt");
+    fs::create_dir(&folder).unwrap();
+    assert!(replace(&setup, &mut store, &folder).is_err());
+    untouched(&store);
+}
+
+#[test]
+fn an_interrupted_replacement_leaves_one_whole_file() {
+    use Boundary::*;
+    use ExportState::{Aborted, Attention};
+    for (boundary, expected) in [
+        (BeforeTransaction, None),
+        (InTransaction, None),
+        (Committed, Some(Aborted)),
+        (Created, Some(Attention)),
+        (Writing, Some(Aborted)),
+        (Written, Some(Aborted)),
+        (Ready, Some(Aborted)),
+        (BeforePublish, Some(Aborted)),
+        (Published, Some(ExportState::Published)),
+        (BeforeSuccess, Some(ExportState::Published)),
+    ] {
+        let setup = Setup::new();
+        let target = setup.root.path().join(TARGET);
+        fs::write(&target, PREVIOUS).unwrap();
+        setup.crash(boundary);
+        let mut store = setup.store();
+        let published = expected == Some(ExportState::Published);
+        let whole = |store: &Store| {
+            if published {
+                setup.assert_export(store, &setup.extra(store).unwrap());
+            } else {
+                assert_eq!(fs::read(&target).unwrap(), PREVIOUS);
+            }
+        };
+        whole(&store);
+        let results = store.recover_exports().unwrap();
+        assert_eq!(results.len(), usize::from(expected.is_some()));
+        if let Some(expected) = expected {
+            assert_eq!(results[0].outcome, Ok(expected));
+        }
+        whole(&store);
+        if expected == Some(Aborted) {
+            assert!(fs::read_dir(setup.root.path()).unwrap().all(|entry| {
+                !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            }));
+        }
+        setup.assert_history(&store);
+    }
+}
+
+/// A process being started by another thread holds a copy of every descriptor
+/// for a moment: a lock just released must be free all the same.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_processes() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lock");
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let starter = std::thread::spawn(move || {
+        while !flag.load(Ordering::Relaxed) {
+            Command::new("true").status().unwrap();
+        }
+    });
+    let busy = (0..20_000)
+        .filter(|_| super::export_lock(&path).is_err())
+        .count();
+    stop.store(true, Ordering::Relaxed);
+    starter.join().unwrap();
+    assert_eq!(busy, 0);
+}
+
+#[test]
+fn each_analysis_keeps_its_model_and_an_older_one_keeps_none() {
+    use anonym_core::{
+        inference::{
+            Detector, EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity,
+            NemoOutput, NemoProfile,
+        },
+        txt::{ReviewBasis, ReviewDecision},
+    };
+    const TEXT: &str = "Éloïse Brumelle signe le procès-verbal.\n";
+    struct Replay(Option<Detector>);
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("no model is called")
+        }
+        fn detector(&self) -> Option<Detector> {
+            self.0.clone()
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::Reference,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![NemoEntity {
+                    start: 0,
+                    end: "Éloïse Brumelle".len(),
+                    label: "person_name".into(),
+                    score: Some(0.91),
+                    source: "fallback".into(),
+                }],
+            }))
+        }
+    }
+    let model = Detector {
+        model: "atelier/modele".into(),
+        variant: "essai".into(),
+        revision: "0".repeat(40),
+    };
+    // An engine which names no model writes what was written before the field.
+    for detector in [Some(model), None] {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join(DB);
+        let source = root.path().join("proces-verbal.txt");
+        let output = root.path().join("proces-verbal.anon.txt");
+        fs::write(&source, TEXT).unwrap();
+        let mut store = open(&database);
+        let case = store.create_case("Revue fictive").unwrap();
+        let base = &case.active_revision;
+        let mut draft = store
+            .txt_inspection(&case.id, base)
+            .unwrap()
+            .inspect_txt(&source, &mut Replay(detector.clone()))
+            .unwrap();
+        assert_eq!(draft.report().detector(), detector.as_ref());
+        let basis = ReviewBasis::capture(draft.report()).unwrap();
+        let written = serde_json::to_value(&basis).unwrap();
+        assert_eq!(written.get("detector").is_some(), detector.is_some());
+        let plan = store
+            .prepare_txt_review(&case.id, base, &mut draft)
+            .unwrap();
+        let mut resolved = draft.report().clone();
+        draft
+            .resolve_safe_export_review(
+                &mut resolved,
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+            )
+            .unwrap();
+        *draft.report_mut() = resolved;
+        store.preview_txt(&case.id, base, &mut draft).unwrap();
+        draft
+            .record_review(basis, Zeroizing::new("{}".into()))
+            .unwrap();
+        let first = store.export_txt(&case.id, base, draft, &output).unwrap();
+        assert_eq!(first.document.detector, detector);
+        drop(store);
+
+        // Read again, corrected and saved again without any new analysis.
+        let mut store = open(&database);
+        let revision = first.revision_id.clone();
+        let (mut draft, saved, _) = store.reopen_review(&case.id, &revision, &first.id).unwrap();
+        assert_eq!(draft.report().detector(), detector.as_ref());
+        let basis = ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
+        let plan = store
+            .prepare_reopened_review(&case.id, &revision, &mut draft)
+            .unwrap();
+        let mut resolved = draft.report().clone();
+        draft
+            .resolve_safe_export_review(
+                &mut resolved,
+                &plan,
+                &vec![ReviewDecision::Separate; plan.pending.len()],
+            )
+            .unwrap();
+        *draft.report_mut() = resolved;
+        store.preview_txt(&case.id, &revision, &mut draft).unwrap();
+        draft
+            .record_review(basis, Zeroizing::new("{}".into()))
+            .unwrap();
+        let corrected = root.path().join("proces-verbal.corrige.txt");
+        let second = store
+            .export_txt(&case.id, &revision, draft, &corrected)
+            .unwrap();
+        assert_eq!(second.document.detector, detector);
+        let text = fs::read_to_string(&corrected).unwrap();
+        let restored = store
+            .revision(&case.id, &second.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&text);
+        assert_eq!(restored.plain_text, TEXT);
+    }
 }
