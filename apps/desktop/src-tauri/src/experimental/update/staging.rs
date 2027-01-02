@@ -141,15 +141,9 @@ fn look(path: &Path) -> Result<Option<Metadata>, Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    #[cfg(windows)]
-    let reparse = {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let reparse = false;
-    if reparse || metadata.file_type().is_symlink() {
+    // On Windows this is any name surrogate, junctions and mount points
+    // included, but not the tags of cloud folders such as OneDrive's.
+    if metadata.file_type().is_symlink() {
         return Err(Error::UnsafeFolder);
     }
     Ok(Some(metadata))
