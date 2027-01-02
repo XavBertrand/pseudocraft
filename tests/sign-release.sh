@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests scripts/sign-release.sh, and the refusal of a release build without a
-# public key. Every key is a throwaway one, created in a temporary folder.
+# Tests scripts/sign-release.sh, the refusal of a release build without a
+# public key, and that a release cannot be a trial of the update. Every key is a
+# throwaway one, created in a temporary folder.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -122,14 +123,21 @@ if [[ $3 == -Command ]]; then
     exit
 fi
 : > "$RELEASE_TEST_TEMP/built"
-exit 1
+printf '%s\n' "$@" > "$RELEASE_TEST_TEMP/arguments"
+# What the Windows build would read, in the copy it is given.
+rm -rf -- "$RELEASE_TEST_TEMP/copy"
+mkdir -p -- "$RELEASE_TEST_TEMP/copy"
+cp -r -- apps Cargo.lock "$RELEASE_TEST_TEMP/copy/" 2>/dev/null
+[[ -n ${RELEASE_TEST_ZIP:-} ]] || exit 1
+mkdir -p target
+printf 'fake archive\n' > "target/$RELEASE_TEST_ZIP"
 STUB
 chmod +x -- "$temp/bin/wslpath" "$temp/bin/pwsh.exe"
 release() {
     git_ -C "$fixture" add -A
     git_ -C "$fixture" commit -qm 'Fixture' --allow-empty
     RELEASE_TEST_TEMP="$temp" PATH="$temp/bin:$PATH" WSL_DISTRO_NAME=Test \
-        bash "$fixture/scripts/build-portable-windows-from-wsl.sh" --names --release
+        bash "$fixture/scripts/build-portable-windows-from-wsl.sh" --names --release "$@"
 }
 for content in 'absente' '' "${hex:1}" "${hex}0" "${hex^^}" "$hex"$'\n'"$hex"; do
     printf '%s\n' "$content" > "$public"
@@ -142,11 +150,64 @@ printf '%s\n' "$hex" > "$public"
 refused 'Le build Windows a échoué' release
 [[ -e $temp/built ]] || die "build non lancé avec une clé"
 
-# The trial feature of the update cannot reach a published version: no build
-# script or configuration names it, and no other feature enables it.
-! grep -q 'update-trial' "$root"/scripts/build-portable-windows* \
-    "$root"/apps/desktop/src-tauri/tauri*.conf.json "$root"/apps/desktop/package.json ||
-    die "update-trial nommé par le build"
+# The trial feature of the update cannot reach a published version.
+[[ $(< "$temp/arguments") != *-Trial* ]] || die "une publication reçoit des options d’essai"
+origin=http://127.0.0.1:8765
+rm -- "$temp/built"
+trial=(--update-trial "$origin" "$hex" --trial-version 1.3.0)
+refused 'refuse --update-trial' release "${trial[@]}"
+[[ ! -e $temp/built ]] || die "build lancé pour une publication d’essai"
+
+# A trial changes the version in the copy only, in every file the build reads.
+desktop="$fixture/apps/desktop"
+printf '{\n  "version": "1.2.3",\n  "dependencies": {"x": "1.2.3"}\n}\n' > "$desktop/package.json"
+printf '{\n  "version": "1.2.3",\n  "packages": {\n    "": {\n      "version": "1.2.3"\n    },\n    "x": {\n      "version": "1.2.3"\n    }\n  }\n}\n' \
+    > "$desktop/package-lock.json"
+printf '[package]\nname = "anonymapp"\nversion = "1.2.3"\n' > "$desktop/src-tauri/Cargo.toml"
+printf 'name = "other"\nversion = "1.2.3"\n\nname = "anonymapp"\nversion = "1.2.3"\n' > "$fixture/Cargo.lock"
+printf 'target/\n' > "$fixture/.gitignore"
+git_ -C "$fixture" add -A
+git_ -C "$fixture" commit -qm 'Fixture'
+build() {
+    RELEASE_TEST_TEMP="$temp" PATH="$temp/bin:$PATH" WSL_DISTRO_NAME=Test \
+        bash "$fixture/scripts/build-portable-windows-from-wsl.sh" "$@"
+}
+RELEASE_TEST_ZIP=PseudoCraft-1.3.0-Windows-x64.zip build --names "${trial[@]}" > "$temp/output"
+[[ $(< "$temp/output") == *'ESSAI DE MISE À JOUR — ne pas publier.'* ]] || die "essai non annoncé"
+[[ -s $(echo "$fixture"/target/portable-windows/ESSAI-MISE-A-JOUR-1.3.0-*/PseudoCraft-1.3.0-Windows-x64.zip) ]] ||
+    die "ZIP d’essai absent"
+for expected in -TrialOrigin "$origin" -TrialKey "$hex" -TrialVersion 1.3.0; do
+    grep -qxF -- "$expected" "$temp/arguments" || die "argument absent : $expected"
+done
+changed() { grep -c -- "$2" "$temp/copy/$1" || true; }
+for check in 'apps/desktop/src-tauri/tauri.conf.json 1' 'apps/desktop/package.json 1' \
+    'apps/desktop/package-lock.json 2' 'apps/desktop/src-tauri/Cargo.toml 1' 'Cargo.lock 1'; do
+    read -r file count <<< "$check"
+    [[ $(changed "$file" '1\.3\.0') == "$count" ]] || die "version d’essai dans $file"
+done
+[[ $(grep -A1 'anonymapp' "$temp/copy/Cargo.lock" | tail -n 1) == 'version = "1.3.0"' ]] ||
+    die "mauvaise entrée de Cargo.lock"
+[[ -z $(git -C "$fixture" status --porcelain) ]] || die "arbre de travail modifié par l’essai"
+
+rm -- "$temp/built"
+refused 'vont ensemble' build --names --update-trial "$origin" "$hex"
+refused 'vont ensemble' build --names --trial-version 1.3.0
+refused 'nécessite --names' build "${trial[@]}"
+for bad in http://127.0.0.1 https://127.0.0.1:1 http://localhost:1 http://127.0.0.1:70000; do
+    refused 'Origine d’essai' build --names --update-trial "$bad" "$hex" --trial-version 1.3.0
+done
+refused 'Clé publique d’essai' build --names --update-trial "$origin" "${hex:1}" --trial-version 1.3.0
+refused 'Version d’essai' build --names --update-trial "$origin" "$hex" --trial-version 1.03.0
+[[ ! -e $temp/built ]] || die "build lancé après un refus"
+
+# No configuration names the feature, no other feature enables it, and the
+# Windows script refuses it for a release before doing anything.
+! grep -q 'update-trial' "$root"/apps/desktop/src-tauri/tauri*.conf.json "$root"/apps/desktop/package.json ||
+    die "update-trial nommé par la configuration"
+windows_build="$root/scripts/build-portable-windows.ps1"
+grep -qF 'if ($ReleaseCommit) { throw "Une version publiée ne peut pas être une version' "$windows_build" ||
+    die "le build Windows ne refuse pas l’essai d’une publication"
+[[ $(grep -c 'update-trial' "$windows_build") == 1 ]] || die "update-trial ajouté à plusieurs endroits"
 manifest="$root/apps/desktop/src-tauri/Cargo.toml"
 [[ $(grep -c 'update-trial' "$manifest") == 1 ]] || die "update-trial activé par une autre fonction"
 grep -qx 'update-trial = \["experimental"\]' "$manifest" || die "fonction update-trial"

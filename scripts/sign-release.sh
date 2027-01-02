@@ -119,6 +119,8 @@ verify() {
     printf 'Signature et ZIP vérifiés : version %s.\n' "$version"
 }
 
+# update-trial.sh reuses the functions above; run, this script does one of:
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 case "${1:-}" in
     creer-cle) (( $# == 2 )) && [[ -n $2 ]] || usage; create_key "$2" ;;
     signer) (( $# == 3 )) && [[ -n $2 && -n $3 ]] || usage; sign "$2" "$3" ;;

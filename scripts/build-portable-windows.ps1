@@ -7,7 +7,12 @@ param(
     # Recordings. A recording is only reviewed by name.
     [switch] $Audio,
     # The commit of a release: names the ZIP after the version and records it.
-    [string] $ReleaseCommit
+    [string] $ReleaseCommit,
+    # A trial of the update, never published: a server on this machine, a
+    # throwaway key, and the version already written in this copy of the tree.
+    [string] $TrialOrigin,
+    [string] $TrialKey,
+    [string] $TrialVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +25,15 @@ if ($Names -and $Backend -ne 'cpu') { throw 'Le dictionnaire des noms nécessite
 if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
 if ($ReleaseCommit -and !$Names) { throw 'Une version publiée se construit avec -Names.' }
 if ($ReleaseCommit -and $ReleaseCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Commit de publication invalide.' }
+$trial = [bool]($TrialOrigin -or $TrialKey -or $TrialVersion)
+if ($trial) {
+    if ($ReleaseCommit) { throw "Une version publiée ne peut pas être une version d'essai." }
+    if (!$Names) { throw "L'essai de mise à jour se construit avec -Names." }
+    if ($TrialOrigin -cnotmatch '^http://127\.0\.0\.1:[1-9][0-9]{0,4}$' -or $TrialKey -cnotmatch '^[0-9a-f]{64}$' -or
+        $TrialVersion -cnotmatch '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$') {
+        throw "Origine, clé ou version d'essai invalide."
+    }
+}
 $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
@@ -191,6 +205,7 @@ try {
     $features = if ($Names) { 'names-dictionary' } elseif ($S2) { 's2-portable' } else { 'experimental' }
     $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
     Remove-Item Env:PSEUDOCRAFT_AUDIO_WORKER_SHA256, Env:VITE_AUDIO, Env:VITE_NAMES -ErrorAction SilentlyContinue
+    Remove-Item Env:PSEUDOCRAFT_UPDATE_TRIAL_ORIGIN, Env:PSEUDOCRAFT_UPDATE_TRIAL_KEY -ErrorAction SilentlyContinue
     if ($Names) { $env:VITE_NAMES = '1' }
     $audioWorker = $null
     if ($Audio) {
@@ -210,6 +225,14 @@ try {
         $audioWorker = Join-Path $audioTarget "$target/release/pseudocraft-audio-worker.exe"
         $env:PSEUDOCRAFT_AUDIO_WORKER_SHA256 = (Get-FileHash -LiteralPath $audioWorker).Hash.ToLowerInvariant()
         $env:VITE_AUDIO = '1'
+    }
+    if ($trial) {
+        $built = (Get-Content -LiteralPath (Join-Path $desktop 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
+        if ($built -cne $TrialVersion) { throw "Cette copie n'est pas à la version d'essai : lancez le build depuis WSL." }
+        $features = "$features,update-trial"
+        $env:PSEUDOCRAFT_UPDATE_TRIAL_ORIGIN = $TrialOrigin
+        $env:PSEUDOCRAFT_UPDATE_TRIAL_KEY = $TrialKey
+        Write-Host 'ESSAI DE MISE À JOUR — ne pas publier.'
     }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {
@@ -286,6 +309,8 @@ try {
         $version = (Get-Content -LiteralPath (Join-Path $desktop 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
         $zipName = "PseudoCraft-$version-Windows-x64.zip"
     }
+    # The official name: the application refuses any other.
+    if ($trial) { $zipName = "PseudoCraft-$TrialVersion-Windows-x64.zip" }
     $zip = Join-Path $out $zipName
     $readMe = Join-Path $root 'docs/windows-light-validation.md'
     $readMeName = 'LISEZ-MOI-READ-ME.md'
