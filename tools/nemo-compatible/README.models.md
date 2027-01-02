@@ -38,7 +38,7 @@ analyse NeMo partielle ni un repli vers M8.
 ## Préparer puis importer le pack privé
 
 Générer sur un poste de développement les graphes de référence avec le
-workflow [N4–N6](../../.github/workflows/nemo-final-entities.yml)
+workflow [N4–N6](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/.github/workflows/nemo-final-entities.yml)
 (étapes de provisionnement et `gliner2_ab.py`) et les mêmes dépendances.
 Les graphes sont obtenus une fois, hors de l'arbre Git. À partir du dossier
 de graphes et du snapshot privés correspondants :

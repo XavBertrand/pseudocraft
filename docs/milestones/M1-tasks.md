@@ -32,7 +32,7 @@ The Windows checkout would reject the tracked `image.png:Zone.Identifier` metada
 
 ## Working Windows build configuration
 
-The [PseudoCraft Windows demonstration workflow](../../.github/workflows/windows.yml) runs on `windows-2022` with Node.js 24 and the stable `x86_64-pc-windows-msvc` Rust toolchain. It supports push, pull request and manual dispatch. It uses `npm ci`, runs `npm run check:tauri` before compilation, and runs the frontend tests. The command `npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked` builds and embeds the production frontend and links the native release. The workflow schedules `cargo test --workspace --locked --target x86_64-pc-windows-msvc` before staging and uploading `PseudoCraft-DEMONSTRATION.exe` as **PseudoCraft-Windows-x64-DEMONSTRATION**. Manual dispatch can also request an NSIS installer with offline WebView2 setup.
+The [PseudoCraft Windows demonstration workflow](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/.github/workflows/windows.yml) runs on `windows-2022` with Node.js 24 and the stable `x86_64-pc-windows-msvc` Rust toolchain. It supports push, pull request and manual dispatch. It uses `npm ci`, runs `npm run check:tauri` before compilation, and runs the frontend tests. The command `npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked` builds and embeds the production frontend and links the native release. The workflow schedules `cargo test --workspace --locked --target x86_64-pc-windows-msvc` before staging and uploading `PseudoCraft-DEMONSTRATION.exe` as **PseudoCraft-Windows-x64-DEMONSTRATION**. Manual dispatch can also request an NSIS installer with offline WebView2 setup.
 
 The Rust `tauri` crate is pinned to **2.11.6** and `@tauri-apps/api` to **2.11.1**. Their major and minor versions must match. The independently versioned CLI remains **2.13.0**. The build helper is **2.6.3**, the direct Rust plugins are `tauri-plugin-dialog` **2.7.3** and `tauri-plugin-opener` **2.5.5**, and the resolved transitive `tauri-plugin-fs` is **2.5.2**. The [compatibility preflight](../../apps/desktop/scripts/check-tauri-versions.mjs) and Tauri’s own build-time check both remain enabled. Keep the exact direct dependency constraints and commit any deliberate lockfile changes together. [Cargo lockfile](../../Cargo.lock) · [npm lockfile](../../apps/desktop/package-lock.json)
 
@@ -44,7 +44,7 @@ The three initial sessions use individual synthetic dictionaries. New sessions c
 
 ## Manual UI acceptance
 
-Use the [GitHub Actions download procedure](../development.md#obtain-the-m1-windows-demonstration-build) and record the run URL, commit, Windows build and WebView2 version. Use a standard Windows account and synthetic content.
+Use the [GitHub Actions download procedure](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/docs/development.md#obtain-the-m1-windows-demonstration-build) and record the run URL, commit, Windows build and WebView2 version. Use a standard Windows account and synthetic content.
 
 - [x] Launch the downloaded `PseudoCraft-DEMONSTRATION.exe` on Windows 11 and visually review the rendered native UI. Confirmed by the developer.
 - [ ] Check the **PseudoCraft** title bar and sidebar text and the exact **Mode démonstration — aucune anonymisation réelle** warning as individual assertions.

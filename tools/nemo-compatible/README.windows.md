@@ -94,7 +94,7 @@ l'autorisation de publication n'a pas été donnée. La qualification préinstal
 les octets autorisés dans le cache exact, sans contournement de son contrôle
 d'intégrité. Pour une préparation locale, reproduire l'export FP32 avec le
 checkpoint et le convertisseur strictement épinglés dans
-[le processus N2/N3](../../.github/workflows/nemo-gliner2-ab.yml) et les
+[le processus N2/N3](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/.github/workflows/nemo-gliner2-ab.yml) et les
 empreintes de la qualification ; ne pas utiliser une autre conversion
 uniquement parce que son nom est identique. Un poste qui dispose déjà des
 fichiers validés n'a besoin ni du convertisseur ni d'une connexion pour
