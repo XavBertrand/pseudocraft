@@ -1,3 +1,4 @@
+import type { UpdateBackend } from "./update";
 export type FileKind = "docx" | "xlsx" | "pptx" | "txt";
 export type BackendMode = "browser_preview" | "native_mock" | "native_experimental";
 
@@ -59,6 +60,7 @@ export type ServiceError =
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
+  | "update_unconfirmed"
   | "export_failed" | "export_format_mismatch" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
@@ -619,6 +621,8 @@ export interface OcrApprovalPage {
 }
 
 export interface CaseBackend {
+  /** Only in the native application. */
+  update?: UpdateBackend;
   initialize(recover: boolean): Promise<CaseStartup>;
   create(name: string): Promise<CaseView>;
   open(caseId: string | null): Promise<CaseView | null>;

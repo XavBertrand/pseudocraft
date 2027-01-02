@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Threading;
 
 namespace PseudoCraft.Prerequisites
 {
-    internal static class Tests
+    internal static partial class Tests
     {
         private static void Expect(bool condition, string name)
         {
@@ -56,8 +60,10 @@ namespace PseudoCraft.Prerequisites
             Expect(fr.Contains("manquant") && fr.Contains("incompatible") &&
                 fr.Contains("ne télécharge") && en.Contains("missing") && en.Contains("incompatible") &&
                 en.Contains("does not download"), "French and English diagnostic");
-            Expect(Messages.CrtDocs.StartsWith("https://learn.microsoft.com/") &&
-                Messages.WebDocs.StartsWith("https://learn.microsoft.com/"), "only official document links");
+            Expect(Messages.CrtDocs == "https://aka.ms/vs/17/release/vc_redist.x64.exe" &&
+                Messages.WebDocs.StartsWith("https://learn.microsoft.com/"), "only official Microsoft links");
+            Expect(fr.Contains("64 bits (x64), pas x86") && en.Contains("(x64) version, not x86"), "the x64 runtime");
+            SwapTests();
             return 0;
         }
     }

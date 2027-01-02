@@ -1,4 +1,4 @@
-# Models used by PseudoCraft 0.1.0 · Modèles utilisés
+# Models used by PseudoCraft 0.2.0 · Modèles utilisés
 
 No model is inside the ZIP. The application downloads these files once, when the
 user asks, and checks each of them. Each model keeps its own licence.

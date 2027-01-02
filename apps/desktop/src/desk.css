@@ -521,3 +521,12 @@ dialog::backdrop { background: var(--voile); }
 .word-doubts label { display: inline-flex; align-items: center; gap: 6px; }
 .word-held { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; padding: 16px 20px; border: 1px solid var(--accent); border-radius: 12px; background: var(--carte); }
 .word-held p { flex: 1; min-width: 16rem; margin: 0; }
+
+/* Updates: a quiet strip above the page, and a block in the settings. */
+.update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; padding: 10px 14px; font-size: 13px; background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; }
+.update-banner.empty { margin: 0; padding: 0; border: 0; background: none; }
+.update-banner p, .update-banner .result-actions { margin: 0; }
+.update-banner progress { flex: 1 1 140px; }
+.update-settings { display: grid; gap: 8px; justify-items: start; }
+.update-settings p, .update-settings .result-actions { margin: 0; }
+.update-settings progress { width: min(340px, 100%); }

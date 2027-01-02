@@ -42,12 +42,14 @@ internal static class BuildPins {
 $refs = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001',
           '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll')
 $program = Join-Path $sources 'Program.cs'
+$update = Join-Path $sources 'Update.cs'
 $tests = Join-Path $sources 'Tests.cs'
+$swapTests = Join-Path $sources 'SwapTests.cs'
 $launcher = Join-Path $dest 'PseudoCraft-Prerequisites.exe'
 $testExe = Join-Path $dest 'PrerequisiteTests.exe'
-& $csc @refs '/target:winexe' "/out:$launcher" $pins $program
+& $csc @refs '/target:winexe' "/out:$launcher" $pins $program $update
 if ($LASTEXITCODE -ne 0) { throw 'The Windows prerequisite diagnostic did not compile.' }
-& $csc @refs '/target:exe' '/main:PseudoCraft.Prerequisites.Tests' "/out:$testExe" $pins $program $tests
+& $csc @refs '/target:exe' '/main:PseudoCraft.Prerequisites.Tests' "/out:$testExe" $pins $program $update $tests $swapTests
 if ($LASTEXITCODE -ne 0) { throw 'The Windows prerequisite tests did not compile.' }
 & $testExe
 if ($LASTEXITCODE -ne 0) { throw 'The Windows prerequisite tests failed.' }

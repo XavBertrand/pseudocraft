@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { EDIT_TRANSCRIPT, REVIEW_OPENED } from "./events";
+import { EDIT_TRANSCRIPT, RECORDING_SCREEN, REVIEW_OPENED } from "./events";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoAudio, demoTranscript, idle } from "../../dev/audioDemo";
@@ -44,6 +44,17 @@ describe("recording screens", () => {
     await new Promise((done) => setTimeout(done, 30));
     expect(document.body.textContent).toBe("");
     expect(calls).toEqual([]);
+  });
+
+  it("tells the workspace while one of its screens is shown", async () => {
+    const shown: boolean[] = [];
+    const listener = (event: Event) => shown.push((event as CustomEvent<boolean>).detail);
+    window.addEventListener(RECORDING_SCREEN, listener);
+    const { become } = start({ ...idle, here: { kind: "chosen" } });
+    await waitFor(() => expect(shown.at(-1)).toBe(true));
+    become(idle);
+    await waitFor(() => expect(shown.at(-1)).toBe(false));
+    window.removeEventListener(RECORDING_SCREEN, listener);
   });
 
   it("proposes the known names before transcribing and sends what remains", async () => {
