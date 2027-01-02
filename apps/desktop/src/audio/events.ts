@@ -11,3 +11,5 @@ export type EditTranscript = {
 };
 /** Models were installed, or an installation started, from outside the workspace. */
 export const MODELS_CHANGED = "pseudocraft:models-changed";
+/** True while a recording screen is shown, for the workspace to stay quiet. */
+export const RECORDING_SCREEN = "pseudocraft:recording-screen";

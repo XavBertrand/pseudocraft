@@ -1249,6 +1249,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(State::default())
         .setup(|app| {
+            app.manage(update::Updates::start(
+                &app.package_info().version.to_string(),
+            ));
             let state = app.state::<State>();
             state.set_model_status(ModelStatus::Loading);
             state.set_ocr_status(ModelStatus::Loading);
@@ -1264,6 +1267,11 @@ pub fn run() {
             get_model_status,
             theme::get_theme,
             theme::set_theme,
+            update::service::get_update_status,
+            update::service::check_for_update,
+            update::service::start_update,
+            update::service::cancel_update,
+            update::service::set_update_check,
             model_commands::download_models,
             model_commands::set_model_preferences,
             model_commands::import_model_pack,

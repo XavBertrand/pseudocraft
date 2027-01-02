@@ -1,20 +1,16 @@
 //! Updates of the portable build, from the official GitHub releases: search,
 //! bounded transfer, then staging beside the application. The launcher swaps
 //! the folders later, see `startup`; nothing here touches `_application`.
-// The commands consume the search and preparation; the expectation then fails
-// and goes.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the update commands are not written yet")
-)]
-
 mod archive;
 mod manifest;
 mod release;
+pub(super) mod service;
 mod staging;
 mod startup;
 mod transfer;
 
+pub(super) use service::Updates;
+use startup::current;
 pub(super) use startup::{confirm_start, handed_over};
 use std::{
     io,

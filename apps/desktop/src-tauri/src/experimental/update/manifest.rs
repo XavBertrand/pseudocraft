@@ -29,8 +29,14 @@ pub(super) enum Error {
 }
 
 /// `X.Y.Z`, without leading zeros, prefix or suffix. Ordered by number.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) struct Version([u64; 3]);
+
+impl serde::Serialize for Version {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
 
 impl Version {
     pub(super) fn parse(text: &str) -> Option<Self> {

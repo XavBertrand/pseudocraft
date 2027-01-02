@@ -112,6 +112,12 @@ impl Installation {
         Ok(())
     }
 
+    /// The version prepared and not yet swapped in.
+    pub(super) fn ready(&self) -> Option<Version> {
+        let text = read_state(&self.root.join(WORK).join(READY)).ok()??;
+        Version::parse(&text)
+    }
+
     /// The version which was refused or did not start, not to be offered again
     /// by itself. A newer one is.
     pub(super) fn refused(&self) -> Option<Version> {
@@ -130,7 +136,7 @@ fn read_state(path: &Path) -> Result<Option<String>, Error> {
     Ok(Some(text.trim().to_owned()))
 }
 
-fn current() -> Option<Installation> {
+pub(super) fn current() -> Option<Installation> {
     Installation::of(&std::env::current_exe().ok()?)
 }
 

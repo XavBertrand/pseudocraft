@@ -1,4 +1,4 @@
-import { MODELS_CHANGED, REVIEW_OPENED } from "./audio/events";
+import { MODELS_CHANGED, RECORDING_SCREEN, REVIEW_OPENED } from "./audio/events";
 import { readingShare } from "./lib/reading";
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -8,6 +8,8 @@ import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { ModelInstallation } from "./components/ModelInstallation";
 import { ThemeChoice } from "./components/ThemeChoice";
+import { UpdateBanner, UpdateSettings } from "./components/Update";
+import { useUpdate } from "./hooks/useUpdate";
 import { ReadingProgress, type ReadingProgressProps } from "./components/ReadingProgress";
 import { CaseHistory, publishedDocuments, exportedFiles } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
@@ -127,6 +129,14 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
     unsavedMessage.current = unsaved;
     void backend.setMessageUnsaved?.(unsaved).catch(() => {});
   }
+
+  const update = useUpdate(backend.update);
+  const [recording, setRecording] = useState(false);
+  useEffect(() => {
+    const listener = (event: Event) => setRecording((event as CustomEvent<boolean>).detail);
+    window.addEventListener(RECORDING_SCREEN, listener);
+    return () => window.removeEventListener(RECORDING_SCREEN, listener);
+  }, []);
 
   // The names version installs all of its models at once and offers no choice.
   const namesVersion = model.contextual?.s2_portable === true && model.contextual.namesDictionaryAvailable === true;
@@ -936,6 +946,8 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace" ref={main}>
         {!namesShown && <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental {namesMode ? "TXT" : "TXT et PDF"} — utilisez uniquement des documents synthétiques, sans données client.</p>}
+        {update && (page === "case" || page === "restore") && !ocr && !recording
+          && <UpdateBanner update={update} language={reviewLanguage} />}
         <Feedback notice={notice} disabled={blocked || Boolean(draft || ocr)} onInstall={() => setPage("settings")}
           onCorrect={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined} />
         {reading && progress && <div className="reading-screen">
@@ -954,6 +966,7 @@ export function CaseWorkspace({ backend, info, onLanguage }: {
             </label>
             <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
             <p className="case-meta">PseudoCraft {__APP_VERSION__}</p>
+            {update && <UpdateSettings update={update} language={reviewLanguage} />}
             {storageReady && !namesVersion && <ModelPreparation model={model} />}
             {storageReady && oneClick}
             {storageReady && !namesVersion && <ModelTools {...tools} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined} />}

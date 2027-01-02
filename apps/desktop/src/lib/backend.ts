@@ -207,6 +207,13 @@ export async function connectBackend(): Promise<BackendConnection> {
       return {
         info,
         cases: {
+          update: {
+            status: () => invoke("get_update_status"),
+            check: () => invoke("check_for_update"),
+            download: () => invoke("start_update"),
+            cancel: () => invoke("cancel_update"),
+            setCheckAtStartup: (enabled) => invoke("set_update_check", { enabled }),
+          },
           initialize: (recover) => invoke("initialize_cases", { recover }),
           create: (name) => invoke("create_case", { name }),
           open: (caseId) => invoke("open_case", { caseId }),

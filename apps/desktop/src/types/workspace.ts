@@ -1,3 +1,4 @@
+import type { UpdateBackend } from "./update";
 export type FileKind = "docx" | "xlsx" | "pptx" | "txt";
 export type BackendMode = "browser_preview" | "native_mock" | "native_experimental";
 
@@ -620,6 +621,8 @@ export interface OcrApprovalPage {
 }
 
 export interface CaseBackend {
+  /** Only in the native application. */
+  update?: UpdateBackend;
   initialize(recover: boolean): Promise<CaseStartup>;
   create(name: string): Promise<CaseView>;
   open(caseId: string | null): Promise<CaseView | null>;
