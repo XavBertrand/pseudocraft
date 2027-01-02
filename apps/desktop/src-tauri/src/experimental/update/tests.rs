@@ -795,3 +795,48 @@ fn a_junction_is_never_followed() {
     assert_eq!(result, Err(Error::UnsafeFolder));
     installed.assert_untouched();
 }
+
+/// Set in the process of its own where the proxy variables are tried: setting
+/// them here would reach every other test.
+const PROXIED: &str = "PSEUDOCRAFT_TEST_PROXIED";
+
+#[test]
+fn proxy_variables_carry_published_requests_and_never_those_to_this_machine() {
+    let published = "https://release.invalid";
+    if std::env::var_os(PROXIED).is_none() {
+        let proxy = Server::start();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!(
+            "{module}::proxy_variables_carry_published_requests_and_never_those_to_this_machine"
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([&name, "--exact"])
+            .env(PROXIED, "1")
+            .env("ALL_PROXY", &proxy.base)
+            .env("HTTPS_PROXY", &proxy.base)
+            .env("HTTP_PROXY", &proxy.base)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        // Only the published request went through it.
+        let seen = proxy.requests();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(
+            seen[0].starts_with("CONNECT release.invalid:443 "),
+            "{seen:?}"
+        );
+        return;
+    }
+    let server = Server::start();
+    server.set("/here", Reply::ok("here"));
+    assert_eq!(
+        server.origin().small(&format!("{}/here", server.base), 10),
+        Ok(b"here".to_vec())
+    );
+    assert_eq!(
+        Origin::test(published, true).small(&format!("{published}/x"), 10),
+        Err(Error::Network)
+    );
+}

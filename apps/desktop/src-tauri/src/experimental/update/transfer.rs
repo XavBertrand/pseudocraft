@@ -1,5 +1,6 @@
 //! Bounded requests to the one origin of this build.
 use super::Error;
+use anonym_service::model_store;
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
@@ -74,7 +75,15 @@ impl Origin {
     }
 
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send + Sync>, Error> {
-        let response = ureq::AgentBuilder::new()
+        // As the model installation, so that a network which lets the models
+        // through lets a repair through. Plain HTTP is only a test or trial
+        // server on this machine, which no proxy variable may divert.
+        let agent = if self.https_only {
+            model_store::agent_builder()
+        } else {
+            ureq::AgentBuilder::new()
+        };
+        let response = agent
             .https_only(self.https_only)
             .redirects(REDIRECTS)
             .timeout_connect(Duration::from_secs(15))

@@ -3,6 +3,7 @@
 //! file takes its name only once the whole of it matches. No request carries
 //! anything about a document, a case or this computer.
 use crate::files;
+use rustls::pki_types::CertificateDer;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, TryLockError},
@@ -65,6 +66,28 @@ fn public_host(host: &str) -> bool {
 
 const REDIRECTS: usize = 5;
 
+/// How a published build reaches the network: the proxy variables, and public
+/// roots with the computer's own, so that a managed workstation's proxy is
+/// trusted. Also used by the application's update. It reads the computer's
+/// certificate store: not for the interface thread.
+pub fn agent_builder() -> ureq::AgentBuilder {
+    let tls = rustls::ClientConfig::builder()
+        .with_root_certificates(roots(rustls_native_certs::load_native_certs().certs))
+        .with_no_client_auth();
+    ureq::AgentBuilder::new()
+        .try_proxy_from_env(true)
+        .tls_config(Arc::new(tls))
+}
+
+/// What cannot be loaded or read of the computer's certificates is left out:
+/// the public roots are always there.
+fn roots(computer: Vec<CertificateDer<'static>>) -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    roots.add_parsable_certificates(computer);
+    roots
+}
+
 impl Origin {
     fn allows(self, url: &str) -> bool {
         let rest = url
@@ -87,20 +110,10 @@ impl Origin {
     }
 
     fn agent(self) -> ureq::Agent {
-        // Public roots and the computer's own, so that a managed workstation's
-        // proxy is trusted.
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        let tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
         // No limit on the whole transfer: a large file on a slow line takes what
         // it takes. A silent connection ends.
-        ureq::AgentBuilder::new()
+        agent_builder()
             .https_only(self.https_only)
-            .try_proxy_from_env(true)
-            .tls_config(Arc::new(tls))
             .redirects(0)
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(30))

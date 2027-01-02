@@ -10,7 +10,7 @@ Les détails techniques, repliés, donnent le modèle, sa révision et le proces
 
 Hôtes à autoriser : `huggingface.co`, `*.huggingface.co`, `*.hf.co`, `github.com` et `*.githubusercontent.com`. Seules les variables d’environnement et les certificats de Windows sont lus : **le proxy système de Windows ne l’est pas**.
 
-La mise à jour de l’application est un autre échange, qui se coupe dans **Réglages** pour la recherche au démarrage : autorisez `api.github.com`, `github.com` et `*.githubusercontent.com`. Elle ne lit ni le proxy ni les certificats de Windows, ni les variables de proxy ; derrière un tel filtrage, mettez à jour à la main.
+La mise à jour de l’application est un autre échange, qui se coupe dans **Réglages** pour la recherche au démarrage : autorisez `api.github.com`, `github.com` et `*.githubusercontent.com`. Comme l’installation des modèles, elle lit les variables d’environnement de proxy et les certificats de Windows, mais **pas le proxy système de Windows** ; si seul ce réglage permet de sortir, mettez à jour à la main.
 
 ### Sur un poste sans réseau
 

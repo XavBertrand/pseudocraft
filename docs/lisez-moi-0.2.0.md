@@ -98,9 +98,10 @@ Le dossier de PseudoCraft doit être modifiable : s'il ne l'est pas,
 déplacez-le, par exemple dans Documents.
 
 Sur un réseau filtré, il faut autoriser api.github.com, github.com et
-*.githubusercontent.com. La mise à jour n'utilise ni le proxy de Windows ni les
-certificats ajoutés par un service informatique : derrière un tel réseau,
-mettez à jour à la main.
+*.githubusercontent.com. La mise à jour reconnaît les certificats de Windows,
+y compris ceux ajoutés par un service informatique, et les variables
+d'environnement de proxy, mais pas le proxy système de Windows : si seul ce
+réglage permet de sortir, mettez à jour à la main.
 
 ### À la main
 
