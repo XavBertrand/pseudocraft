@@ -134,6 +134,87 @@ les runtimes Visual C++ x64 et WebView2 Evergreen déjà installés. Le ZIP
 ne contient ni DLL redistribuable Visual C++ ni installateur WebView2.
 [Guide de validation Windows](windows-light-validation.md)
 
+## Publier une version
+
+La mise à jour automatique n’installe que ce qui est signé par la clé du
+propriétaire. La publication reste soumise à la qualification et à
+l’accord explicite prévus dans `AGENTS.md`.
+
+### La clé, une seule fois
+
+Sur la machine du propriétaire, dans un dossier hors du dépôt :
+
+```bash
+scripts/sign-release.sh creer-cle <dossier hors dépôt>/pseudocraft-release.key
+```
+
+Choisissez un mot de passe fort. Sauvegardez le fichier de la clé sur deux
+supports hors ligne, le mot de passe à part. Copiez la clé publique affichée
+(64 caractères) dans `apps/desktop/src-tauri/update-public-key.txt`, à la
+place de `absente`, par le circuit normal de revue. Ne copiez jamais la clé
+privée dans le dépôt, sur GitHub ou dans un message. Tant que le fichier
+contient `absente`, la mise à jour est indisponible et `--release` refuse de
+construire.
+
+Si la clé ou son mot de passe est perdu, aucune version ne peut plus être
+signée pour les copies installées : il faut publier une version avec une
+nouvelle clé publique, que chacun installe à la main. Pour changer de clé
+tant que l’ancienne est disponible, publiez une version qui contient la
+nouvelle clé publique, signée avec l’ancienne. Si la clé est volée, faites
+de même sans attendre et prévenez les utilisateurs.
+
+### Chaque version
+
+1. Mettez la version à jour (`tauri.conf.json`, `package.json`,
+   `package-lock.json`, `Cargo.toml` de l’application, `Cargo.lock`), le
+   `LISEZ-MOI` et `MODELS.md`.
+2. Sur un arbre Git propre : `./scripts/build-portable-windows-from-wsl.sh --names --release`.
+   Le ZIP et son `.sha256` sont dans `target/portable-windows/build-*/`.
+3. Signez : `scripts/sign-release.sh signer <zip> <clé privée>`. La
+   description `PseudoCraft-X.Y.Z-update.json` et sa signature `.sig` sont
+   créées à côté du ZIP.
+4. Vérifiez : `scripts/sign-release.sh verifier <zip>`, avec la clé
+   publique du dépôt.
+5. Créez sur GitHub un **brouillon** de release, étiquette exacte `vX.Y.Z`,
+   et joignez les quatre fichiers : ZIP, `.sha256`, `-update.json` et
+   `-update.json.sig`. Ne les renommez pas.
+6. Quand les quatre sont présents, publiez la release, sans la marquer
+   comme préversion. L’application ignore les brouillons, les préversions et
+   les releases incomplètes. Elle lit les 100 releases les plus récentes du
+   dépôt, celles des modèles comprises.
+
+## Essayer la mise à jour sans publier
+
+La fonction Cargo `update-trial`, jamais publiée, remplace GitHub par un
+serveur sur `127.0.0.1` et la clé du dépôt par une clé jetable. `--release`
+la refuse. La version d’essai utilise les mêmes dossiers, réglages et
+modèles que PseudoCraft : faites l’essai avec des données synthétiques, de
+préférence sur un compte Windows de test.
+
+```bash
+scripts/update-trial.sh cle ~/essai-mise-a-jour            # affiche la clé publique d’essai
+./scripts/build-portable-windows-from-wsl.sh --names \
+    --update-trial http://127.0.0.1:8765 <clé publique> --trial-version 0.2.0
+./scripts/build-portable-windows-from-wsl.sh --names \
+    --update-trial http://127.0.0.1:8765 <clé publique> --trial-version 0.2.1
+```
+
+La version n’est changée que dans la copie temporaire du build. Extrayez le
+ZIP 0.2.0 dans un dossier Windows modifiable, puis servez le ZIP 0.2.1
+depuis WSL :
+
+```bash
+scripts/update-trial.sh servir ~/essai-mise-a-jour target/portable-windows/ESSAI-MISE-A-JOUR-0.2.1-*/PseudoCraft-0.2.1-Windows-x64.zip
+```
+
+Ouvrez `PseudoCraft.exe`, cliquez sur **Mettre à jour**, fermez puis
+relancez. Les options `--hors-ligne`, `--zip-altere`, `--signature-fausse`
+(aucune version n’est alors proposée) et `--lent` (environ une minute, pour
+annuler ou fermer en cours) simulent les échecs. Le port se change avec
+`--port`, à la construction comme au service. Windows atteint le serveur de
+WSL par `localhostForwarding`, actif par défaut. Supprimez ensuite le
+dossier d’essai : sa version ne demande ses mises à jour qu’à ce serveur.
+
 ## Experimental Windows TXT build
 
 A separate Windows workflow builds the TXT experimental variant on relevant pushes and manual dispatch. It uses the same verified ONNX Runtime and Visual C++ files in `PseudoCraft-Windows-x64-Portable.zip` and `PseudoCraft-Windows-x64-Setup.exe`. Both packages automatically provision the per-user GLiNER and OCR caches at startup. Public builds check anonymous access to the pinned GLiNER release. Verified caches are reused offline across compatible upgrades. [M3B build and provisioning](milestones/M3B-tasks.md) · [OCR models and pins](milestones/M5D-ocr-preview.md)

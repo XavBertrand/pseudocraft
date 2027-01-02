@@ -150,7 +150,7 @@ namespace PseudoCraft.Prerequisites
     internal static class Messages
     {
         internal const string CrtDocs =
-            "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist";
+            "https://aka.ms/vs/17/release/vc_redist.x64.exe";
         internal const string WebDocs =
             "https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment";
 
@@ -165,7 +165,8 @@ namespace PseudoCraft.Prerequisites
             var lines = new List<string>();
             lines.Add(fr ? "PseudoCraft ne peut pas démarrer sur ce poste." : "PseudoCraft cannot start on this computer.");
             if (r.Crt != Status.Ready)
-                lines.Add("• Microsoft Visual C++ Redistributable (x64) : " + State(r.Crt, fr));
+                lines.Add("• Microsoft Visual C++ Redistributable (x64) : " + State(r.Crt, fr)
+                    + (fr ? " — prenez la version 64 bits (x64), pas x86" : " — take the 64-bit (x64) version, not x86"));
             if (r.WebView != Status.Ready)
                 lines.Add("• Microsoft Edge WebView2 Evergreen Runtime (x64) : " + State(r.WebView, fr));
             lines.Add(fr ? "Installez les prérequis officiels, ou demandez à votre service informatique de préparer ce poste, puis réessayez. PseudoCraft ne télécharge et n’installe aucun de ces prérequis."
@@ -235,16 +236,18 @@ namespace PseudoCraft.Prerequisites
             try
             {
                 string root = AppDomain.CurrentDomain.BaseDirectory;
-                string application = Path.Combine(root, "_application");
-                string executable = Path.Combine(application, "PseudoCraft-TXT-EXPERIMENTAL.exe");
-                if (!File.Exists(executable))
+                string executable = Path.Combine(root, "pseudocraft.exe");
+                // The portable layout can be updated; `_mise-a-jour` alone is
+                // an interrupted update.
+                if (File.Exists(Path.Combine(root, "_application", "PseudoCraft-TXT-EXPERIMENTAL.exe")) ||
+                    (Directory.Exists(Path.Combine(root, "_mise-a-jour")) && !File.Exists(executable)))
                 {
-                    application = root;
-                    executable = Path.Combine(root, "pseudocraft.exe");
+                    if (!new Swap(root, new ProcessHost(Tell)).Run()) throw new InvalidOperationException();
+                    return 0;
                 }
                 using (Process child = Process.Start(new ProcessStartInfo
                 {
-                    FileName = executable, WorkingDirectory = application, UseShellExecute = false
+                    FileName = executable, WorkingDirectory = root, UseShellExecute = false
                 }))
                 {
                     if (child == null) throw new InvalidOperationException();
@@ -258,6 +261,16 @@ namespace PseudoCraft.Prerequisites
                     "Could not launch PseudoCraft. Extract the entire ZIP or reinstall the application.");
                 return 4;
             }
+        }
+
+        private static void Tell(Notice notice)
+        {
+            if (notice == Notice.RolledBack)
+                Alert("La nouvelle version n’a pas démarré : PseudoCraft est revenu à la version précédente.",
+                    "The new version did not start: PseudoCraft went back to the previous one.");
+            else
+                Alert("La mise à jour n’a pas démarré et n’a pas pu être annulée. Fermez PseudoCraft puis relancez-le.",
+                    "The update did not start and could not be undone. Close PseudoCraft, then open it again.");
         }
 
         private static void Alert(string fr, string en)
@@ -291,8 +304,8 @@ namespace PseudoCraft.Prerequisites
                     };
                     panel.Controls.Add(explanation);
                 }
-                if (result.Crt != Status.Ready) AddDocs(panel, "Microsoft : Visual C++ x64", Messages.CrtDocs);
-                if (result.WebView != Status.Ready) AddDocs(panel, "Microsoft : WebView2 Evergreen x64", Messages.WebDocs);
+                if (result.Crt != Status.Ready) AddDocs(panel, "Microsoft : Visual C++ x64 (pas x86 / not x86) — téléchargement / download", Messages.CrtDocs);
+                if (result.WebView != Status.Ready) AddDocs(panel, "Microsoft : WebView2 Evergreen x64 — documentation / instructions", Messages.WebDocs);
                 var close = new Button { AutoSize = true, Text = "Fermer / Close", DialogResult = DialogResult.OK };
                 panel.Controls.Add(close);
                 form.CancelButton = close;
@@ -303,7 +316,7 @@ namespace PseudoCraft.Prerequisites
 
         private static void AddDocs(Control panel, string title, string url)
         {
-            var link = new LinkLabel { AutoSize = true, Text = title + " — documentation / instructions" };
+            var link = new LinkLabel { AutoSize = true, Text = title };
             link.LinkClicked += delegate
             {
                 try { using (Process browser = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { } }

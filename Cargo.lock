@@ -147,12 +147,13 @@ dependencies = [
 
 [[package]]
 name = "anonymapp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anonym-core",
  "anonym-service",
  "clipboard-win",
  "dirs",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",

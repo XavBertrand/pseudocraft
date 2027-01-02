@@ -454,3 +454,10 @@ fn a_released_lock_is_free_while_other_threads_start_processes() {
     starter.join().unwrap();
     assert_eq!(busy, 0);
 }
+
+#[test]
+fn unreadable_computer_certificates_leave_the_public_roots() {
+    let public = webpki_roots::TLS_SERVER_ROOTS.len();
+    assert_eq!(roots(Vec::new()).len(), public);
+    assert_eq!(roots(vec![CertificateDer::from(vec![0; 16])]).len(), public);
+}

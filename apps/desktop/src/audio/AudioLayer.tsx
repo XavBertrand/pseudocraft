@@ -5,7 +5,7 @@ import { AudioReview } from "./AudioReview";
 import { AudioSetup } from "./AudioSetup";
 import { Dialog } from "./Dialog";
 import { nativeAudio } from "./backend";
-import { EDIT_TRANSCRIPT, MODELS_CHANGED, REVIEW_OPENED, type EditTranscript } from "./events";
+import { EDIT_TRANSCRIPT, MODELS_CHANGED, RECORDING_SCREEN, REVIEW_OPENED, type EditTranscript } from "./events";
 import { accepted, change, draftOf, type Change, type Draft } from "./draft";
 import { audioTexts, type AudioLanguage } from "./texts";
 import { minutesLeft } from "./time";
@@ -313,6 +313,12 @@ export default function AudioLayer({ backend = nativeAudio, every = 1000, langua
     }
   }
   const onListen = useCallback((paragraph: number | null) => void listen(paragraph), [listen]);
+
+  const onScreenNow = Boolean(chosen || gone || (draft && open && (!reviewingNow || editing)));
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(RECORDING_SCREEN, { detail: onScreenNow }));
+    return () => { window.dispatchEvent(new CustomEvent(RECORDING_SCREEN, { detail: false })); };
+  }, [onScreenNow]);
 
   const trouble = problem === null ? null : messageFor(problem, t.unavailable, true, language);
   if (!status) {

@@ -187,6 +187,7 @@ export const englishReviewErrors: Partial<Record<ServiceError, string>> = {
   export_failed: "The file could not be saved. Check the destination and permissions.",
   export_format_mismatch: "The extension does not match the selected format. Open Save As again and use the correct extension.",
   storage_unavailable: "Local case storage is unavailable. Check your permissions and available space.",
+  update_unconfirmed: "The update could not be confirmed, so your cases stay closed. Check disk space and permissions, then restart PseudoCraft.",
   protection_unavailable: "Windows could not protect case data. Use your usual Windows account.",
   protected_data_unreadable: "Windows could not read protected data. Use the account that created this case.",
 };
