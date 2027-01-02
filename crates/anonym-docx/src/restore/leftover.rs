@@ -1,6 +1,7 @@
 //! What a written document still holds of the replacements. It does not use the
-//! search, nor the reading, which restore: it takes every text of every part,
-//! sets capitals, accents and elements aside, and asks for no word boundary.
+//! search, nor the reading, which restore: it takes every text of every part and
+//! sets accents and elements aside. A name is only told where one may stand:
+//! "est" and "montant" hold no "St" and no "Mont".
 
 use std::collections::BTreeMap;
 
@@ -15,10 +16,6 @@ pub struct Leftover {
     pub written: String,
     pub after: String,
 }
-
-/// Under this many letters a mark is only reported where a word starts or ends:
-/// inside longer words it is found everywhere.
-const SHORT: usize = 5;
 
 fn fold(c: char) -> char {
     let c = match c {
@@ -39,13 +36,68 @@ fn fold(c: char) -> char {
     }
 }
 
-/// The text folded, without soft hyphens, and where each of its characters
-/// stands in the source.
-fn folded(text: &str) -> (Vec<char>, Vec<(usize, usize)>) {
-    text.char_indices()
-        .filter(|&(_, c)| c != '\u{ad}')
-        .map(|(at, c)| (fold(c), (at, at + c.len_utf8())))
-        .unzip()
+/// The text without soft hyphens, folded and as written, and where each of its
+/// characters stands in the source.
+struct Folded {
+    text: Vec<char>,
+    written: Vec<char>,
+    places: Vec<(usize, usize)>,
+}
+
+fn folded(source: &str) -> Folded {
+    let kept = || source.char_indices().filter(|&(_, c)| c != '\u{ad}');
+    Folded {
+        text: kept().map(|(_, c)| fold(c)).collect(),
+        written: kept().map(|(_, c)| c).collect(),
+        places: kept().map(|(at, c)| (at, at + c.len_utf8())).collect(),
+    }
+}
+
+/// A replacement looked for.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Mark {
+    text: Vec<char>,
+    /// Words, the first with a capital: a name, and no number or address.
+    name: bool,
+}
+
+impl Mark {
+    fn new(mark: &str) -> Self {
+        let word = |c: char| c.is_alphabetic() || matches!(fold(c), ' ' | '-' | '\'');
+        Self {
+            text: folded(mark).text,
+            name: mark.starts_with(char::is_uppercase) && mark.chars().all(word),
+        }
+    }
+
+    /// Whether what is written at `start..end` may be this replacement, and
+    /// not letters of an ordinary word.
+    fn stands(&self, written: &[char], start: usize, end: usize) -> bool {
+        if !self.name {
+            return true;
+        }
+        let before = |n: usize| start.checked_sub(n).and_then(|at| written.get(at));
+        let after = |n: usize| written.get(end + n);
+        // Glued to another word, a name still shows by the capitals.
+        let parted = |a: Option<&char>, b: Option<&char>| {
+            a.zip(b).is_none_or(|(a, b)| {
+                !a.is_alphanumeric()
+                    || !b.is_alphanumeric()
+                    || a.is_numeric() != b.is_numeric()
+                    || (a.is_lowercase() && b.is_uppercase())
+            })
+        };
+        // "zarvil.quenot", in an address: the only place without a capital.
+        let joined = |mark: Option<&char>, beyond: Option<&char>| {
+            mark.is_some_and(|c| matches!(c, '.' | '_' | '@'))
+                && beyond.is_some_and(|c| c.is_alphanumeric())
+        };
+        parted(before(1), written.get(start))
+            && parted(end.checked_sub(1).and_then(|at| written.get(at)), after(0))
+            && (written.get(start).is_some_and(|c| c.is_uppercase())
+                || joined(before(1), before(2))
+                || joined(after(0), after(1)))
+    }
 }
 
 fn positions<'a>(text: &'a [char], wanted: &'a [char]) -> impl Iterator<Item = usize> + 'a {
@@ -143,25 +195,30 @@ pub(super) fn leftovers(
     restored: &[&str],
     asked: &[&str],
 ) -> Vec<Leftover> {
-    let mut wanted: Vec<Vec<char>> = marks
+    let mut wanted: Vec<Mark> = marks
         .iter()
-        .map(|m| folded(m).0)
-        .filter(|m| m.len() > 1)
+        .map(|m| Mark::new(m))
+        .filter(|m| m.text.len() > 1)
         .collect();
     // The longest first: a whole name is told once, not word by word.
-    wanted.sort_by_key(|m| (std::cmp::Reverse(m.len()), m.clone()));
+    wanted.sort_by(|a, b| b.text.len().cmp(&a.text.len()).then_with(|| a.cmp(b)));
     wanted.dedup();
     let restored: Vec<Vec<char>> = restored
         .iter()
         .flat_map(|v| v.lines())
-        .map(|v| folded(v).0)
+        .map(|v| folded(v).text)
         .filter(|v| v.len() > 2)
         .collect();
     let mut known = BTreeMap::<usize, usize>::new();
     for written in asked {
-        let mut text = folded(written).0;
+        let Folded {
+            mut text, written, ..
+        } = folded(written);
         for (at, mark) in wanted.iter().enumerate() {
-            for (start, end) in occurrences(&text, mark) {
+            for (start, end) in occurrences(&text, &mark.text) {
+                if !mark.stands(&written, start, end) {
+                    continue;
+                }
                 *known.entry(at).or_default() += 1;
                 consume(&mut text, start..end);
             }
@@ -175,7 +232,11 @@ pub(super) fn leftovers(
     }
     let mut result = Vec::new();
     for source in &all {
-        let (mut text, places) = folded(source);
+        let Folded {
+            mut text,
+            written,
+            places,
+        } = folded(source);
         for value in &restored {
             let hits: Vec<_> = positions(&text, value).collect();
             for start in hits {
@@ -184,16 +245,12 @@ pub(super) fn leftovers(
         }
         let mut here = Vec::new();
         for (at, mark) in wanted.iter().enumerate() {
-            for (start, end) in occurrences(&text, mark) {
+            for (start, end) in occurrences(&text, &mark.text) {
                 // Counted since, as part of another.
                 if text.get(start..end).is_none_or(|w| w.contains(&'\0')) {
                     continue;
                 }
-                let outside = |c: Option<&char>| c.is_none_or(|c| !c.is_alphanumeric());
-                if mark.len() < SHORT
-                    && !outside(start.checked_sub(1).and_then(|b| text.get(b)))
-                    && !outside(text.get(end))
-                {
+                if !mark.stands(&written, start, end) {
                     continue;
                 }
                 consume(&mut text, start..end);

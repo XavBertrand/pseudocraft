@@ -1,9 +1,10 @@
 //! Where the replacements of a text stand, for a document edited in place.
 //!
-//! What is restored is what pasted text restores, found by the same code. Two
+//! What is restored is what pasted text restores, found by the same code. Three
 //! things are added, which text restoration does not read: a space which does
-//! not break or a curly apostrophe stands for the plain one, and a writing only
-//! close to a replacement is reported for the user to decide.
+//! not break or a curly apostrophe stands for the plain one, a name is read
+//! after a common noun and a hyphen, and a writing only close to a replacement
+//! is reported for the user to decide.
 
 #[cfg(test)]
 #[path = "places_tests.rs"]
@@ -108,6 +109,23 @@ fn loose(c: char) -> char {
     }
 }
 
+/// "un échange voisin-Odette": a hyphen joins the name to a word without a
+/// capital, which is no part of it. "Boulogne-sur-Mer" stays one name.
+fn after_common_noun(text: &str, range: &Range<usize>) -> bool {
+    let hyphen = |c: char| matches!(c, '-' | '\u{2010}' | '\u{2011}');
+    let Some(before) = text[..range.start].strip_suffix(hyphen) else {
+        return false;
+    };
+    let word = before
+        .rsplit(|c: char| !c.is_alphanumeric() && !hyphen(c))
+        .next()
+        .unwrap_or_default();
+    word.ends_with(char::is_alphabetic)
+        && word.chars().all(|c| c.is_lowercase() || hyphen(c))
+        && text[range.start..].starts_with(char::is_uppercase)
+        && restoration_boundary(&text[range.start..], 0, range.len())
+}
+
 /// Forms searched in a folded text. A form standing for two values, or written
 /// like a real one, is only ever doubtful.
 struct Form {
@@ -193,7 +211,10 @@ impl Forms {
         let folded = Folded::new(text, self.fold);
         let mut found: Vec<_> = matcher
             .find_overlapping_iter(&folded.text)
-            .filter(|m| restoration_boundary(&folded.text, m.start(), m.end()))
+            .filter(|m| {
+                restoration_boundary(&folded.text, m.start(), m.end())
+                    || after_common_noun(text, &folded.source(m.start()..m.end()))
+            })
             .map(|m| {
                 let (place, doubt) = &self.found[m.pattern().as_usize()];
                 let mut place = place.clone();

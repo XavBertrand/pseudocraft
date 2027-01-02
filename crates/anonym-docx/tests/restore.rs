@@ -786,3 +786,32 @@ fn a_name_glued_to_a_word_is_told_in_its_sentence() {
         assert!(!result.remaining.is_empty(), "{glued}: {result:?}");
     }
 }
+
+#[test]
+fn letters_of_an_ordinary_word_are_no_name_left() {
+    let marks = ["St", "Mont", "Laurent", "Grand", "Odette"].map(String::from);
+    let nothing = |_: &str| Search::default();
+    let left = |text: &str| -> Vec<String> {
+        let result = restore(&doc(p(text)).build(), &nothing, &marks, &BTreeMap::new()).unwrap();
+        result.remaining.into_iter().map(|l| l.written).collect()
+    };
+    for ordinary in [
+        "Ce lot est vendu en l'état, constaté sur place.",
+        "La facture indique un montant ; le PRIX RESTE CONSTANT.",
+        "Les Laurentides, sa grand-mère et un grand débat.",
+    ] {
+        assert!(
+            left(ordinary).is_empty(),
+            "{ordinary}: {:?}",
+            left(ordinary)
+        );
+    }
+    for (text, told) in [
+        ("Un échange voisin-Odette a eu lieu.", "Odette"),
+        ("Écrire à laurent.x@exemple.invalid.", "laurent"),
+        ("Voir Mont, puis ODETTE.", "Mont ODETTE"),
+        ("Voir St.", "St"),
+    ] {
+        assert_eq!(left(text).join(" "), told, "{text}");
+    }
+}
