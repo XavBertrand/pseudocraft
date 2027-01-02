@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, FileUp, FolderOpen } from "lucide-react";
+import { FileUp, FolderOpen } from "lucide-react";
 import { messageFor } from "../lib/backend";
 import type { WordAnswer, WordLeft, WordResult, WordSaved } from "../types/workspace";
 
@@ -112,14 +112,10 @@ function Result({ actions, result, disabled }: { actions: WordActions; result: W
 
   return <section className="word-result" aria-label={`Résultat pour ${result.name}`}>
     <h3>{result.name}</h3>
-    {empty ? <p role="status">Aucun nom de ce dossier dans ce document. Est-ce le bon dossier ?</p> : <>
-      <p className="word-warning"><AlertTriangle size={16} aria-hidden="true" />
-        Ce document contient les vrais noms : ne le donnez pas à une IA.</p>
-      <details>
-        <summary>Rétabli ({restored})</summary>
-        <ul>{values.map(({ value, count }) => <li key={value}><strong>{value}</strong> — {times(count)}</li>)}</ul>
-      </details>
-    </>}
+    {empty ? <p role="status">Aucun nom de ce dossier dans ce document. Est-ce le bon dossier ?</p> : <details>
+      <summary>Rétabli ({restored})</summary>
+      <ul>{values.map(({ value, count }) => <li key={value}><strong>{value}</strong> — {times(count)}</li>)}</ul>
+    </details>}
     {doubts.length > 0 && <div className="word-doubts">
       <h4>À vérifier ({doubts.length})</h4>
       {doubts.some(({ choices }) => choices.length === 1) &&

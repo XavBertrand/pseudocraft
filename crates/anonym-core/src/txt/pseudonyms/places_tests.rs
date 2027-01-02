@@ -400,3 +400,26 @@ fn a_given_name_seen_beside_no_name_keeps_the_initial_in_doubt() {
     assert!(found.doubtful.is_empty(), "{found:?}");
     assert_eq!(found.places[0].original, "T. Quellanec");
 }
+
+#[test]
+fn a_name_after_a_common_noun_and_a_hyphen_is_restored() {
+    let (dictionary, matcher) = dictionary(&[
+        (Category::Person, "Odette", "Camille"),
+        (Category::Person, "Mer", "Vernet"),
+    ]);
+    let search = RestoreSearch::new(&dictionary, Some(&matcher), false);
+    let read = |input: &str| rebuilt(input, &search.find(input));
+    assert_eq!(
+        read("un échange voisin-Odette, puis"),
+        "un échange voisin-Camille, puis"
+    );
+    assert_eq!(read("l\u{2019}ex-Odette."), "l\u{2019}ex-Camille.");
+    for other in [
+        "Marie-Odette",
+        "Boulogne-sur-Mer",
+        "voisin-Odette-Rose",
+        "2-Odette",
+    ] {
+        assert_eq!(read(other), other);
+    }
+}

@@ -511,8 +511,6 @@ dialog::backdrop { background: var(--voile); }
 .word-result h4 { margin: 18px 0 8px; }
 .word-result ul, .word-result ol { margin: 6px 0; padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .word-result summary { cursor: pointer; font-weight: 600; }
-.word-warning { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 7px; background: var(--danger-doux); }
-.word-warning svg { flex: none; }
 .word-doubts ol { list-style: none; padding: 0; }
 .word-doubts li { margin-top: 10px; }
 .word-doubts fieldset { border: 1px solid var(--trait); border-radius: 8px; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }

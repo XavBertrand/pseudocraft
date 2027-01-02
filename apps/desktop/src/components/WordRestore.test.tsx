@@ -43,7 +43,7 @@ describe("Restauration d’un document Word", () => {
     const calls = shown(result);
     expect(radios().some((radio) => radio.checked)).toBe(false);
     expect(screen.getByText("2 passages sans réponse resteront tels quels.")).toBeTruthy();
-    expect(screen.getByText(/ne le donnez pas à une IA/)).toBeTruthy();
+    expect(screen.queryByText(/ne le donnez pas à une IA/)).toBeNull();
     expect(screen.getByText(/la signature ne sera plus valable/)).toBeTruthy();
     // One line for each person the writing may stand for.
     expect(screen.getAllByText(/Dans ce dossier/).map((line) => line.textContent)).toContain(
