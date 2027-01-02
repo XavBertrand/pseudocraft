@@ -235,16 +235,18 @@ namespace PseudoCraft.Prerequisites
             try
             {
                 string root = AppDomain.CurrentDomain.BaseDirectory;
-                string application = Path.Combine(root, "_application");
-                string executable = Path.Combine(application, "PseudoCraft-TXT-EXPERIMENTAL.exe");
-                if (!File.Exists(executable))
+                string executable = Path.Combine(root, "pseudocraft.exe");
+                // The portable layout can be updated; `_mise-a-jour` alone is
+                // an interrupted update.
+                if (File.Exists(Path.Combine(root, "_application", "PseudoCraft-TXT-EXPERIMENTAL.exe")) ||
+                    (Directory.Exists(Path.Combine(root, "_mise-a-jour")) && !File.Exists(executable)))
                 {
-                    application = root;
-                    executable = Path.Combine(root, "pseudocraft.exe");
+                    if (!new Swap(root, new ProcessHost(Tell)).Run()) throw new InvalidOperationException();
+                    return 0;
                 }
                 using (Process child = Process.Start(new ProcessStartInfo
                 {
-                    FileName = executable, WorkingDirectory = application, UseShellExecute = false
+                    FileName = executable, WorkingDirectory = root, UseShellExecute = false
                 }))
                 {
                     if (child == null) throw new InvalidOperationException();
@@ -258,6 +260,16 @@ namespace PseudoCraft.Prerequisites
                     "Could not launch PseudoCraft. Extract the entire ZIP or reinstall the application.");
                 return 4;
             }
+        }
+
+        private static void Tell(Notice notice)
+        {
+            if (notice == Notice.RolledBack)
+                Alert("La nouvelle version n’a pas démarré : PseudoCraft est revenu à la version précédente.",
+                    "The new version did not start: PseudoCraft went back to the previous one.");
+            else
+                Alert("La mise à jour n’a pas démarré et n’a pas pu être annulée. Fermez PseudoCraft puis relancez-le.",
+                    "The update did not start and could not be undone. Close PseudoCraft, then open it again.");
         }
 
         private static void Alert(string fr, string en)

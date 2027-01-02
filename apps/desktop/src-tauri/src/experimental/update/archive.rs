@@ -10,7 +10,7 @@ use std::{
 };
 use zip::ZipArchive;
 
-const ROOT_FILES: [&str; 3] = [LAUNCHER, "LISEZ-MOI.txt", "VERSION.txt"];
+pub(super) const ROOT_FILES: [&str; 3] = [LAUNCHER, "LISEZ-MOI.txt", "VERSION.txt"];
 const REQUIRED: [&str; 3] = [
     LAUNCHER,
     "_application/PseudoCraft-TXT-EXPERIMENTAL.exe",

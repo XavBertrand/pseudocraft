@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Threading;
 
 namespace PseudoCraft.Prerequisites
 {
-    internal static class Tests
+    internal static partial class Tests
     {
         private static void Expect(bool condition, string name)
         {
@@ -58,6 +62,7 @@ namespace PseudoCraft.Prerequisites
                 en.Contains("does not download"), "French and English diagnostic");
             Expect(Messages.CrtDocs.StartsWith("https://learn.microsoft.com/") &&
                 Messages.WebDocs.StartsWith("https://learn.microsoft.com/"), "only official document links");
+            SwapTests();
             return 0;
         }
     }

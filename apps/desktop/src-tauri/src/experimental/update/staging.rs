@@ -19,6 +19,11 @@ pub(super) const TRIAL: &str = "essai";
 pub(super) const APPLICATION_NEXT: &str = "nouveau";
 pub(super) const ROOT_NEXT: &str = "racine";
 pub(super) const DOWNLOAD: &str = "telechargement.zip";
+// Written by the launcher or by the application once it runs.
+pub(super) const APPLICATION_PREVIOUS: &str = "ancien";
+pub(super) const LAUNCHED: &str = "lance";
+pub(super) const CONFIRMED: &str = "confirme";
+pub(super) const REFUSED: &str = "refuse";
 pub(super) const LOCK: &str = "verrou";
 
 /// Downloads and unpacks the release of a verified description. Any failure or
@@ -94,7 +99,7 @@ fn stage(
     Ok(())
 }
 
-fn work_folder(root: &Path) -> Result<PathBuf, Error> {
+pub(super) fn work_folder(root: &Path) -> Result<PathBuf, Error> {
     if !look(root)?.is_some_and(|metadata| metadata.is_dir()) {
         return Err(Error::Disk);
     }
@@ -110,7 +115,7 @@ fn work_folder(root: &Path) -> Result<PathBuf, Error> {
     Ok(work)
 }
 
-fn lock(work: &Path) -> Result<File, Error> {
+pub(super) fn lock(work: &Path) -> Result<File, Error> {
     let path = work.join(LOCK);
     look(&path)?;
     let file = File::options()
@@ -135,7 +140,7 @@ fn discard(work: &Path) -> Result<(), Error> {
 }
 
 /// The metadata of a plain file or folder. A link or junction is refused.
-fn look(path: &Path) -> Result<Option<Metadata>, Error> {
+pub(super) fn look(path: &Path) -> Result<Option<Metadata>, Error> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -150,7 +155,7 @@ fn look(path: &Path) -> Result<Option<Metadata>, Error> {
 }
 
 /// Removes a file or a tree, and nothing at all if it holds a link.
-fn remove(path: &Path) -> Result<(), Error> {
+pub(super) fn remove(path: &Path) -> Result<(), Error> {
     let Some(metadata) = look(path)? else {
         return Ok(());
     };

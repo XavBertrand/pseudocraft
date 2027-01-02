@@ -73,6 +73,8 @@ enum Error {
     PdfInvalid,
     PdfLimit,
     ImportCancelled,
+    /// A new version could not be confirmed: the cases stay closed.
+    UpdateUnconfirmed,
     OcrAssetsMissing,
     OcrModelMissing,
     OcrModelDownload,
@@ -502,7 +504,14 @@ fn binary_assets() -> Result<PathBuf, Error> {
 
 #[tauri::command]
 async fn initialize_cases(app: AppHandle, recover: bool) -> Result<Startup, Error> {
-    exclusive(app, move |state| state.workspace()?.initialize(recover)).await
+    let version = app.package_info().version.to_string();
+    exclusive(app, move |state| {
+        // Before the database is opened, which may migrate it: after that,
+        // going back to the previous version would not be safe.
+        update::confirm_start(&version).map_err(|_| Error::UpdateUnconfirmed)?;
+        state.workspace()?.initialize(recover)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1233,6 +1242,9 @@ fn request_close(window: &Window) {
 }
 
 pub fn run() {
+    if update::handed_over() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(State::default())

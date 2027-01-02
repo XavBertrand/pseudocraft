@@ -119,6 +119,7 @@ const messages: Record<Exclude<ServiceError, RecordingError>, string> = {
   case_not_found: "Ce dossier n’est plus disponible. Actualisez la liste des dossiers.",
   revision_not_found: "Impossible de restaurer avec cet historique. Actualisez le dossier puis réessayez.",
   storage_unavailable: "Le stockage local des dossiers est indisponible. Vérifiez les droits d’accès et l’espace disque, puis réessayez.",
+  update_unconfirmed: "La mise à jour n’a pas pu être confirmée, vos dossiers restent fermés. Vérifiez l’espace disque et les droits, puis relancez PseudoCraft.",
   storage_schema: "Cette version de PseudoCraft ne peut pas ouvrir la base de dossiers. Vérifiez la version installée.",
   protection_unavailable: "La protection des données du compte Windows (DPAPI) est indisponible. Ouvrez PseudoCraft sous votre compte Windows habituel.",
   protected_data_unreadable: "Des données protégées sont illisibles. Vérifiez que vous utilisez le compte Windows qui a créé le dossier.",
