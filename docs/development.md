@@ -30,20 +30,10 @@ npm run dev
 
 Open `http://localhost:1420` from Windows using WSL NAT networking and localhost forwarding. Use synthetic data in preview.
 
-## Obtain the M1 Windows demonstration build
-
-1. From WSL, publish the committed branch with `git push -u origin HEAD`. Ensure the repository’s default branch contains the workflow. If you published a separate branch, merge the workflow onto the default branch before using manual dispatch. Manual dispatch requires repository write access. [GitHub manual workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
-2. Open the repository’s [Actions tab](https://github.com/XavBertrand/pseudocraft/actions), select **PseudoCraft Windows demonstration**, then **Run workflow**. Select the branch containing the changes. Leave **installer** off for the executable only, or enable it to request the optional NSIS installer.
-3. Open the run for that commit and wait for the native release and workspace test steps to pass. Under **Artifacts**, download **PseudoCraft-Windows-x64-DEMONSTRATION**. If requested, the installer is in **PseudoCraft-Windows-x64-DEMONSTRATION-installer**. If the optional installer step fails, the executable artifact is already uploaded once the release and tests have passed. [Download workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
-4. On Windows 11 x64, extract the ZIP to a local folder. With WebView2 available, double-click `PseudoCraft-DEMONSTRATION.exe`, or run `.\PseudoCraft-DEMONSTRATION.exe` from a PowerShell window in the extracted folder. To test installation, extract the optional ZIP, run `PseudoCraft-DEMONSTRATION-setup.exe`, and then launch PseudoCraft from the Start menu.
-5. Complete the [manual Windows acceptance checklist](milestones/M1-tasks.md#manual-ui-acceptance) with synthetic files and text. Record the run URL, commit, Windows and WebView2 versions, and any failures. Repeat startup with networking disconnected.
-
-The [workflow](../.github/workflows/windows.yml) builds on a Windows runner using MSVC. Tauri runs the production frontend build, embeds the assets and links `pseudocraft.exe` in release mode. The uploaded filename and the in-app warning identify the M1 demonstration. These CI builds are unsigned and subject to local Windows execution policy.
-
-### Windows runtime prerequisites
+## Windows runtime prerequisites
 
 - **Microsoft Edge WebView2 Evergreen Runtime, x64.** The standalone executable uses the installed Windows runtime. Check **Settings → Apps → Installed apps** for Microsoft Edge WebView2 Runtime. If it is absent, use Microsoft's x64 **Evergreen Standalone Installer** before testing offline. The optional NSIS package includes the offline WebView2 installer and can install the runtime if needed. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section) · [Tauri offline installer mode](https://v2.tauri.app/distribute/windows-installer/)
-- **Windows system runtimes.** If Windows reports a missing `VCRUNTIME140*.dll` or `MSVCP140*.dll`, install the Microsoft Visual C++ x64 Redistributable before retrying. Record the missing dependency in the acceptance run. The M1 download needs no Node.js, Rust, Python, model files, or local Vite server. [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+- **Windows system runtimes.** If Windows reports a missing `VCRUNTIME140*.dll` or `MSVCP140*.dll`, install the Microsoft Visual C++ x64 Redistributable before retrying. Record the missing dependency in the acceptance run. [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 
 ## Deployment choices
 
