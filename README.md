@@ -18,6 +18,10 @@ Les documents juridiques contiennent des noms, des coordonnées et d’autres in
 
 Il faut Windows 11 64 bits, le runtime Visual C++ x64 et WebView2.
 
+### Mettre à jour
+
+Quand une version plus récente est annoncée, cliquez sur **Mettre à jour**, fermez PseudoCraft puis relancez-le. Le dossier de PseudoCraft doit être modifiable. Depuis la version 0.1.0, faites une fois la mise à jour à la main : le `LISEZ-MOI.txt` du ZIP l’explique.
+
 ### Les trois étapes
 
 1. **Anonymiser** un document, après avoir vérifié les propositions.
@@ -61,7 +65,7 @@ Détails et attributions : [MODELS.md](tools/m3b/licenses/MODELS.md).
 
 La détection peut manquer une information personnelle ; l’OCR et la transcription commettent des erreurs. Les contrôles techniques vérifient le traitement et l’export, pas l’absence de données sensibles. Les documents hors des limites sont refusés.
 
-L’application fonctionne sur le processeur, sans serveur ni télémétrie. Le réseau ne sert qu’à l’installation des modèles, à votre demande. Les correspondances restent sur l’ordinateur, protégées par votre compte Windows : une copie ne se restaure que sur ce compte, et supprimer un dossier efface ses correspondances. Le texte envoyé à une IA extérieure est soumis aux pratiques de ce service.
+L’application fonctionne sur le processeur, sans serveur ni télémétrie. Le réseau sert à l’installation des modèles, à votre demande, et à la mise à jour : au démarrage, sauf si vous le coupez dans les Réglages, PseudoCraft demande à GitHub s’il existe une version plus récente, et ne la télécharge que si vous cliquez. Aucun document n’est envoyé ([détails](docs/security.md#updates-of-the-portable-build)). Les correspondances restent sur l’ordinateur, protégées par votre compte Windows : une copie ne se restaure que sur ce compte, et supprimer un dossier efface ses correspondances. Le texte envoyé à une IA extérieure est soumis aux pratiques de ce service.
 
 ## Licences
 
@@ -77,4 +81,4 @@ Depuis la racine du dépôt, après installation des prérequis décrits dans le
 ./scripts/build-portable-windows-from-wsl.sh --names
 ```
 
-Le script produit un ZIP de développement sous `target/portable-windows/`. Avec `--release` en plus, il exige un arbre Git propre et produit le ZIP publié, nommé d’après la version, avec son empreinte SHA-256. Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).
+Le script produit un ZIP de développement sous `target/portable-windows/`. Avec `--release` en plus, il exige un arbre Git propre et produit le ZIP publié, nommé d’après la version, avec son empreinte SHA-256 ; il reste à le [signer et publier](docs/development.md#publier-une-version). Le guide précise notamment la configuration de LLVM, les dépendances natives et les vérifications Windows. Les contributions sont à préparer sur une branche issue de `develop`, puis à proposer par pull request vers `develop`. Utilisez des données synthétiques pour les tests et consultez les [instructions de développement](docs/development.md) et les [exigences de sécurité](docs/security.md).

@@ -1,4 +1,4 @@
-# PseudoCraft 0.1.0 — à lire avant de commencer
+# PseudoCraft 0.2.0 — à lire avant de commencer
 
 PseudoCraft cache les noms et les informations personnelles d'un document avant
 que vous le confiiez à une IA, puis remet les vrais noms dans la réponse. Tout
@@ -13,6 +13,9 @@ Faites un clic droit sur le fichier ZIP, choisissez « Extraire tout… », puis
 dans le dossier extrait, ouvrez PseudoCraft.exe. Ne l'ouvrez pas depuis
 l'intérieur du ZIP et ne déplacez pas ce fichier hors de son dossier.
 
+Extrayez-le dans un dossier que vous pouvez modifier, par exemple dans
+Documents : PseudoCraft en a besoin pour se mettre à jour.
+
 ## 2. Si Windows affiche un avertissement
 
 L'application n'est pas signée. Windows peut afficher « Windows a protégé votre
@@ -22,7 +25,7 @@ Vérifiez d'abord que votre ZIP est bien celui qui a été publié. Ouvrez
 PowerShell dans le dossier du ZIP (clic droit, « Ouvrir dans le Terminal ») et
 tapez :
 
-    Get-FileHash .\PseudoCraft-0.1.0-Windows-x64.zip
+    Get-FileHash .\PseudoCraft-0.2.0-Windows-x64.zip
 
 La suite de lettres et de chiffres affichée (majuscules ou minuscules) doit
 être exactement celle de la page de téléchargement. Si elle diffère, supprimez
@@ -36,18 +39,17 @@ informatique, demandez-lui. Ne désactivez aucune protection de Windows.
 
 Au démarrage, PseudoCraft le dit. Installez alors, depuis Microsoft :
 
-- Visual C++ x64 :
-  https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+- Visual C++, la version 64 bits (x64), pas x86 :
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
 - WebView2 :
   https://developer.microsoft.com/fr-fr/microsoft-edge/webview2/
 
 ## 4. Installer les modèles (une seule fois)
 
 Au premier démarrage, cliquez sur Tout installer. Environ 2 Go sont
-téléchargés. Internet n'est utilisé qu'à ce moment, et seulement pour recevoir
-ces fichiers : aucun document n'est envoyé. Sur un réseau filtré, il faut
-autoriser github.com, *.githubusercontent.com, huggingface.co,
-*.huggingface.co et *.hf.co.
+téléchargés. Ces fichiers sont seulement reçus : aucun document n'est envoyé.
+Sur un réseau filtré, il faut autoriser github.com, *.githubusercontent.com,
+huggingface.co, *.huggingface.co et *.hf.co.
 
 ## 5. Les trois étapes
 
@@ -80,7 +82,32 @@ ses correspondances pour de bon.
 
 ## 7. Mettre à jour
 
-Fermez PseudoCraft, extrayez la nouvelle version dans un autre dossier et
-ouvrez-la : vos dossiers et les modèles sont retrouvés.
+Au démarrage, PseudoCraft demande à GitHub s'il existe une version plus
+récente. GitHub voit l'adresse de votre connexion ; aucun document, dossier ni
+identifiant n'est envoyé. Vous pouvez couper cette recherche dans Réglages, et
+la lancer vous-même avec « Vérifier maintenant ».
+
+Quand une version est annoncée :
+
+1. Cliquez sur Mettre à jour et attendez que PseudoCraft dise qu'elle est
+   prête.
+2. Fermez PseudoCraft, puis rouvrez PseudoCraft.exe.
+
+Si la nouvelle version ne démarre pas, PseudoCraft revient à la précédente.
+Le dossier de PseudoCraft doit être modifiable : s'il ne l'est pas,
+déplacez-le, par exemple dans Documents.
+
+Sur un réseau filtré, il faut autoriser api.github.com, github.com et
+*.githubusercontent.com. La mise à jour n'utilise ni le proxy de Windows ni les
+certificats ajoutés par un service informatique : derrière un tel réseau,
+mettez à jour à la main.
+
+### À la main
+
+À faire une fois si vous avez la version 0.1.0, ou si la mise à jour
+automatique échoue : fermez PseudoCraft, téléchargez le nouveau ZIP, vérifiez-le
+(section 2), extrayez-le dans un autre dossier et ouvrez-y PseudoCraft.exe.
+Vos dossiers et les modèles sont retrouvés. Vous pouvez ensuite supprimer
+l'ancien dossier.
 
 Licences : `_application\licenses`.

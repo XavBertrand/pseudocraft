@@ -315,7 +315,7 @@ try {
     $readMe = Join-Path $root 'docs/windows-light-validation.md'
     $readMeName = 'LISEZ-MOI-READ-ME.md'
     if ($Names) {
-        $readMe = Join-Path $root 'docs/lisez-moi-0.1.0.md'
+        $readMe = Join-Path $root 'docs/lisez-moi-0.2.0.md'
         $readMeName = 'LISEZ-MOI.txt'
     }
     & ./tools/m3b/build-windows-prerequisites.ps1 -Destination $prerequisites -Csc $buildTools.Csc -CrtDirectory $buildTools.CrtDirectory

@@ -150,7 +150,7 @@ namespace PseudoCraft.Prerequisites
     internal static class Messages
     {
         internal const string CrtDocs =
-            "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist";
+            "https://aka.ms/vs/17/release/vc_redist.x64.exe";
         internal const string WebDocs =
             "https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment";
 
@@ -165,7 +165,8 @@ namespace PseudoCraft.Prerequisites
             var lines = new List<string>();
             lines.Add(fr ? "PseudoCraft ne peut pas démarrer sur ce poste." : "PseudoCraft cannot start on this computer.");
             if (r.Crt != Status.Ready)
-                lines.Add("• Microsoft Visual C++ Redistributable (x64) : " + State(r.Crt, fr));
+                lines.Add("• Microsoft Visual C++ Redistributable (x64) : " + State(r.Crt, fr)
+                    + (fr ? " — prenez la version 64 bits (x64), pas x86" : " — take the 64-bit (x64) version, not x86"));
             if (r.WebView != Status.Ready)
                 lines.Add("• Microsoft Edge WebView2 Evergreen Runtime (x64) : " + State(r.WebView, fr));
             lines.Add(fr ? "Installez les prérequis officiels, ou demandez à votre service informatique de préparer ce poste, puis réessayez. PseudoCraft ne télécharge et n’installe aucun de ces prérequis."
@@ -303,8 +304,8 @@ namespace PseudoCraft.Prerequisites
                     };
                     panel.Controls.Add(explanation);
                 }
-                if (result.Crt != Status.Ready) AddDocs(panel, "Microsoft : Visual C++ x64", Messages.CrtDocs);
-                if (result.WebView != Status.Ready) AddDocs(panel, "Microsoft : WebView2 Evergreen x64", Messages.WebDocs);
+                if (result.Crt != Status.Ready) AddDocs(panel, "Microsoft : Visual C++ x64 (pas x86 / not x86) — téléchargement / download", Messages.CrtDocs);
+                if (result.WebView != Status.Ready) AddDocs(panel, "Microsoft : WebView2 Evergreen x64 — documentation / instructions", Messages.WebDocs);
                 var close = new Button { AutoSize = true, Text = "Fermer / Close", DialogResult = DialogResult.OK };
                 panel.Controls.Add(close);
                 form.CancelButton = close;
@@ -315,7 +316,7 @@ namespace PseudoCraft.Prerequisites
 
         private static void AddDocs(Control panel, string title, string url)
         {
-            var link = new LinkLabel { AutoSize = true, Text = title + " — documentation / instructions" };
+            var link = new LinkLabel { AutoSize = true, Text = title };
             link.LinkClicked += delegate
             {
                 try { using (Process browser = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { } }

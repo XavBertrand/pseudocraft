@@ -1385,7 +1385,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Réglages"));
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "en" } });
     expect(screen.getByText("Always read the copy before sharing it: PseudoCraft can miss a name.")).toBeTruthy();
-    expect(screen.getByText("PseudoCraft 0.1.0")).toBeTruthy();
+    expect(screen.getByText("PseudoCraft 0.2.0")).toBeTruthy();
   });
 
   it("shows the options of the names version the same block, with nothing to choose", async () => {
