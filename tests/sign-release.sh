@@ -142,4 +142,13 @@ printf '%s\n' "$hex" > "$public"
 refused 'Le build Windows a échoué' release
 [[ -e $temp/built ]] || die "build non lancé avec une clé"
 
+# The trial feature of the update cannot reach a published version: no build
+# script or configuration names it, and no other feature enables it.
+! grep -q 'update-trial' "$root"/scripts/build-portable-windows* \
+    "$root"/apps/desktop/src-tauri/tauri*.conf.json "$root"/apps/desktop/package.json ||
+    die "update-trial nommé par le build"
+manifest="$root/apps/desktop/src-tauri/Cargo.toml"
+[[ $(grep -c 'update-trial' "$manifest") == 1 ]] || die "update-trial activé par une autre fonction"
+grep -qx 'update-trial = \["experimental"\]' "$manifest" || die "fonction update-trial"
+
 printf 'Tests de la signature des releases réussis.\n'

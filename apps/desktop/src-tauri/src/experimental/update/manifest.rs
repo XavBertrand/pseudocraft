@@ -7,6 +7,16 @@ const PRODUCT: &str = "PseudoCraft";
 const SCHEMA: u64 = 1;
 pub(super) const MANIFEST_LIMIT: usize = 4096;
 pub(super) const SIGNATURE_BYTES: usize = 64;
+/// Well above the portable ZIP, which weighs tens of megabytes.
+pub(super) const ARCHIVE_LIMIT: u64 = 300 * 1024 * 1024;
+
+pub(super) fn archive_name(version: Version) -> String {
+    format!("{PRODUCT}-{version}-Windows-x64.zip")
+}
+
+pub(super) fn description_name(version: Version) -> String {
+    format!("{PRODUCT}-{version}-update.json")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Error {
@@ -51,8 +61,15 @@ pub(super) struct PublicKey([u8; 32]);
 
 impl PublicKey {
     /// The key built into this application. `absente` means there is none yet.
+    #[cfg(not(feature = "update-trial"))]
     pub(super) fn embedded() -> Option<Self> {
         Self::parse(include_str!("../../../update-public-key.txt"))
+    }
+
+    /// The trial build, never published, trusts a throwaway key instead.
+    #[cfg(feature = "update-trial")]
+    pub(super) fn embedded() -> Option<Self> {
+        Self::parse(env!("PSEUDOCRAFT_UPDATE_TRIAL_KEY"))
     }
 
     fn parse(text: &str) -> Option<Self> {
@@ -118,8 +135,9 @@ pub(super) fn verify(
     let lowercase_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     if fields.schema != SCHEMA
         || fields.product != PRODUCT
-        || fields.file != format!("{PRODUCT}-{version}-Windows-x64.zip")
+        || fields.file != archive_name(version)
         || fields.size == 0
+        || fields.size > ARCHIVE_LIMIT
         || fields.sha256.len() != 64
         || !fields.sha256.bytes().all(lowercase_hex)
     {
@@ -138,4 +156,4 @@ pub(super) fn verify(
 
 #[cfg(test)]
 #[path = "manifest_tests.rs"]
-mod tests;
+pub(super) mod tests;

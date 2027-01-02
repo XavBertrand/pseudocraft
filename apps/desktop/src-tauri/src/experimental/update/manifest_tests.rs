@@ -22,15 +22,19 @@ fn vector_signature() -> Vec<u8> {
 }
 
 /// A key created for one test run.
-struct Signer(Ed25519KeyPair);
+pub(in super::super) struct Signer(Ed25519KeyPair);
 
 impl Signer {
-    fn new() -> Self {
+    pub(in super::super) fn new() -> Self {
         let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         Self(Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap())
     }
 
-    fn public(&self) -> PublicKey {
+    pub(in super::super) fn sign(&self, bytes: &[u8]) -> Vec<u8> {
+        self.0.sign(bytes).as_ref().to_vec()
+    }
+
+    pub(in super::super) fn public(&self) -> PublicKey {
         let hex: String = self
             .0
             .public_key()
@@ -147,6 +151,7 @@ fn without_a_public_key_nothing_is_accepted() {
     assert!(PublicKey::parse(&VECTOR_KEY.replace('\n', "\r\n")).is_some());
 }
 
+#[cfg(not(feature = "update-trial"))]
 #[test]
 fn the_built_in_key_is_absent_or_well_formed() {
     let file = include_str!("../../../update-public-key.txt");
@@ -173,6 +178,7 @@ fn a_signed_but_unexpected_description_is_refused() {
         ("\"file\":\"", "\"file\":\"../"),
         ("\"size\":19", "\"size\":0"),
         ("\"size\":19", "\"size\":-1"),
+        ("\"size\":19", "\"size\":314572801"),
         ("\"size\":19", "\"size\":\"19\""),
         (hash, &hash.to_uppercase()),
         (hash, &hash[1..]),
@@ -187,6 +193,11 @@ fn a_signed_but_unexpected_description_is_refused() {
             "{json}"
         );
     }
+    let largest = text().replace("\"size\":19", "\"size\":314572800");
+    assert_eq!(
+        signer.verify(largest.as_bytes()).unwrap().size,
+        ARCHIVE_LIMIT
+    );
     let padded = format!("{}{}", text(), " ".repeat(MANIFEST_LIMIT));
     assert_eq!(signer.verify(padded.as_bytes()), Err(Error::Manifest));
 }
