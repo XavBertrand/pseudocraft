@@ -12,7 +12,7 @@ path = "src/main.rs"
 # Recordings. Off until it has its screens.
 audio = ["experimental", "anonym-service/audio"]
 names-dictionary = ["s2-portable", "anonym-service/nominal-dictionary"]
-experimental = ["anonym-core/identity-diagnostics", "dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
+experimental = ["anonym-core/identity-diagnostics", "dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:ring", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 
 s2-portable = ["experimental", "anonym-core/nemo-live-s2", "anonym-service/s2-storage", "anonym-service/c11-review-evidence"]
 local-llm = ["anonym-core/local-llm", "anonym-core/nemo-runtime"]
@@ -31,6 +31,7 @@ tauri-plugin-dialog = "=2.7.3"
 serde = { version = "1", features = ["derive"] }
 dirs = { version = "6", optional = true }
 serde_json = { version = "1", optional = true }
+ring = { version = "0.17", optional = true }
 sha2 = { version = "0.10", optional = true }
 tempfile = "3"
 ureq = { version = "2.12", default-features = false, features = ["tls"], optional = true }

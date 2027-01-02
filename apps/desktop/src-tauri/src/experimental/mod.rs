@@ -14,6 +14,7 @@ mod model_registry;
 mod nemo_engine;
 mod ocr_review;
 mod theme;
+mod update;
 use ocr_review::OcrSession;
 mod workspace;
 

@@ -81,6 +81,10 @@ temp=$(wslpath -u "$windows_temp") || fail "Impossible de convertir le chemin te
 zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip
 if "$release"; then
     [[ -z $(git status --porcelain) ]] || fail "--release exige un arbre Git propre."
+    # Without its public key, a published version could never be updated.
+    key=$(cat apps/desktop/src-tauri/update-public-key.txt 2>/dev/null) || key=
+    [[ ${key%$'\r'} =~ ^[0123456789abcdef]{64}$ ]] ||
+        fail "--release exige la clé publique de mise à jour dans apps/desktop/src-tauri/update-public-key.txt (scripts/sign-release.sh creer-cle)."
     version=$(sed -n 's/^ *"version": *"\([0-9][0-9.]*\)",$/\1/p' apps/desktop/src-tauri/tauri.conf.json)
     [[ -n $version ]] || fail "Version introuvable dans tauri.conf.json."
     zip_name=PseudoCraft-$version-Windows-x64.zip
