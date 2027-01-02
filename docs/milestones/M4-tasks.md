@@ -16,7 +16,7 @@ An automated run on Windows 11 build `26300.10075` with WebView2 `158.0.4370.45`
 
 For M4 acceptance, follow the C01E checklist on the exact Windows MSVC portable and Setup distributions. Include the M4F A/B sequence using a new case and the native open and destination dialogs. Review the highlighted context and saved identities, inspect an automatic group, exercise a bulk link and an explicit keep warning, and return from preview before exporting. Restart PseudoCraft and restore both exports against their producing dictionaries. Record keyboard navigation, selection and clipboard behavior in WebView2, as well as clean-machine, offline, packaged runtime, and second-account DPAPI results. [C01E Windows checklist](C01E-validation.md)
 
-See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabilize-txt-mvp/tasks.md).
+See the [baseline audit](M4-audit.md) and [SpecKit tasks](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/specs/001-stabilize-txt-mvp/tasks.md).
 
 ## Verification on the development machine
 

@@ -51,7 +51,7 @@ Rejouer le même script avec `../ocr-holdout`. Le mode privé prend un seul PDF 
 
 ## Verdict mesuré
 
-Les chiffres de la nouvelle voie viennent du Rust release sur Linux x86-64, CPU AMD EPYC 9V74, affinité un CPU, RTen/ORT à un thread pour le banc. Trois nouveaux processus par cas synthétique : la durée inclut l’ouverture et le chargement. Les pics RSS échantillonnés ne comprennent ni WebView ni GLiNER. Les pièces réelles sont testées une fois, hors réseau. [Compteurs publiables](../../tools/m5d-documentary/results.json).
+Les chiffres de la nouvelle voie viennent du Rust release sur Linux x86-64, CPU AMD EPYC 9V74, affinité un CPU, RTen/ORT à un thread pour le banc. Trois nouveaux processus par cas synthétique : la durée inclut l’ouverture et le chargement. Les pics RSS échantillonnés ne comprennent ni WebView ni GLiNER. Les pièces réelles sont testées une fois, hors réseau. [Compteurs publiables](https://github.com/XavBertrand/pseudocraft/blob/04a9f180c3d0b7ffab8f77d5c833211015ca47ce/tools/m5d-documentary/results.json).
 
 | Indicateur | Référence PR #17 | Nouvelle voie |
 | --- | ---: | ---: |

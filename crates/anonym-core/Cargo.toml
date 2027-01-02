@@ -35,10 +35,6 @@ nemo-replay = ["dep:nemo-gliner2-qualification", "nemo-gliner2-qualification/exp
 nemo-qualification = ["nemo-runtime", "nemo-gliner2-qualification/qualification-diagnostics"]
 
 [[example]]
-name = "m3a_synthetic"
-required-features = ["native"]
-
-[[example]]
 name = "m4e_identity"
 required-features = ["native"]
 
